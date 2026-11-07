@@ -3813,6 +3813,12 @@ def build_playerok_dashboard_text(show_orders=False):
         lines.append(f"Аккаунт: <code>{html.escape(str(state['username']))}</code>")
     if state.get("last_error"):
         lines.append(f"Последняя ошибка: <code>{html.escape(str(state['last_error']))}</code>")
+    if state.get("last_event_error"):
+        lines.append(
+            "⚠️ Ошибка обработки события: <code>"
+            + html.escape(str(state["last_event_error"]))
+            + "</code>. Проверьте пропущенные события вручную."
+        )
     if state.get("last_event_at"):
         lines.append("Последнее событие: <code>" + time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(state["last_event_at"])) + "</code>")
     else:
@@ -3825,7 +3831,7 @@ def build_playerok_dashboard_text(show_orders=False):
         )
     if state.get("last_sync_error"):
         lines.append(
-            "⚠️ Ошибка первой сверки: <code>"
+            "⚠️ Ошибка сверки: <code>"
             + html.escape(str(state["last_sync_error"]))
             + "</code>. Поток событий продолжает работать."
         )
@@ -3905,7 +3911,7 @@ def handle_playerok_event(event):
                 if record.get("mapping_conflict") and record["deal_id"] not in previous_conflicts:
                     conflict_deal_id = record["deal_id"]
             if event.get("has_trade_url") and event.get("chat_id"):
-                matched, trade_link_result = mark_trade_url_received(orders, chat_id=event["chat_id"])
+                matched, trade_link_result = mark_trade_url_received(orders, chat_id=event["chat_id"], deal_id=deal_id)
                 if matched is not None:
                     record = matched
                     changed = changed or trade_link_result == "recorded"
@@ -3922,22 +3928,24 @@ def handle_playerok_event(event):
     if conflict_deal_id:
         bot.send_message(
             admin_id,
-            f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
+            f"⚠️ Конфликт лота, количества или чата в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
             parse_mode="HTML",
         )
-    if created and not event.get("is_initial_sync"):
+    needs_review = record and record.get("fulfillment_status") in {"needs_review", "manual_review", "problem"}
+    if created and (not event.get("is_initial_sync") or needs_review):
         sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
         item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
-        review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
+        review = " Требуется ручная проверка сделки." if needs_review or not record else ""
         bot.send_message(
             admin_id,
             f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
             parse_mode="HTML",
         )
-    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem"}:
+    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+        review = " Требуется ручная проверка." if record.get("platform_status") == "problem_resolved" else ""
         bot.send_message(
             admin_id,
-            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.",
+            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.{review}",
             parse_mode="HTML",
         )
     if event.get("has_trade_url") and trade_link_result:
@@ -3963,9 +3971,11 @@ def handle_playerok_monitor_status(status):
         return
     messages = {
         "listening": (
-            "🟢 Playerok: аккаунт авторизован, слушатель событий запущен. "
-            f"При запуске просмотрено открытых сделок: {int(status.get('last_sync_count') or 0)}. "
+            ("⚠️ " if status.get("last_sync_error") or status.get("last_event_error") else "🟢 ")
+            + "Playerok: аккаунт авторизован, слушатель событий запущен. "
+            f"Последняя сверка: просмотрено открытых сделок: {int(status.get('last_sync_count') or 0)}. "
             + (f"Сверка не завершилась: {status.get('last_sync_error')}. " if status.get("last_sync_error") else "")
+            + ("Ошибка обработки события: требуется ручная проверка пропущенных событий. " if status.get("last_event_error") else "")
             + "Сделки только наблюдаются; автовыдача выключена."
         ),
         "missing_dependency": "⚠️ Playerok: не установлена дополнительная библиотека. Запусти configure_playerok.bat только после прочтения предупреждения о неофициальном API.",

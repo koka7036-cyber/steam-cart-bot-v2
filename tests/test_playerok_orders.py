@@ -481,3 +481,224 @@ def test_mapping_conflict_notifies_admin_once():
     namespace["handle_playerok_event"](event)
     bot.send_message.assert_called_once()
     assert "ручн" in bot.send_message.call_args.args[1].lower()
+
+
+def test_duplicate_json_keys_cannot_silently_discard_orders(tmp_path):
+    from playerok_orders import load_orders
+
+    target = tmp_path / "ledger.json"
+    original = '{"orders":{"d":{"deal_id":"d","sets":1},"d":{"deal_id":"d","sets":5}}}'
+    target.write_text(original, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_orders(target)
+    assert target.read_text(encoding="utf-8") == original
+
+
+def test_conflicting_chat_ids_block_both_chats_after_restart(tmp_path):
+    from playerok_orders import load_orders, save_orders
+
+    orders = {}
+    upsert_deal(orders, deal_id="d", status="PAID", item_id="i", chat_id="c1", sets=1)
+    record, _, _ = upsert_deal(orders, deal_id="d", status="PAID", item_id="i", chat_id="c2", sets=1)
+    assert record["mapping_conflict"] is True
+    upsert_deal(orders, deal_id="other", status="PAID", item_id="i", chat_id="c2", sets=1)
+    target = tmp_path / "ledger.json"
+    save_orders({"orders": orders}, target)
+    restored = load_orders(target)["orders"]
+    assert mark_trade_url_received(restored, chat_id="c1") == (None, "unmatched")
+    assert mark_trade_url_received(restored, chat_id="c2") == (None, "ambiguous")
+    assert restored["other"]["trade_url_received"] is False
+
+
+def test_distinct_ids_do_not_collapse_internal_whitespace():
+    orders = {}
+    upsert_deal(orders, deal_id="a  b", status="PAID", sets=1)
+    upsert_deal(orders, deal_id="a b", status="PAID", sets=1)
+    assert len(orders) == 2
+
+
+def test_malformed_mapping_conflict_does_not_get_cleared_on_load(tmp_path):
+    from playerok_orders import load_orders
+
+    target = tmp_path / "ledger.json"
+    original = json.dumps({"orders": {"d": {
+        "deal_id": "d", "platform_status": "paid", "fulfillment_status": "needs_review",
+        "mapping_conflict": "true", "sets": 1,
+    }}})
+    target.write_text(original, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_orders(target)
+    assert target.read_text(encoding="utf-8") == original
+
+
+def test_trade_link_with_different_deal_id_is_not_assigned_by_chat():
+    orders = {}
+    upsert_deal(orders, deal_id="active", status="PAID", chat_id="c", sets=1)
+    record, result = mark_trade_url_received(orders, chat_id="c", deal_id="other")
+    assert (record, result) == (None, "unmatched")
+    assert orders["active"]["trade_url_received"] is False
+
+
+def test_atomic_replace_failure_preserves_previous_ledger(tmp_path, monkeypatch):
+    import playerok_orders
+
+    target = tmp_path / "ledger.json"
+    original = '{"orders": {}}'
+    target.write_text(original, encoding="utf-8")
+    def fail_replace(*_):
+        raise OSError("test replace failure")
+    monkeypatch.setattr(playerok_orders.os, "replace", fail_replace)
+    with pytest.raises(OSError):
+        playerok_orders.save_orders({"orders": {"d": {"deal_id": "d"}}}, target)
+    assert target.read_text(encoding="utf-8") == original
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_replayed_paid_event_cannot_regress_pending_deal():
+    orders = {}
+    record, _, _ = upsert_deal(orders, deal_id="d", status="PAID", sets=1)
+    upsert_deal(orders, deal_id="d", status="PENDING", sets=1)
+    _, _, changed = upsert_deal(orders, deal_id="d", status="PAID", sets=1)
+    assert record["platform_status"] == "pending"
+    assert changed is False
+
+
+def test_problem_resolved_notifies_admin_once():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    upsert_deal(ledger["orders"], deal_id="d", status="PROBLEM", sets=1)
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused", "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger, "upsert_deal": upsert_deal,
+        "save_playerok_orders": Mock(), "logging": Mock(), "html": html, "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    event = {"deal_id": "d", "status": "PROBLEM_RESOLVED", "sets": 1}
+    namespace["handle_playerok_event"](event)
+    namespace["handle_playerok_event"](event)
+    bot.send_message.assert_called_once()
+    assert "ручн" in bot.send_message.call_args.args[1].lower()
+
+
+@pytest.mark.parametrize("sequence,expected", [
+    (["PAID", "PENDING", "SENT", "PAID"], ("sent", "sent")),
+    (["PAID", "CONFIRMED", "PENDING"], ("confirmed", "confirmed")),
+    (["PAID", "ROLLED_BACK", "SENT"], ("rolled_back", "rolled_back")),
+    (["PAID", "PROBLEM", "PROBLEM_RESOLVED", "PAID"], ("problem_resolved", "manual_review")),
+])
+def test_lifecycle_replay_across_restarts(tmp_path, sequence, expected):
+    from playerok_orders import load_orders, save_orders
+
+    target = tmp_path / "ledger.json"
+    for status in sequence:
+        ledger = load_orders(target)
+        upsert_deal(ledger["orders"], deal_id="d", status=status, item_id="i", chat_id="c", sets=1)
+        save_orders(ledger, target)
+    record = load_orders(target)["orders"]["d"]
+    assert (record["platform_status"], record["fulfillment_status"]) == expected
+    assert mark_trade_url_received({"d": record}, chat_id="c") == (None, "unmatched")
+
+
+@pytest.mark.parametrize("status,sets", [("PROBLEM", 1), ("PAID", None), ("PROBLEM_RESOLVED", 1)])
+def test_initial_sync_notifies_admin_about_new_review_deals(status, sets):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused", "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger, "upsert_deal": upsert_deal,
+        "save_playerok_orders": Mock(), "logging": Mock(), "html": html, "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    event = {"deal_id": "d", "status": status, "sets": sets, "is_initial_sync": True}
+    namespace["handle_playerok_event"](event)
+    namespace["handle_playerok_event"](event)
+    bot.send_message.assert_called_once()
+    assert "ручн" in bot.send_message.call_args.args[1].lower()
+
+
+@pytest.mark.parametrize("record", [
+    {"deal_id": "", "trade_url_received": False},
+    {"deal_id": "d", "trade_url_received": "true"},
+])
+def test_corrupt_delivery_identity_or_flag_does_not_get_overwritten(tmp_path, record):
+    from playerok_orders import load_orders
+
+    target = tmp_path / "ledger.json"
+    original = json.dumps({"orders": {"d": record}})
+    target.write_text(original, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_orders(target)
+    assert target.read_text(encoding="utf-8") == original
+
+
+def test_padded_deal_id_is_rejected_instead_of_colliding():
+    orders = {}
+    upsert_deal(orders, deal_id="d", status="PAID", sets=1)
+    with pytest.raises(ValueError):
+        upsert_deal(orders, deal_id=" d ", status="PAID", sets=1)
+    assert list(orders) == ["d"]
+
+
+def test_unknown_mapped_deal_blocks_link_matching_in_shared_chat():
+    orders = {}
+    upsert_deal(orders, deal_id="unknown", status="unknown", chat_id="c", sets=1)
+    upsert_deal(orders, deal_id="paid", status="PAID", chat_id="c", sets=1)
+    assert mark_trade_url_received(orders, chat_id="c") == (None, "ambiguous")
+    assert orders["paid"]["trade_url_received"] is False
+
+
+def test_unrecognized_fulfillment_blocks_link_matching_in_shared_chat(tmp_path):
+    from playerok_orders import load_orders
+
+    target = tmp_path / "ledger.json"
+    target.write_text(json.dumps({"orders": {
+        "uncertain": {"deal_id": "uncertain", "platform_status": "paid",
+                      "fulfillment_status": "unknown", "chat_id": "c", "sets": 1},
+        "paid": {"deal_id": "paid", "platform_status": "paid",
+                 "fulfillment_status": "awaiting_trade_url", "chat_id": "c", "sets": 1},
+    }}), encoding="utf-8")
+    orders = load_orders(target)["orders"]
+    assert mark_trade_url_received(orders, chat_id="c") == (None, "ambiguous")
+
+
+def test_unrecognized_fulfillment_is_not_overwritten_on_load(tmp_path):
+    from playerok_orders import load_orders
+
+    target = tmp_path / "ledger.json"
+    original = json.dumps({"orders": {"d": {"deal_id": "d", "fulfillment_status": "unexpected"}}})
+    target.write_text(original, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_orders(target)
+    assert target.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize("error_field", ["last_sync_error", "last_event_error"])
+def test_monitor_notification_is_warning_when_processing_incomplete(error_field):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_monitor_status"
+    )
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "logging": Mock(), "html": html, "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    namespace["handle_playerok_monitor_status"]({"state": "listening", error_field: "TestError"})
+    assert bot.send_message.call_args.args[1].startswith("⚠️")
