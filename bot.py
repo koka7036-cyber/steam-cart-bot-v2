@@ -939,9 +939,11 @@ from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notifi
 from funpay_orders import (FunPayOrderLedgerError, compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, load_funpay_order_ledger, load_voucher_database as load_persisted_voucher_database, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, reserved_asset_owners, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import summarize_sales
 from playerok_orders import (
+    _safe_id as safe_playerok_id,
     active_orders_for_chat,
     load_orders as load_playerok_orders,
     mark_trade_url_received,
+    remember_unmatched_trade_message,
     save_orders as save_playerok_orders,
     summarize_orders,
     upsert_deal,
@@ -3772,15 +3774,17 @@ def build_sales_analytics_text():
 
 def _get_playerok_monitor_status():
     if playerok_monitor is None:
+        one_set_id = safe_playerok_id(os.getenv("PLAYEROK_ITEM_1_SET_ID", ""))
+        five_set_id = safe_playerok_id(os.getenv("PLAYEROK_ITEM_5_SET_ID", ""))
         return {
             "state": "not_configured" if not os.getenv("PLAYEROK_TOKEN", "").strip() else "stopped",
             "username": None,
             "last_event_at": None,
             "last_error": None,
             "configured": bool(os.getenv("PLAYEROK_TOKEN", "").strip()),
-            "one_set_mapping_ready": bool(os.getenv("PLAYEROK_ITEM_1_SET_ID", "").strip()),
-            "five_set_mapping_ready": bool(os.getenv("PLAYEROK_ITEM_5_SET_ID", "").strip()),
-            "mappings_distinct": bool(os.getenv("PLAYEROK_ITEM_1_SET_ID", "").strip() and os.getenv("PLAYEROK_ITEM_5_SET_ID", "").strip() and os.getenv("PLAYEROK_ITEM_1_SET_ID") != os.getenv("PLAYEROK_ITEM_5_SET_ID")),
+            "one_set_mapping_ready": bool(one_set_id),
+            "five_set_mapping_ready": bool(five_set_id),
+            "mappings_distinct": bool(one_set_id and five_set_id and one_set_id != five_set_id),
             "auto_delivery": False,
         }
     return playerok_monitor.status()
@@ -3888,12 +3892,15 @@ def handle_playerok_event(event):
     record = None
     created = False
     changed = False
+    status_changed = False
     conflict_deal_id = None
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
             orders = ledger["orders"]
             if deal_id:
+                previous = orders.get(str(deal_id))
+                previous_status = previous.get("platform_status") if isinstance(previous, dict) else None
                 previous_conflicts = {
                     key for key, value in orders.items()
                     if isinstance(value, dict) and value.get("mapping_conflict")
@@ -3908,13 +3915,20 @@ def handle_playerok_event(event):
                     sets=event.get("sets"),
                     event_type=event_type,
                 )
+                status_changed = not created and record.get("platform_status") != previous_status
                 if record.get("mapping_conflict") and record["deal_id"] not in previous_conflicts:
                     conflict_deal_id = record["deal_id"]
             if event.get("has_trade_url") and event.get("chat_id"):
-                matched, trade_link_result = mark_trade_url_received(orders, chat_id=event["chat_id"], deal_id=deal_id)
+                matched, trade_link_result = mark_trade_url_received(
+                    orders, chat_id=event["chat_id"], deal_id=deal_id, message_id=event.get("message_id"),
+                    unmatched_messages=ledger.get("unmatched_trade_messages"),
+                )
                 if matched is not None:
                     record = matched
-                    changed = changed or trade_link_result == "recorded"
+                    changed = changed or trade_link_result in {"recorded", "recorded_repeat"}
+                elif trade_link_result in {"unmatched", "ambiguous"} and event.get("message_id"):
+                    remember_unmatched_trade_message(ledger, chat_id=event["chat_id"], message_id=event["message_id"])
+                    changed = True
             if created or changed:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
@@ -3941,7 +3955,7 @@ def handle_playerok_event(event):
             f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
             parse_mode="HTML",
         )
-    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+    elif status_changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
         review = " Требуется ручная проверка." if record.get("platform_status") == "problem_resolved" else ""
         bot.send_message(
             admin_id,
@@ -3999,6 +4013,13 @@ def start_playerok_monitor():
         on_status=handle_playerok_monitor_status,
     )
     if os.getenv("PLAYEROK_TOKEN", "").strip():
+        try:
+            with playerok_orders_lock:
+                load_playerok_orders(PLAYEROK_ORDERS_FILE)
+        except Exception as exc:
+            logging.error("Playerok ledger could not be read before monitor start (%s)", type(exc).__name__)
+            playerok_monitor._set_status("error", error="LedgerUnavailable")
+            return
         playerok_monitor.start()
     else:
         logging.info("Playerok monitor not configured; no Playerok account was accessed.")

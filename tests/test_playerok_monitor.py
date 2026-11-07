@@ -11,6 +11,51 @@ class StopAfterListenerStart(Exception):
     """Stops the adapter test after proving the async listener was started."""
 
 
+@pytest.mark.parametrize("account_id", [None, "", True, ["seller"], " seller ", "x" * 129])
+def test_invalid_profile_id_prevents_listener_start(monkeypatch, account_id):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    started = []
+
+    class Account:
+        def __init__(self, **kwargs):
+            pass
+
+        @property
+        def me(self):
+            async def profile():
+                return types.SimpleNamespace(username="seller", id=account_id)
+            return profile()
+
+    class Listener:
+        def __init__(self, account):
+            started.append(True)
+            raise StopAfterListenerStart()
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = Account
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+    monitor = PlayerokMonitor(token="synthetic")
+    with pytest.raises(RuntimeError, match="profile"):
+        asyncio.run(monitor._run())
+    assert not started
+
+
+@pytest.mark.parametrize("one,five", [
+    ("x" * 129, "five"), ("https://example.test/a", "five"), (" one ", "five"),
+])
+def test_invalid_mapping_configuration_not_reported_ready(one, five):
+    monitor = PlayerokMonitor(token="synthetic", one_set_item_id=one, five_set_item_id=five)
+    state = monitor.status()
+    assert state["one_set_mapping_ready"] is False
+    assert state["mappings_distinct"] is False
+
+
 def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
     monkeypatch.setenv("CARD_BOT_MODE", "production")
     state = {"listener": None, "started": False, "events": []}
@@ -65,7 +110,7 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
                 "https://steamcommunity.com/tradeoffer/new/?partner=123",
                 "https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
             ):
-                message = types.SimpleNamespace(text=text, user=types.SimpleNamespace(id="buyer"))
+                message = types.SimpleNamespace(id="message-1", text=text, user=types.SimpleNamespace(id="buyer"))
                 event = types.SimpleNamespace(message=message, chat=types.SimpleNamespace(id="chat-1"))
                 await self._router.handlers["on_new_message"](self.account, event)
             for sender in (None, types.SimpleNamespace(id="seller-id")):
@@ -122,6 +167,7 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
     assert [event["has_trade_url"] for event in state["events"][:2]] == [False, True]
+    assert state["events"][1]["message_id"] == "message-1"
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
     assert monitor.status()["last_event_error"] == "SenderUnavailable"
@@ -162,12 +208,41 @@ def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "SyncPageLimitReached")
 
 
+def test_page_limit_keeps_all_published_deals_and_reports_incomplete(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        def __init__(self):
+            self.calls = 0
+
+        async def get_deals(self, **kwargs):
+            self.calls += 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=f"{self.calls}-{index}", status="PAID") for index in range(24)],
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor=str(self.calls)),
+            )
+
+    account = Account()
+    monitor = PlayerokMonitor(token="synthetic", on_event=events.append)
+    asyncio.run(monitor._update_sync(account, is_initial_sync=True))
+    assert account.calls == 5
+    assert len({event["deal_id"] for event in events}) == 120
+    assert monitor.status()["last_sync_count"] == 120
+    assert monitor.status()["last_sync_error"] == "SyncPageLimitReached"
+
+
 @pytest.mark.parametrize("message, expected", [
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", True),
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&amp;token=synthetic", True),
     ("http://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", False),
     ("https://steamcommunity.com/tradeoffer/new/?partner=123", False),
     ("https://steamcommunity.com/tradeoffer/new/?partner=abc&token=synthetic", False),
+    ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic&token=", False),
+    ("https://steamcommunity.com/tradeoffer/new/?partner=123&partner=&token=synthetic", False),
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=a https://steamcommunity.com/tradeoffer/new/?partner=456&token=b", False),
 ])
 def test_trade_url_validation(message, expected):
@@ -195,6 +270,46 @@ def test_sync_reports_missing_deal_id_after_publishing_valid_deals(monkeypatch):
     assert [event["deal_id"] for event in events] == ["valid"]
 
 
+@pytest.mark.parametrize("has_problem", [False, True])
+def test_sync_unknown_status_does_not_dispatch_deal(monkeypatch, has_problem):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="d", status="FUTURE_STATUS", has_problem=has_problem)],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="synthetic", on_event=events.append)
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "IncompleteDealPage")
+    assert events == []
+
+
+@pytest.mark.parametrize("deal_id", [True, ["d"], "x" * 129])
+def test_sync_rejects_invalid_deal_id_without_success(monkeypatch, deal_id):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=deal_id, status="PAID")],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "IncompleteDealPage")
+    assert events == []
+
+
 def test_sync_reports_callback_persistence_failure(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
@@ -210,6 +325,40 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda event: False)
     assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
+
+
+@pytest.mark.parametrize("failure", [False, OSError("synthetic private detail")])
+def test_sync_retry_does_not_hide_callback_failure(monkeypatch, failure):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    results = [failure, None]
+    states = []
+
+    def callback(_):
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="d", status="PAID")],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=callback, on_status=states.append)
+    monitor._set_status("listening")
+    async def run():
+        await monitor._update_sync(Account(), is_initial_sync=True)
+        await monitor._update_sync(Account(), is_initial_sync=False)
+    asyncio.run(run())
+    assert monitor.status()["last_sync_error"] is None
+    assert monitor.status()["last_event_error"] in {"EventProcessingFailed", "OSError"}
+    assert states[-1]["last_event_error"]
+    assert "synthetic private detail" not in repr(states)
 
 
 def test_sync_marks_paid_deal_with_problem_as_problem(monkeypatch):
@@ -320,6 +469,94 @@ def test_listener_starts_before_sync_and_periodic_sync_reports_recovery(monkeypa
     assert statuses[-1]["last_sync_error"] is None
 
 
+def test_stopped_listener_is_not_reported_listening_after_initial_sync(monkeypatch):
+    from playerok_monitor import PlayerokListenerStopped
+
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    statuses = []
+
+    class Account:
+        def __init__(self, **kwargs):
+            pass
+
+        @property
+        def me(self):
+            async def profile():
+                return types.SimpleNamespace(username="seller", id="seller")
+            return profile()
+
+    class Router:
+        def __getattr__(self, name):
+            return lambda: lambda callback: callback
+
+    class Listener:
+        def __init__(self, account):
+            self._router = Router()
+            self._dispatch_task = types.SimpleNamespace(done=lambda: True)
+
+        async def start(self):
+            pass
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = Account
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+    monitor = PlayerokMonitor(token="synthetic", on_status=statuses.append)
+
+    async def sync(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(monitor, "_update_sync", sync)
+    with pytest.raises(PlayerokListenerStopped):
+        asyncio.run(monitor._run())
+    assert all(state["state"] != "listening" for state in statuses)
+
+
+def test_incomplete_event_router_does_not_start_listener(monkeypatch):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    started = []
+
+    class Account:
+        def __init__(self, **kwargs):
+            pass
+
+        @property
+        def me(self):
+            async def profile():
+                return types.SimpleNamespace(username="seller", id="seller")
+            return profile()
+
+    class Router:
+        def on_item_paid(self):
+            return lambda callback: callback
+
+    class Listener:
+        def __init__(self, account):
+            self._router = Router()
+
+        async def start(self):
+            started.append(True)
+            raise StopAfterListenerStart()
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = Account
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+    with pytest.raises(RuntimeError, match="event routes"):
+        asyncio.run(PlayerokMonitor(token="synthetic")._run())
+    assert not started
+
+
 @pytest.mark.parametrize("failure", [False, OSError("private data")])
 def test_event_callback_failure_is_reported_without_leaking_details(failure):
     states = []
@@ -344,6 +581,50 @@ def test_event_callback_failure_is_reported_without_leaking_details(failure):
     assert monitor.status()["last_event_at"] == 2
     assert any(state.get("last_event_error") for state in states)
     assert "private data" not in repr(states)
+
+
+@pytest.mark.parametrize("failure", [SystemExit, KeyboardInterrupt])
+def test_baseexception_from_event_callback_does_not_stop_next_event(failure):
+    seen = []
+
+    def callback(event):
+        seen.append(event["seen_at"])
+        if event["seen_at"] == 1:
+            raise failure("synthetic private detail")
+
+    monitor = PlayerokMonitor(token="test", on_event=callback)
+
+    async def run():
+        await monitor._dispatch_event({"seen_at": 1})
+        await monitor._dispatch_event({"seen_at": 2})
+
+    asyncio.run(run())
+    assert seen == [1, 2]
+    assert monitor.status()["last_event_error"] == failure.__name__
+    assert monitor.status()["last_event_at"] == 2
+
+
+def test_baseexception_from_status_callback_does_not_stop_events():
+    seen = []
+
+    def report(_):
+        raise SystemExit("synthetic private detail")
+
+    def callback(event):
+        seen.append(event["seen_at"])
+        if event["seen_at"] == 1:
+            raise OSError("synthetic")
+
+    monitor = PlayerokMonitor(token="synthetic", on_event=callback, on_status=report)
+    monitor._set_status("listening")
+
+    async def run():
+        await monitor._dispatch_event({"seen_at": 1})
+        await monitor._dispatch_event({"seen_at": 2})
+
+    asyncio.run(run())
+    assert seen == [1, 2]
+    assert monitor.status()["last_event_error"] == "OSError"
 
 
 @pytest.mark.parametrize("kind", ["duplicate", "cursor_cycle", "unknown_status"])
@@ -421,3 +702,179 @@ def test_stopped_sdk_task_exception_is_consumed_without_logging_details():
         assert not task._log_traceback
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", [SystemExit, KeyboardInterrupt, asyncio.CancelledError])
+def test_monitor_thread_reports_baseexception_before_terminating(monkeypatch, caplog, failure):
+    monitor = PlayerokMonitor(token="test")
+    monitor._set_status("listening")
+
+    def fail(_):
+        raise failure("synthetic private detail")
+
+    async def inert():
+        return None
+
+    def run(coro):
+        coro.close()
+        fail(None)
+
+    monkeypatch.setattr(monitor, "_run", inert)
+    monkeypatch.setattr("playerok_monitor.asyncio.run", run)
+    monitor._thread_main()
+    assert monitor.status()["state"] == "error"
+    assert monitor.status()["last_error"] == failure.__name__
+    assert "synthetic private detail" not in caplog.text
+
+
+def test_repeated_start_and_restart_after_error_use_one_thread(monkeypatch):
+    import threading
+
+    monkeypatch.setattr("playerok_monitor.require_production_operation", lambda *_: None)
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    async def run():
+        calls.append(threading.current_thread())
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("test timed out")
+        raise RuntimeError("synthetic")
+
+    monitor = PlayerokMonitor(token="synthetic")
+    monkeypatch.setattr(monitor, "_run", run)
+    assert monitor.start()
+    assert entered.wait(5)
+    first = monitor._thread
+    assert monitor.start()
+    assert monitor._thread is first
+    release.set()
+    first.join(timeout=5)
+    assert not first.is_alive()
+    assert monitor.status()["state"] == "error"
+    entered.clear()
+    assert monitor.start()
+    assert entered.wait(5)
+    second = monitor._thread
+    second.join(timeout=5)
+    assert not second.is_alive()
+    assert first is not second
+    assert calls == [first, second]
+    assert monitor.status()["state"] == "error"
+
+
+@pytest.mark.parametrize("event_type, event, expected", [
+    ("ITEM_PAID", types.SimpleNamespace(), "DealIdUnavailable"),
+    ("ITEM_PAID", types.SimpleNamespace(
+        deal=types.SimpleNamespace(id="d", status="FUTURE_STATUS"),
+    ), "DealStatusUnavailable"),
+    ("NEW_MESSAGE", types.SimpleNamespace(
+        chat=types.SimpleNamespace(id="chat"),
+        message=types.SimpleNamespace(
+            id="m", user=types.SimpleNamespace(id="buyer"),
+            deal=types.SimpleNamespace(id="d", status="FUTURE_STATUS"),
+            text="https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
+        ),
+    ), "DealStatusUnavailable"),
+    ("ITEM_PAID", types.SimpleNamespace(deal=types.SimpleNamespace(id=["d"])), "DealIdUnavailable"),
+    ("ITEM_PAID", types.SimpleNamespace(deal=types.SimpleNamespace(id="x" * 129)), "DealIdUnavailable"),
+    ("ITEM_PAID", types.SimpleNamespace(
+        deal=types.SimpleNamespace(id="d", item=types.SimpleNamespace(id="")),
+    ), "ItemIdUnavailable"),
+    ("ITEM_PAID", types.SimpleNamespace(
+        deal=types.SimpleNamespace(id="d"),
+        message=types.SimpleNamespace(deal=types.SimpleNamespace(id="other")),
+    ), "DealIdConflict"),
+    ("ITEM_PAID", types.SimpleNamespace(
+        chat=types.SimpleNamespace(id="chat-a"),
+        deal=types.SimpleNamespace(id="d", chat=types.SimpleNamespace(id="chat-b")),
+    ), "ChatIdConflict"),
+    ("NEW_MESSAGE", types.SimpleNamespace(
+        chat=types.SimpleNamespace(id="chat-a"),
+        message=types.SimpleNamespace(
+            id="m", user=types.SimpleNamespace(id="buyer"),
+            deal=types.SimpleNamespace(id="d", chat=types.SimpleNamespace(id="chat-b")),
+            text="https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
+        ),
+    ), "ChatIdConflict"),
+    ("NEW_MESSAGE", types.SimpleNamespace(
+        chat=types.SimpleNamespace(id="chat"),
+        message=types.SimpleNamespace(
+            id=["m"], user=types.SimpleNamespace(id="buyer"),
+            text="https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
+        ),
+    ), "MessageIdUnavailable"),
+    ("NEW_MESSAGE", types.SimpleNamespace(
+        chat=types.SimpleNamespace(id="chat"),
+        message=types.SimpleNamespace(
+            id="m", user=types.SimpleNamespace(id=["buyer"]),
+            text="https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
+        ),
+    ), "SenderUnavailable"),
+    ("NEW_MESSAGE", types.SimpleNamespace(
+        message=types.SimpleNamespace(
+            user=types.SimpleNamespace(id="buyer"),
+            text="https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
+        )
+    ), "ChatIdUnavailable"),
+    ("NEW_MESSAGE", types.SimpleNamespace(
+        chat=types.SimpleNamespace(id="chat"),
+        message=types.SimpleNamespace(
+            user=types.SimpleNamespace(id="buyer"),
+            text="https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
+        )
+    ), "MessageIdUnavailable"),
+])
+def test_incomplete_stream_event_is_reported(monkeypatch, event_type, event, expected):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    events = []
+
+    class Router:
+        def __init__(self):
+            self.handlers = {}
+
+        def __getattr__(self, name):
+            if not name.startswith("on_"):
+                raise AttributeError(name)
+            def register():
+                def decorate(handler):
+                    self.handlers[name] = handler
+                    return handler
+                return decorate
+            return register
+
+    class Account:
+        def __init__(self, **kwargs):
+            pass
+
+        @property
+        def me(self):
+            async def profile():
+                return types.SimpleNamespace(username="seller", id="seller")
+            return profile()
+
+    class Listener:
+        def __init__(self, account):
+            self._router = Router()
+            self.account = account
+
+        async def start(self):
+            await self._router.handlers["on_" + event_type.lower()](self.account, event)
+            raise StopAfterListenerStart()
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = Account
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+    with pytest.raises(StopAfterListenerStart):
+        asyncio.run(monitor._run())
+    assert monitor.status()["last_event_error"] == expected
+    assert not events
