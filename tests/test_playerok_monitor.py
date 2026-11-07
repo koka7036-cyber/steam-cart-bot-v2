@@ -61,6 +61,13 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
 
         async def start(self):
             state["started"] = True
+            for text in (
+                "https://steamcommunity.com/tradeoffer/new/?partner=123",
+                "https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
+            ):
+                message = types.SimpleNamespace(text=text, user=types.SimpleNamespace(id="buyer"))
+                event = types.SimpleNamespace(message=message, chat=types.SimpleNamespace(id="chat-1"))
+                await self._router.handlers["on_new_message"](self.account, event)
             raise StopAfterListenerStart()
 
     package = types.ModuleType("PyPlayerokAPI")
@@ -93,7 +100,7 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
     assert state["listener"] is not None
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
-    assert len(state["events"]) == 1
+    assert len(state["events"]) == 3
     event = state["events"][0]
     assert event["is_initial_sync"] is True
     assert event["deal_id"] == "open-deal-1"
@@ -101,4 +108,90 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
     assert "tradeoffer/new" not in event["item_name"]
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
+    assert [event["has_trade_url"] for event in state["events"][1:]] == [False, True]
+    assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
+
+
+@pytest.mark.parametrize("page, expected", [
+    (types.SimpleNamespace(deals=None, page_info=types.SimpleNamespace(has_next_page=False)), "IncompleteDealPage"),
+    (types.SimpleNamespace(deals=[], page_info=None), "IncompleteDealPage"),
+    (types.SimpleNamespace(deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=None)), "IncompletePagination"),
+])
+def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return page
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, expected)
+
+
+def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursor = int(kwargs["after_cursor"] or 0) + 1
+            return types.SimpleNamespace(
+                deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=str(cursor))
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "SyncPageLimitReached")
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", True),
+    ("https://steamcommunity.com/tradeoffer/new/?partner=123&amp;token=synthetic", True),
+    ("http://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", False),
+    ("https://steamcommunity.com/tradeoffer/new/?partner=123", False),
+    ("https://steamcommunity.com/tradeoffer/new/?partner=abc&token=synthetic", False),
+    ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=a https://steamcommunity.com/tradeoffer/new/?partner=456&token=b", False),
+])
+def test_trade_url_validation(message, expected):
+    from playerok_monitor import _has_trade_url
+
+    assert _has_trade_url(message) is expected
+
+
+def test_sync_reports_missing_deal_id_after_publishing_valid_deals(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=None), types.SimpleNamespace(id="valid", status="PAID")],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (1, "IncompleteDealPage")
+    assert [event["deal_id"] for event in events] == ["valid"]
+
+
+def test_sync_reports_callback_persistence_failure(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="d", status="PAID")],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=lambda event: False)
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
