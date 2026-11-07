@@ -6,9 +6,14 @@ import re
 def is_paid_order_notification(order_text):
     """Require explicit payment-success wording; order creation alone isn't proof of payment."""
     text = html.unescape(order_text or "").lower().replace("ё", "е")
+    # Any negation near a payment word fails closed, in Russian and English.
     if re.search(
-        r"\bне\s+(?:оплатил|оплачен|оплачена|оплачено|оплачены)\b|"
-        r"\bоплата\s+не\s+(?:прошла|получена|подтверждена)\b",
+        r"\bне\s+(?:[\w-]+\s+){0,2}(?:оплатил(?:а|и)?|оплачен(?:а|о|ы)?)\b|"
+        r"\bнеоплачен(?:а|о|ы)?\b|"
+        r"\bоплата\s+(?:еще\s+|пока\s+)?не\s+(?:была\s+)?(?:прошла|получена|подтверждена|успешна)\b|"
+        r"\b(?:not|never|hasn['’]t|haven['’]t|didn['’]t|wasn['’]t|isn['’]t)\s+"
+        r"(?:\w+\s+){0,2}(?:paid|pay|received|successful|confirmed)\b|"
+        r"\bunpaid\b",
         text,
     ):
         return False
@@ -21,7 +26,6 @@ def is_paid_order_notification(order_text):
         r"\bоплата\s+(?:успешно\s+)?(?:прошла|получена|подтверждена|успешна)\b",
         r"\b(?:успешная|успешную)\s+оплата\b",
         r"\bплат[её]ж\s+(?:получен|успешен|подтвержден)\b",
-        r"\bпереведите\s+(?:товар|покупателю)\b",
         r"\bbuyer\b[\s\S]{0,120}\bpaid\s+(?:for\s+)?(?:order\b)?",
         r"\border\s*(?:#[A-Z0-9]{4,24})?\s+(?:has\s+been\s+)?paid\b",
         r"\bpayment\s+(?:was\s+)?(?:received|successful|confirmed)\b",

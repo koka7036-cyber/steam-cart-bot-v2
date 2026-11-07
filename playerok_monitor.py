@@ -15,6 +15,7 @@ import time
 from typing import Any, Callable
 
 from playerok_orders import map_item_to_sets, normalize_platform_status
+from operation_guard import OperationBlockedError, require_production_operation
 
 
 _TRADE_URL_RE = re.compile(
@@ -118,6 +119,11 @@ class PlayerokMonitor:
         if not self._token:
             self._set_status("not_configured")
             return False
+        try:
+            require_production_operation("Playerok monitor")
+        except OperationBlockedError:
+            self._set_status("blocked_by_policy", error="External access is disabled by operation policy")
+            return False
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return True
@@ -198,6 +204,7 @@ class PlayerokMonitor:
             return scanned, type(exc).__name__
 
     async def _run(self) -> None:
+        require_production_operation("Playerok monitor")
         try:
             from PyPlayerokAPI.account import AccountClient
             from PyPlayerokAPI.stream import PlayerokAccountListener

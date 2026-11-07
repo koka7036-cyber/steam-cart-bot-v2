@@ -7,6 +7,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ([Environment]::GetEnvironmentVariable('CARD_BOT_MODE', 'Process') -cne 'production') {
+    Write-Output 'ERROR: updater network access is disabled outside production mode.'
+    exit 1
+}
+
 $Repo = 'koka7036-cyber/steam-cart-bot-v2'
 $Branch = 'main'
 $Root = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -15,17 +20,28 @@ $Marker = Join-Path $Root '.bot_update_commit.txt'
 $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $DeploymentFiles = @(
-            'bot.py', 'funpay_orders.py', 'order_parser.py', 'playerok_monitor.py',
-            'playerok_orders.py', 'runtime_paths.py', 'sales_analytics.py', 'steam_inventory.py',
-            'run_bot.ps1', 'start.bat', 'update_bot.ps1',
-            'requirements.txt', 'requirements-playerok.txt',
-            'configure_playerok.bat', 'configure_playerok.ps1',
-            'install_autostart.ps1', 'setup_windows.ps1',
-            'toggle_autostart_task.ps1', 'repair_updater.bat'
+    'admin_migration.py', 'bot.py', 'asset_release.py', 'asset_release_transactions.py',
+    'delivery_lifecycle.py', 'delivery_reconciliation.py', 'funpay_orders.py',
+    'offline_recovery.py', 'operation_guard.py', 'order_parser.py',
+    'playerok_monitor.py', 'playerok_orders.py', 'production_preflight.py', 'runtime_paths.py',
+    'sales_analytics.py', 'shared_storage_lock.py', 'steam_accounts.py', 'steam_inventory.py',
+    'run_bot.ps1', 'start.bat', 'update_bot.ps1',
+    'requirements.txt', 'requirements-playerok.txt',
+    'configure_playerok.bat', 'configure_playerok.ps1',
+    'install_autostart.ps1', 'setup_windows.ps1',
+    'toggle_autostart_task.ps1', 'repair_updater.bat'
 )
 
 $RequiredDeploymentFiles = @(
-    'bot.py', 'start.bat', 'run_bot.ps1', 'update_bot.ps1', 'steam_inventory.py'
+    'admin_migration.py', 'bot.py', 'asset_release.py', 'asset_release_transactions.py',
+    'delivery_lifecycle.py', 'delivery_reconciliation.py', 'funpay_orders.py',
+    'offline_recovery.py', 'operation_guard.py', 'order_parser.py',
+    'playerok_monitor.py', 'playerok_orders.py', 'production_preflight.py', 'runtime_paths.py',
+    'sales_analytics.py', 'shared_storage_lock.py', 'steam_accounts.py', 'steam_inventory.py',
+    'run_bot.ps1', 'start.bat', 'update_bot.ps1', 'requirements.txt',
+    'requirements-playerok.txt', 'configure_playerok.bat',
+    'configure_playerok.ps1', 'install_autostart.ps1', 'setup_windows.ps1',
+    'toggle_autostart_task.ps1', 'repair_updater.bat'
 )
 
 
@@ -61,6 +77,76 @@ function Get-CardBotGitBlobSha {
         $sha1.Dispose()
         [Array]::Clear($bytes, 0, $bytes.Length)
         [Array]::Clear($payload, 0, $payload.Length)
+    }
+}
+
+function Get-CardBotRemoteTree {
+    param(
+        [Parameter(Mandatory = $true)][string]$CommitSha,
+        [Parameter(Mandatory = $true)][hashtable]$Headers
+    )
+
+    $commitUrl = 'https://api.github.com/repos/{0}/commits/{1}' -f $Repo, $CommitSha
+    $commit = Invoke-RestMethod -Uri $commitUrl -Headers $Headers -TimeoutSec 25
+    $treeSha = [string]$commit.commit.tree.sha
+    if ($treeSha -notmatch '^[0-9a-f]{40}$') {
+        throw 'Could not verify the installed revision tree; no files were changed.'
+    }
+
+    $treeUrl = 'https://api.github.com/repos/{0}/git/trees/{1}?recursive=1' -f $Repo, $treeSha
+    $response = Invoke-RestMethod -Uri $treeUrl -Headers $Headers -TimeoutSec 25
+    if ($response.truncated) {
+        throw 'Installed revision tree response was truncated; no files were changed.'
+    }
+    $tree = @{}
+    foreach ($entry in @($response.tree)) {
+        if ($entry.type -eq 'blob' -and $entry.path -and $entry.sha) {
+            $tree[[string]$entry.path] = [string]$entry.sha
+        }
+    }
+    return $tree
+}
+
+function Test-LocalDeploymentFilesUnmodified {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string[]]$Paths,
+        [Parameter(Mandatory = $true)][hashtable]$BaselineTree,
+        [Parameter(Mandatory = $true)][hashtable]$CurrentTree
+    )
+
+    foreach ($relative in $Paths) {
+        $localPath = Join-Path $Root $relative
+        $exists = Test-Path -LiteralPath $localPath -PathType Leaf
+        $wasTracked = $BaselineTree.ContainsKey($relative)
+        if ($wasTracked -and -not $exists) {
+            return [pscustomobject]@{
+                IsValid = $false
+                Reason = ('A tracked deployment file is missing locally: ' + $relative)
+            }
+        }
+        if (-not $exists) {
+            continue
+        }
+
+        $localHash = Get-CardBotGitBlobSha -Path $localPath
+        $expectedHash = $null
+        if ($wasTracked) {
+            $expectedHash = [string]$BaselineTree[$relative]
+        } elseif ($CurrentTree.ContainsKey($relative)) {
+            $expectedHash = [string]$CurrentTree[$relative]
+        }
+        if (-not $expectedHash -or $localHash -ne $expectedHash) {
+            return [pscustomobject]@{
+                IsValid = $false
+                Reason = ('A local deployment file differs from its verified baseline: ' + $relative)
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        IsValid = $true
+        Reason = ''
     }
 }
 
@@ -248,17 +334,7 @@ try {
         Write-UpdateLog 'GitHub token saved in Windows Credential Manager.'
     }
 
-    $treeUrl = 'https://api.github.com/repos/{0}/git/trees/{1}?recursive=1' -f $Repo, $remoteSha
-    $treeResponse = Invoke-RestMethod -Uri $treeUrl -Headers $headers -TimeoutSec 25
-    if ($treeResponse.truncated) {
-        throw 'GitHub commit tree response was truncated; local files cannot be verified safely.'
-    }
-    $remoteTree = @{}
-    foreach ($entry in @($treeResponse.tree)) {
-        if ($entry.type -eq 'blob' -and $entry.path -and $entry.sha) {
-            $remoteTree[[string]$entry.path] = [string]$entry.sha
-        }
-    }
+    $remoteTree = Get-CardBotRemoteTree -CommitSha $remoteSha -Headers $headers
 
     $localSha = ''
     if (Test-Path -LiteralPath $Marker -PathType Leaf) {
@@ -284,6 +360,19 @@ try {
         }
         Write-Output ('UPDATE_AVAILABLE:' + $remoteSha)
         exit 0
+    }
+
+    $baselineTree = $remoteTree
+    if ($localSha -match '^[0-9a-f]{40}$' -and $localSha -ne $remoteSha) {
+        $baselineTree = Get-CardBotRemoteTree -CommitSha $localSha -Headers $headers
+    }
+    $localChanges = Test-LocalDeploymentFilesUnmodified `
+        -Root $Root `
+        -Paths $DeploymentFiles `
+        -BaselineTree $baselineTree `
+        -CurrentTree $remoteTree
+    if (-not $localChanges.IsValid) {
+        throw ('Local changes were preserved; update stopped before installation: ' + $localChanges.Reason)
     }
 
     if ($WaitForBot) {
@@ -323,6 +412,9 @@ try {
             if ($available -notcontains $required) {
                 throw ('Archive is missing required file: ' + $required)
             }
+        }
+        if ($available.Count -ne $DeploymentFiles.Count) {
+            throw 'The downloaded archive is missing deployment files; installed files were not changed.'
         }
 
         $py = Get-Command py -ErrorAction SilentlyContinue
@@ -368,7 +460,13 @@ try {
                 throw ('Installed files failed GitHub integrity verification: ' + $installedIntegrity.Reason)
             }
 
-            [IO.File]::WriteAllText($Marker, $remoteSha + [Environment]::NewLine, [Text.Encoding]::ASCII)
+            $markerTemp = $Marker + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+            [IO.File]::WriteAllText($markerTemp, $remoteSha + [Environment]::NewLine, [Text.Encoding]::ASCII)
+            if (Test-Path -LiteralPath $Marker -PathType Leaf) {
+                [IO.File]::Replace($markerTemp, $Marker, $null)
+            } else {
+                [IO.File]::Move($markerTemp, $Marker)
+            }
         } catch {
             Write-UpdateLog ('Copy failed; rolling back from ' + $Backup)
             foreach ($relative in $available) {
@@ -407,24 +505,5 @@ try {
 } catch {
     Write-UpdateLog ('UPDATE FAILED: ' + $_.Exception.Message)
     Write-Output ('ERROR:' + $_.Exception.Message)
-    if ($Restart) {
-        $startFile = Join-Path $Root 'start.bat'
-        if (Test-Path -LiteralPath $startFile -PathType Leaf) {
-            $deadline = (Get-Date).AddSeconds(45)
-            while (((Get-BotProcesses).Count -gt 0 -or @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match 'run_bot\.ps1' }).Count -gt 0) -and (Get-Date) -lt $deadline) {
-                Start-Sleep -Seconds 1
-            }
-            if ((Get-BotProcesses).Count -eq 0) {
-                $previousNonInteractive = $env:CARD_BOT_NONINTERACTIVE
-                $env:CARD_BOT_NONINTERACTIVE = '1'
-                try {
-                    Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /c call "' + $startFile + '"') -WorkingDirectory $Root | Out-Null
-                } finally {
-                    $env:CARD_BOT_NONINTERACTIVE = $previousNonInteractive
-                }
-                Write-UpdateLog 'Old installed version restart requested after update failure.'
-            }
-        }
-    }
     exit 1
 }

@@ -9,13 +9,290 @@ from __future__ import annotations
 import copy
 import hashlib
 import html
+import json
+import os
 import re
 import time
+from collections.abc import Callable
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
+
+from delivery_reconciliation import (
+    DeliveryReconciliationError,
+    validate_admin_audit_log,
+)
+from asset_release import AssetReleaseError, validate_asset_release_audit
+from operation_guard import require_production_operation
 
 
 OPEN_STATUSES = {"awaiting_input", "input_received", "reserved", "review", "retry_required", "sending", "delivery_uncertain", "refund_review"}
+FUNPAY_LEDGER_INIT_CONTENT = "funpay-order-ledger-v1\n"
+VOUCHER_RESERVATIONS_INIT_CONTENT = "voucher-reservations-v1\n"
+
+
+class FunPayOrderLedgerError(RuntimeError):
+    """Raised when an existing FunPay order ledger cannot be trusted."""
+
+
+def _validate_funpay_order_ledger(data: object) -> dict:
+    if not isinstance(data, dict) or not isinstance(data.get("orders"), dict):
+        raise FunPayOrderLedgerError(
+            "Журнал заказов FunPay имеет некорректную структуру."
+        )
+
+    for record in data["orders"].values():
+        if not isinstance(record, dict):
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит некорректную запись."
+            )
+        if "status" in record and not isinstance(record["status"], str):
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит некорректный статус заказа."
+            )
+        reservation = record.get("reservation")
+        if reservation is None:
+            continue
+        if not isinstance(reservation, dict):
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит некорректный резерв."
+            )
+        asset_ids = reservation.get("asset_ids")
+        if not isinstance(asset_ids, list) or not asset_ids:
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит неполный резерв карточек."
+            )
+        normalized_ids = [str(asset_id) for asset_id in asset_ids]
+        if any(
+            not isinstance(asset_id, (str, int))
+            or isinstance(asset_id, bool)
+            or not str(asset_id).strip()
+            for asset_id in asset_ids
+        ) or len(normalized_ids) != len(set(normalized_ids)):
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит некорректные ID карточек в резерве."
+            )
+        locations = reservation.get("asset_locations")
+        if locations is not None and not isinstance(locations, list):
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит некорректные позиции резерва."
+            )
+        if locations:
+            location_ids = []
+            for location in locations:
+                if (
+                    not isinstance(location, dict)
+                    or not isinstance(location.get("game"), str)
+                    or not location["game"].strip()
+                    or not isinstance(location.get("card"), str)
+                    or not location["card"].strip()
+                    or not isinstance(location.get("asset_id"), (str, int))
+                    or isinstance(location.get("asset_id"), bool)
+                ):
+                    raise FunPayOrderLedgerError(
+                        "Журнал заказов FunPay содержит некорректную позицию резерва."
+                    )
+                location_ids.append(str(location["asset_id"]))
+            if (
+                len(location_ids) != len(set(location_ids))
+                or set(location_ids) != set(normalized_ids)
+            ):
+                raise FunPayOrderLedgerError(
+                    "Журнал заказов FunPay содержит несогласованные позиции резерва."
+                )
+
+    refunds = data.get("refunds", {})
+    if not isinstance(refunds, dict) or any(
+        not isinstance(value, (dict, str, int, float, bool))
+        for value in refunds.values()
+    ):
+        raise FunPayOrderLedgerError(
+            "Журнал заказов FunPay содержит некорректную историю возвратов."
+        )
+    try:
+        validate_admin_audit_log(data)
+        validate_asset_release_audit(data)
+    except DeliveryReconciliationError as exc:
+        raise FunPayOrderLedgerError(
+            "Журнал административной сверки повреждён; операции с заказами заблокированы."
+        ) from exc
+    except AssetReleaseError as exc:
+        raise FunPayOrderLedgerError(
+            "Журнал освобождения активов повреждён; операции с заказами заблокированы."
+        ) from exc
+    return data
+
+
+def _ensure_initialized_marker(marker_path: Path, content: str, subject: str) -> None:
+    try:
+        marker_content = marker_path.read_text(encoding="ascii")
+        if marker_content != content:
+            raise FunPayOrderLedgerError(
+                f"Маркер инициализации {subject} повреждён."
+            )
+        return
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeError) as exc:
+        raise FunPayOrderLedgerError(
+            f"Не удалось проверить маркер {subject} ({type(exc).__name__})."
+        ) from exc
+
+    try:
+        with marker_path.open("x", encoding="ascii", newline="\n") as marker_file:
+            marker_file.write(content)
+            marker_file.flush()
+            os.fsync(marker_file.fileno())
+    except FileExistsError:
+        _ensure_initialized_marker(marker_path, content, subject)
+    except OSError as exc:
+        raise FunPayOrderLedgerError(
+            f"Не удалось сохранить маркер {subject} ({type(exc).__name__})."
+        ) from exc
+
+
+def load_funpay_order_ledger(
+    path: str | Path,
+    legacy_state_paths: tuple[str | Path, ...] = (),
+    *,
+    initialize: Callable[[dict], None] | None = None,
+) -> dict:
+    """Load the ledger; first-run creation requires a WAL-backed initializer."""
+    ledger_path = Path(path)
+    marker_path = ledger_path.with_name(f".{ledger_path.name}.initialized")
+
+    try:
+        with ledger_path.open("r", encoding="utf-8") as ledger_file:
+            data = json.load(ledger_file)
+    except FileNotFoundError:
+        try:
+            marker_exists = marker_path.exists()
+            legacy_state_exists = any(Path(state_path).exists() for state_path in legacy_state_paths)
+        except OSError as exc:
+            raise FunPayOrderLedgerError(
+                f"Не удалось проверить состояние журнала FunPay ({type(exc).__name__})."
+            ) from exc
+        if marker_exists:
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay был инициализирован ранее, но теперь отсутствует."
+            )
+        if legacy_state_exists:
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay отсутствует в уже настроенной установке."
+            )
+        initial_ledger = {"orders": {}}
+        if initialize is not None:
+            initialize(initial_ledger)
+            if not ledger_path.is_file():
+                raise FunPayOrderLedgerError(
+                    "Инициализатор FunPay не создал журнал заказов."
+                )
+            return load_funpay_order_ledger(
+                ledger_path,
+                legacy_state_paths,
+                initialize=initialize,
+            )
+        raise FunPayOrderLedgerError(
+            "Создание журнала FunPay требует WAL-инициализатора."
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise FunPayOrderLedgerError(
+            f"Не удалось прочитать журнал заказов FunPay ({type(exc).__name__})."
+        ) from exc
+
+    _validate_funpay_order_ledger(data)
+    _ensure_initialized_marker(
+        marker_path, FUNPAY_LEDGER_INIT_CONTENT, "журнала заказов FunPay"
+    )
+    return data
+
+
+def load_voucher_database(
+    path: str | Path,
+    legacy_state_paths: tuple[str | Path, ...] = (),
+    *,
+    initialize: Callable[[dict], None] | None = None,
+) -> dict:
+    """Load vouchers; first-run creation requires a WAL-backed initializer."""
+    data_path = Path(path)
+    marker_path = data_path.with_name(f".{data_path.name}.initialized")
+
+    try:
+        with data_path.open("r", encoding="utf-8") as data_file:
+            data = json.load(data_file)
+    except FileNotFoundError:
+        try:
+            marker_exists = marker_path.exists()
+            legacy_state_exists = any(
+                Path(state_path).exists() for state_path in legacy_state_paths
+            )
+        except OSError as exc:
+            raise FunPayOrderLedgerError(
+                f"Не удалось проверить состояние базы кодов ({type(exc).__name__})."
+            ) from exc
+        if marker_exists:
+            raise FunPayOrderLedgerError(
+                "База кодов и резервов была инициализирована ранее, но теперь отсутствует."
+            )
+        if legacy_state_exists:
+            raise FunPayOrderLedgerError(
+                "База кодов и резервов отсутствует в уже настроенной установке."
+            )
+        initial_data = {"admin_id": None, "vouchers": {}}
+        if initialize is not None:
+            initialize(initial_data)
+            if not data_path.is_file():
+                raise FunPayOrderLedgerError(
+                    "Инициализатор базы кодов не создал файл."
+                )
+            return load_voucher_database(
+                data_path, legacy_state_paths, initialize=initialize
+            )
+        raise FunPayOrderLedgerError(
+            "Создание базы кодов требует WAL-инициализатора."
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise FunPayOrderLedgerError(
+            f"Не удалось прочитать базу кодов ({type(exc).__name__})."
+        ) from exc
+
+    if not isinstance(data, dict):
+        raise FunPayOrderLedgerError(
+            "База кодов имеет некорректную структуру."
+        )
+    admin_id = data.get("admin_id")
+    if admin_id is not None and (
+        not isinstance(admin_id, int)
+        or isinstance(admin_id, bool)
+        or admin_id <= 0
+    ):
+        raise FunPayOrderLedgerError(
+            "ID администратора должен быть положительным Telegram user ID."
+        )
+    vouchers = data.get("vouchers", {})
+    if not isinstance(vouchers, dict) or any(
+        not isinstance(voucher, dict) for voucher in vouchers.values()
+    ):
+        raise FunPayOrderLedgerError(
+            "База кодов содержит некорректные записи резервов."
+        )
+    _ensure_initialized_marker(
+        marker_path, VOUCHER_RESERVATIONS_INIT_CONTENT, "базы кодов"
+    )
+    return data
+
+
+def load_voucher_reservations(
+    path: str | Path,
+    legacy_state_paths: tuple[str | Path, ...] = (),
+    *,
+    initialize: Callable[[dict], None] | None = None,
+) -> dict:
+    """Load only the voucher map after strictly validating its persisted database."""
+    return load_voucher_database(
+        path, legacy_state_paths, initialize=initialize
+    ).get("vouchers", {})
+
 
 def count_cancelled_orders(orders) -> int:
     """Count cancelled/refunded FunPay orders once, including legacy refund flags."""
@@ -83,6 +360,25 @@ def restore_reserved_assets(cache: dict, reservation: dict) -> dict | None:
     if set(normalized_ids) != set(location_ids):
         return None
 
+    requested_ids = set(normalized_ids)
+    if not isinstance(games, dict):
+        return None
+    existing_locations = {asset_id: [] for asset_id in requested_ids}
+    for existing_game, cards in games.items():
+        if not isinstance(cards, dict):
+            return None
+        for existing_card, card_assets in cards.items():
+            if not isinstance(card_assets, list):
+                return None
+            for existing_asset in card_assets:
+                asset_id = str(existing_asset)
+                if asset_id in requested_ids:
+                    existing_locations[asset_id].append((existing_game, existing_card))
+    for item in normalized_locations:
+        found = existing_locations[item["asset_id"]]
+        if found and found != [(item["game"], item["card"])]:
+            return None
+
     restored = copy.deepcopy(cache)
     restored_games = restored["games"]
     for item in normalized_locations:
@@ -149,6 +445,15 @@ def _is_trusted_funpay_url(value: str) -> bool:
     return parsed.scheme == "https" and (host == "funpay.com" or host.endswith(".funpay.com"))
 
 
+_SERVICE_PATH_PREFIXES = ("/users/", "/orders/", "/lots/", "/account", "/support")
+
+
+def _is_funpay_service_href(href: str) -> bool:
+    """Profile, order and navigation links inside a message are never file attachments."""
+    path = urlparse(html.unescape(href or "").strip()).path.lower()
+    return not path or path.rstrip("/") == "/chat" or path.startswith(_SERVICE_PATH_PREFIXES)
+
+
 class _AttachmentLinkParser(HTMLParser):
     """Collect only download links that look like in-chat file attachments."""
 
@@ -167,7 +472,7 @@ class _AttachmentLinkParser(HTMLParser):
         inherited_context = any(item[1] for item in self._stack)
         own_context = bool(re.search(r"(?:attachment|chat-msg-file|file-upload|file-attachment|chat-msg-item)", class_tokens))
         filename_hint = _is_text_filename(label) or _is_text_filename(href)
-        is_file_link = tag.lower() == "a" and bool(href) and (
+        is_file_link = tag.lower() == "a" and bool(href) and not _is_funpay_service_href(href) and (
             inherited_context or own_context or filename_hint or "download" in attrs
         )
         if is_file_link:
@@ -360,12 +665,13 @@ def extract_chat_message_fragments(html_document: str) -> list[str]:
     return list(parser.messages)
 
 
-def parse_funpay_history_payload(payload: dict, expected_chat_id: str | None = None) -> dict:
+def parse_funpay_history_payload(
+    payload: dict, expected_chat_id: str | None = None, seller_id: int | str | None = None
+) -> dict:
     """Parse the official FunPay chat/history JSON response using numeric authors.
 
-    FunPayAPI's public parser identifies system messages by author == 0 and the
-    private-chat interlocutor from chat.node.name.split("-")[2]. Never infer a
-    buyer message from CSS classes or message wording alone.
+    Identify the private-chat peer from the participant IDs and authenticated
+    seller ID. Never infer a buyer from CSS classes or message wording alone.
     """
     if not isinstance(payload, dict):
         raise ValueError("FunPay chat/history response is not a JSON object.")
@@ -383,8 +689,17 @@ def parse_funpay_history_payload(payload: dict, expected_chat_id: str | None = N
     node_name = str(node.get("name") or "")
     name_parts = node_name.split("-")
     buyer_id = None
-    if len(name_parts) >= 3 and name_parts[2].isdigit():
-        buyer_id = int(name_parts[2])
+    seller_text = str(seller_id) if seller_id is not None else ""
+    if seller_text.isascii() and seller_text.isdigit() and int(seller_text) > 0:
+        participants = {
+            int(part) for part in name_parts
+            if part.isascii() and part.isdigit() and int(part) > 0
+        }
+        seller_number = int(seller_text)
+        if seller_number in participants:
+            peers = participants - {seller_number}
+            if len(peers) == 1:
+                buyer_id = peers.pop()
 
     raw_messages = chat.get("messages")
     if not isinstance(raw_messages, list):
@@ -427,6 +742,13 @@ def parse_funpay_history_payload(payload: dict, expected_chat_id: str | None = N
     ]
     latest = messages[-1] if messages else None
     latest_buyer = latest if latest and latest["is_buyer"] else None
+    # Consecutive buyer messages at the end of the chat, oldest first.
+    trailing_buyer_messages = []
+    for item in reversed(messages):
+        if not item["is_buyer"]:
+            break
+        trailing_buyer_messages.append(item)
+    trailing_buyer_messages.reverse()
 
     return {
         "chat_id": str(expected_chat_id) if expected_chat_id is not None else str(node.get("id") or ""),
@@ -436,6 +758,7 @@ def parse_funpay_history_payload(payload: dict, expected_chat_id: str | None = N
         "system_events": system_events,
         "latest_message": latest,
         "latest_buyer_message": latest_buyer,
+        "trailing_buyer_messages": trailing_buyer_messages,
     }
 
 
@@ -472,6 +795,7 @@ def download_text_attachment(session, attachment_url: str,
     if not _is_trusted_funpay_url(attachment_url):
         raise ValueError("Ссылка на вложение находится вне домена FunPay.")
 
+    require_production_operation("FunPay attachment download")
     response = session.get(attachment_url, timeout=10, stream=True)
     try:
         response.raise_for_status()
@@ -597,41 +921,87 @@ def decode_text_attachment(data: bytes, max_bytes: int = _MAX_TEXT_ATTACHMENT_BY
     raise ValueError("Не удалось прочитать файл как обычный текст UTF-8/UTF-16/Windows-1251.") from last_error
 
 
+def reserved_asset_owners(orders: dict, vouchers: dict) -> dict[str, str]:
+    """Map reserved asset IDs to their unique order/voucher owner or fail on conflicts."""
+    if not isinstance(orders, dict) or not isinstance(vouchers, dict):
+        raise FunPayOrderLedgerError(
+            "Нельзя проверить владельцев резервов Steam: данные имеют некорректную структуру."
+        )
+
+    owners: dict[str, str] = {}
+
+    def add_reservation(asset_ids, owner: str) -> None:
+        if not isinstance(asset_ids, list):
+            raise FunPayOrderLedgerError(
+                f"Резерв Steam для {owner} имеет некорректный список карточек."
+            )
+        normalized = [str(asset_id) for asset_id in asset_ids]
+        if any(
+            not isinstance(asset_id, (str, int))
+            or isinstance(asset_id, bool)
+            or not str(asset_id).strip()
+            for asset_id in asset_ids
+        ):
+            raise FunPayOrderLedgerError(
+                f"Резерв Steam для {owner} содержит некорректный ID карточки."
+            )
+        if len(normalized) != len(set(normalized)):
+            raise FunPayOrderLedgerError(
+                f"Резерв Steam для {owner} содержит повторяющиеся ID карточек."
+            )
+        for asset_id in normalized:
+            previous_owner = owners.get(asset_id)
+            if previous_owner is not None and previous_owner != owner:
+                raise FunPayOrderLedgerError(
+                    f"Steam asset {asset_id} назначен нескольким активным резервам."
+                )
+            owners[asset_id] = owner
+
+    for key, record in orders.items():
+        if not isinstance(record, dict):
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит некорректную запись."
+            )
+        if record.get("status") == "cancelled":
+            continue
+        reservation = record.get("reservation")
+        if reservation is None:
+            continue
+        if not isinstance(reservation, dict):
+            raise FunPayOrderLedgerError(
+                f"Резерв Steam для заказа {key} имеет некорректную структуру."
+            )
+        add_reservation(reservation.get("asset_ids"), f"FunPay {key}")
+
+    for key, voucher in vouchers.items():
+        if not isinstance(voucher, dict):
+            raise FunPayOrderLedgerError(
+                f"Резерв Steam для кода {key} имеет некорректную структуру."
+            )
+        asset_ids = voucher.get("reserved_asset_ids")
+        if asset_ids:
+            add_reservation(asset_ids, f"код {key}")
+        elif asset_ids is not None and not isinstance(asset_ids, list):
+            raise FunPayOrderLedgerError(
+                f"Резерв Steam для кода {key} имеет некорректную структуру."
+            )
+
+    return owners
+
+
 def filter_reserved_assets(cache_data: dict, orders: dict | None = None,
                           vouchers: dict | None = None) -> dict:
     """Return a stock cache with assets belonging to pending/uncertain offers removed."""
     if not isinstance(cache_data, dict):
         return {}
-    orders = orders if isinstance(orders, dict) else {}
-    vouchers = vouchers if isinstance(vouchers, dict) else {}
-
-    reserved_ids = set()
-    for record in orders.values():
-        if not isinstance(record, dict) or record.get("status") == "cancelled":
-            continue
-        reservation = record.get("reservation")
-        if isinstance(reservation, dict):
-            reserved_ids.update(
-                str(asset_id) for asset_id in reservation.get("asset_ids", [])
-                if str(asset_id)
-            )
-
-    reserved_voucher_states = {"sending", "uncertain", "sent", "created_unconfirmed"}
-    for voucher in vouchers.values():
-        if not isinstance(voucher, dict):
-            continue
-        if voucher.get("delivery_state") in reserved_voucher_states or (
-            voucher.get("used") and voucher.get("trade_offer_id")
-        ):
-            reserved_ids.update(
-                str(asset_id) for asset_id in voucher.get("reserved_asset_ids", [])
-                if str(asset_id)
-            )
+    owners = reserved_asset_owners(orders or {}, vouchers or {})
+    reserved_ids = set(owners)
 
     filtered = dict(cache_data)
     filtered_games = {}
     games = cache_data.get("games", {})
     if isinstance(games, dict):
+        seen_assets = set()
         for game_name, cards in games.items():
             if not isinstance(cards, dict):
                 continue
@@ -639,10 +1009,14 @@ def filter_reserved_assets(cache_data: dict, orders: dict | None = None,
             for card_name, asset_ids in cards.items():
                 if not isinstance(asset_ids, list):
                     continue
-                filtered_cards[card_name] = [
-                    str(asset_id) for asset_id in asset_ids
-                    if str(asset_id) not in reserved_ids
-                ]
+                available_assets = []
+                for asset_id in asset_ids:
+                    normalized_id = str(asset_id)
+                    if normalized_id in reserved_ids or normalized_id in seen_assets:
+                        continue
+                    seen_assets.add(normalized_id)
+                    available_assets.append(normalized_id)
+                filtered_cards[card_name] = available_assets
             filtered_games[game_name] = filtered_cards
     filtered["games"] = filtered_games
     filtered["total_cards"] = sum(
@@ -787,7 +1161,8 @@ def message_signature(sender_name: str, preview: str) -> str:
     return hashlib.sha256(source).hexdigest()
 
 def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
-                     sets_per_item: int, quantity: int) -> tuple[dict, bool]:
+                     sets_per_item: int, quantity: int,
+                     buyer_id: str | int | None = None) -> tuple[dict, bool]:
     """Create exactly one record for a payment notification.
 
     Returns ``(record, created)``. A repeated FunPay notification reuses the
@@ -807,6 +1182,20 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
             existing["node_id"] = str(node_id)
             existing["buyer"] = buyer
             existing["updated_at"] = int(time.time())
+        if buyer_id is not None:
+            normalized_buyer_id = str(buyer_id).strip()
+            existing_buyer_id = existing.get("buyer_id")
+            if existing_buyer_id is not None and str(existing_buyer_id) != normalized_buyer_id:
+                existing["buyer_identity_conflict"] = True
+                if existing.get("status") not in {
+                    "offer_sent", "offer_pending_confirmation", "completed",
+                    "delivery_uncertain", "refund_review",
+                }:
+                    existing["status"] = "identity_review"
+                    existing["updated_at"] = int(time.time())
+            elif existing_buyer_id is None and normalized_buyer_id:
+                existing["buyer_id"] = normalized_buyer_id
+                existing["updated_at"] = int(time.time())
         return existing, False
 
     now = int(time.time())
@@ -826,6 +1215,8 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
         "created_at": now,
         "notes": [],
     }
+    if buyer_id is not None and str(buyer_id).strip():
+        record["buyer_id"] = str(buyer_id).strip()
     orders[key] = record
     return record, True
 

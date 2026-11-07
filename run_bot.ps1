@@ -53,6 +53,7 @@ try {
                     Write-Host '[INFO] Telegram requested an update. Stopping bot process is complete.' -ForegroundColor Cyan
                     $requestFile = Join-Path $PSScriptRoot '.bot_update_expected_sha.txt'
                     $expectedSha = ''
+                    $updateFailed = $false
 
                     if (Test-Path -LiteralPath $requestFile -PathType Leaf) {
                         $expectedSha = (Get-Content -LiteralPath $requestFile -Raw -ErrorAction SilentlyContinue).Trim()
@@ -65,18 +66,24 @@ try {
                         $updateExitCode = $LASTEXITCODE
 
                         if ($updateExitCode -ne 0) {
-                            Write-Host '[WARN] Update failed. The previous installed version will be started again.' -ForegroundColor Yellow
+                            Write-Host '[ERROR] Update failed. Bot restart is blocked.' -ForegroundColor Red
+                            $updateFailed = $true
                         }
                     } else {
-                        Write-Host '[WARN] Update request SHA is missing or invalid. The current version will be restarted.' -ForegroundColor Yellow
+                        Write-Host '[ERROR] Update request SHA is missing or invalid. Bot restart is blocked.' -ForegroundColor Red
+                        $updateFailed = $true
                     }
 
                     if (Test-Path -LiteralPath $requestFile -PathType Leaf) {
                         Remove-Item -LiteralPath $requestFile -Force -ErrorAction SilentlyContinue
                     }
 
-                    $exitCode = 42
-                    Start-Sleep -Seconds 2
+                    if ($updateFailed) {
+                        $exitCode = 2
+                    } else {
+                        $exitCode = 42
+                        Start-Sleep -Seconds 2
+                    }
                 } elseif ($exitCode -eq 42) {
                     Write-Host '[INFO] Telegram requested a normal restart.' -ForegroundColor Cyan
                     Start-Sleep -Seconds 2

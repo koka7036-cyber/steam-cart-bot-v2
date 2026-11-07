@@ -16,7 +16,7 @@ This is an audit note, not a claim that the entire local source tree has already
 
 ## Safety rules for synchronization
 
-Do not commit these runtime files from the archive: `funpay_config.json`, `steam_session.json`, `funpay_orders.json`, `funpay_pending_inputs.json`, `inventory_cache.json`, `vouchers.json`, `bot_errors.log`, or `.asf_path.txt`. They can contain credentials, session data, buyer/order details, and live inventory state.
+Do not commit these runtime files from the archive: `funpay_config.json`, `steam_session.json`, `funpay_orders.json`, `.funpay_orders.json.initialized`, `funpay_pending_inputs.json`, `inventory_cache.json`, `vouchers.json`, `.vouchers.json.initialized`, `bot_errors.log`, or `.asf_path.txt`. They can contain credentials, session data, buyer/order details, and live inventory state.
 
 No live Steam offers, FunPay orders, or local Windows bot process were modified during this audit.
 

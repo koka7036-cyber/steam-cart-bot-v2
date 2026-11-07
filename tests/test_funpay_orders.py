@@ -1,5 +1,5 @@
 """Regression tests for safe FunPay order matching."""
-from funpay_orders import (decode_text_attachment, download_text_attachment, extract_chat_message_fragments, extract_last_chat_message_fragment, extract_last_customer_message_fragment, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, is_funpay_system_message, mark_input_received, register_payment, voucher_redemption_block_reason, voucher_reset_block_reason)
+from funpay_orders import (FunPayOrderLedgerError, decode_text_attachment, download_text_attachment, extract_chat_message_fragments, extract_last_chat_message_fragment, extract_last_customer_message_fragment, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, is_funpay_system_message, mark_input_received, register_payment, reserved_asset_owners, restore_reserved_assets, voucher_redemption_block_reason, voucher_reset_block_reason)
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
 
 
@@ -240,6 +240,90 @@ def test_restore_reserved_assets_is_idempotent():
     assert cache["games"]["Game"]["Card A"] == ["10"]
 
 
+def test_restore_reserved_assets_rejects_asset_already_at_another_location():
+    cache = {
+        "games": {"Game": {"Card A": ["10"], "Card B": ["11"]}},
+        "total_cards": 2,
+    }
+    reservation = {
+        "asset_ids": ["11"],
+        "asset_locations": [{"game": "Game", "card": "Card A", "asset_id": "11"}],
+    }
+
+    assert restore_reserved_assets(cache, reservation) is None
+    assert cache["games"]["Game"]["Card B"] == ["11"]
+
+
+def test_filter_reserved_assets_deduplicates_an_asset_across_card_slots():
+    cache = {
+        "games": {
+            "Game": {
+                "Card A": ["1", "2"],
+                "Card B": ["1", "3"],
+            }
+        },
+        "total_cards": 4,
+    }
+
+    filtered = filter_reserved_assets(cache, {}, {})
+
+    assert filtered["games"]["Game"]["Card A"] == ["1", "2"]
+    assert filtered["games"]["Game"]["Card B"] == ["3"]
+    assert filtered["total_cards"] == 3
+    assert cache["total_cards"] == 4
+
+
+def test_concurrent_reservations_cannot_select_the_same_cached_asset():
+    import threading
+
+    cache = {"games": {"Game": {"Card": ["1", "1", "2"]}}}
+    orders = {}
+    reservation_lock = threading.Lock()
+    selected = {}
+
+    def reserve(order_key):
+        with reservation_lock:
+            available = filter_reserved_assets(cache, orders, {})
+            assets = available["games"]["Game"]["Card"]
+            if assets:
+                asset_id = assets[0]
+                orders[order_key] = {"reservation": {"asset_ids": [asset_id]}}
+                selected[order_key] = asset_id
+
+    threads = [
+        threading.Thread(target=reserve, args=(f"order-{index}",))
+        for index in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(selected) == 2
+    assert len(set(selected.values())) == len(selected)
+
+
+def test_conflicting_order_and_voucher_reservations_fail_closed():
+    orders = {"order-1": {"reservation": {"asset_ids": ["123"]}}}
+    vouchers = {"CODE": {"delivery_state": "uncertain", "reserved_asset_ids": ["123"]}}
+
+    import pytest
+    with pytest.raises(FunPayOrderLedgerError, match="нескольким"):
+        reserved_asset_owners(orders, vouchers)
+
+
+def test_conflicting_funpay_reservations_are_not_offered_again():
+    cache = {"games": {"Game": {"Card": ["123", "456"]}}}
+    orders = {
+        "order-1": {"reservation": {"asset_ids": ["123"]}},
+        "order-2": {"reservation": {"asset_ids": ["123"]}},
+    }
+
+    import pytest
+    with pytest.raises(FunPayOrderLedgerError, match="нескольким"):
+        filter_reserved_assets(cache, orders, {})
+
+
 def test_restore_reserved_assets_rejects_malformed_reservation_without_mutating_cache():
     from funpay_orders import restore_reserved_assets
 
@@ -308,6 +392,23 @@ def test_extract_attachment_link_inside_funpay_message_wrapper():
     assert extract_text_attachment_href(
         fragment, "https://funpay.com/chat/?node=987"
     ) == "https://funpay.com/file/download/987"
+
+
+def test_profile_link_in_plain_message_is_not_a_text_attachment():
+    fragment = (
+        '<div class="chat-msg-item"><div class="media-user-name">'
+        '<a href="https://funpay.com/users/555/">Buyer1</a></div>'
+        '<div class="chat-msg-text">тест</div></div>'
+    )
+    assert extract_text_attachment_href(fragment, "https://funpay.com/chat/?node=77") is None
+    with_file = (
+        '<div class="chat-msg-item"><div class="media-user-name">'
+        '<a href="https://funpay.com/users/555/">Buyer1</a></div>'
+        '<div class="chat-msg-file"><a href="/file/12345" title="trade-url.txt">trade-url.txt</a></div></div>'
+    )
+    assert extract_text_attachment_href(
+        with_file, "https://funpay.com/chat/?node=77"
+    ) == "https://funpay.com/file/12345"
 
 
 def test_order_creation_notification_is_not_treated_as_paid():
@@ -687,7 +788,8 @@ def test_system_refund_only_chat_has_no_customer_message():
 
 
 
-def test_download_text_attachment_accepts_funpay_text_and_preserves_trade_url():
+def test_download_text_attachment_accepts_funpay_text_and_preserves_trade_url(monkeypatch):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
     from funpay_orders import download_text_attachment
 
     url = "https://steamcommunity.com/tradeoffer/new/?partner=123456&token=AbCdEf12"
@@ -716,7 +818,8 @@ def test_download_text_attachment_accepts_funpay_text_and_preserves_trade_url():
     assert extract_steam_trade_url(text) == url
 
 
-def test_download_text_attachment_rejects_redirect_to_external_host():
+def test_download_text_attachment_rejects_redirect_to_external_host(monkeypatch):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
     import pytest
     from funpay_orders import download_text_attachment
 
@@ -738,7 +841,8 @@ def test_download_text_attachment_rejects_redirect_to_external_host():
         download_text_attachment(Session(), "https://funpay.com/file/12345")
 
 
-def test_download_text_attachment_rejects_html_login_response():
+def test_download_text_attachment_rejects_html_login_response(monkeypatch):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
     import pytest
     from funpay_orders import download_text_attachment
 
@@ -882,6 +986,7 @@ def test_structured_funpay_history_trusts_author_zero_for_system_refund():
             _history_message(11, 123456789, buyer_url),
         ]),
         expected_chat_id="297865070",
+        seller_id=76543210,
     )
 
     assert timeline["buyer_id"] == 123456789
@@ -910,6 +1015,7 @@ def test_structured_funpay_history_does_not_reuse_old_buyer_url_after_refund():
             _history_message(11, 0, refund),
         ]),
         expected_chat_id="297865070",
+        seller_id=76543210,
     )
 
     assert timeline["latest_message"]["author_id"] == 0
@@ -928,6 +1034,7 @@ def test_structured_funpay_history_does_not_trust_buyer_imitation_of_paid_alert(
     timeline = parse_funpay_history_payload(
         _history_payload([_history_message(20, 123456789, fake_payment)]),
         expected_chat_id="297865070",
+        seller_id=76543210,
     )
 
     assert timeline["system_events"] == []
@@ -950,6 +1057,7 @@ def test_structured_funpay_history_ignores_seller_message_as_buyer_input():
             _history_message(11, 76543210, seller_reply),
         ]),
         expected_chat_id="297865070",
+        seller_id=76543210,
     )
 
     assert timeline["latest_message"]["author_id"] == 76543210
@@ -977,6 +1085,7 @@ def test_structured_funpay_history_sorts_by_message_id_and_uses_latest_buyer_eve
             _history_message(11, 123456789, old_url),
         ]),
         expected_chat_id="297865070",
+        seller_id=76543210,
     )
 
     assert [item["id"] for item in timeline["messages"]] == [10, 11, 12]
@@ -998,6 +1107,35 @@ def test_structured_funpay_history_refuses_buyer_matching_when_peer_id_missing()
 
     assert timeline["buyer_id"] is None
     assert timeline["latest_buyer_message"] is None
+
+
+def test_structured_funpay_history_resolves_buyer_for_either_participant_order():
+    from funpay_orders import parse_funpay_history_payload
+
+    url = "https://steamcommunity.com/tradeoffer/new/?partner=123&token=FakeToken"
+    messages = [
+        _history_message(1, 0, "system"),
+        _history_message(2, 111, "seller"),
+        _history_message(3, 222, "buyer"),
+        _history_message(4, 222, url),
+    ]
+    for node_name in ("chat-222-111", "chat-111-222"):
+        payload = _history_payload(messages)
+        payload["chat"]["node"]["name"] = node_name
+        result = parse_funpay_history_payload(payload, seller_id=111)
+        assert result["buyer_id"] == 222
+        assert [item["is_buyer"] for item in result["messages"]] == [False, False, True, True]
+        assert [item["id"] for item in result["trailing_buyer_messages"]] == [3, 4]
+        assert result["system_events"][0]["id"] == 1
+
+    for node_name, seller in (
+        ("chat-222-111", None), ("chat-222-111", 333),
+        ("chat-222-111-333", 111), ("chat-111", 111),
+    ):
+        payload["chat"]["node"]["name"] = node_name
+        result = parse_funpay_history_payload(payload, seller_id=seller)
+        assert result["buyer_id"] is None
+        assert result["latest_buyer_message"] is None
 
 
 def test_funpay_input_signature_uses_stable_message_id():
@@ -1043,6 +1181,7 @@ def test_funpay_diagnostic_summarizes_order_match_without_exposing_trade_url():
             _history_message(11, 123456789, buyer_url),
         ]),
         expected_chat_id="297865070",
+        seller_id=76543210,
     )
     orders = {
         "fp-order-ABCD1234": {
@@ -1086,6 +1225,7 @@ def test_funpay_diagnostic_does_not_reuse_old_buyer_url_after_latest_refund():
             _history_message(11, 0, refund),
         ]),
         expected_chat_id="297865070",
+        seller_id=76543210,
     )
 
     result = summarize_funpay_chat_diagnostics(timeline, {}, "297865070")
@@ -1094,4 +1234,3 @@ def test_funpay_diagnostic_does_not_reuse_old_buyer_url_after_latest_refund():
     assert result["latest_buyer_input"]["message_id"] is None
     assert result["latest_buyer_input"]["has_trade_url"] is False
     assert "OLD_SECRET" not in repr(result)
-

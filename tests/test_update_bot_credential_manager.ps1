@@ -13,7 +13,7 @@ if ($scriptText -notmatch 'SteamCardsBot-GitHubReadOnly') { throw 'Credential Ma
 if ($scriptText -notmatch 'CredReadW' -or $scriptText -notmatch 'CredWriteW') { throw 'Credential Manager native read/write APIs are missing.' }
 $apiIndex = $scriptText.IndexOf('$remoteCommits = Invoke-RestMethod')
 $shaIndex = $scriptText.IndexOf('GitHub returned an invalid commit SHA.')
-$saveIndex = $scriptText.IndexOf('[CardBot.CredentialManager]::Write($credentialTarget, ''github-readonly'', $githubToken)')
+$saveIndex = $scriptText.IndexOf('[CardBot.CredentialManager]::Write($CredentialTarget, ''github-readonly'', $githubToken)')
 if ($apiIndex -lt 0 -or $shaIndex -lt $apiIndex -or $saveIndex -lt $shaIndex) {
     throw 'A newly entered token must be saved only after a valid GitHub SHA is returned.'
 }
@@ -21,8 +21,8 @@ if ($scriptText -match '\.github_token\.dpapi') { throw 'Legacy DPAPI token file
 if ($scriptText -notmatch 'c\.Persist\s*=\s*2') { throw 'Credential must persist across logons.' }
 if ($scriptText -notmatch 'c\.Type\s*=\s*1') { throw 'Credential must be stored as a generic credential.' }
 if ($scriptText -notmatch '\$Branch\s*=\s*''main''') { throw 'Updater must target main.' }
-if ($scriptText -notmatch '\$headers\[''Authorization''\]\s*=\s*''Bearer ''\s*\+\s*\$githubToken') { throw 'GitHub Bearer token authorization header is missing.' }
+if ($scriptText -notmatch '''Authorization''\s*=\s*''Bearer ''\s*\+\s*\$githubToken') { throw 'GitHub Bearer token authorization header is missing.' }
 $tryCount = ([regex]::Matches($scriptText, '(?m)^\s*try\s*\{')).Count
-$catchCount = ([regex]::Matches($scriptText, '(?m)^\s*catch\s*\{')).Count
+$catchCount = ([regex]::Matches($scriptText, '(?m)^\s*(?:}\s*)?catch\s*\{')).Count
 if ($tryCount -lt 3 -or $catchCount -lt 2) { throw 'Credential load/save error handling blocks are missing.' }
 Write-Host 'Updater syntax and credential storage contract verified.'
