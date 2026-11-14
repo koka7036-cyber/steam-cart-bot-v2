@@ -1,59 +1,124 @@
-# CURRENT STATE — Steam Cart Bot v2
+# ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
-## Last updated
+## Дата обновления
+
 2026-11-15
 
-## Current project direction
-Universal Digital Marketplace / Trading Engine.
-FunPay is the primary marketplace. Playerok must be preserved.
+## Направление проекта
 
-## Current phase
-P0 — reliability and FunPay foundation.
+Универсальный цифровой магазин и торговая система.
 
-## Current task
-P0-FP-01 — audit /fp, /fp status, /fp_status read-only safety.
+FunPay — главная торговая площадка.
+Playerok — существующая интеграция, которую необходимо сохранять.
 
-## Confirmed from GitHub main
-- bot.py contains a /fp handler that accepts a key and writes golden_key into funpay_config.json.
-- The same handler resets last_raise_ts and calls funpay_ping_and_raise(force_raise=True).
-- funpay_ping_and_raise() can perform FunPay lot-raising network operations.
-- The dashboard status handler is documented in code as read-only and only reads the last known state.
-- Existing docs/CONNECT_FUNPAY_RU.md still describes /fp <golden_key> as the key-setting command.
-- This conflicts with the current project safety decision that /fp, /fp status and /fp_status must be read-only and must not mutate the stored Golden Key or configuration.
+## Текущий этап
 
-## Important safety conclusion
-The GitHub implementation currently visible on main does NOT yet satisfy the current project rule for /fp.
-This is a confirmed repository fact, not a local-runtime verification.
+P0 — надёжное торговое ядро.
 
-## What has NOT been done
-- No source-code change was made for this issue.
-- No FunPay request was executed.
-- No real purchase, sale or delivery was executed.
-- No .env, credentials, Golden Key or runtime data was changed.
-- Local working-tree state was not available, so GitHub main was NOT treated as a replacement for local code.
+## Текущая задача
 
-## Why source change is blocked for now
-The project's source-of-truth rule says the actual local implementation is authoritative and local changes must not be overwritten by GitHub.
-Current session has GitHub repository access but no access to the user's current local working tree.
-Therefore the next source-code change must wait until the local state can be compared safely.
+P0-01 — безопасность `/fp`, `/fp status`, `/fp_status`.
 
-## Next concrete step
-When local project access is available:
-1. inspect git status and git diff;
-2. compare local /fp implementation with the confirmed GitHub behavior;
-3. make the smallest safe change so /fp, /fp status, /fp_status are read-only;
-4. introduce a separate explicit configuration path for Golden Key only if the existing architecture requires it;
-5. add/update only the relevant tests;
-6. run the relevant test and git diff --check;
-7. update this file with the real result.
+## Подтверждено по GitHub main
 
-## Context continuity
-PROJECT_CONTEXT.md is the stable project charter.
-This file is the live handoff and must be updated automatically after meaningful project work.
+- `bot.py` содержит обработчик `/fp`, который принимает ключ и записывает `golden_key` в `funpay_config.json`.
+- Этот обработчик также сбрасывает `last_raise_ts` и вызывает `funpay_ping_and_raise(force_raise=True)`.
+- `funpay_ping_and_raise()` способен выполнять сетевые операции поднятия лотов FunPay.
+- Обработчик статуса в панели описан как read-only и только читает последнее известное состояние.
+- `docs/CONNECT_FUNPAY_RU.md` ранее описывал `/fp <golden_key>` как команду установки ключа.
 
-## Safety
-- No real purchases/sales/delivery.
-- No automatic withdrawals.
-- No secret changes.
-- /fp, /fp status, /fp_status must remain read-only.
-- Playerok remains protected.
+## Критическое расхождение
+
+Текущая версия `main`, которую я проверила по GitHub, не соответствует утверждённому правилу проекта:
+
+`/fp`, `/fp status`, `/fp_status` должны быть только для чтения.
+
+Они не должны менять сохранённый Golden Key, конфигурацию или запускать опасные действия FunPay.
+
+## Что уже зафиксировано в проекте
+
+### Универсальная цель
+Проект больше не рассматривается как бот только для Steam Cards.
+
+Целевая модель:
+универсальные товары → поставщики → закупки → склад → заказы → расчёт прибыли → цены → аналитика → подключаемые модули → ИИ → дополнительные площадки.
+
+### Две системы закупки
+1. Закупка у внешних поставщиков.
+2. Автозакупка подходящих дешёвых лотов у других продавцов FunPay.
+
+Обе системы должны быть универсальными для разных категорий товаров.
+
+### Безопасные режимы
+- Только чтение.
+- Пробный запуск.
+- Ручное подтверждение.
+- Реальная работа — только после отдельного разрешения.
+
+### Защита
+- защита от повторной обработки;
+- состояния заказа;
+- резервирование;
+- сверка фактического состояния;
+- остановка при неизвестном состоянии;
+- журналирование;
+- ограничения бюджета и прибыли.
+
+### Язык
+Все пользовательские названия функций, модулей, разделов, кнопок, статусов, настроек и документации должны быть на русском.
+
+## Что НЕ сделано
+
+- Исходный код `/fp` ещё не исправлен.
+- Реальные закупки не выполнялись.
+- Реальные продажи не выполнялись.
+- Реальная выдача товара не включалась.
+- Steam Trade Offers не выполнялись.
+- Секреты и авторизация не изменялись.
+- Локальное рабочее дерево не проверено в этой сессии.
+
+## Почему исправление `/fp` пока заблокировано
+
+По правилам проекта локальное состояние важнее GitHub.
+
+Сейчас доступно состояние репозитория на GitHub, но нет доступа к актуальному локальному рабочему дереву пользователя.
+
+Поэтому нельзя безопасно заменить локальную реализацию версией с GitHub.
+
+Когда локальный доступ будет доступен:
+1. проверить `git status`;
+2. проверить `git diff`;
+3. сравнить локальный `/fp` с подтверждённой версией GitHub;
+4. внести минимальное изменение;
+5. обновить только необходимые тесты;
+6. запустить релевантную проверку;
+7. выполнить `git diff --check`;
+8. обновить этот файл фактическим результатом.
+
+## Следующий маршрут
+
+После P0-01:
+- P0-02 — состояния заказов;
+- P0-03 — защита от повторной обработки;
+- P0-04 — резервирование;
+- P0-05 — восстановление;
+- P0-06 — журналирование;
+- P0-07 — безопасные режимы.
+
+После P0:
+- P1 — универсальные товары, склад, сканер рынка, расчёт прибыли, автозакупка FunPay, внешние поставщики, система контроля рисков.
+- P2 — автоматическое ценообразование, автопополнение, анализ спроса, аналитика, история рынка, автоматическая пауза.
+- P3 — подключаемые модули, поставщики, новые площадки, 24/7, VPS/Azure, панель состояния.
+- P4 — ИИ-консультант и ИИ-помощь оператору.
+
+## Безопасность
+
+Никаких реальных покупок, продаж, выдачи, финансовых операций или массовых изменений без отдельного разрешения.
+
+Playerok не изменять без отдельной задачи.
+
+## Источник истины
+
+Этот файл описывает текущее состояние проекта на уровне GitHub и известных фактов.
+
+Он не утверждает, что локальная машина пользователя находится в таком же состоянии.
