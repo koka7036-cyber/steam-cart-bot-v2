@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Repo = 'koka7036-cyber/steam-cart-bot-v2'
-$Branch = 'main'
+$Branch = 'funpay-deployment-candidate'
 $Root = [IO.Path]::GetFullPath($PSScriptRoot)
 $Log = Join-Path $Root 'update_bot.log'
 $Marker = Join-Path $Root '.bot_update_commit.txt'
