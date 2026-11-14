@@ -1,0 +1,20 @@
+name: GitHub runner smoke test
+
+on:
+  push:
+    branches: ["ci-runner-smoke-test"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Runner diagnostic
+        run: |
+          echo "GitHub-hosted runner started successfully"
+          echo "Runner: $RUNNER_NAME"
+          echo "OS: $RUNNER_OS"
+          echo "Arch: $RUNNER_ARCH"
