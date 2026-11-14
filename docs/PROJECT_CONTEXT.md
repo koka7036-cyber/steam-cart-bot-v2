@@ -1,267 +1,325 @@
-# PROJECT CONTEXT — Steam Cart Bot v2
+# КОНТЕКСТ ПРОЕКТА — Steam Cart Bot v2
 
-## Purpose
+## Назначение
 
-This repository is the technical base for a future Universal Digital Marketplace / Trading Engine. Steam Cards remain an important product direction, but the target is not limited to Steam Cards.
+Этот репозиторий является технической основой будущего универсального цифрового магазина и торговой системы.
 
-The system is intended to support:
-- FunPay as the primary marketplace;
-- Playerok as an existing integration that must be preserved;
-- universal products/categories rather than Steam-specific hardcoding;
-- inventory and stock management;
-- procurement from external suppliers;
-- acquisition of cheap lots from other FunPay sellers;
-- profit calculation and margin protection;
-- market scanning and price history;
-- automatic pricing/dumping with safety limits;
-- future plugins, analytics, AI assistance, and additional marketplaces.
+Проект не ограничивается Steam Cards. Steam Cards — одно из направлений.
 
-## Fixed technology direction
+Главная торговая площадка сейчас — FunPay.
+Playerok — существующая интеграция, которую необходимо сохранять.
 
-- Python — primary programming language.
-- SQLite — initial database.
-- PostgreSQL — later, when scale requires it.
-- FastAPI — API/backend layer.
-- Telegram — administration/control interface.
-- JSON/YAML/TOML — configuration where appropriate.
-- PowerShell — Windows operational scripts.
-- Bash/Docker — later Linux/VPS/container operations.
-- Redis — only if a concrete requirement appears for queues/cache/locks/rate limiting/distributed workers.
-- Frontend framework — not fixed until a real requirement appears.
+Система должна постепенно поддерживать:
+- универсальные цифровые товары и категории;
+- склад;
+- закупки;
+- закупку дешёвых лотов у других продавцов FunPay;
+- закупку у внешних поставщиков;
+- расчёт себестоимости и прибыли;
+- сканирование рынка;
+- автоматическое ценообразование;
+- автоматическое пополнение склада;
+- аналитику;
+- подключаемые модули;
+- ИИ-помощника;
+- дополнительные торговые площадки.
 
-Do not repeatedly reconsider this stack without a concrete technical reason.
+## Зафиксированный технологический стек
 
-## Architecture direction
+- Python — основной и фиксированный язык.
+- SQLite — начальная база данных.
+- PostgreSQL — позже, только при реальной необходимости масштабирования.
+- FastAPI — серверная и API-часть.
+- Telegram — интерфейс управления.
+- JSON / YAML / TOML — конфигурация, где это уместно.
+- PowerShell — Windows-скрипты.
+- Bash / Docker — позже для Linux/VPS.
+- Redis — только при конкретной необходимости в очередях, кэше, блокировках, ограничении запросов или распределённых рабочих процессах.
+- Фреймворк веб-интерфейса — не фиксируется заранее.
 
-Telegram Admin Dashboard
-→ Application Core
-→ marketplace/supplier adapters.
+Стек не пересматривается без конкретной технической причины.
 
-Application Core domains:
-- Order Service
-- Inventory Service
-- Procurement Engine
-- Pricing Engine
-- Profit/Analytics Engine
-- Risk/Safety Engine
-- Plugin Runtime
-- AI advisory layer
+## Архитектура
 
-Adapters:
-- FunPay
-- Playerok
-- external suppliers
-- future marketplaces
+### Интерфейс управления
+Telegram-панель управления.
 
-## Procurement model
+### Ядро
+- управление заказами;
+- управление складом;
+- закупки;
+- автоматическое ценообразование;
+- расчёт прибыли;
+- аналитика;
+- система контроля рисков;
+- система подключаемых модулей;
+- слой ИИ-рекомендаций.
 
-Two distinct procurement mechanisms must be supported:
+### Подключения
+- FunPay;
+- Playerok;
+- внешние поставщики;
+- будущие торговые площадки.
 
-1. External Supplier Procurement
-   - compare eligible suppliers;
-   - choose a suitable supplier based on more than raw price;
-   - consider price, availability, delivery speed, success rate, stability, returns and risk;
-   - calculate true acquisition cost and expected profit before purchase.
+## Закупки
 
-2. FunPay Market Acquisition
-   - monitor selected FunPay category/product;
-   - filter by product characteristics;
-   - configurable target quantity;
-   - configurable minimum/maximum purchase price;
-   - seller limits and allow/deny lists;
-   - buy only when all safety/profit rules pass;
-   - stop at target stock/budget;
-   - initially READ ONLY / DRY RUN / MANUAL CONFIRM;
-   - real purchases require separate explicit authorization.
+Два разных механизма:
 
-Example configuration must be generic, not hardcoded to Steam Cards:
-category → product filter → target quantity → max purchase price → seller filters → budget → profit guard → acquisition action.
+### 1. Закупка у внешних поставщиков
+Система сравнивает подходящих поставщиков и учитывает не только цену:
+- наличие;
+- скорость;
+- успешность;
+- стабильность;
+- возвраты;
+- риск;
+- полную себестоимость.
 
-## Order safety
+### 2. Автозакупка на FunPay
+Система наблюдает выбранную категорию и подходящие товары других продавцов.
 
-Expected order states:
+Настройки:
+- фильтр товара;
+- целевое количество;
+- минимальная/максимальная цена;
+- максимум у одного продавца;
+- рейтинг продавца;
+- белый/чёрный список;
+- бюджет;
+- лимит покупки;
+- минимальная прибыль.
+
+Механизм должен быть универсальным и не зависеть от Steam Cards.
+
+Реальные покупки пока запрещены. Сначала только чтение, пробный запуск и ручное подтверждение.
+
+## Безопасность заказов
+
+Основные состояния:
+
 NEW → PROCESSING → DELIVERED
-or
+
+или
+
 PROCESSING → FAILED / CANCELLED.
 
-Duplicate events, retries, restarts and timeouts must not cause duplicate delivery.
+Повторное событие, повторный запрос, тайм-аут или перезапуск не должны приводить к повторной выдаче.
 
-Before critical delivery:
-- verify current order state;
-- verify inventory/reservation;
-- use idempotency protection.
+Перед критической операцией:
+- проверить состояние заказа;
+- проверить наличие и резерв;
+- проверить идемпотентность.
 
-After successful delivery:
-- persist the successful state reliably.
+После успеха надёжно сохранить результат.
 
-If the actual external state is uncertain:
+Если фактическое состояние неизвестно:
 UNKNOWN → STOP → OPERATOR.
 
-Never automatically deliver again merely because a local record says PROCESSING.
+Нельзя автоматически повторять выдачу только потому, что локально осталось PROCESSING.
 
-## Inventory / reservation
+## Склад и резервирование
 
-Target model:
-inventory available → RESERVED → delivery → DELIVERED.
+Модель:
 
-Reservations need concurrency protection and safe release on FAILED/CANCELLED, with TTL where appropriate.
+доступный товар → RESERVED → выдача → DELIVERED.
 
-Actual external state is more important than an assumed local state.
+Нужны:
+- защита от параллельного использования;
+- срок резерва при необходимости;
+- освобождение при FAILED/CANCELLED;
+- атомарное изменение состояния.
 
-## Pricing / profit
+## Цены и прибыль
 
-True cost should account for:
-- acquisition price;
-- supplier/market fees;
-- FunPay commission;
-- currency conversion where applicable;
-- reserves/other costs.
+Полная себестоимость учитывает:
+- закупку;
+- комиссии;
+- комиссию FunPay;
+- конвертацию валют;
+- дополнительные расходы;
+- резерв на риски.
 
-Pricing must have hard guards:
-- minimum profitable price;
-- configured floor/ceiling;
-- anti-dumping protection;
-- emergency stop.
+Автоматическое ценообразование обязано соблюдать:
+- минимальную рентабельную цену;
+- минимальную маржу;
+- нижнюю/верхнюю границу;
+- защиту от резкого изменения;
+- аварийную остановку.
 
-AI may recommend; deterministic engines enforce safety rules.
+ИИ может рекомендовать, но окончательные защитные правила выполняются детерминированным ядром.
 
-## Plugins
+## Подключаемые модули
 
-Only trusted/verified/approved plugins should be considered for integration.
+Учитываются только доверенные/проверенные/одобренные модули.
 
-Plugin metadata should eventually include:
-- name/version;
-- author/source;
-- hash;
-- permissions;
-- dependencies;
-- risk level;
-- supported project version;
-- changelog.
+Планируемые данные модуля:
+- название;
+- версия;
+- автор/источник;
+- контрольная сумма;
+- права;
+- зависимости;
+- уровень риска;
+- совместимая версия проекта;
+- журнал изменений.
 
-Potential trust levels:
-Trusted / Verified / Review Required / Blocked.
+Уровни доверия:
+- Доверенный;
+- Проверенный;
+- Требует проверки;
+- Заблокирован.
 
-Never grant a plugin access to secrets or money-moving operations merely because it is convenient.
+Доступ к секретам и финансовым операциям нельзя выдавать модулю просто ради удобства.
 
-## FunPay priorities
+## FunPay
 
-FunPay is the main priority.
+FunPay — главный приоритет.
 
-P0 focus:
-- configuration;
-- /fp;
-- /fp status;
-- /fp_status;
-- Golden Key handling;
-- order processing;
-- duplicate protection;
-- delivery states;
-- restart recovery;
-- logging;
-- API errors.
+P0:
+- конфигурация;
+- `/fp`;
+- `/fp status`;
+- `/fp_status`;
+- Golden Key;
+- заказы;
+- защита от повторной обработки;
+- состояния выдачи;
+- восстановление после перезапуска;
+- журналирование;
+- ошибки API.
 
-Important rule:
-- /fp, /fp status and /fp_status are read-only;
-- they must not replace, clear or mutate the stored FunPay Golden Key;
-- they must not change configuration.
+Критическое правило:
 
-FunPayBot and FunPayCardinal are references for ideas/architecture only. Do not copy closed implementations. Adapt safe ideas to this repository.
+`/fp`, `/fp status` и `/fp_status` — только чтение.
+
+Они не должны:
+- менять Golden Key;
+- очищать Golden Key;
+- заменять Golden Key;
+- менять конфигурацию;
+- выполнять опасную операцию FunPay.
+
+FunPayCardinal и FunPayBot используются только как источники публичных идей и архитектурных принципов. Закрытую реализацию не копировать.
 
 ## Playerok
 
-Playerok is preserved.
+Playerok сохраняется.
 
-Do not rewrite, remove or degrade Playerok without a separate task.
+Не переписывать и не удалять его без отдельной задачи.
 
-When changing shared code, explicitly consider Playerok impact.
+При изменении общего кода оценивать влияние на Playerok.
 
-## Safety / production
+## Безопасность и реальные операции
 
-Until separately authorized:
-- no real FunPay purchases;
-- no real sales;
-- no real Steam card delivery;
-- no Steam Trade Offers;
-- no mass price/lot changes;
-- no automatic product delivery;
-- no financial operations;
-- no automatic withdrawals.
+Без отдельного разрешения запрещены:
+- реальные закупки;
+- реальные продажи;
+- автоматическая выдача;
+- Steam Trade Offers;
+- массовое изменение цен;
+- массовое изменение лотов;
+- финансовые операции;
+- автоматический вывод денег;
+- изменение секретов и авторизации.
 
-Use READ ONLY / DRY RUN / MANUAL CONFIRM modes first.
+Новые опасные функции начинаются в режиме только чтения или пробного запуска.
 
-Never expose secrets. If a secret appears, display only ***REDACTED***.
+Секреты никогда не выводятся. Если секрет появился в выводе, показывать только `***REDACTED***`.
 
-Do not modify .env, credentials, authentication, FunPay Golden Key, Steam/Playerok access or external-service secrets without explicit authorization.
+## Правила разработки
 
-## Change discipline
+1. Сначала изучить фактическую реализацию.
+2. Найти точную причину.
+3. Сделать минимальное изменение.
+4. Сохранить рабочий код.
+5. Не заменять локальные изменения версиями из GitHub.
+6. Не делать массовый рефакторинг ради небольшой задачи.
+7. Не повторять проверки без изменения кода/окружения или новой причины.
+8. Сначала релевантный тест, затем `git diff --check`.
+9. Полный набор тестов — только при необходимости или по запросу.
+10. Никогда не объявлять PASS, если проверка фактически не запускалась.
 
-- Inspect factual implementation first.
-- Identify the exact cause.
-- Make the smallest safe change.
-- Preserve working code.
-- Do not overwrite local work with GitHub versions.
-- No mass refactor for a small fix.
-- No repeated checks when code/environment did not change.
-- Relevant test first; then git diff --check.
-- Full pytest only when justified by scope or requested.
-- Never claim PASS when a check was not actually run.
+Запрещены:
+- `git reset --hard`;
+- `git checkout -- .`;
+- `git clean -fd`.
 
-Dangerous git commands are prohibited:
-- git reset --hard
-- git checkout -- .
-- git clean -fd
+## Рабочий протокол
 
-Commit/push/merge/release/delete branch require explicit authorization, except that the user has separately authorized automatic commits/updates of the project-context files maintained for continuity. That authorization does not extend to source code or operational files.
+Работать по одной задаче.
 
-## Working protocol
+Идентификаторы задач:
+- P0-01;
+- P0-02;
+- P1-01;
+- и так далее.
 
-One task at a time.
+Утверждённые решения не пересматривать без конкретной технической причины.
 
-Task IDs should be used for continuity, for example:
-P0-01, P0-02, P1-01, etc.
+Новые идеи отправляются в список будущих задач и не прерывают текущую работу.
 
-Fixed decisions stay fixed unless a concrete technical reason requires reconsideration.
+Всегда отделять:
+- подтверждённый факт;
+- предположение;
+- результат теста;
+- проблему окружения;
+- будущую задачу.
 
-New ideas go to BACKLOG instead of interrupting the current task.
+После значимой работы автоматически обновлять `docs/CURRENT_STATE.md`.
 
-Separate:
-- confirmed fact;
-- assumption;
-- test result;
-- environment problem;
-- future task.
+## Контекст между чатами
 
-At the end of meaningful work, update CURRENT_STATE.md automatically.
+`docs/PROJECT_CONTEXT.md` — постоянный устав проекта.
 
-## Context continuity
+`docs/CURRENT_STATE.md` — текущее состояние:
+- текущий этап;
+- текущая задача;
+- выполненная работа;
+- реально выполненные проверки;
+- блокеры;
+- решения;
+- изменённые файлы;
+- следующий шаг.
 
-PROJECT_CONTEXT.md is the stable project charter.
+Эти документы поддерживаются автоматически и нужны для продолжения работы в новых чатах.
 
-CURRENT_STATE.md is the live handoff:
-- current phase/task;
-- last completed work;
-- checks actually run;
-- current blockers;
-- decisions made;
-- files changed;
-- next concrete step.
+Они не заменяют фактическое локальное состояние компьютера и `git status`.
 
-These context files are maintained automatically. They are not a substitute for local runtime state or git status.
+## Приоритет источников истины
 
-## Source-of-truth priority
+1. Фактическая локальная реализация, когда она доступна.
+2. Текущее состояние репозитория.
+3. Документы контекста и текущего состояния.
+4. Проверенная внешняя документация.
+5. Общие знания модели.
 
-1. Actual local/project implementation when available.
-2. Current repository state.
-3. Project context and current-state documents.
-4. Verified external documentation/research.
-5. General model knowledge.
+Нельзя считать локальное изменение выполненным только потому, что соответствующий файл есть на GitHub.
 
-Do not infer a successful local change merely because a GitHub file exists.
+## Историческая база
 
-## Current known baseline
+Последняя явно зафиксированная историческая контрольная точка проекта сообщала о 396 пройденных тестах, успешном compileall и успешном `git diff --check`. Это исторический результат и не подтверждает текущее локальное состояние.
 
-The repository already contains historical project checkpoint documentation. The last explicitly recorded checkpoint in the repository is dated 2026-11-03 and reported 396 passing tests, compileall PASS and git diff --check PASS, with local uncommitted changes at that time.
+## Язык пользовательского слоя
 
-That checkpoint is historical, not proof of the current local state.
+Все названия функций, подключаемых модулей, разделов, кнопок, уведомлений, статусов, настроек и документации, предназначенные для пользователя, должны быть на русском языке.
 
+Технические идентификаторы в коде и названия внешних API допускаются, когда они необходимы для корректной работы.
+
+## Текущая дорожная карта
+
+Подробный план находится в `docs/ROADMAP.md`.
+
+Текущий этап:
+P0 — надёжное торговое ядро.
+
+Текущая задача:
+P0-01 — безопасность `/fp`, `/fp status`, `/fp_status`.
+
+После завершения P0:
+P1 — торговое ядро и закупки.
+P2 — автоматизация магазина.
+P3 — расширение магазина.
+P4 — ИИ.
+
+Главный принцип:
+сначала надёжность и безопасность → затем закупка и торговля → затем автоматизация → затем масштабирование → затем ИИ.
