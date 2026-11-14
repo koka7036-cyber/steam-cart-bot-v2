@@ -1,10 +1,10 @@
-name: Python checks
+﻿name: Python checks
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feature/**", "telegram-controlled-windows-autostart"]
+    branches: [main, "feature/**", "telegram-controlled-windows-autostart", "funpay-deployment-candidate"]
 
 permissions:
   contents: read
