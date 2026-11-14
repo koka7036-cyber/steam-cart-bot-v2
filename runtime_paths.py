@@ -1,4 +1,5 @@
 """Portable runtime path resolution for the Windows bot and its tests."""
+import hashlib
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
@@ -21,3 +22,10 @@ def resolve_runtime_paths(
         data_dir = base_dir
     data_dir.mkdir(parents=True, exist_ok=True)
     return base_dir, data_dir
+
+
+def runtime_instance_mutex_name(data_dir: PathLike) -> str:
+    """Return a stable machine-wide mutex name scoped to the resolved data directory."""
+    normalized = str(Path(data_dir).expanduser().resolve()).casefold()
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:32]
+    return f"Global\\CardBotPythonTelegramPolling-{digest}"
