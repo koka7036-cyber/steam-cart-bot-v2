@@ -596,7 +596,7 @@ def get_fp_session():
         s.cookies.set("PHPSESSID", fp_state["phpsessid"], domain="funpay.com")
     return s, cfg, None
 
-def funpay_ping_and_raise(force_raise=False):
+def funpay_ping_and_raise(force_raise=False, raise_lots=True):
     s, cfg, err = get_fp_session()
     if err:
         fp_state["online"] = False
@@ -628,6 +628,11 @@ def funpay_ping_and_raise(force_raise=False):
         fp_state["csrf_token"] = csrf_token
         fp_state["last_ping"] = time.strftime("%H:%M:%S")
         fp_state["error"] = None
+
+        # Read-only callers may validate the connection without touching
+        # FunPay lot state or the persisted raise timestamps.
+        if not raise_lots:
+            return True, "Подключение FunPay подтверждено."
 
         # Throttle attempts separately from confirmed successful raises. A failed or
         # empty attempt must never be reported as a successful raise.
@@ -3011,44 +3016,94 @@ def show_funpay_key_status(message):
         reply_markup=build_admin_keyboard()
     )
 
-@bot.message_handler(commands=["fp"])
-def set_fp_key(message):
+def _send_funpay_readonly_status(message):
+    """Show FunPay status without changing config or raising lots."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
         return
-    parts = message.text.split(maxsplit=1)
-    if len(parts) < 2:
-        config = load_json(FP_CONFIG_FILE, {})
-        key = str(config.get("golden_key", "")).strip()
-        if key:
-            masked = key[:4] + "…" + key[-4:] if len(key) > 10 else "••••••"
-            bot.send_message(message.chat.id, f"🟢 Ключ FunPay уже сохранён: `{masked}`\nДля замены: `/fp ТВОЙ_GOLDEN_KEY`", parse_mode="Markdown")
-        else:
-            bot.send_message(message.chat.id, "🔴 Ключ FunPay не задан. Отправь: `/fp ТВОЙ_GOLDEN_KEY`", parse_mode="Markdown")
+
+    ok, check_message = funpay_ping_and_raise(raise_lots=False)
+    cfg = load_json(FP_CONFIG_FILE, {})
+    golden_key_configured = bool(str(cfg.get("golden_key", "")).strip())
+
+    if ok:
+        connection_detail = "Подключение FunPay подтверждено."
+    elif not golden_key_configured:
+        connection_detail = "Ключ FunPay не настроен. Задать его можно отдельной административной командой /fp_set_key."
+    else:
+        connection_detail = str(check_message or fp_state.get("error") or "Не удалось подтвердить подключение.")[:300]
+
+    status_icon = "🟢 ОНЛАЙН" if fp_state.get("online") else "🔴 НЕ ПОДТВЕРЖДЁН"
+    key_status = "настроен" if golden_key_configured else "не задан"
+    text = (
+        "📡 **Статус FunPay**\n\n"
+        f"• Подключение: **{status_icon}**\n"
+        f"• ID аккаунта: `{fp_state.get('user_id') or '—'}`\n"
+        f"• Последний пинг: `{fp_state.get('last_ping', 'Никогда')}`\n"
+        f"• Ключ: **{key_status}**\n"
+        f"• Диагностика: {connection_detail}\n"
+        f"• Автоподнятие лотов: `{fp_state.get('last_raise', 'Без изменений этой проверкой')}`\n\n"
+        "🔒 Команда работает только в режиме чтения: конфигурация и Golden Key не изменяются, "
+        "поднятие лотов не запускается."
+    )
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="Markdown")
+
+@bot.message_handler(commands=["fp"])
+def funpay_status_cmd(message):
+    """Read-only /fp status command; never accepts or persists a Golden Key."""
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) > 1 and parts[1].strip().lower() != "status":
+        bot.send_message(
+            message.chat.id,
+            "Использование: `/fp` или `/fp status` для просмотра статуса. "
+            "Для установки/замены Golden Key используй `/fp_set_key`.",
+            parse_mode="Markdown",
+        )
         return
+    _send_funpay_readonly_status(message)
+
+
+@bot.message_handler(commands=["fp_status"])
+def funpay_status_alias_cmd(message):
+    """Read-only alias for FunPay status."""
+    _send_funpay_readonly_status(message)
+
+
+@bot.message_handler(commands=["fp_set_key"])
+def set_fp_key(message):
+    """Explicit admin-only Golden Key configuration; never raises lots."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        bot.send_message(
+            message.chat.id,
+            "Использование: `/fp_set_key ТВОЙ_GOLDEN_KEY`. "
+            "Команда изменяет только сохранённый Golden Key.",
+            parse_mode="Markdown",
+        )
+        return
+
     key = parts[1].strip()
     config = load_json(FP_CONFIG_FILE, {})
     config["golden_key"] = key
-    config["last_raise_ts"] = 0
-    # Accept one Steam trade URL from chat text or a small FunPay-hosted text attachment.
-    # External file hosting is never accepted.
-    config["delivery_input_mode"] = "chat_only"
-    config["allow_chat_trade_url"] = True
-    config.setdefault("auto_delivery_funpay", False)
-    # Do not downgrade workflow_version here: startup migration owns the safety gate.
+    # The safety gate remains owned by startup migration; key configuration
+    # must not reset raise throttling or trigger a lot-raise request.
     save_json(FP_CONFIG_FILE, config)
-    bot.send_message(message.chat.id, "⏳ Проверяю ключ `golden_key` на FunPay...", parse_mode="Markdown")
-    ok, msg = funpay_ping_and_raise(force_raise=True)
+
+    bot.send_message(message.chat.id, "⏳ Проверяю ключ `golden_key` на FunPay без поднятия лотов...", parse_mode="Markdown")
+    ok, msg = funpay_ping_and_raise(raise_lots=False)
     if ok:
         bot.send_message(
             message.chat.id,
-            f"✅ **FunPay подключен.** (ID: `{fp_state['user_id']}`)\n"
-            "Автоматизация принимает Steam Trade URL обычным сообщением или небольшим текстовым файлом, прикреплённым к чату заказа. Внешние ссылки не используются.",
+            f"✅ **Golden Key сохранён, подключение FunPay подтверждено.** (ID: `{fp_state['user_id']}`)\n"
+            "Поднятие лотов этой командой не выполняется.",
             reply_markup=build_admin_keyboard(),
-            parse_mode="Markdown"
+            parse_mode="Markdown",
         )
     else:
-        bot.send_message(message.chat.id, f"❌ Ошибка: {msg}")
+        bot.send_message(message.chat.id, f"⚠️ Golden Key сохранён, но подключение не подтверждено: {msg}")
 
 def build_funpay_dashboard_text():
     """Build a read-only owner dashboard; never triggers delivery or lot raising."""
@@ -3226,9 +3281,9 @@ def check_fp_status(message):
     if fp_state.get("error"):
         connection_detail = str(fp_state["error"])[:300]
     elif not golden_key_configured:
-        connection_detail = "Ключ FunPay не настроен. Для подключения отправь /fp <golden_key> боту от имени администратора."
+        connection_detail = "Ключ FunPay не настроен. Для подключения задай Golden Key отдельной командой /fp_set_key."
     elif not fp_state.get("online"):
-        connection_detail = "Ключ сохранён, но соединение ещё не подтверждено. Подожди до 3 минут или повторно проверь ключ командой /fp."
+        connection_detail = "Ключ сохранён, но соединение ещё не подтверждено. Проверь статус командой /fp_status или /fp status."
     else:
         connection_detail = "Подключение подтверждено."
     text = (
