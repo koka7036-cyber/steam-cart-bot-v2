@@ -299,11 +299,14 @@ def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists
 
     namespace = {
         "load_funpay_orders": load_orders,
+        "load_json": lambda filename, default: default,
         "save_json": save_orders,
         "log_funpay_audit": log_audit,
         "funpay_orders_lock": FakeLock(),
         "time": time,
         "FP_ORDERS_FILE": "funpay_orders.json",
+        "DB_FILE": "vouchers.json",
+        "bot": type("FakeBot", (), {"send_message": lambda *args, **kwargs: None})(),
     }
     exec(
         compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"),
