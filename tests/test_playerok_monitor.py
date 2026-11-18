@@ -194,3 +194,51 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda event: False)
     assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
+
+
+def test_startup_sync_failure_blocks_listener_start(monkeypatch):
+    state = {"started": False}
+
+    class FakeAccountClient:
+        def __init__(self, *, token, user_agent):
+            pass
+
+        @property
+        def me(self):
+            async def load_profile():
+                return types.SimpleNamespace(username="seller-test", id="seller-id")
+            return load_profile()
+
+        async def get_deals(self, **kwargs):
+            raise RuntimeError("synthetic sync failure")
+
+    class FakePlayerokListener:
+        def __init__(self, account):
+            self.router = types.SimpleNamespace()
+
+        async def start(self):
+            state["started"] = True
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = FakeAccountClient
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = FakePlayerokListener
+    types_package = types.ModuleType("PyPlayerokAPI.types")
+    types_package.__path__ = []
+    enums_module = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums_module.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums_module.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types", types_package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums_module)
+
+    monitor = PlayerokMonitor(token="test-token")
+    asyncio.run(monitor._run())
+
+    assert state["started"] is False
+    assert monitor.status()["state"] == "error"
+    assert monitor.status()["last_sync_error"] == "RuntimeError"
