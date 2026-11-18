@@ -51,3 +51,17 @@ def test_inventory_adapter_uses_existing_available_counter():
     assert stock.available_quantity == 4
     assert stock.reserved_quantity == 2
     assert stock.sold_quantity == 3
+
+
+def test_inventory_adapter_applies_explicit_stock_thresholds():
+    from stock_thresholds import StockThresholds
+
+    stock = stock_from_inventory_cache(
+        {"games": {}},
+        lambda _cache: (4, []),
+        thresholds=StockThresholds(5, 10, 20),
+    )
+
+    assert stock.minimum_quantity == 5
+    assert stock.target_quantity == 10
+    assert stock.maximum_quantity == 20
