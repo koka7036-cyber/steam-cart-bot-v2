@@ -2009,8 +2009,12 @@ def send_trade_offer(trade_url, asset_ids, code):
     if response.status_code >= 400 or not isinstance(res_json, dict):
         return "failed", f"Steam отклонил запрос (HTTP {response.status_code}).", None
     if "tradeofferid" not in res_json:
-        error_text = str(res_json.get("strError") or "Steam не вернул ID предложения")[:240]
-        return "failed", f"Steam отклонил обмен: {error_text}", None
+        error_text = str(res_json.get("strError") or "").strip()[:240]
+        if error_text:
+            return "failed", f"Steam отклонил обмен: {error_text}", None
+        # A successful HTTP response without an offer ID is not proof that the
+        # offer was rejected. Keep the result quarantined and never retry automatically.
+        return "unknown", "Steam не вернул ID предложения и не сообщил явный отказ; результат неясен.", None
 
     offer_id = str(res_json["tradeofferid"])
     time.sleep(2)
