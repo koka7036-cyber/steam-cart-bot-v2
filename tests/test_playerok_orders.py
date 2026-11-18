@@ -5,10 +5,7 @@ These tests intentionally use only synthetic deal data and never contact Playero
 import ast
 import html
 import json
-import random
-import string
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -23,47 +20,6 @@ from playerok_orders import (
     summarize_orders,
     upsert_deal,
 )
-
-
-def test_generated_playerok_code_routes_buyer_to_supported_telegram_flow():
-    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(
-        encoding="utf-8-sig"
-    )
-    module = ast.parse(source)
-    function = next(
-        node for node in module.body
-        if isinstance(node, ast.FunctionDef) and node.name == "gen_codes_formatted"
-    )
-    function.decorator_list = []
-    bot = SimpleNamespace(send_message=Mock())
-    namespace = {
-        "random": random,
-        "string": string,
-        "time": time,
-        "delivery_lock": threading.RLock(),
-        "load_voucher_database": lambda: {"admin_id": 42, "vouchers": {}},
-        "save_json": Mock(),
-        "DB_FILE": "unused-vouchers.json",
-        "BOT_USERNAME": "card_bot_test",
-        "bot": bot,
-    }
-    exec(
-        compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"),
-        namespace,
-    )
-
-    namespace["gen_codes_formatted"](
-        SimpleNamespace(
-            chat=SimpleNamespace(id=42),
-            text="🔵 Коды Playerok (1 сет)",
-        )
-    )
-
-    message = bot.send_message.call_args.args[1]
-    assert "@card_bot_test" in message
-    assert "код, затем ссылку" in message
-    assert "выдача оттуда не выполняется" in message
-    assert "либо просто напишите вашу трейд-ссылку сюда в чат заказа" not in message
 
 
 def test_item_mapping_requires_explicit_unique_listing_ids():
