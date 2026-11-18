@@ -3098,7 +3098,7 @@ def set_fp_key(message):
         bot.send_message(
             message.chat.id,
             f"✅ **Golden Key сохранён, подключение FunPay подтверждено.** (ID: `{fp_state['user_id']}`)\n"
-            "Поднятие лотов этой командой не выполняется.",
+            "Поднятие лотов этой командой не выполняется. Автоматизация принимает Steam Trade URL обычным сообщением или небольшим текстовым файлом, прикреплённым к чату заказа. Внешние ссылки не используются.",
             reply_markup=build_admin_keyboard(),
             parse_mode="Markdown",
         )
