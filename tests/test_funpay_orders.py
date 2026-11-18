@@ -1200,6 +1200,110 @@ def test_send_trade_offer_with_explicit_steam_error_is_definite_failure(monkeypa
     assert offer_id is None
 
 
+def load_reserve_and_refund_functions():
+    import ast
+    import pathlib
+
+    source = (
+        pathlib.Path(__file__).resolve().parents[1] / "bot.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"reserve_funpay_order", "register_funpay_refund"}
+    }
+    namespace = {
+        "time": __import__("time"),
+        "delivery_lock": __import__("contextlib").nullcontext(),
+        "funpay_orders_lock": __import__("contextlib").nullcontext(),
+    }
+    exec(
+        compile(
+            ast.Module(
+                body=[
+                    functions["reserve_funpay_order"],
+                    functions["register_funpay_refund"],
+                ],
+                type_ignores=[],
+            ),
+            "bot.py",
+            "exec",
+        ),
+        namespace,
+    )
+    return namespace["reserve_funpay_order"], namespace["register_funpay_refund"], namespace
+
+
+def test_reserve_then_refund_restores_reserved_assets():
+    reserve_funpay_order, register_funpay_refund, namespace = (
+        load_reserve_and_refund_functions()
+    )
+    saved = []
+    restored = []
+
+    def fake_save_json(path, data):
+        saved.append((path, data))
+
+    def fake_pick_cards_for_sets(_sets_total):
+        return (
+            ["asset-1"],
+            ({"cached": True}, [{"game": "Game A"}], {"asset-1": "cache"}),
+            None,
+        )
+
+    def fake_restore_reservation_to_cache(reservation):
+        restored.append(reservation)
+        return True
+
+    namespace.update(
+        {
+            "save_json": fake_save_json,
+            "pick_cards_for_sets": fake_pick_cards_for_sets,
+            "restore_reservation_to_cache": fake_restore_reservation_to_cache,
+            "log_funpay_audit": lambda *args, **kwargs: None,
+            "FP_ORDERS_FILE": "orders.json",
+            "CACHE_FILE": "cache.json",
+            "extract_order_number": lambda text: "ABC123"
+            if "#ABC123" in text
+            else None,
+        }
+    )
+
+    record = {
+        "key": "fp-order-ABC123",
+        "funpay_order_number": "ABC123",
+        "status": "awaiting_input",
+        "sets_total": 1,
+    }
+    ledger = {"orders": {"fp-order-ABC123": record}, "refunds": {}}
+    namespace["load_funpay_orders"] = lambda: ledger
+
+    reserved, reserve_message = reserve_funpay_order(record, ledger)
+    assert reserved
+    assert reserve_message == "Карточки зарезервированы."
+    assert record["status"] == "reserved"
+    assert record["reservation"]["asset_ids"] == ["asset-1"]
+
+    result, refunded_record = register_funpay_refund(
+        "node-1",
+        "Продавец вернул деньги покупателю по заказу #ABC123.",
+    )
+
+    assert result == "refunded"
+    assert refunded_record is record
+    assert record["status"] == "refunded"
+    assert record["reservation"] is None
+    assert len(restored) == 1
+    restored_reservation = restored[0]
+    assert restored_reservation["asset_ids"] == ["asset-1"]
+    assert restored_reservation["asset_locations"] == {"asset-1": "cache"}
+    assert restored_reservation["picked_games"] == [{"game": "Game A"}]
+    assert isinstance(restored_reservation["created_at"], int)
+    assert any(path == "orders.json" for path, _data in saved)
+
+
 def load_funpay_audit_function():
     import ast
     import json
