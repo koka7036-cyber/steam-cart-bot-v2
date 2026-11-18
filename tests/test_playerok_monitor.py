@@ -12,7 +12,6 @@ class StopAfterListenerStart(Exception):
 
 
 def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
-    monkeypatch.setenv("CARD_BOT_MODE", "production")
     state = {"listener": None, "started": False, "events": []}
 
     class FakeRouter:
