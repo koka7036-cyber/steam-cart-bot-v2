@@ -437,3 +437,82 @@ def test_mapping_conflict_notifies_admin_once():
     namespace["handle_playerok_event"](event)
     bot.send_message.assert_called_once()
     assert "ручн" in bot.send_message.call_args.args[1].lower()
+
+
+@pytest.mark.parametrize(("platform_status", "fulfillment_status"), [
+    ("paid", "awaiting_trade_url"),
+    ("paid", "manual_review"),
+    ("paid", "needs_review"),
+    ("sent", "sent"),
+    ("confirmed", "confirmed"),
+    ("rolled_back", "rolled_back"),
+])
+def test_playerok_restart_preserves_state_and_ignores_replay(tmp_path, platform_status, fulfillment_status):
+    from playerok_orders import load_orders, save_orders
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    callback = compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec")
+    target = tmp_path / "playerok_orders.json"
+
+    def new_handler():
+        save = Mock(wraps=save_orders)
+        notify = Mock()
+        namespace = {
+            "load_json": lambda *_: {"admin_id": 42},
+            "DB_FILE": "unused",
+            "PLAYEROK_ORDERS_FILE": target,
+            "playerok_orders_lock": threading.RLock(),
+            "load_playerok_orders": load_orders,
+            "upsert_deal": upsert_deal,
+            "mark_trade_url_received": mark_trade_url_received,
+            "save_playerok_orders": save,
+            "logging": Mock(),
+            "html": html,
+            "bot": SimpleNamespace(send_message=notify),
+        }
+        exec(callback, namespace)
+        return namespace["handle_playerok_event"], save, notify
+
+    sets = None if fulfillment_status == "needs_review" else 1
+    paid = {
+        "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
+        "item_id": "one" if sets else "unmapped", "chat_id": "c", "sets": sets,
+    }
+    message = {"event_type": "NEW_MESSAGE", "chat_id": "c", "has_trade_url": True}
+    handle, _, _ = new_handler()
+    assert handle(paid) is None
+    if fulfillment_status == "manual_review":
+        assert handle(message) is None
+    if platform_status in {"confirmed", "rolled_back"}:
+        # A replayed problem would change a non-terminal deal, unlike a late payment.
+        old_problem = {**paid, "event_type": "DEAL_HAS_PROBLEM", "status": "problem"}
+        assert handle(old_problem) is None
+    if platform_status != "paid":
+        assert handle({**paid, "event_type": "DEAL_STATUS_CHANGED", "status": platform_status}) is None
+    before_restart = target.read_bytes()
+
+    restarted, save, notify = new_handler()
+    restored = load_orders(target)
+    record = restored["orders"]["d"]
+    assert set(restored["orders"]) == {"d"}
+    assert record["platform_status"] == platform_status
+    assert record["fulfillment_status"] == fulfillment_status
+    assert record["trade_url_received"] is (fulfillment_status == "manual_review")
+    assert record["sets"] == sets
+
+    initial_sync = {**paid, "event_type": "INITIAL_SYNC", "is_initial_sync": True}
+    assert restarted(initial_sync) is None
+    assert restarted(paid) is None
+    if fulfillment_status == "manual_review":
+        assert restarted(message) is None
+    if platform_status in {"confirmed", "rolled_back"}:
+        assert restarted(old_problem) is None
+
+    assert load_orders(target) == restored
+    assert target.read_bytes() == before_restart
+    save.assert_not_called()
+    notify.assert_not_called()

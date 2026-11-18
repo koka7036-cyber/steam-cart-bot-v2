@@ -357,7 +357,7 @@ def _sanitize_ledger(data: Any) -> dict:
     return {"orders": safe_orders}
 
 
-def load_orders(path: str | os.PathLike[str] = "playerok_orders.json") -> dict:
+def load_orders(path: str | os.PathLike[str] = "playerok_orders.json", *, migrate: bool = True) -> dict:
     """Load a local ledger and discard unknown/sensitive fields from old records."""
     target = Path(path)
     if not target.exists():
@@ -366,7 +366,7 @@ def load_orders(path: str | os.PathLike[str] = "playerok_orders.json") -> dict:
         with target.open("r", encoding="utf-8") as handle:
             data = json.load(handle)
         safe_data = _sanitize_ledger(data)
-        if safe_data != data:
+        if migrate and safe_data != data:
             # Migrate existing local records once, removing any unapproved keys
             # rather than merely hiding them from the in-memory representation.
             save_orders(safe_data, target)

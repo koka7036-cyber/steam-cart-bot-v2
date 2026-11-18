@@ -2392,6 +2392,7 @@ def start_playerok_monitor():
         five_set_item_id=os.getenv("PLAYEROK_ITEM_5_SET_ID", ""),
         on_event=handle_playerok_event,
         on_status=handle_playerok_monitor_status,
+        recovery_ledger=(PLAYEROK_ORDERS_FILE, playerok_orders_lock),
     )
     if os.getenv("PLAYEROK_TOKEN", "").strip():
         playerok_monitor.start()
