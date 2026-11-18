@@ -227,7 +227,6 @@ class PlayerokMonitor:
                 cursor = next_cursor
             return scanned, "SyncPageLimitReached"
         except Exception as exc:
-            # Keep streaming events even if the initial reconciliation endpoint fails.
             return scanned, type(exc).__name__
 
     async def _run(self) -> None:
@@ -254,6 +253,13 @@ class PlayerokMonitor:
             self._state["last_sync_at"] = int(time.time())
             self._state["last_sync_count"] = sync_count
             self._state["last_sync_error"] = sync_error
+
+        # Do not start live event streaming when startup reconciliation is incomplete.
+        # The ledger may be missing an existing paid/pending deal, so accepting live
+        # events here could process an incomplete state and weaken restart safety.
+        if sync_error is not None:
+            self._set_status("error", error=sync_error)
+            return
 
         listener = PlayerokAccountListener(account)
         # SDK 1.1.5 exposes its router as _router (some releases/documentation
