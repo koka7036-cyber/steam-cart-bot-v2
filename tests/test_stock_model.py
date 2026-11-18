@@ -41,8 +41,13 @@ def test_inventory_adapter_uses_existing_available_counter():
         assert cache_data is cache
         return 4, [("Game", 5, 4)]
 
-    stock = stock_from_inventory_cache(cache, existing_counter)
+    stock = stock_from_inventory_cache(
+        cache,
+        existing_counter,
+        reserved_quantity=2,
+        sold_quantity=3,
+    )
 
     assert stock.available_quantity == 4
-    assert stock.reserved_quantity is None
-    assert stock.sold_quantity is None
+    assert stock.reserved_quantity == 2
+    assert stock.sold_quantity == 3
