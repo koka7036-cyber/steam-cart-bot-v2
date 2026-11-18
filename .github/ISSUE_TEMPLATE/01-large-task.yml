@@ -1,0 +1,74 @@
+name: "Крупная задача"
+description: "Планирование крупной работы с этапами и подзадачами"
+title: "[Задача] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Заполняй задачу на русском. Названия файлов, функций, классов, команд и API оставляй на английском.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Цель
+      description: Какой результат должен быть получен?
+      placeholder: Опиши ожидаемый результат.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Контекст и текущая ситуация
+      description: Что уже существует, что известно, какие есть ограничения?
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Приоритет
+      options:
+        - Критический
+        - Высокий
+        - Средний
+        - Низкий
+    validations:
+      required: true
+  - type: textarea
+    id: plan
+    attributes:
+      label: План работ и подзадачи
+      description: Перечисли этапы. После создания задачи оформи этапы как настоящие Sub-issues GitHub.
+      placeholder: |
+        - [ ] Этап 1
+        - [ ] Этап 2
+        - [ ] Этап 3
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерии завершения
+      description: Проверяемые условия, при которых задача считается выполненной.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Порядок проверки
+      description: Команды, тесты, ручные проверки и ожидаемый результат.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Риски и ограничения
+      description: Что может сломаться? Какие действия запрещены до отдельного разрешения?
+    validations:
+      required: true
+  - type: textarea
+    id: technical
+    attributes:
+      label: Технические заметки
+      description: Укажи пути и имена на английском, например bot.py, PlayerokMonitor, API endpoint.
+    validations:
+      required: false

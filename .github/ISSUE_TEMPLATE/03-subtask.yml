@@ -1,0 +1,65 @@
+name: "Подзадача"
+description: "Отдельный проверяемый этап родительской задачи"
+title: "[Подзадача] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Создавай подзадачу через раздел Sub-issues родительской Issue, затем привязывай эту форму к родителю. Текст — на русском, технические имена — на английском.
+  - type: input
+    id: parent
+    attributes:
+      label: Родительская задача
+      description: Номер и ссылка родительской Issue, например #62.
+      placeholder: "#62"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Результат подзадачи
+      description: Один самостоятельный, проверяемый результат.
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Приоритет
+      options:
+        - Критический
+        - Высокий
+        - Средний
+        - Низкий
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Что входит в работу
+      placeholder: |
+        - Что сделать
+        - Какие компоненты затрагиваются
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерии завершения
+      description: Конкретные условия готовности.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Порядок проверки
+      description: Тесты, команды и ожидаемый результат.
+    validations:
+      required: true
+  - type: textarea
+    id: restrictions
+    attributes:
+      label: Ограничения и риски
+      description: Что нельзя менять или запускать без отдельного разрешения?
+    validations:
+      required: false
