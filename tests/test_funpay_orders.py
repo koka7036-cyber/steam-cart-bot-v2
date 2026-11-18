@@ -1109,6 +1109,8 @@ def load_send_trade_offer_function():
         class RequestException(Exception):
             pass
 
+        post = None
+
     source = open(Path(__file__).resolve().parents[1] / "bot.py", "r", encoding="utf-8").read()
     tree = ast.parse(source)
     function = next(
