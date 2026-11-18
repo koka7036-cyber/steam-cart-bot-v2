@@ -99,6 +99,21 @@ logging.basicConfig(
     encoding="utf-8"
 )
 
+
+def log_funpay_audit(order_id, event, state_before, action, result, error=None, source="funpay"):
+    """Write a structured, secret-free audit event for a critical FunPay/Steam operation."""
+    payload = {
+        "timestamp": int(time.time()),
+        "order_id": str(order_id or "")[:120],
+        "event": str(event)[:80],
+        "state_before": str(state_before or "")[:80],
+        "action": str(action)[:80],
+        "result": str(result)[:120],
+        "error": str(error or "")[:120],
+        "source": str(source)[:40],
+    }
+    logging.info("FUNPAY_AUDIT %s", json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+
 # Telegram may reject malformed Markdown/HTML in dynamic text. Retry only
 # entity-parsing failures as plain text; preserve all other API errors.
 _original_send_message = bot.send_message
@@ -840,6 +855,7 @@ def recover_interrupted_funpay_deliveries():
                     "Бот перезапустился во время отправки Steam-предложения; повторная отправка заблокирована во избежание дубля."
                 )
                 changed_keys.append(key)
+                log_funpay_audit(key, "recovery", "sending", "recover_interrupted_delivery", "delivery_uncertain")
         if changed_keys:
             save_json(FP_ORDERS_FILE, data)
 
@@ -880,13 +896,17 @@ def restore_reservation_to_cache(reservation):
 def reserve_funpay_order(record, ledger_data=None):
     """Reserve exact card asset IDs once, journal them first, then update the cache."""
     with delivery_lock:
+        order_id = record.get("key") or record.get("funpay_order_number")
+        state_before = record.get("status")
         if record.get("reservation"):
+            log_funpay_audit(order_id, "reservation", state_before, "reserve", "already_reserved")
             return True, "Резерв уже существует."
         asset_ids, cache_bundle, err = pick_cards_for_sets(record["sets_total"])
         if err:
             record["status"] = "review"
             record.setdefault("notes", []).append(f"Резерв не создан: {err}")
             record["updated_at"] = int(time.time())
+            log_funpay_audit(order_id, "reservation", state_before, "reserve", "failed", "reservation_failed")
             return False, err
         updated_cache, picked_games_info, asset_locations = cache_bundle
         record["reservation"] = {
@@ -901,6 +921,7 @@ def reserve_funpay_order(record, ledger_data=None):
         if ledger_data is not None:
             save_json(FP_ORDERS_FILE, ledger_data)
         save_json(CACHE_FILE, updated_cache)
+        log_funpay_audit(order_id, "reservation", state_before, "reserve", "reserved")
         return True, "Карточки зарезервированы."
 
 
@@ -918,11 +939,28 @@ def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
                 "Ignoring replayed paid event for already-refunded FunPay order %s.",
                 str(order_number).upper(),
             )
+            log_funpay_audit(
+                f"fp-order-{str(order_number).upper()}",
+                "payment",
+                "refunded",
+                "register_payment",
+                "ignored_replay",
+            )
             return None, False
 
+        payment_key = f"fp-order-{str(order_number).upper()}" if order_number else None
+        existing_record = data["orders"].get(payment_key) if payment_key else None
+        state_before = existing_record.get("status") if isinstance(existing_record, dict) else None
         record, created = register_payment(
             data["orders"], node_id=str(node_id), buyer=buyer, text=text,
             sets_per_item=sets_per_item, quantity=quantity,
+        )
+        log_funpay_audit(
+            record.get("key") if isinstance(record, dict) else order_number,
+            "payment",
+            state_before,
+            "register_payment",
+            "created" if created else "existing",
         )
         # Persist even when the order already existed: a verified repeat alert may
         # safely move an unfulfilled order to the current FunPay chat node.
@@ -950,8 +988,12 @@ def register_funpay_refund(node_id, text):
             data["refunds"] = refunds
         refund_key = f"fp-order-{order_number}"
         record = data["orders"].get(refund_key)
+        state_before = record.get("status") if isinstance(record, dict) else None
 
         if order_number in refunds:
+            log_funpay_audit(
+                refund_key, "refund", state_before, "register_refund", "duplicate"
+            )
             return "duplicate", record if isinstance(record, dict) else None
 
         if record and (record.get("funpay_refunded") or record.get("status") == "refunded"):
@@ -969,6 +1011,7 @@ def register_funpay_refund(node_id, text):
         }
         if not isinstance(record, dict):
             save_json(FP_ORDERS_FILE, data)
+            log_funpay_audit(refund_key, "refund", None, "register_refund", "unmatched", "order_not_found")
             return "unmatched", None
 
         record["funpay_refunded"] = True
@@ -989,6 +1032,7 @@ def register_funpay_refund(node_id, text):
                 "Резерв сохранён; требуется ручная сверка Steam и FunPay."
             )
             save_json(FP_ORDERS_FILE, data)
+            log_funpay_audit(refund_key, "refund", state_before, "register_refund", "manual_review", "unsafe_refund_state")
             return "manual_review", record
 
         reservation = record.get("reservation")
@@ -1000,6 +1044,7 @@ def register_funpay_refund(node_id, text):
                     "Резерв сохранён для ручной проверки."
                 )
                 save_json(FP_ORDERS_FILE, data)
+                log_funpay_audit(refund_key, "refund", state_before, "register_refund", "manual_review", "reservation_restore_failed")
                 return "manual_review", record
             record["reservation"] = None
 
@@ -1008,6 +1053,7 @@ def register_funpay_refund(node_id, text):
             "Получено системное уведомление FunPay о возврате; резерв безопасно снят."
         )
         save_json(FP_ORDERS_FILE, data)
+        log_funpay_audit(refund_key, "refund", state_before, "register_refund", "refunded")
         return "refunded", record
 
 
@@ -1069,8 +1115,10 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
             return record, "duplicate", "У заказа уже есть Steam-предложение или он закрыт."
 
         if record.get("status") == "sending":
+            log_funpay_audit(record.get("key"), "delivery", "sending", "send_trade_offer", "blocked_duplicate")
             return record, "in_progress", "Заказ уже обрабатывается; повторная отправка не выполняется."
         if record.get("status") == "delivery_uncertain":
+            log_funpay_audit(record.get("key"), "delivery", "delivery_uncertain", "send_trade_offer", "blocked_uncertain")
             return record, "uncertain", "Результат предыдущей попытки неизвестен; повторная отправка заблокирована."
 
         if not record.get("reservation"):
@@ -1092,6 +1140,7 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
 
         order_key = str(record.get("key") or "")
         order_label = str(record.get("funpay_order_number") or order_key)
+        state_before_delivery = record.get("status")
         record["status"] = "sending"
         record["input_kind"] = input_kind
         record["input_received_at"] = int(time.time())
@@ -1116,6 +1165,11 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
 
         record["updated_at"] = int(time.time())
         record["last_delivery_message"] = str(result_message)[:350]
+        audit_error = {
+            "failed": "steam_rejected",
+            "unknown": "steam_result_uncertain",
+            "created_unconfirmed": "asf_confirmation_pending",
+        }.get(outcome)
         if outcome == "sent":
             record["status"] = "offer_sent"
             record["steam_trade_offer_id"] = str(offer_id)
@@ -1139,6 +1193,15 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
             record["status"] = "retry_required"
             record.setdefault("notes", []).append("Steam вернул отказ без ID предложения; резерв сохранён, повтор возможен после нового входа.")
         save_json(FP_ORDERS_FILE, data)
+        log_funpay_audit(
+            order_key,
+            "delivery",
+            state_before_delivery,
+            "send_trade_offer",
+            record["status"],
+            audit_error,
+            source="funpay_steam",
+        )
         return record, record["status"], result_message
 
 
