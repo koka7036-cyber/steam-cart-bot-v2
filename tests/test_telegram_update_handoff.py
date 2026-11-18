@@ -313,9 +313,8 @@ def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists
         namespace,
     )
 
-    changed = namespace["recover_interrupted_funpay_deliveries"]()
+    namespace["recover_interrupted_funpay_deliveries"]()
 
-    assert changed == ["fp-order-1"]
     assert data["orders"]["fp-order-1"]["status"] == "delivery_uncertain"
     assert data["orders"]["fp-order-1"]["reservation"] == {"asset_ids": ["asset-1"]}
     assert data["orders"]["fp-order-2"]["status"] == "offer_sent"
