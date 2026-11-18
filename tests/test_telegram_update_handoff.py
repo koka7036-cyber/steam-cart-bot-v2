@@ -148,6 +148,34 @@ def test_refunded_orders_are_not_recreated_from_later_payment_history():
     assert 'return None, False' in payment
 
 
+def test_interrupted_funpay_delivery_is_persisted_as_uncertain_before_watching():
+    source = read_project_file("bot.py")
+    recovery_start = source.index("def recover_interrupted_funpay_deliveries")
+    recovery_end = source.index("def restore_reservation_to_cache", recovery_start)
+    recovery = source[recovery_start:recovery_end]
+    assert 'record.get("status") == "sending"' in recovery
+    assert 'record["status"] = "delivery_uncertain"' in recovery
+    assert "save_json(FP_ORDERS_FILE, data)" in recovery
+    assert '"reservation"' not in recovery
+
+    worker_start = source.index("def funpay_background_worker")
+    worker_end = source.index("# --- МОДУЛЬ 3:", worker_start)
+    worker = source[worker_start:worker_end]
+    assert worker.index("recover_interrupted_funpay_deliveries()") < worker.index(
+        "funpay_check_unread_chats()"
+    )
+
+    delivery_start = source.index("def record_funpay_buyer_input")
+    delivery_end = source.index("MAX_FUNPAY_TEXT_ATTACHMENT_BYTES", delivery_start)
+    delivery = source[delivery_start:delivery_end]
+    assert 'if record.get("status") == "sending":' in delivery
+    assert 'if record.get("status") == "delivery_uncertain":' in delivery
+    sending_index = delivery.index('record["status"] = "sending"')
+    persist_index = delivery.index("save_json(FP_ORDERS_FILE, data)", sending_index)
+    request_index = delivery.index("send_trade_offer(", sending_index)
+    assert sending_index < persist_index < request_index
+
+
 def test_funpay_watcher_uses_structured_history_and_numeric_author_filtering():
     source = read_project_file("bot.py")
     start = source.index("def funpay_check_unread_chats")
