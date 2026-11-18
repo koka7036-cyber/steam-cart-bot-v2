@@ -17,7 +17,7 @@ from typing import Any
 
 ACTIVE_INPUT_STATUSES = {"awaiting_trade_url", "manual_review", "needs_review"}
 FINAL_PLATFORM_STATUSES = {"confirmed", "rolled_back"}
-CLOSED_FOR_INPUT_STATUSES = {"confirmed", "rolled_back", "problem", "problem_resolved"}
+CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
 _LOCK = RLock()
@@ -42,7 +42,7 @@ def _safe_id(value: Any) -> str | None:
         return None
     raw = str(value).strip()
     # Identifiers should never contain URLs, cookie strings or credential fields.
-    if _URL_RE.search(raw) or _SECRET_RE.search(raw):
+    if len(raw) > 128 or _URL_RE.search(raw) or _SECRET_RE.search(raw):
         return None
     text = _safe_text(raw, 128)
     return text if text and text.lower() not in {"none", "null"} else None
@@ -97,6 +97,8 @@ def _initial_fulfillment(status: str, sets: int | None) -> str:
         return "problem"
     if sets not in {1, 5}:
         return "needs_review"
+    if status == "problem_resolved":
+        return "manual_review"
     if status in {"paid", "pending"}:
         return "awaiting_trade_url"
     if status == "sent":
@@ -128,7 +130,7 @@ def upsert_deal(
     safe_item_id = _safe_id(item_id)
     safe_item_name = _safe_text(item_name)
     safe_chat_id = _safe_id(chat_id)
-    valid_sets = int(sets) if sets in (1, 5) else None
+    valid_sets = sets if isinstance(sets, int) and not isinstance(sets, bool) and sets in (1, 5) else None
     now = int(time.time())
     existing = orders.get(safe_deal_id)
 
@@ -175,9 +177,12 @@ def upsert_deal(
         record["sets"] = valid_sets
         changed = True
     elif previous_sets in {1, 5} and valid_sets in {1, 5} and previous_sets != valid_sets:
-        record["fulfillment_status"] = "needs_review"
-        record["mapping_conflict"] = True
-        changed = True
+        if record.get("fulfillment_status") != "needs_review":
+            record["fulfillment_status"] = "needs_review"
+            changed = True
+        if record.get("mapping_conflict") is not True:
+            record["mapping_conflict"] = True
+            changed = True
 
     current_status = normalize_platform_status(record.get("platform_status"))
     terminal = current_status in FINAL_PLATFORM_STATUSES
@@ -187,6 +192,7 @@ def upsert_deal(
             not terminal
             and (
                 normalized_status in {"confirmed", "rolled_back", "problem", "problem_resolved"}
+                or (current_status == "unknown" and normalized_status in {"paid", "pending"})
                 or (current_status == "pending" and normalized_status == "paid")
                 or (current_status in {"unknown", "pending", "paid"} and normalized_status in {"sent", "confirmed"})
                 or (current_status == "paid" and normalized_status == "pending")
@@ -203,6 +209,8 @@ def upsert_deal(
                 record["fulfillment_status"] = "manual_review"
             elif normalized_status == "sent":
                 record["fulfillment_status"] = "sent"
+            elif normalized_status in {"paid", "pending"} and record.get("fulfillment_status") == "awaiting_payment":
+                record["fulfillment_status"] = "awaiting_trade_url"
             changed = True
 
     if record.get("sets") not in {1, 5} and record.get("fulfillment_status") not in {"confirmed", "rolled_back", "problem"}:
@@ -224,7 +232,7 @@ def upsert_deal(
     return record, False, changed
 
 
-def active_orders_for_chat(orders: dict, chat_id: Any) -> list[dict]:
+def _input_candidates_for_chat(orders: dict, chat_id: Any) -> list[dict]:
     safe_chat_id = _safe_id(chat_id)
     if not safe_chat_id:
         return []
@@ -232,19 +240,27 @@ def active_orders_for_chat(orders: dict, chat_id: Any) -> list[dict]:
         record for record in orders.values()
         if isinstance(record, dict)
         and _safe_id(record.get("chat_id")) == safe_chat_id
-        and not record.get("mapping_conflict")
         and record.get("fulfillment_status") in ACTIVE_INPUT_STATUSES
         and normalize_platform_status(record.get("platform_status")) not in CLOSED_FOR_INPUT_STATUSES
     ]
 
 
+def active_orders_for_chat(orders: dict, chat_id: Any) -> list[dict]:
+    return [
+        record for record in _input_candidates_for_chat(orders, chat_id)
+        if not record.get("mapping_conflict")
+        and normalize_platform_status(record.get("platform_status")) in {"paid", "pending"}
+    ]
+
+
 def mark_trade_url_received(orders: dict, *, chat_id: Any) -> tuple[dict | None, str]:
     """Record only the fact a trade link arrived, never the link itself."""
+    candidates = _input_candidates_for_chat(orders, chat_id)
+    if len(candidates) > 1:
+        return None, "ambiguous"
     matches = active_orders_for_chat(orders, chat_id)
     if not matches:
         return None, "unmatched"
-    if len(matches) != 1:
-        return None, "ambiguous"
     record = matches[0]
     now = int(time.time())
     changed = not bool(record.get("trade_url_received"))
@@ -335,8 +351,9 @@ def _sanitize_ledger(data: Any) -> dict:
     safe_orders = {}
     for key, value in data["orders"].items():
         safe_record = _sanitize_record(value, key)
-        if safe_record:
-            safe_orders[safe_record["deal_id"]] = safe_record
+        if not safe_record or _safe_id(key) != safe_record["deal_id"] or safe_record["deal_id"] in safe_orders:
+            raise ValueError("Invalid or duplicate Playerok order record")
+        safe_orders[safe_record["deal_id"]] = safe_record
     return {"orders": safe_orders}
 
 
