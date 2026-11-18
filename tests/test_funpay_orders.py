@@ -1155,6 +1155,29 @@ def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkey
     assert offer_id is None
 
 
+def test_send_trade_offer_rate_limit_is_uncertain(monkeypatch):
+    send_trade_offer, namespace = load_send_trade_offer_function()
+
+    class Response:
+        status_code = 429
+
+        def json(self):
+            return {"error": "rate limited"}
+
+    monkeypatch.setattr(namespace["requests"], "post", lambda *args, **kwargs: Response())
+
+    outcome, message, offer_id = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
+        ["12345"],
+        "FunPay-123",
+    )
+
+    assert outcome == "unknown"
+    assert "429" in message
+    assert "результат создания предложения неясен" in message
+    assert offer_id is None
+
+
 def test_send_trade_offer_with_explicit_steam_error_is_definite_failure(monkeypatch):
     send_trade_offer, namespace = load_send_trade_offer_function()
 

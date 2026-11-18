@@ -2060,7 +2060,9 @@ def send_trade_offer(trade_url, asset_ids, code):
         # Quarantine the items and do not automatically repeat the POST.
         return "unknown", f"Связь со Steam прервалась ({type(exc).__name__}); результат неясен.", None
 
-    if response.status_code >= 500:
+    if response.status_code >= 500 or response.status_code == 429:
+        if response.status_code == 429:
+            return "unknown", "Steam вернул HTTP 429 (ограничение частоты); результат создания предложения неясен.", None
         return "unknown", f"Steam вернул HTTP {response.status_code}; результат создания предложения неясен.", None
     try:
         res_json = response.json()
