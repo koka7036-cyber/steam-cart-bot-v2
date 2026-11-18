@@ -775,7 +775,7 @@ def send_funpay_chat_message(node_id, text):
         return False, f"Ошибка отправки: {e}"
 
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
-from funpay_orders import (compact_funpay_text, count_reserved_sets, count_sold_sets, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+from funpay_orders import (compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
@@ -2182,13 +2182,9 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
     bot.send_message(chat_id, customer_text)
 
     if db.get("admin_id"):
-        reserved_sets = count_reserved_sets(data.get("orders", {}))
-        sold_sets = count_sold_sets(data.get("orders", {}))
         stock = stock_from_inventory_cache(
             updated_cache,
             count_available_sets,
-            reserved_quantity=reserved_sets,
-            sold_quantity=sold_sets,
         )
         rem_sets = stock.available_quantity
         stock_warning = ""
@@ -2666,6 +2662,14 @@ def funpay_cold_start_cmd(message):
         backup_path = f"{FP_ORDERS_FILE}.backup_{stamp}.json"
         shutil.copy2(FP_ORDERS_FILE, backup_path)
         save_json(FP_ORDERS_FILE, {"orders": {}})
+        log_funpay_audit(
+            "",
+            "manual_state_change",
+            "ledger_nonempty",
+            "fpcoldstart",
+            "ledger_cleared",
+            source="funpay_admin",
+        )
         logging.warning("Admin requested FunPay cold start; archived %s orders to %s", len(orders), backup_path)
 
     bot.send_message(
@@ -2965,6 +2969,7 @@ def funpay_offer_resolve_cmd(message):
         }:
             bot.send_message(message.chat.id, "❌ У заказа нет предложения, которое нужно сверить.")
             return
+        state_before = record["status"]
         if resolution == "accepted":
             record["reservation"] = None
             record["status"] = "completed"
@@ -2996,6 +3001,14 @@ def funpay_offer_resolve_cmd(message):
             result_text = "✅ Резерв восстановлен. Заказ ждёт новую trade-ссылку/текстовый файл."
         record["updated_at"] = int(time.time())
         save_json(FP_ORDERS_FILE, data)
+        log_funpay_audit(
+            "",
+            "manual_state_change",
+            state_before,
+            "fpofferresolve",
+            resolution,
+            source="funpay_admin",
+        )
     bot.send_message(message.chat.id, result_text)
 
 
@@ -3015,6 +3028,9 @@ def funpay_release_cmd(message):
         record = data["orders"].get(key)
         if not isinstance(record, dict):
             bot.send_message(message.chat.id, "❌ Заказ не найден.")
+            return
+        if record.get("status") == "cancelled" and not record.get("reservation"):
+            bot.send_message(message.chat.id, "ℹ️ Заказ уже отменён.")
             return
         if record.get("status") in {"sending", "delivery_uncertain", "offer_sent", "offer_pending_confirmation", "completed"} or record.get("steam_trade_offer_id"):
             bot.send_message(
@@ -3050,6 +3066,14 @@ def funpay_release_cmd(message):
             if restored else "Заказ отменён администратором; активного резерва не было."
         )
         save_json(FP_ORDERS_FILE, data)
+        log_funpay_audit(
+            "",
+            "manual_state_change",
+            "reservation_present" if restored else "no_reservation",
+            "fprelease",
+            "reservation_restored" if restored else "cancelled_without_reservation",
+            source="funpay_admin",
+        )
     bot.send_message(
         message.chat.id,
         "✅ Резерв снят и карточки возвращены на склад."

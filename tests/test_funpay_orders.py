@@ -1366,6 +1366,490 @@ def test_log_funpay_audit_emits_structured_secret_free_event():
     assert "token=" not in message
 
 
+def load_funpay_admin_commands():
+    import ast
+    import pathlib
+
+    source = (
+        pathlib.Path(__file__).resolve().parents[1] / "bot.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    names = {
+        "funpay_cold_start_cmd",
+        "funpay_offer_resolve_cmd",
+        "funpay_release_cmd",
+    }
+    functions = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in names
+    ]
+    assert {node.name for node in functions} == names
+    for function in functions:
+        function.decorator_list = []
+    namespace = {}
+    exec(
+        compile(ast.Module(body=functions, type_ignores=[]), "bot.py", "exec"),
+        namespace,
+    )
+    return namespace
+
+
+def make_funpay_admin_command_namespace():
+    import contextlib
+    import html
+    import time
+    from types import SimpleNamespace
+
+    log_funpay_audit, audit_logging = load_funpay_audit_function()
+    namespace = load_funpay_admin_commands()
+    namespace.update(
+        {
+            "DB_FILE": "db.json",
+            "FP_ORDERS_FILE": "orders.json",
+            "bot": SimpleNamespace(send_message=lambda *args, **kwargs: None),
+            "funpay_orders_lock": contextlib.nullcontext(),
+            "html": html,
+            "load_json": lambda *args, **kwargs: {"admin_id": 7},
+            "load_funpay_orders": lambda: {"orders": {}},
+            "log_funpay_audit": log_funpay_audit,
+            "logging": SimpleNamespace(warning=lambda *args, **kwargs: None),
+            "save_json": lambda *args, **kwargs: None,
+            "time": time,
+        }
+    )
+    return namespace, audit_logging
+
+
+def make_admin_message(text):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=7),
+        from_user=SimpleNamespace(id=7),
+        text=text,
+    )
+
+
+def test_fpofferresolve_audits_success_without_logging_user_input_or_secrets():
+    import json
+
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    trade_url = (
+        "https://steamcommunity.com/tradeoffer/new/"
+        "?partner=123456&token=TRADE_SECRET"
+    )
+    record = {
+        "status": "delivery_uncertain",
+        "reservation": None,
+        "golden_key": "GOLDEN_SECRET",
+        "telegram_token": "TELEGRAM_SECRET",
+        "steam_session": "STEAM_SESSION_SECRET",
+        "steam_trade_offer_id": "STEAM_CREDENTIAL",
+    }
+    ledger = {"orders": {trade_url: record}}
+    saved = []
+    namespace.update(
+        {
+            "load_funpay_orders": lambda: ledger,
+            "save_json": lambda path, data: saved.append((path, data)),
+        }
+    )
+
+    namespace["funpay_offer_resolve_cmd"](
+        make_admin_message(f"/fpofferresolve {trade_url} accepted")
+    )
+
+    assert record["status"] == "completed"
+    assert saved
+    assert len(audit_logging.messages) == 1
+    payload = json.loads(
+        audit_logging.messages[0].split("FUNPAY_AUDIT ", 1)[1]
+    )
+    assert payload["event"] == "manual_state_change"
+    assert payload["state_before"] == "delivery_uncertain"
+    assert payload["action"] == "fpofferresolve"
+    assert payload["result"] == "accepted"
+    for secret in (
+        trade_url,
+        "TRADE_SECRET",
+        "GOLDEN_SECRET",
+        "TELEGRAM_SECRET",
+        "STEAM_SESSION_SECRET",
+        "STEAM_CREDENTIAL",
+    ):
+        assert secret not in audit_logging.messages[0]
+
+
+def test_fpofferresolve_returned_audits_only_after_restore_and_ledger_save():
+    import json
+    from unittest.mock import Mock
+
+    import pytest
+
+    for outcome in ("missing_reservation", "restore_failed", "save_failed", "success"):
+        namespace, audit_logging = make_funpay_admin_command_namespace()
+        key = "test-order-id"
+        reservation = None if outcome == "missing_reservation" else {
+            "asset_ids": ["123"],
+            "asset_locations": [{"asset_id": "123", "game": "test-game", "card": "test-card"}],
+        }
+        record = {
+            "status": "offer_sent",
+            "reservation": reservation,
+            "steam_trade_offer_id": "test-offer-id",
+            "steam_offer_confirmed": True,
+            "trade_url": "https://steamcommunity.com/tradeoffer/new/?token=test-token",
+            "user_text": "private test message",
+            "steam_session": "fake-credential",
+            "golden_key": "fake-secret",
+        }
+        ledger = {"orders": {key: record}}
+        restore = Mock(return_value=outcome != "restore_failed")
+
+        def save_ledger(path, data):
+            restore.assert_called_once_with(reservation)
+            assert not audit_logging.messages
+            assert data["orders"][key]["status"] == "retry_required"
+            assert data["orders"][key]["reservation"] is None
+            if outcome == "save_failed":
+                raise OSError("test ledger write failure")
+
+        save = Mock(side_effect=save_ledger)
+        namespace.update(
+            load_funpay_orders=lambda: ledger,
+            restore_reservation_to_cache=restore,
+            save_json=save,
+        )
+        command = namespace["funpay_offer_resolve_cmd"]
+        message = make_admin_message(f"/fpofferresolve {key} returned")
+        if outcome == "save_failed":
+            with pytest.raises(OSError, match="test ledger write failure"):
+                command(message)
+        else:
+            command(message)
+
+        if outcome in {"missing_reservation", "restore_failed"}:
+            save.assert_not_called()
+            assert record["status"] == "offer_sent"
+            assert record["reservation"] is reservation
+            if outcome == "missing_reservation":
+                restore.assert_not_called()
+            else:
+                restore.assert_called_once_with(reservation)
+        else:
+            save.assert_called_once_with("orders.json", ledger)
+
+        if outcome != "success":
+            assert not audit_logging.messages
+            continue
+
+        [entry] = audit_logging.messages
+        assert entry.startswith("FUNPAY_AUDIT ")
+        payload = json.loads(entry.removeprefix("FUNPAY_AUDIT "))
+        assert isinstance(payload.pop("timestamp"), int)
+        assert payload == {
+            "order_id": "",
+            "event": "manual_state_change",
+            "state_before": "offer_sent",
+            "action": "fpofferresolve",
+            "result": "returned",
+            "error": "",
+            "source": "funpay_admin",
+        }
+
+
+def test_fpofferresolve_rejection_or_replay_does_not_change_state_or_audit():
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    for args, status, replay in (
+        ("order-1", "offer_sent", False),
+        ("order-1 invalid", "offer_sent", False),
+        ("unknown-order returned", "offer_sent", False),
+        ("order-1 returned", "reserved", False),
+        ("order-1 accepted", "offer_sent", True),
+        ("order-1 returned", "offer_sent", True),
+    ):
+        namespace, audit_logging = make_funpay_admin_command_namespace()
+        ledger = {"orders": {"order-1": {
+            "status": status,
+            "reservation": {
+                "asset_ids": ["123"],
+                "asset_locations": [{"asset_id": "123", "game": "test-game", "card": "test-card"}],
+            },
+        }}}
+        restore = Mock(return_value=True)
+        save = Mock()
+        namespace.update(
+            load_funpay_orders=lambda: ledger,
+            restore_reservation_to_cache=restore,
+            save_json=save,
+        )
+        command = namespace["funpay_offer_resolve_cmd"]
+        message = make_admin_message(f"/fpofferresolve {args}")
+        if replay:
+            command(message)
+            save.assert_called_once_with("orders.json", ledger)
+            assert len(audit_logging.messages) == 1
+            restore.reset_mock()
+            save.reset_mock()
+
+        before = deepcopy(ledger)
+        audit_before = audit_logging.messages.copy()
+        command(message)
+
+        restore.assert_not_called()
+        save.assert_not_called()
+        assert ledger == before
+        assert audit_logging.messages == audit_before
+
+
+def test_fprelease_audits_successful_reservation_release():
+    import json
+
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    record = {
+        "status": "reserved",
+        "reservation": {
+            "asset_locations": {"asset-1": "inventory"},
+            "trade_url": "https://steamcommunity.com/tradeoffer/new/?token=PRIVATE",
+        },
+    }
+    ledger = {"orders": {"order-1": record}}
+    saved = []
+    namespace.update(
+        {
+            "load_funpay_orders": lambda: ledger,
+            "restore_reservation_to_cache": lambda reservation: True,
+            "save_json": lambda path, data: saved.append((path, data)),
+        }
+    )
+
+    namespace["funpay_release_cmd"](make_admin_message("/fprelease order-1"))
+
+    assert record["status"] == "cancelled"
+    assert record["reservation"] is None
+    assert saved
+    assert len(audit_logging.messages) == 1
+    payload = json.loads(
+        audit_logging.messages[0].split("FUNPAY_AUDIT ", 1)[1]
+    )
+    assert payload["action"] == "fprelease"
+    assert payload["state_before"] == "reservation_present"
+    assert payload["result"] == "reservation_restored"
+    assert "tradeoffer/new" not in audit_logging.messages[0]
+    assert "PRIVATE" not in audit_logging.messages[0]
+
+
+def test_fprelease_repeat_does_not_restore_save_or_audit():
+    from unittest.mock import Mock
+
+    for reservation in ({"asset_ids": ["123"]}, None):
+        namespace, audit_logging = make_funpay_admin_command_namespace()
+        record = {"status": "reserved" if reservation else "new", "reservation": reservation}
+        ledger = {"orders": {"order-1": record}}
+        restore = Mock(return_value=True)
+        save = Mock()
+        notify = Mock()
+        namespace["bot"].send_message = notify
+        namespace.update(
+            load_funpay_orders=lambda: ledger,
+            restore_reservation_to_cache=restore,
+            save_json=save,
+        )
+        message = make_admin_message("/fprelease order-1")
+
+        namespace["funpay_release_cmd"](message)
+
+        assert record["status"] == "cancelled"
+        assert record["reservation"] is None
+        save.assert_called_once_with("orders.json", ledger)
+        if reservation:
+            restore.assert_called_once_with(reservation)
+        else:
+            restore.assert_not_called()
+        assert len(audit_logging.messages) == 1
+        restore.reset_mock()
+        save.reset_mock()
+        notify.reset_mock()
+
+        namespace["funpay_release_cmd"](message)
+
+        restore.assert_not_called()
+        save.assert_not_called()
+        assert len(audit_logging.messages) == 1
+        notify.assert_called_once_with(7, "ℹ️ Заказ уже отменён.")
+
+
+def test_blocked_fprelease_does_not_emit_success_audit():
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    record = {"status": "delivery_uncertain", "reservation": None}
+    ledger = {"orders": {"order-1": record}}
+    saved = []
+    namespace.update(
+        {
+            "load_funpay_orders": lambda: ledger,
+            "save_json": lambda path, data: saved.append((path, data)),
+        }
+    )
+
+    namespace["funpay_release_cmd"](make_admin_message("/fprelease order-1"))
+
+    assert record["status"] == "delivery_uncertain"
+    assert not saved
+    assert not audit_logging.messages
+
+
+def test_fprelease_audit_requires_successful_restore_and_ledger_save():
+    import json
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    import pytest
+
+    for args, status, outcome in (
+        ("", "reserved", "rejected"),
+        ("order-1 extra", "reserved", "rejected"),
+        ("unknown-order", "reserved", "rejected"),
+        ("order-1", "reserved", "restore_refused"),
+        ("order-1", "reserved", "restore_error"),
+        ("order-1", "reserved", "save_error"),
+        ("order-1", "cancelled", "success"),
+    ):
+        namespace, audit_logging = make_funpay_admin_command_namespace()
+        reservation = {"asset_ids": ["123"]}
+        record = {"status": status, "reservation": reservation}
+        ledger = {"orders": {"order-1": record}}
+        before = deepcopy(ledger)
+        restore = Mock(return_value=outcome != "restore_refused")
+        if outcome == "restore_error":
+            restore.side_effect = OSError("test cache write failure")
+
+        def save_ledger(path, data):
+            restore.assert_called_once_with(reservation)
+            assert not audit_logging.messages
+            assert data["orders"]["order-1"]["reservation"] is None
+            assert data["orders"]["order-1"]["status"] == "cancelled"
+            if outcome == "save_error":
+                raise OSError("test ledger write failure")
+
+        save = Mock(side_effect=save_ledger)
+        namespace.update(
+            load_funpay_orders=lambda: ledger,
+            restore_reservation_to_cache=restore,
+            save_json=save,
+        )
+        command = namespace["funpay_release_cmd"]
+        message = make_admin_message(f"/fprelease {args}".rstrip())
+        if outcome in {"restore_error", "save_error"}:
+            target = "cache" if outcome == "restore_error" else "ledger"
+            with pytest.raises(OSError, match=f"test {target} write failure"):
+                command(message)
+        else:
+            command(message)
+
+        if outcome == "rejected":
+            restore.assert_not_called()
+        else:
+            restore.assert_called_once_with(reservation)
+        if outcome in {"success", "save_error"}:
+            save.assert_called_once_with("orders.json", ledger)
+        else:
+            save.assert_not_called()
+            assert ledger == before
+
+        if outcome == "success":
+            [entry] = audit_logging.messages
+            payload = json.loads(entry.removeprefix("FUNPAY_AUDIT "))
+            assert payload["action"] == "fprelease"
+            assert payload["result"] == "reservation_restored"
+        else:
+            assert not audit_logging.messages
+
+
+def test_fpcoldstart_audits_only_after_archive_and_clear(monkeypatch):
+    import json
+    import shutil
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    import pytest
+
+    for args, status, reservation, outcome in (
+        ("", "completed", None, "blocked"),
+        ("unknown-order", "completed", None, "blocked"),
+        ("CONFIRM unknown-order", "completed", None, "blocked"),
+        ("CONFIRM", "offer_sent", None, "blocked"),
+        ("CONFIRM", "completed", {"asset_ids": ["123"]}, "blocked"),
+        ("CONFIRM", "completed", None, "archive_error"),
+        ("CONFIRM", "completed", None, "save_error"),
+        ("CONFIRM", "completed", None, "success"),
+    ):
+        namespace, audit_logging = make_funpay_admin_command_namespace()
+        ledger = {"orders": {"order-1": {"status": status, "reservation": reservation}}}
+        before = deepcopy(ledger)
+
+        def archive(source, target):
+            assert not audit_logging.messages
+            assert ledger == before
+            if outcome == "archive_error":
+                raise OSError("test archive failure")
+
+        copy = Mock(side_effect=archive)
+
+        def save_ledger(path, data):
+            copy.assert_called_once()
+            assert not audit_logging.messages
+            if outcome == "save_error":
+                raise OSError("test save failure")
+            ledger.update(data)
+
+        save = Mock(side_effect=save_ledger)
+        monkeypatch.setattr(shutil, "copy2", copy)
+        namespace.update(
+            funpay_cold_start_blockers=funpay_cold_start_blockers,
+            load_funpay_orders=lambda: ledger,
+            save_json=save,
+        )
+        command = namespace["funpay_cold_start_cmd"]
+        message = make_admin_message(f"/fpcoldstart {args}".rstrip())
+        if outcome.endswith("_error"):
+            operation = outcome.removesuffix("_error")
+            with pytest.raises(OSError, match=f"test {operation} failure"):
+                command(message)
+        else:
+            command(message)
+
+        if outcome == "blocked":
+            copy.assert_not_called()
+        else:
+            copy.assert_called_once()
+        if outcome in {"success", "save_error"}:
+            save.assert_called_once_with("orders.json", {"orders": {}})
+        else:
+            save.assert_not_called()
+        if outcome != "success":
+            assert ledger == before
+            assert not audit_logging.messages
+            continue
+
+        assert ledger == {"orders": {}}
+        [entry] = audit_logging.messages
+        payload = json.loads(entry.removeprefix("FUNPAY_AUDIT "))
+        assert payload["event"] == "manual_state_change"
+        assert payload["action"] == "fpcoldstart"
+        assert payload["state_before"] == "ledger_nonempty"
+        assert payload["result"] == "ledger_cleared"
+        assert copy.call_args.args[1] not in entry
+
+        command(message)
+
+        copy.assert_called_once()
+        save.assert_called_once_with("orders.json", {"orders": {}})
+        assert audit_logging.messages == [entry]
+
+
 def test_count_sold_sets_uses_only_completed_orders():
     orders = {
         "completed": {"status": "completed", "sets_total": 3},

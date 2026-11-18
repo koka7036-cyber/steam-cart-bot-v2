@@ -230,6 +230,12 @@ HTTP 429 от Steam классифицируется как `unknown/uncertain`,
 
 Фактические `available / reserved / sold` уже подключены к `StockSnapshot`. Для `minimum / target / maximum` отдельный источник или бизнес-правило пока не найдено; значения не задаются произвольными константами.
 
+**ProductIdentity: ЗАВЕРШЕНО. PR #101 смёржен.** В репозитории есть `ProductIdentity` и `product_identity_from_config()` для явного сопоставления идентичности продукта, но реального runtime-каталога продуктов нет.
+
+Для текущего Steam Community Inventory flow подтверждённого стабильного `source_product_id` нет. `assetid`, `classid`, `instanceid`, `appid`, `market_hash_name` и `name` нельзя назначать `source_product_id` без подтверждённого контракта. Официальный Steamworks `itemdefid` идентифицирует тип предмета в другом Steamworks Inventory API; его наличие и связь с текущим Community Inventory flow не подтверждены. Отсутствие `source_product_id` не является дефектом текущего `inventory_cache`. Не создавать фиктивные product IDs, не менять runtime cache и production-код.
+
+**Следующий этап P1:** P1-07 — универсальная система контроля рисков, в объёме, не зависящем от идентификатора товара. Задачи, которым требуется сопоставление продукта с источником, отложить до подтверждения контракта `source_product_id`.
+
 ### P1-03 — сканер рынка
 - цены конкурентов;
 - количество предложений;
