@@ -253,3 +253,69 @@ def test_interrupted_funpay_delivery_is_persisted_as_uncertain_before_watching()
     persist_index = delivery.index("save_json(FP_ORDERS_FILE, data)", sending_index)
     request_index = delivery.index("send_trade_offer(", sending_index)
     assert sending_index < persist_index < request_index
+
+
+def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists_state():
+    import ast
+    import time
+
+    source = read_project_file("bot.py")
+    start = source.index("def recover_interrupted_funpay_deliveries")
+    end = source.index("def restore_reservation_to_cache", start)
+    function_source = source[start:end]
+    tree = ast.parse(function_source)
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef))
+
+    data = {
+        "orders": {
+            "fp-order-1": {
+                "status": "sending",
+                "reservation": {"asset_ids": ["asset-1"]},
+            },
+            "fp-order-2": {
+                "status": "offer_sent",
+                "reservation": {"asset_ids": ["asset-2"]},
+            },
+        }
+    }
+    saved = []
+    audit_events = []
+
+    class FakeLock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def load_orders():
+        return data
+
+    def save_orders(filename, value):
+        saved.append((filename, value))
+
+    def log_audit(*args, **kwargs):
+        audit_events.append((args, kwargs))
+
+    namespace = {
+        "load_funpay_orders": load_orders,
+        "save_json": save_orders,
+        "log_funpay_audit": log_audit,
+        "funpay_orders_lock": FakeLock(),
+        "time": time,
+        "FP_ORDERS_FILE": "funpay_orders.json",
+    }
+    exec(
+        compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"),
+        namespace,
+    )
+
+    changed = namespace["recover_interrupted_funpay_deliveries"]()
+
+    assert changed == ["fp-order-1"]
+    assert data["orders"]["fp-order-1"]["status"] == "delivery_uncertain"
+    assert data["orders"]["fp-order-1"]["reservation"] == {"asset_ids": ["asset-1"]}
+    assert data["orders"]["fp-order-2"]["status"] == "offer_sent"
+    assert len(saved) == 1
+    assert saved[0][0] == "funpay_orders.json"
+    assert audit_events
