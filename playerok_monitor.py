@@ -10,13 +10,16 @@ import asyncio
 import html
 import logging
 import os
+import random
 import re
 import threading
 import time
-from typing import Any, Callable
+from _thread import RLock
+from pathlib import Path
+from typing import AbstractSet, Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from playerok_orders import map_item_to_sets, normalize_platform_status
+from playerok_orders import load_orders, map_item_to_sets, normalize_platform_status, save_orders
 
 
 _TRADE_URL_RE = re.compile(
@@ -88,6 +91,7 @@ class PlayerokMonitor:
         five_set_item_id: str | None = None,
         on_event: Callable[[dict], bool | None] | None = None,
         on_status: Callable[[dict], None] | None = None,
+        recovery_ledger: tuple[str | os.PathLike[str], RLock] | None = None,
     ) -> None:
         self._token = (token or "").strip()
         self._user_agent = (user_agent or _DEFAULT_USER_AGENT).strip()
@@ -95,6 +99,7 @@ class PlayerokMonitor:
         self.five_set_item_id = (five_set_item_id or "").strip()
         self._on_event = on_event or (lambda _event: None)
         self._on_status = on_status or (lambda _status: None)
+        self._recovery_ledger = recovery_ledger
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._state = {
@@ -159,7 +164,116 @@ class PlayerokMonitor:
             self._set_status("error", error=type(exc).__name__)
             logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
 
-    async def _sync_open_deals(self, account: Any) -> tuple[int, str | None]:
+    async def _recover_known_deals(self, account: Any, blocked_ids: set[str]) -> str | None:
+        if self._recovery_ledger is None:
+            return None
+        ledger_path, lock = self._recovery_ledger
+        path = Path(ledger_path)
+        try:
+            with lock:
+                snapshots = [
+                    record for record in load_orders(path, migrate=False)["orders"].values()
+                    if (
+                        record["platform_status"] in {"paid", "pending"}
+                        and record["fulfillment_status"] in {"awaiting_trade_url", "needs_review", "manual_review"}
+                    ) or (
+                        record["platform_status"] == "sent"
+                        and record["fulfillment_status"] in {"sent", "needs_review", "manual_review"}
+                    )
+                ]
+        except (OSError, ValueError):
+            return "RecoveryLedgerReadFailed"
+
+        get_deal = getattr(account, "get_deal", None)
+        if snapshots and not callable(get_deal):
+            blocked_ids.update(snapshot["deal_id"] for snapshot in snapshots)
+            return "RecoveryLookupUnavailable"
+        issue = "RecoveryDealLimitReached" if len(snapshots) > 10 else None
+        candidates = random.sample(snapshots, 10) if len(snapshots) > 10 else snapshots
+        for snapshot in candidates:
+            deal_id = snapshot["deal_id"]
+            # Only a valid no-op or a successful write permits the list fallback.
+            blocked_ids.add(deal_id)
+            try:
+                with lock:
+                    before_get = path.stat()
+            except OSError:
+                return "RecoveryLedgerReadFailed"
+            # The SDK can raise a plain Exception on transport failure. Keep that
+            # outcome local to the GET and never expose its exception text.
+            (deal,) = await asyncio.gather(
+                asyncio.wait_for(get_deal(deal_id), timeout=3), return_exceptions=True,
+            )
+            if isinstance(deal, asyncio.CancelledError):
+                raise deal
+            if isinstance(deal, Exception):
+                issue = "RecoveryLookupFailed"
+                continue
+            direction = _get(deal, "direction")
+            item_id = _get(_get(deal, "item"), "id")
+            if (
+                _get(deal, "id") != deal_id
+                or getattr(direction, "name", direction) != "OUT"
+                or (snapshot["item_id"] and item_id is not None and item_id != snapshot["item_id"])
+            ):
+                issue = "RecoveryDealNeedsReview"
+                continue
+
+            status = _get(deal, "status")
+            name = getattr(status, "name", status)
+            target = normalize_platform_status(name)
+            logs = _get(deal, "logs")
+            has_problem = _get(deal, "has_problem")
+            if (
+                not isinstance(name, str)
+                or name not in {"PAID", "PENDING", "SENT", "CONFIRMED", "CONFIRMED_AUTOMATICALLY", "ROLLED_BACK"}
+                or (has_problem is not None and has_problem is not False)
+                or (logs is not None and not isinstance(logs, list))
+                or any(
+                    (event := getattr(raw_event, "name", raw_event)) not in (
+                        "PAID", "SENT", "DEAL_CONFIRMED", "DEAL_ROLLED_BACK",
+                    )
+                    or (event == "SENT" and target == "pending")
+                    or (event in ("DEAL_CONFIRMED", "DEAL_ROLLED_BACK") and normalize_platform_status(event) != target)
+                    for raw_event in (_get(log, "event") for log in (logs or []))
+                )
+            ):
+                issue = "RecoveryDealNeedsReview"
+                continue
+
+            previous = snapshot["platform_status"]
+            if previous == "sent" and target in {"paid", "pending"}:
+                issue = "RecoveryDealNeedsReview"
+                continue
+            if target == previous or target in {"paid", "pending"}:
+                blocked_ids.discard(deal_id)
+                continue
+
+            try:
+                with lock:
+                    ledger = load_orders(path, migrate=False)
+                    current = ledger["orders"].get(deal_id)
+                    after_get = path.stat()
+                    if (
+                        current is None or current != snapshot
+                        or not os.path.samestat(before_get, after_get)
+                        or before_get.st_mtime_ns != after_get.st_mtime_ns
+                    ):
+                        issue = "RecoveryRecordChanged"
+                        continue
+                    current["platform_status"] = target
+                    if current["fulfillment_status"] not in {"needs_review", "manual_review"}:
+                        current["fulfillment_status"] = target
+                    current["updated_at"] = int(time.time())
+                    save_orders(ledger, path)
+            except (OSError, ValueError):
+                return "RecoveryLedgerUpdateFailed"
+            blocked_ids.discard(deal_id)
+        return issue
+
+    async def _sync_open_deals(
+        self, account: Any, blocked_ids: AbstractSet[str] = frozenset(),
+    ) -> tuple[int, str | None]:
         """Reconcile existing paid/pending seller deals without marketplace writes."""
         try:
             from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
@@ -188,9 +302,10 @@ class PlayerokMonitor:
                     if not deal_id:
                         missing_id = True
                         continue
-                    if str(deal_id) in seen_ids:
+                    deal_id = str(deal_id)
+                    if deal_id in blocked_ids or deal_id in seen_ids:
                         continue
-                    seen_ids.add(str(deal_id))
+                    seen_ids.add(deal_id)
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
                     item_id = _get(item, "id")
@@ -198,7 +313,7 @@ class PlayerokMonitor:
                     chat_id = _get(chat, "id")
                     payload = {
                         "event_type": "INITIAL_SYNC",
-                        "deal_id": str(deal_id),
+                        "deal_id": deal_id,
                         "status": normalize_platform_status(_get(deal, "status")),
                         "item_id": str(item_id) if item_id else None,
                         "item_name": item_name,
@@ -246,14 +361,16 @@ class PlayerokMonitor:
         if not username:
             raise RuntimeError("Playerok account profile unavailable")
 
+        blocked_ids: set[str] = set()
+        recovery_error = await self._recover_known_deals(account, blocked_ids)
         try:
-            sync_count, sync_error = await self._sync_open_deals(account)
+            sync_count, sync_error = await self._sync_open_deals(account, blocked_ids)
         except Exception as exc:
             sync_count, sync_error = 0, type(exc).__name__
         with self._lock:
             self._state["last_sync_at"] = int(time.time())
             self._state["last_sync_count"] = sync_count
-            self._state["last_sync_error"] = sync_error
+            self._state["last_sync_error"] = ", ".join(filter(None, (recovery_error, sync_error))) or None
 
         listener = PlayerokAccountListener(account)
         # SDK 1.1.5 exposes its router as _router (some releases/documentation

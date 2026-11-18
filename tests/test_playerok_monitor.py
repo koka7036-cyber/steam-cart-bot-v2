@@ -1,18 +1,38 @@
 """No-network contract tests for the optional Playerok adapter."""
 import asyncio
+import random
 import sys
+import threading
 import types
 import pytest
 
+import playerok_monitor
 from playerok_monitor import PlayerokMonitor
+from playerok_orders import load_orders, save_orders, upsert_deal
 
 
 class StopAfterListenerStart(Exception):
     """Stops the adapter test after proving the async listener was started."""
 
 
-def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
+@pytest.mark.parametrize("rejected_fields", [
+    None,
+    pytest.param({"has_problem": True}, id="has-problem"),
+    pytest.param({"status": "PENDING", "logs": [types.SimpleNamespace(event="SENT")]}, id="pending-with-sent-log"),
+])
+def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, recovery_ledger, rejected_fields):
     state = {"listener": None, "started": False, "events": []}
+    _, path, lock, seed = recovery_ledger
+    seed("PAID")
+    original = path.read_bytes()
+
+    def on_event(event):
+        state["events"].append(event)
+        if event["deal_id"] == "d":
+            with lock:
+                ledger = load_orders(path)
+                upsert_deal(ledger["orders"], deal_id="d", status=event["status"])
+                save_orders(ledger, path)
 
     class FakeRouter:
         def __init__(self):
@@ -40,7 +60,13 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
                 return types.SimpleNamespace(username="seller-test", id="seller-id")
             return load_profile()
 
+        async def get_deal(self, deal_id):
+            assert deal_id == "d"
+            fields = {"id": deal_id, "direction": "OUT", "status": "CONFIRMED", "has_problem": False}
+            return types.SimpleNamespace(**(fields | (rejected_fields or {})))
+
         async def get_deals(self, *, count, statuses, direction, after_cursor):
+            assert load_orders(path)["orders"]["d"]["platform_status"] == ("paid" if rejected_fields else "confirmed")
             assert count == 24
             assert after_cursor is None
             deal = types.SimpleNamespace(
@@ -50,7 +76,8 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
                 chat=types.SimpleNamespace(id="chat-1"),
             )
             page_info = types.SimpleNamespace(has_next_page=False, end_cursor=None)
-            return types.SimpleNamespace(deals=[deal], page_info=page_info)
+            deals = [types.SimpleNamespace(id="d", status="PENDING"), deal] if rejected_fields else [deal]
+            return types.SimpleNamespace(deals=deals, page_info=page_info)
 
     class FakePlayerokListener:
         def __init__(self, account):
@@ -90,7 +117,8 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
         token="test-token",
         one_set_item_id="one",
         five_set_item_id="five",
-        on_event=state["events"].append,
+        on_event=on_event,
+        recovery_ledger=(path, lock),
     )
     with pytest.raises(StopAfterListenerStart):
         asyncio.run(monitor._run())
@@ -110,6 +138,9 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
     assert [event["has_trade_url"] for event in state["events"][1:]] == [False, True]
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
+    if rejected_fields:
+        assert path.read_bytes() == original
+        assert monitor.status()["last_sync_error"] == "RecoveryDealNeedsReview"
 
 
 @pytest.mark.parametrize("page, expected", [
@@ -194,3 +225,150 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda event: False)
     assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
+
+
+@pytest.fixture
+def recovery_ledger(tmp_path):
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    monitor = PlayerokMonitor(token="test", recovery_ledger=(path, lock))
+
+    def seed(status, review=None):
+        ledger = {"orders": {}}
+        record, _, _ = upsert_deal(ledger["orders"], deal_id="d", status=status, item_id="one", sets=1)
+        if review:
+            record.update(fulfillment_status=review, trade_url_received=True)
+        save_orders(ledger, path)
+
+    return monitor, path, lock, seed
+
+
+@pytest.mark.parametrize(("initial", "status", "expected"), [
+    ("PAID", "SENT", "sent"),
+    ("PENDING", "SENT", "sent"),
+    ("PAID", "CONFIRMED", "confirmed"),
+    ("PENDING", "CONFIRMED_AUTOMATICALLY", "confirmed"),
+    ("PAID", "ROLLED_BACK", "rolled_back"),
+    ("SENT", "CONFIRMED", "confirmed"),
+    ("SENT", "CONFIRMED_AUTOMATICALLY", "confirmed"),
+    ("SENT", "ROLLED_BACK", "rolled_back"),
+])
+def test_recovery_applies_valid_snapshot_once(recovery_ledger, initial, status, expected):
+    monitor, path, _, seed = recovery_ledger
+    review = "manual_review" if initial == "PENDING" else None
+    seed(initial, review)
+    calls = []
+
+    class Account:
+        async def get_deal(self, deal_id):
+            calls.append(deal_id)
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status=status)
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
+    record = load_orders(path)["orders"]["d"]
+    assert record["platform_status"] == expected
+    assert record["fulfillment_status"] == (review or expected)
+    assert record["trade_url_received"] is bool(review)
+    file_version = path.stat()
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
+    assert load_orders(path) == {"orders": {"d": record}}
+    assert path.stat().st_mtime_ns == file_version.st_mtime_ns
+    assert calls == (["d", "d"] if expected == "sent" else ["d"])
+
+
+@pytest.mark.parametrize(("initial", "status"), [
+    ("SENT", "PAID"), ("SENT", "PENDING"),
+    ("CONFIRMED", "PAID"), ("CONFIRMED", "PENDING"), ("CONFIRMED", "ROLLED_BACK"),
+    ("ROLLED_BACK", "PAID"), ("ROLLED_BACK", "PENDING"), ("ROLLED_BACK", "CONFIRMED"),
+])
+def test_recovery_does_not_regress_or_query_terminal_deals(recovery_ledger, initial, status):
+    monitor, path, _, seed = recovery_ledger
+    seed(initial)
+    original = path.read_bytes()
+    calls = []
+
+    class Account:
+        async def get_deal(self, deal_id):
+            calls.append(deal_id)
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status=status)
+
+    expected_error = "RecoveryDealNeedsReview" if initial == "SENT" else None
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == expected_error
+    assert calls == (["d"] if initial == "SENT" else [])
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(("fields", "error"), [
+    (None, "RecoveryLookupFailed"),
+    ({"status": "UNKNOWN"}, "RecoveryDealNeedsReview"),
+    ({"id": "other"}, "RecoveryDealNeedsReview"),
+    ({"direction": "IN"}, "RecoveryDealNeedsReview"),
+    ({"status": "PROBLEM"}, "RecoveryDealNeedsReview"),
+    ({"has_problem": True}, "RecoveryDealNeedsReview"),
+    ({"has_problem": False, "logs": [types.SimpleNamespace(event="PROBLEM_REPORTED")]}, "RecoveryDealNeedsReview"),
+    ({"logs": [types.SimpleNamespace(event="DEAL_ROLLED_BACK")]}, "RecoveryDealNeedsReview"),
+])
+def test_recovery_rejects_unavailable_or_uncertain_deal(recovery_ledger, fields, error):
+    monitor, path, _, seed = recovery_ledger
+    seed("PAID")
+    original = path.read_bytes()
+
+    class Account:
+        async def get_deal(self, deal_id):
+            if fields is None:
+                raise TimeoutError
+            return types.SimpleNamespace(**({"id": deal_id, "direction": "OUT", "status": "CONFIRMED"} | fields))
+
+    blocked_ids = set()
+    assert asyncio.run(monitor._recover_known_deals(Account(), blocked_ids)) == error
+    assert blocked_ids == {"d"}
+    assert path.read_bytes() == original
+
+
+def test_recovery_discards_snapshot_if_ledger_changes_during_get(recovery_ledger):
+    monitor, path, lock, seed = recovery_ledger
+    seed("PAID")
+
+    def apply_concurrent_event():
+        with lock:
+            ledger = load_orders(path)
+            upsert_deal(ledger["orders"], deal_id="d", status="SENT", item_id="one", sets=1)
+            save_orders(ledger, path)
+
+    class Account:
+        async def get_deal(self, deal_id):
+            await asyncio.to_thread(apply_concurrent_event)
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="ROLLED_BACK")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryRecordChanged"
+    assert load_orders(path)["orders"]["d"]["platform_status"] == "sent"
+
+
+def test_recovery_gives_later_candidate_a_chance_on_another_startup(monkeypatch, recovery_ledger):
+    _, path, lock, _ = recovery_ledger
+    ledger = {"orders": {}}
+    for index in range(11):
+        upsert_deal(ledger["orders"], deal_id=f"d{index:02}", status="PAID", item_id="one", sets=1)
+    save_orders(ledger, path)
+    monkeypatch.setattr(playerok_monitor.random, "sample", random.Random(5).sample)
+
+    class Account:
+        def __init__(self):
+            self.calls = []
+
+        async def get_deal(self, deal_id):
+            self.calls.append(deal_id)
+            if deal_id != "d10":
+                raise TimeoutError
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    for expected in ("paid", "confirmed"):
+        monitor = PlayerokMonitor(token="test", recovery_ledger=(path, lock))
+        account = Account()
+        blocked_ids = set()
+        assert asyncio.run(monitor._recover_known_deals(account, blocked_ids)) == "RecoveryLookupFailed"
+        assert len(set(account.calls)) == len(account.calls) == 10
+        assert ("d10" in account.calls) is (expected == "confirmed")
+        orders = load_orders(path)["orders"]
+        assert orders["d10"]["platform_status"] == expected
+        assert all(orders[f"d{index:02}"]["platform_status"] == "paid" for index in range(10))
