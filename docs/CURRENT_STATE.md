@@ -18,7 +18,14 @@
 - повреждённый FunPay ledger обрабатывается fail-closed;
 - `/fp`, `/fp status`, `/fp_status` остаются read-only.
 
-### P0-09 — оставшиеся подтверждённые пробелы
+1. Полного интеграционного теста `reserve_funpay_order()` → `register_funpay_refund()` happy path по-прежнему нет. Это тестовый пробел, не production-дефект.
+2. Структурированное secret-free журналирование находится в PR #90 и ещё не в `main`.
+3. Классификация HTTP 429 для Steam находится в PR #92 и ещё не в `main`.
+4. Restart-recovery regression coverage находится в PR #91 и ещё не в `main`.
+
+Эти три PR имеют зелёный CI на актуальных head-коммитах, но не считаются частью `main` до отдельного merge.
+
+P0-09 не требует дополнительного production-изменения в `main`.
 
 1. Полного интеграционного теста `reserve_funpay_order()` → `register_funpay_refund()` happy path по-прежнему нет. Это тестовый пробел, не production-дефект.
 2. Структурированное secret-free журналирование находится в PR #90 и ещё не в `main`.
