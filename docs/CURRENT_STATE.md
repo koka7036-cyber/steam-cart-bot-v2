@@ -165,6 +165,26 @@ Merge-коммит PR #88:
 
 Добавлены точечные тесты валидации, нормализации денежных значений и расчёта прибыли. FunPay/Playerok/Steam delivery code не изменялись, реальные операции не выполнялись.
 
+## P1-02 — склад
+
+Статус: **ЗАВЕРШЕНО. PR #96 смёржен.**
+
+Добавлен минимальный универсальный `StockSnapshot` и адаптер существующего `inventory_cache`.
+
+- `available_quantity` берётся из уже работающего `count_available_sets()`;
+- `reserved_quantity` и `sold_quantity` пока остаются неизвестными (`None`), если источник данных не предоставляет их явно;
+- добавлены `minimum_quantity`, `target_quantity`, `maximum_quantity` с проверкой порядка уровней;
+- существующая Steam/FunPay логика резервирования и выбора товара не переписывалась;
+- реальные Steam/FunPay операции не выполнялись.
+
+CI PR #96:
+- regression tests — success;
+- compile Python — success;
+- PowerShell syntax — success;
+- Playerok SDK smoke — success.
+
+Следующая часть P1-02 — отдельно подключить фактические данные резервов/проданных товаров и пороги склада, не подменяя неизвестные значения нулями.
+
 ## Playerok
 
 Playerok сохраняется и не должен ломаться из-за изменений FunPay.
