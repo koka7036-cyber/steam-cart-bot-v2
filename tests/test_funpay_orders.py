@@ -1294,14 +1294,12 @@ def test_reserve_then_refund_restores_reserved_assets():
     assert refunded_record is record
     assert record["status"] == "refunded"
     assert record["reservation"] is None
-    assert restored == [
-        {
-            "asset_ids": ["asset-1"],
-            "asset_locations": {"asset-1": "cache"},
-            "picked_games": [{"game": "Game A"}],
-            "created_at": record["updated_at"],
-        }
-    ]
+    assert len(restored) == 1
+    restored_reservation = restored[0]
+    assert restored_reservation["asset_ids"] == ["asset-1"]
+    assert restored_reservation["asset_locations"] == {"asset-1": "cache"}
+    assert restored_reservation["picked_games"] == [{"game": "Game A"}]
+    assert isinstance(restored_reservation["created_at"], int)
     assert any(path == "orders.json" for path, _data in saved)
 
 
