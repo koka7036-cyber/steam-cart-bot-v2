@@ -840,13 +840,6 @@ def recover_interrupted_funpay_deliveries():
                     "Бот перезапустился во время отправки Steam-предложения; повторная отправка заблокирована во избежание дубля."
                 )
                 changed_keys.append(key)
-                log_funpay_audit(
-                    key,
-                    "restart_recovery",
-                    "sending",
-                    "quarantine_delivery",
-                    "delivery_uncertain",
-                )
         if changed_keys:
             save_json(FP_ORDERS_FILE, data)
 
