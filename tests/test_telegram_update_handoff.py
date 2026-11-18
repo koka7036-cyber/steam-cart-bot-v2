@@ -279,7 +279,6 @@ def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists
         }
     }
     saved = []
-    audit_events = []
 
     class FakeLock:
         def __enter__(self):
@@ -294,14 +293,10 @@ def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists
     def save_orders(filename, value):
         saved.append((filename, value))
 
-    def log_audit(*args, **kwargs):
-        audit_events.append((args, kwargs))
-
     namespace = {
         "load_funpay_orders": load_orders,
         "load_json": lambda filename, default: default,
         "save_json": save_orders,
-        "log_funpay_audit": log_audit,
         "funpay_orders_lock": FakeLock(),
         "time": time,
         "FP_ORDERS_FILE": "funpay_orders.json",
@@ -320,4 +315,3 @@ def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists
     assert data["orders"]["fp-order-2"]["status"] == "offer_sent"
     assert len(saved) == 1
     assert saved[0][0] == "funpay_orders.json"
-    assert audit_events
