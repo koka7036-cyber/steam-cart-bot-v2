@@ -1278,6 +1278,7 @@ def test_reserve_then_refund_restores_reserved_assets():
         "sets_total": 1,
     }
     ledger = {"orders": {"fp-order-ABC123": record}, "refunds": {}}
+    namespace["load_funpay_orders"] = lambda: ledger
 
     reserved, reserve_message = reserve_funpay_order(record, ledger)
     assert reserved
