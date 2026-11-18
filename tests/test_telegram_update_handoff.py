@@ -302,6 +302,7 @@ def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists
         "FP_ORDERS_FILE": "funpay_orders.json",
         "DB_FILE": "vouchers.json",
         "bot": type("FakeBot", (), {"send_message": lambda *args, **kwargs: None})(),
+        "log_funpay_audit": lambda *args, **kwargs: None,
     }
     exec(
         compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"),
