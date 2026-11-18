@@ -1097,8 +1097,40 @@ def test_funpay_diagnostic_does_not_reuse_old_buyer_url_after_latest_refund():
 
 
 
+def load_send_trade_offer_function():
+    import ast
+    import json
+    import random
+    import time
+    import urllib.parse
+    import requests
+
+    source = open(os.path.join(ROOT, "bot.py"), "r", encoding="utf-8").read()
+    tree = ast.parse(source)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "send_trade_offer"
+    )
+    namespace = {
+        "json": json,
+        "random": random,
+        "time": time,
+        "urllib": urllib,
+        "requests": requests,
+        "STEAM_LOGIN": "test-login",
+        "extract_steam_trade_url": lambda value: value,
+        "get_steam_session": lambda: ("test-session", None),
+        "asf_command": lambda command: (True, "ok"),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    return namespace["send_trade_offer"], namespace
+
+
 def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkeypatch):
-    import bot
+    import requests
+
+    send_trade_offer, _ = load_send_trade_offer_function()
 
     class Response:
         status_code = 200
@@ -1106,10 +1138,9 @@ def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkey
         def json(self):
             return {"success": True}
 
-    monkeypatch.setattr(bot, "get_steam_session", lambda: ("session", None))
-    monkeypatch.setattr(bot.requests, "post", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: Response())
 
-    outcome, message, offer_id = bot.send_trade_offer(
+    outcome, message, offer_id = send_trade_offer(
         "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
         ["12345"],
         "FunPay-123",
@@ -1121,7 +1152,9 @@ def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkey
 
 
 def test_send_trade_offer_with_explicit_steam_error_is_definite_failure(monkeypatch):
-    import bot
+    import requests
+
+    send_trade_offer, _ = load_send_trade_offer_function()
 
     class Response:
         status_code = 200
@@ -1129,10 +1162,9 @@ def test_send_trade_offer_with_explicit_steam_error_is_definite_failure(monkeypa
         def json(self):
             return {"strError": "Trade URL is invalid"}
 
-    monkeypatch.setattr(bot, "get_steam_session", lambda: ("session", None))
-    monkeypatch.setattr(bot.requests, "post", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: Response())
 
-    outcome, message, offer_id = bot.send_trade_offer(
+    outcome, message, offer_id = send_trade_offer(
         "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
         ["12345"],
         "FunPay-123",
