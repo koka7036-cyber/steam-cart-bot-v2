@@ -2283,11 +2283,16 @@ def handle_playerok_event(event):
     record = None
     created = False
     changed = False
+    conflict_deal_id = None
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
             orders = ledger["orders"]
             if deal_id:
+                previous_conflicts = {
+                    key for key, value in orders.items()
+                    if isinstance(value, dict) and value.get("mapping_conflict")
+                }
                 record, created, changed = upsert_deal(
                     orders,
                     deal_id=deal_id,
@@ -2298,6 +2303,8 @@ def handle_playerok_event(event):
                     sets=event.get("sets"),
                     event_type=event_type,
                 )
+                if record.get("mapping_conflict") and record["deal_id"] not in previous_conflicts:
+                    conflict_deal_id = record["deal_id"]
             if event.get("has_trade_url") and event.get("chat_id"):
                 matched, trade_link_result = mark_trade_url_received(orders, chat_id=event["chat_id"])
                 if matched is not None:
@@ -2309,10 +2316,16 @@ def handle_playerok_event(event):
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
         if admin_id:
             bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
-        return
+        return False
 
     if not admin_id:
         return
+    if conflict_deal_id:
+        bot.send_message(
+            admin_id,
+            f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
+            parse_mode="HTML",
+        )
     if created and not event.get("is_initial_sync"):
         sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
         item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"

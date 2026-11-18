@@ -7,18 +7,20 @@ create/delete listings, or execute Steam trades.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import os
 import re
 import threading
 import time
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlparse
 
 from playerok_orders import map_item_to_sets, normalize_platform_status
 
 
 _TRADE_URL_RE = re.compile(
-    r"https?://steamcommunity\.com/tradeoffer/new/\?[^\s<>]+",
+    r"https?://steamcommunity\.com/tradeoffer/new/\?[^\s<>\"'\\]+",
     re.IGNORECASE,
 )
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
@@ -54,6 +56,25 @@ def _safe_label(value: Any, limit: int = 140) -> str | None:
     result = " ".join(result.split()).strip()
     return result[:limit] or None
 
+def _has_trade_url(text: str) -> bool:
+    candidates = set()
+    for candidate in _TRADE_URL_RE.findall(html.unescape(text)):
+        candidate = candidate.rstrip(".,;:!?)]}\"'")
+        parsed = urlparse(candidate)
+        query = parse_qs(parsed.query)
+        partners = query.get("partner", [])
+        tokens = query.get("token", [])
+        if (
+            parsed.scheme.lower() == "https"
+            and parsed.hostname == "steamcommunity.com"
+            and parsed.path.rstrip("/") == "/tradeoffer/new"
+            and len(partners) == 1 and partners[0].isascii() and partners[0].isdigit()
+            and len(tokens) == 1 and tokens[0]
+        ):
+            candidates.add(candidate)
+    return len(candidates) == 1
+
+
 
 class PlayerokMonitor:
     """Runs an opt-in, read-only event listener on its own asyncio thread."""
@@ -65,7 +86,7 @@ class PlayerokMonitor:
         user_agent: str | None = None,
         one_set_item_id: str | None = None,
         five_set_item_id: str | None = None,
-        on_event: Callable[[dict], None] | None = None,
+        on_event: Callable[[dict], bool | None] | None = None,
         on_status: Callable[[dict], None] | None = None,
     ) -> None:
         self._token = (token or "").strip()
@@ -158,10 +179,16 @@ class PlayerokMonitor:
                     direction=ItemDealDirections.OUT,
                     after_cursor=cursor,
                 )
-                deals = _get(page, "deals") or []
+                deals = _get(page, "deals")
+                if deals is None:
+                    return scanned, "IncompleteDealPage"
+                missing_id = False
                 for deal in deals:
                     deal_id = _get(deal, "id")
-                    if not deal_id or str(deal_id) in seen_ids:
+                    if not deal_id:
+                        missing_id = True
+                        continue
+                    if str(deal_id) in seen_ids:
                         continue
                     seen_ids.add(str(deal_id))
                     item = _get(deal, "item")
@@ -182,17 +209,23 @@ class PlayerokMonitor:
                         "seen_at": int(time.time()),
                     }
                     # The callback stores only safe fields and deduplicates by deal ID.
-                    await asyncio.to_thread(self._on_event, payload)
+                    if await asyncio.to_thread(self._on_event, payload) is False:
+                        return scanned, "EventProcessingFailed"
                     scanned += 1
 
+                if missing_id:
+                    return scanned, "IncompleteDealPage"
                 page_info = _get(page, "page_info", "pageInfo")
-                if not _get(page_info, "has_next_page", "hasNextPage"):
-                    break
+                has_next = _get(page_info, "has_next_page", "hasNextPage")
+                if not isinstance(has_next, bool):
+                    return scanned, "IncompleteDealPage"
+                if not has_next:
+                    return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
                 if not next_cursor or next_cursor == cursor:
-                    break
+                    return scanned, "IncompletePagination"
                 cursor = next_cursor
-            return scanned, None
+            return scanned, "SyncPageLimitReached"
         except Exception as exc:
             # Keep streaming events even if the initial reconciliation endpoint fails.
             return scanned, type(exc).__name__
@@ -244,7 +277,7 @@ class PlayerokMonitor:
             # Only a boolean leaves this adapter; raw message text and the URL/token
             # are never passed to callbacks or written to logs.
             message_text = _get(message, "text") or ""
-            has_trade_url = bool(_TRADE_URL_RE.search(str(message_text)))
+            has_trade_url = _has_trade_url(str(message_text))
             deal_id = _get(deal, "id")
             if not deal_id and event_type != "NEW_MESSAGE":
                 return
