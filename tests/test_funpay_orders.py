@@ -1099,17 +1099,17 @@ def test_funpay_diagnostic_does_not_reuse_old_buyer_url_after_latest_refund():
 
 def load_send_trade_offer_function():
     import ast
-    import os
     import json
     import random
     import time
     import urllib.parse
+    from pathlib import Path
 
     class FakeRequests:
         class RequestException(Exception):
             pass
 
-    source = open(os.path.join(ROOT, "bot.py"), "r", encoding="utf-8").read()
+    source = open(Path(__file__).resolve().parents[1] / "bot.py", "r", encoding="utf-8").read()
     tree = ast.parse(source)
     function = next(
         node
