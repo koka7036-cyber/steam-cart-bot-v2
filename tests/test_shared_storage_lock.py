@@ -91,6 +91,7 @@ def _resolve_order_worker(lock_path, ledger_path, start_barrier, results):
                 offer_id="98765",
                 reason="Verified in local process test.",
                 confirmed=True,
+                accepted=True,
                 asset_owners={
                     "1001": "FunPay order-1",
                     "1002": "FunPay order-1",
@@ -296,9 +297,11 @@ def test_two_processes_can_resolve_an_uncertain_order_only_once(tmp_path):
         (lock_path, ledger_path),
     )
 
-    assert sorted(results) == ["already-resolved", "resolved"]
+    assert results == ["resolved", "resolved"]
     ledger = _read_json(ledger_path)
     assert ledger["orders"]["order-1"]["status"] == "completed"
+    assert ledger["orders"]["order-1"]["reservation"] is None
+    assert ledger["orders"]["order-1"]["delivered_asset_ids"] == ["1001", "1002"]
     assert len(ledger["delivery_admin_audit"]) == 1
     assert ledger["delivery_admin_audit_head"] == ledger["delivery_admin_audit"][0]["entry_hash"]
 

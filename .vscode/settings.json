@@ -1,0 +1,17 @@
+{
+    "python-envs.defaultEnvManager": "ms-python.python:system",
+    "python.terminal.activateEnvironment": true,
+    "python-envs.terminal.autoActivationType": "shellStartup",
+
+    "ruff.importStrategy": "useBundled",
+    "ruff.lint.enable": true,
+    "ruff.lint.run": "onSave",
+    "ruff.format.enable": false,
+    "python.analysis.typeCheckingMode": "basic",
+
+    "chat.agent.enabled": true,
+    "chat.agent.sandbox.enabled": "on",
+    "chat.useAgentsMdFile": true,
+    "chat.useNestedAgentsMdFiles": false,
+    "chat.agent.maxRequests": 50
+}

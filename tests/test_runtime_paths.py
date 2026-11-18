@@ -5,6 +5,8 @@ import multiprocessing
 import os
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -87,9 +89,56 @@ def test_runtime_instance_mutex_is_machine_wide_and_scoped_to_data_directory(tmp
     ]
     assert len(calls) == 1
     assert calls[0].args[0].id == "DATA_DIR"
-    assert source.index("_instance_mutex = acquire_python_instance_mutex()") < source.index(
-        "threading.Thread(target=funpay_background_worker"
+    startup_index = next(
+        index for index, node in enumerate(module.body)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "_instance_mutex" for target in node.targets)
     )
+    startup_try_index = next(
+        index for index in range(startup_index + 1, len(module.body))
+        if isinstance(module.body[index], ast.Try)
+    )
+    startup = compile(
+        ast.Module(body=module.body[startup_index:startup_try_index + 1], type_ignores=[]),
+        "bot.py",
+        "exec",
+    )
+    events = []
+    worker = Mock()
+    worker.start.side_effect = lambda: events.append("start")
+    worker.is_alive.return_value = False
+    thread_factory = Mock(return_value=worker)
+    handle = object()
+    acquire_mutex = Mock(side_effect=lambda: events.append("acquire") or handle)
+    namespace = {
+        "acquire_python_instance_mutex": acquire_mutex,
+        "threading": SimpleNamespace(Event=Mock(), Thread=thread_factory),
+        "funpay_background_worker": Mock(),
+        "start_playerok_monitor": Mock(),
+        "bot": SimpleNamespace(infinity_polling=Mock()),
+        "restart_requested": False,
+        "stop_accepting_delivery_transports": Mock(),
+        "wait_for_delivery_transports": Mock(),
+        "release_python_instance_mutex": Mock(),
+        "logging": Mock(),
+    }
+
+    exec(startup, namespace)
+
+    assert events == ["acquire", "start"]
+    thread_factory.assert_called_once_with(
+        target=namespace["funpay_background_worker"], daemon=True
+    )
+    namespace["release_python_instance_mutex"].assert_called_once_with(handle)
+
+    events.clear()
+    thread_factory.reset_mock()
+    acquire_mutex.side_effect = lambda: events.append("acquire") or None
+    with pytest.raises(SystemExit) as exc_info:
+        exec(startup, namespace)
+    assert exc_info.value.code == 23
+    assert events == ["acquire"]
+    thread_factory.assert_not_called()
 
 
 def _isolated_instance_mutex_functions():

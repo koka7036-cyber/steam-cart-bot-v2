@@ -371,6 +371,7 @@ def _reconciliation_namespace(reconcile):
                 "created_at": time.time(),
                 "order_key": "order-1",
                 "outcome": "success",
+                "accepted": True,
                 "offer_id": "9001",
                 "buyer_id": "buyer-1",
                 "recipient_id": "partner-1",
@@ -393,6 +394,8 @@ def _reconciliation_namespace(reconcile):
         "load_funpay_orders": lambda: {"orders": {}},
         "load_voucher_reservations": lambda: {},
         "reserved_asset_owners": lambda *_args: {},
+        "load_verified_inventory_cache": lambda: ({"games": {}}, "cache.json", None),
+        "reservation_matches_cache": lambda _reservation, _cache: True,
         "reconcile_delivery": reconcile,
         "save_json": Mock(),
         "DeliveryReconciliationError": type("DeliveryReconciliationError", (Exception,), {}),
@@ -414,6 +417,18 @@ def test_concurrent_reconciliation_confirmations_apply_once():
     _run_concurrently(confirm, _private_admin_call("fpdeliveryconfirm:token"))
 
     assert reconcile.call_count == 1
+    assert reconcile.call_args.kwargs["accepted"] is True
+
+
+def test_reconciliation_callback_without_accepted_marker_does_not_confirm_acceptance():
+    reconcile = Mock(return_value={"operation_id": "op-1", "new_state": "completed"})
+    pending, _bot, namespace = _reconciliation_namespace(reconcile)
+    pending["token"].pop("accepted")
+    confirm = _load_callback_handler("confirm_funpay_delivery_reconciliation", namespace)
+
+    confirm(_private_admin_call("fpdeliveryconfirm:token"))
+
+    assert reconcile.call_args.kwargs["accepted"] is False
 
 
 def test_reconciliation_persistence_failure_consumes_token_and_reports_failure():
@@ -447,6 +462,37 @@ def test_reconciliation_confirmation_rejects_wrong_owner_or_expired_token(wrong)
     confirm(_private_admin_call("fpdeliveryconfirm:token"))
 
     reconcile.assert_not_called()
+
+
+def test_confirm_sent_command_replay_reports_already_confirmed():
+    record = {
+        "status": "completed", "buyer_id": "123", "steam_partner_id": "456",
+        "admin_verified_offer_id": "9001", "delivery_admin_audit_operation_id": "op",
+    }
+    ledger = {
+        "orders": {"order-1": record},
+        "delivery_admin_audit": [
+            {"operation_id": "op", "order_id": "order-1", "new_state": "completed", "offer_id": "9001"}
+        ],
+    }
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "_is_reconciliation_admin_message": lambda _message: True,
+        "funpay_orders_lock": threading.RLock(),
+        "load_funpay_orders": lambda: ledger,
+        "list_unresolved_deliveries": lambda _ledger: [],
+        "bot": bot,
+    }
+    handler = _load_callback_handler("funpay_delivery_resolve_cmd", namespace)
+    message = SimpleNamespace(
+        text="/fpdeliveryresolve order-1 confirm_sent 9001 123 456",
+        chat=SimpleNamespace(id=42),
+    )
+    handler(message)
+    handler(message)
+    assert bot.send_message.call_count == 2
+    assert all("уже подтверждена" in call.args[1] for call in bot.send_message.call_args_list)
+    assert record["status"] == "completed"
 
 
 class _FakeReleaseError(Exception):
@@ -491,6 +537,8 @@ def _asset_release_namespace(commit):
         "is_reconciliation_admin": lambda *_args: True,
         "load_voucher_database": lambda: {"admin_id": 42, "vouchers": {}},
         "load_funpay_orders": lambda: released,
+        "load_verified_inventory_cache": lambda: ({"games": {}}, "cache.json", None),
+        "reservation_matches_cache": lambda _reservation, _cache: True,
         "load_json": lambda *_args: {},
         "CACHE_FILE": "cache.json",
         "FP_ORDERS_FILE": "orders.json",
@@ -757,6 +805,21 @@ def test_bot_delivery_writes_claim_before_calling_steam_outside_stock_lock():
             )
             for call in production_calls
         )
+        if function_name == "record_funpay_buyer_input":
+            assert all(
+                any(
+                    keyword.arg == "report_pre_send_failure"
+                    and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is True
+                    for keyword in call.keywords
+                )
+                for call in production_calls
+            )
+        else:
+            assert any(
+                keyword.arg == "report_pre_send_failure"
+                for keyword in production_calls[0].keywords
+            )
 
 
 def test_playerok_remains_read_only_and_legacy_delivery_path_is_removed():

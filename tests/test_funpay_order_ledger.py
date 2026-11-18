@@ -1,8 +1,12 @@
 import multiprocessing
+import ast
+import copy
 import json
 import os
+import threading
 import uuid
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -11,6 +15,7 @@ from funpay_orders import (
     load_funpay_order_ledger,
     load_voucher_reservations,
     filter_reserved_assets,
+    _validate_funpay_order_ledger,
 )
 from asset_release_transactions import AssetReleaseTransactionJournal
 from shared_storage_lock import InterProcessFileLock
@@ -521,6 +526,116 @@ def test_corrupt_or_empty_funpay_order_ledger_fails_closed(tmp_path, contents):
         load_funpay_order_ledger(ledger_path)
 
     assert ledger_path.read_text(encoding="utf-8") == contents
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        '{"orders":{"existing":{"status":"reserved"}},"orders":{}}',
+        '{"orders":{"existing":{"status":"reserved","status":"awaiting_input"}}}',
+    ],
+)
+def test_duplicate_ledger_fields_cannot_hide_existing_orders(tmp_path, contents):
+    ledger_path = tmp_path / "funpay_orders.json"
+    ledger_path.write_text(contents, encoding="utf-8")
+    initializer = Mock()
+
+    with pytest.raises(FunPayOrderLedgerError, match="повторяющиеся"):
+        load_funpay_order_ledger(ledger_path, initialize=initializer)
+
+    initializer.assert_not_called()
+    assert ledger_path.read_text(encoding="utf-8") == contents
+
+
+def test_existing_unreadable_ledger_is_not_initialized_as_missing(tmp_path, monkeypatch):
+    ledger_path = tmp_path / "funpay_orders.json"
+    initializer = Mock()
+    monkeypatch.setattr(Path, "open", Mock(side_effect=FileNotFoundError))
+    monkeypatch.setattr(Path, "lstat", Mock(return_value=object()))
+
+    with pytest.raises(FunPayOrderLedgerError, match="существует, но недоступен"):
+        load_funpay_order_ledger(ledger_path, initialize=initializer)
+
+    initializer.assert_not_called()
+
+
+def _isolated_reserve_funpay_order(ledger_path):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(
+        encoding="utf-8-sig"
+    )
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "reserve_funpay_order"
+    )
+    pick = Mock()
+    namespace = {
+        "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "_validate_funpay_order_ledger": _validate_funpay_order_ledger,
+        "delivery_lock": threading.RLock(),
+        "load_funpay_orders": lambda: load_funpay_order_ledger(ledger_path),
+        "pick_cards_for_sets": pick,
+        "load_voucher_reservations": Mock(return_value={}),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    return namespace["reserve_funpay_order"], pick
+
+
+@pytest.mark.parametrize("contents", ["", "{", '{"orders":{},"orders":{}}'])
+def test_reservation_rejects_untrusted_persisted_ledger(tmp_path, contents):
+    ledger_path = tmp_path / "funpay_orders.json"
+    ledger_path.write_text(contents, encoding="utf-8")
+    record = {"status": "awaiting_input", "sets_total": 1}
+    reserve, pick = _isolated_reserve_funpay_order(ledger_path)
+
+    with pytest.raises(FunPayOrderLedgerError):
+        reserve(record, {"orders": {"order": record}})
+
+    pick.assert_not_called()
+    assert ledger_path.read_text(encoding="utf-8") == contents
+
+
+def test_reservation_rejects_invalid_supplied_ledger_even_if_it_compares_equal(tmp_path):
+    ledger_path = tmp_path / "funpay_orders.json"
+    record = {"status": "awaiting_input", "sets_total": 1}
+    persisted = {
+        "orders": {
+            "order": record,
+            "other": {"status": "reserved", "reservation": {"asset_ids": [1]}},
+        }
+    }
+    ledger_path.write_text(json.dumps(persisted), encoding="utf-8")
+    supplied = copy.deepcopy(persisted)
+    supplied["orders"]["other"]["reservation"]["asset_ids"] = [True]
+    assert supplied == persisted
+    reserve, pick = _isolated_reserve_funpay_order(ledger_path)
+
+    with pytest.raises(FunPayOrderLedgerError):
+        reserve(supplied["orders"]["order"], supplied)
+
+    pick.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"status": "awaiting_input", "reservation": {"asset_ids": ["101"]}},
+        {"status": "retry_required", "delivery_attempt_id": "attempt"},
+        {"status": "review", "delivery_attempt_id": "attempt"},
+        {"status": "offer_sent", "steam_trade_offer_id": "offer"},
+    ],
+)
+def test_existing_or_previously_attempted_order_is_not_reserved_again(tmp_path, record):
+    ledger_path = tmp_path / "funpay_orders.json"
+    ledger = {"orders": {"order": record}}
+    ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+    reserve, pick = _isolated_reserve_funpay_order(ledger_path)
+
+    success, _message = reserve(record, ledger)
+
+    assert success is bool(record.get("reservation"))
+    pick.assert_not_called()
+    assert json.loads(ledger_path.read_text(encoding="utf-8")) == ledger
 
 
 @pytest.mark.parametrize(

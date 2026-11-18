@@ -285,6 +285,7 @@ def _admin_reconcile(
             offer_id=offer_id,
             reason="Подтверждено ручной проверкой в тестовом Steam-сценарии.",
             confirmed=True,
+            accepted=outcome in {"success", "confirm_sent"},
             asset_owners=owners,
             inventory_cache=cache,
             operation_id=operation_id,
@@ -351,6 +352,7 @@ def test_isolated_order_delivery_recovery_reconciliation_and_asset_release(tmp_p
     success_record = runtime.ledger["orders"][ORDER_SUCCESS]
     assert success_record["status"] == "completed"
     assert success_record["reservation"] is None
+    assert success_record["delivered_asset_ids"] == [success_asset]
 
     crash_calls = []
 
@@ -446,7 +448,10 @@ def test_isolated_order_delivery_recovery_reconciliation_and_asset_release(tmp_p
     assert final_vouchers[VOUCHER_CODE]["reserved_asset_ids"] == [voucher_asset]
     assert reserved_asset_owners(
         final_ledger["orders"], final_vouchers
-    ) == {voucher_asset: f"код {VOUCHER_CODE}"}
+    ) == {
+        success_asset: f"FunPay {ORDER_SUCCESS}",
+        voucher_asset: f"код {VOUCHER_CODE}",
+    }
     assert release_event["transaction_id"] == "c" * 32
     assert release_event["asset_ids"] == [uncertain_asset]
     assert final_ledger["delivery_admin_audit"][0]["offer_id"] == "700000001"

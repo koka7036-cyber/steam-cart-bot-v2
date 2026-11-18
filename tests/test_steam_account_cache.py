@@ -17,7 +17,7 @@ from asset_release_transactions import (
     AssetReleaseTransactionJournal,
 )
 from shared_storage_lock import InterProcessFileLock
-from funpay_orders import FunPayOrderLedgerError, restore_reserved_assets
+from funpay_orders import FunPayOrderLedgerError, _validate_funpay_order_ledger, restore_reserved_assets
 from offline_recovery import create_backup, verify_backup
 from steam_accounts import account_cache_name, bind_legacy_reservations, cache_binding_error, normalize_steam_id
 
@@ -241,13 +241,14 @@ def test_reserve_and_restore_use_only_owner_cache(tmp_path):
     )
     a_cache = {"steam_account": a, "games": {"game": {"card": ["101"]}}, "total_cards": 1}
     b_cache = {"steam_account": b, "games": {"game": {"card": ["202"]}}, "total_cards": 1}
-    ledger = {"orders": {"order-1": {"sets_total": 1}}}
+    ledger = {"orders": {"order-1": {"sets_total": 1, "status": "awaiting_input"}}}
     journal.commit(uuid.uuid4().hex, {a_name: a_cache, b_name: b_cache, "funpay_orders.json": ledger})
     b_original = (tmp_path / b_name).read_bytes()
     staged = {**a_cache, "games": {"game": {"card": []}}, "total_cards": 0}
     location = {"game": "game", "card": "card", "asset_id": "101"}
     namespace = {
         "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "_validate_funpay_order_ledger": _validate_funpay_order_ledger,
         "delivery_lock": lock,
         "load_funpay_orders": lambda: ledger,
         "load_voucher_reservations": lambda: {},

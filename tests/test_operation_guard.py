@@ -5,6 +5,7 @@ import json
 import logging
 import random
 import re
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -290,6 +291,26 @@ def test_steam_offer_failure_does_not_echo_server_error_content(monkeypatch):
         None,
     )
     assert "PRIVATE_SERVER_RESPONSE" not in outcome[1]
+    assert send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=mock",
+        ["123456"], "FunPay-ABC123", report_pre_send_failure=True,
+    )[0] == "failed"
+
+
+def test_funpay_transport_marks_only_pre_send_failure_as_safe(monkeypatch):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    post = Mock()
+    send = _function_from_bot("send_trade_offer", {
+        "extract_steam_trade_url": lambda value: value,
+        "urllib": urllib, "get_verified_steam_session": lambda: (None, "session unavailable"),
+        "requests": SimpleNamespace(post=post),
+    })
+    result = send(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=mock",
+        ["123456"], "FunPay-ABC123", report_pre_send_failure=True,
+    )
+    assert result == ("failed_before_send", "session unavailable", None)
+    post.assert_not_called()
 
 
 def test_funpay_raise_failure_reports_sanitized_funpay_reason():
@@ -375,6 +396,58 @@ def test_unrecognized_funpay_payment_alerts_admin_once():
 
     assert alert(1, "55", "Buyer", text, {"unrecognized_payment_alerts": {"ABC123": 1}}) is False
     assert len(sent) == 1
+
+
+def test_unnumbered_payment_is_rejected_before_registration_or_reservation():
+    import funpay_orders
+
+    register_payment = Mock()
+    reserve = Mock()
+    load = Mock()
+    register = _function_from_bot(
+        "register_funpay_payment",
+        {
+            "extract_order_number": funpay_orders.extract_order_number,
+            "FunPayOrderLedgerError": FunPayOrderLedgerError,
+            "register_payment": register_payment,
+            "reserve_funpay_order": reserve,
+            "load_funpay_orders": load,
+        },
+    )
+    for text in (
+        "Покупатель оплатил Steam карточки, 1 сет",
+        "Покупатель оплатил Steam карточки, 1 сет, повтор",
+        "Order paid. Steam cards 1 set",
+        "Order payment received. Steam cards 1 set",
+    ):
+        for message_id in (None, 42, 43):
+            with pytest.raises(FunPayOrderLedgerError, match="Номер заказа"):
+                register("55", "Buyer", text, 1, 1, payment_message_id=message_id)
+
+    load.assert_not_called()
+    register_payment.assert_not_called()
+    reserve.assert_not_called()
+
+
+def test_unnumbered_payment_alert_explains_manual_review():
+    import hashlib
+    import funpay_orders
+
+    sent = []
+    alert = _function_from_bot(
+        "_alert_unrecognized_funpay_payment",
+        {
+            "extract_order_number": funpay_orders.extract_order_number,
+            "hashlib": hashlib,
+            "time": time,
+            "update_funpay_config": Mock(),
+            "bot": SimpleNamespace(send_message=lambda *args: sent.append(args)),
+        },
+    )
+
+    assert alert(1, "55", "Buyer", "Order paid. Steam cards 1 set", {})
+    assert "номер заказа не распознан" in sent[0][1]
+    assert "выдача не создана" in sent[0][1]
 
 
 def test_open_funpay_order_labels_lists_waiting_orders_and_never_raises():
@@ -1132,6 +1205,564 @@ def test_payment_registration_crash_alerts_admin_once_and_continues():
     assert block.rstrip().endswith("continue")
 
 
+@pytest.mark.parametrize(
+    ("status", "expected_status"),
+    [(status, status) for status in (
+        "sending", "delivery_uncertain", "offer_sent", "offer_pending_confirmation",
+        "completed", "refund_review",
+    )] + [("awaiting_input", "awaiting_input")],
+)
+def test_replayed_payment_with_different_buyer_preserves_delivery_state(status, expected_status):
+    import contextlib
+    import copy
+    import delivery_lifecycle
+    import funpay_orders
+
+    record = {
+        "key": "fp-order-ABC123", "node_id": "77", "buyer": "Buyer",
+        "buyer_id": "555", "status": status, "delivery_attempt_id": "attempt",
+        "reservation": {"asset_ids": ["1001"]},
+    }
+    data = {"orders": {record["key"]: record}}
+    persisted = []
+    reserve = Mock()
+    register = _function_from_bot(
+        "register_funpay_payment",
+        {
+            "funpay_orders_lock": contextlib.nullcontext(),
+            "load_funpay_orders": lambda: data,
+            "extract_order_number": funpay_orders.extract_order_number,
+            "register_payment": funpay_orders.register_payment,
+            "save_json": lambda _path, value: persisted.append(copy.deepcopy(value)),
+            "FP_ORDERS_FILE": "unused",
+            "reserve_funpay_order": reserve,
+            "logging": logging,
+        },
+    )
+
+    returned, created = register(
+        "77", "Buyer", "Заказ #ABC123 оплачен", 1, 1, buyer_id="999"
+    )
+
+    assert returned is record and created is False
+    assert record["buyer_identity_conflict"] is True
+    assert record["status"] == expected_status
+    assert persisted[-1]["orders"][record["key"]]["status"] == expected_status
+    reserve.assert_not_called()
+    if status == "sending":
+        restarted = copy.deepcopy(persisted[-1]["orders"][record["key"]])
+        assert delivery_lifecycle.recover_interrupted_delivery(
+            restarted, state_field="status", uncertain_state="delivery_uncertain"
+        )
+        assert restarted["status"] == "delivery_uncertain"
+        result = delivery_lifecycle.complete_delivery_attempt(
+            record, state_field="status", attempt_id="attempt", outcome="unknown",
+            offer_id=None, sent_state="offer_sent", uncertain_state="delivery_uncertain",
+            failed_state="retry_required", created_unconfirmed_state="offer_pending_confirmation",
+            asset_ids_field="reservation.asset_ids",
+            preserve_state_if=lambda current: bool(current.get("funpay_refunded"))
+            or current.get("status") == "identity_review",
+        )
+        assert result == record["status"] == "delivery_uncertain"
+
+
+def test_replayed_payment_conflict_preserves_ownership_and_blocks_delivery():
+    import contextlib
+    import copy
+    import funpay_orders
+
+    record = {
+        "key": "fp-order-ABC123", "node_id": "77", "buyer": "Original",
+        "buyer_id": "555", "status": "reserved", "delivery_attempt_id": "attempt",
+        "reservation": {"asset_ids": ["1001"]},
+    }
+    data = {"orders": {record["key"]: record}}
+    before = copy.deepcopy(record)
+    persisted = []
+    reserve = Mock()
+    transport = Mock()
+    common = {
+        "funpay_orders_lock": contextlib.nullcontext(),
+        "load_funpay_orders": lambda: data,
+        "save_json": lambda _path, value: persisted.append(copy.deepcopy(value)),
+        "FP_ORDERS_FILE": "unused",
+    }
+    register = _function_from_bot("register_funpay_payment", {
+        **common,
+        "extract_order_number": funpay_orders.extract_order_number,
+        "register_payment": funpay_orders.register_payment,
+        "reserve_funpay_order": reserve,
+        "logging": logging,
+    })
+    returned, created = register(
+        "88", "Different", "Заказ #ABC123 оплачен", 1, 1, buyer_id="999"
+    )
+    assert returned is record and not created
+    assert record == {**before, "buyer_identity_conflict": True}
+    assert persisted[-1]["orders"][record["key"]] == record
+    reserve.assert_not_called()
+
+    record_input = _function_from_bot("record_funpay_buyer_input", {
+        **common, "re": re, "logging": logging,
+        "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "get_funpay_delivery_policy": lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+    })
+    _, result, _ = record_input(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", selected_order_key=record["key"], buyer_name="Original",
+        buyer_id="555", offer_transport=transport,
+    )
+    assert result == "identity_review"
+    assert record == {**before, "buyer_identity_conflict": True}
+    transport.assert_not_called()
+
+
+def test_funpay_unconfirmed_offer_remains_blocked_after_restart_and_replays():
+    import contextlib
+    import copy
+    import delivery_lifecycle
+    import funpay_orders
+
+    order = {
+        "key": "fp-order-ABC123", "node_id": "77", "buyer": "Buyer1",
+        "buyer_id": "555", "status": "sending", "delivery_attempt_id": "attempt",
+        "reservation": {"asset_ids": ["1001"]}, "delivery_input_ids": ["77:11"],
+    }
+    assert delivery_lifecycle.complete_delivery_attempt(
+        order, state_field="status", attempt_id="attempt", outcome="created_unconfirmed",
+        offer_id="98765", sent_state="offer_sent", uncertain_state="delivery_uncertain",
+        failed_state="retry_required", created_unconfirmed_state="offer_pending_confirmation",
+        asset_ids_field="reservation.asset_ids",
+    ) == "offer_pending_confirmation"
+    stored = {"orders": {order["key"]: copy.deepcopy(order)}}
+    vouchers = {"vouchers": {"TEST": {
+        "used": True, "delivery_state": "created_unconfirmed",
+        "reserved_asset_ids": ["2001"], "steam_trade_offer_id": "98766",
+    }}}
+    vouchers_before = copy.deepcopy(vouchers)
+    reserve = Mock()
+    pick = Mock()
+    transport = Mock()
+
+    def load():
+        return copy.deepcopy(stored)
+
+    def save(_path, data):
+        stored.clear()
+        stored.update(copy.deepcopy(data))
+
+    common = {
+        "funpay_orders_lock": contextlib.nullcontext(),
+        "load_funpay_orders": load, "save_json": save, "FP_ORDERS_FILE": "unused",
+        "reserve_funpay_order": reserve, "pick_cards_for_sets": pick,
+        "logging": logging,
+    }
+    restart = _function_from_bot("recover_interrupted_funpay_deliveries", {
+        **common, "delivery_lock": contextlib.nullcontext(),
+        "load_voucher_database": lambda: copy.deepcopy(vouchers),
+        "recover_interrupted_delivery": delivery_lifecycle.recover_interrupted_delivery,
+        "bot": SimpleNamespace(send_message=Mock()),
+    })
+    restart()
+    assert stored["orders"][order["key"]] == order
+    assert vouchers == vouchers_before
+    assert funpay_orders.filter_reserved_assets(
+        {"games": {"game": {"card": ["1001", "1002"]}}}, stored["orders"],
+        vouchers["vouchers"],
+    )["games"]["game"]["card"] == ["1002"]
+    assert funpay_orders.reserved_asset_owners(stored["orders"], vouchers["vouchers"])["2001"] == "код TEST"
+
+    payment = _function_from_bot("register_funpay_payment", {
+        **common, "extract_order_number": funpay_orders.extract_order_number,
+        "register_payment": funpay_orders.register_payment,
+    })
+    record_input = _function_from_bot("record_funpay_buyer_input", {
+        **common, "re": re, "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "get_funpay_delivery_policy": lambda: {
+            "allow_chat_trade_url": True, "auto_delivery": True,
+        },
+        "find_open_order_for_chat": funpay_orders.find_open_order_for_chat,
+        "open_orders_for_chat": funpay_orders.open_orders_for_chat,
+    })
+    payment_text = "Покупатель Buyer1 оплатил заказ #ABC123. Steam карточки, 1 сет"
+    record, created = payment("77", "Buyer1", payment_text, 1, 1, buyer_id="555")
+    assert not created and record["status"] == "offer_pending_confirmation"
+    record, result, detail = record_input(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", selected_order_key=order["key"], buyer_name="Buyer1",
+        buyer_id="555", message_id=12, offer_transport=transport,
+    )
+    assert result == "duplicate"
+    assert record["status"] == "offer_pending_confirmation"
+    record, result, detail = record_input(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", buyer_name="Buyer1", buyer_id="999", message_id=13,
+        offer_transport=transport,
+    )
+    assert record is None and result == "unmatched"
+
+    record, created = payment("77", "Buyer1", payment_text, 1, 1, buyer_id="999")
+    assert not created and record["buyer_identity_conflict"] is True
+    assert record["status"] == "offer_pending_confirmation"
+    record, result, detail = record_input(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", selected_order_key=order["key"], buyer_name="Buyer1",
+        buyer_id="999", message_id=14, offer_transport=transport,
+    )
+    assert result == "duplicate" and record["buyer_identity_conflict"] is True
+    assert stored["orders"][order["key"]]["steam_trade_offer_id"] == "98765"
+    assert stored["orders"][order["key"]]["reservation"]["asset_ids"] == ["1001"]
+    assert stored["orders"][order["key"]]["status"] == "offer_pending_confirmation"
+    assert stored["orders"][order["key"]]["buyer_identity_conflict"] is True
+    reserve.assert_not_called()
+    pick.assert_not_called()
+    transport.assert_not_called()
+
+
+@pytest.mark.parametrize("used", [True, False])
+def test_unconfirmed_voucher_delivery_cannot_select_or_send_again(used):
+    import contextlib
+    import funpay_orders
+
+    voucher = {
+        "used": used, "delivery_state": "created_unconfirmed",
+        "reserved_asset_ids": ["1001"], "steam_trade_offer_id": "98765",
+    }
+    pick = Mock()
+    transport = Mock()
+    save = Mock()
+    execute = _function_from_bot("execute_delivery", {
+        "re": re, "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "delivery_lock": contextlib.nullcontext(),
+        "load_voucher_database": lambda: {"vouchers": {"TEST": voucher}},
+        "voucher_redemption_block_reason": funpay_orders.voucher_redemption_block_reason,
+        "pick_cards_for_sets": pick, "save_json": save,
+        "bot": SimpleNamespace(send_message=Mock()),
+    })
+
+    assert execute(
+        1, "TEST", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        offer_transport=transport,
+    ) is False
+    assert voucher["delivery_state"] == "created_unconfirmed"
+    assert voucher["reserved_asset_ids"] == ["1001"]
+    pick.assert_not_called()
+    transport.assert_not_called()
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["delivery_uncertain", "offer_pending_confirmation", "completed"])
+def test_funpay_voucher_unsafe_states_do_not_select_or_send(state):
+    import contextlib
+    import funpay_orders
+
+    voucher = {"platform": "funpay", "used": False, "delivery_state": state}
+    pick = Mock()
+    transport = Mock()
+    save = Mock()
+    execute = _function_from_bot("execute_delivery", {
+        "re": re, "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "delivery_lock": contextlib.nullcontext(),
+        "load_voucher_database": lambda: {"vouchers": {"TEST": voucher}},
+        "voucher_redemption_block_reason": funpay_orders.voucher_redemption_block_reason,
+        "pick_cards_for_sets": pick, "save_json": save,
+        "bot": SimpleNamespace(send_message=Mock()),
+    })
+
+    assert execute(
+        1, "TEST", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        offer_transport=transport,
+    ) is False
+    assert voucher["delivery_state"] == state
+    pick.assert_not_called()
+    transport.assert_not_called()
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("initial_status", ["sending", "delivery_uncertain"])
+def test_restart_quarantines_funpay_order_and_blocks_replayed_input(initial_status):
+    import contextlib
+    import copy
+    import delivery_lifecycle
+    import funpay_orders
+    from delivery_reconciliation import list_unresolved_deliveries
+
+    order = {
+        "key": "fp-order-ABC123", "node_id": "77", "buyer": "Buyer1",
+        "buyer_id": "555", "status": initial_status, "delivery_attempt_id": "attempt",
+        "reservation": {"asset_ids": ["1001"]}, "notes": [],
+    }
+    data = {"orders": {order["key"]: order}}
+    save = Mock()
+    restart = _function_from_bot("recover_interrupted_funpay_deliveries", {
+        "funpay_orders_lock": contextlib.nullcontext(), "delivery_lock": contextlib.nullcontext(),
+        "load_funpay_orders": lambda: data, "load_voucher_database": lambda: {"vouchers": {}},
+        "recover_interrupted_delivery": delivery_lifecycle.recover_interrupted_delivery,
+        "save_json": save, "FP_ORDERS_FILE": "unused",
+    })
+    restart()
+    assert order["status"] == "delivery_uncertain"
+    assert order["reservation"]["asset_ids"] == ["1001"]
+    if initial_status == "sending":
+        assert order["notes"] and save.call_count == 1
+    else:
+        save.assert_not_called()
+    before_second_restart = copy.deepcopy(order)
+    restart()
+    assert order == before_second_restart
+    assert list_unresolved_deliveries(data)[0]["status"] == "delivery_uncertain"
+
+    reserve = Mock()
+    transport = Mock()
+    payment = _function_from_bot("register_funpay_payment", {
+        "funpay_orders_lock": contextlib.nullcontext(), "load_funpay_orders": lambda: data,
+        "extract_order_number": funpay_orders.extract_order_number,
+        "register_payment": funpay_orders.register_payment, "save_json": save,
+        "FP_ORDERS_FILE": "unused", "reserve_funpay_order": reserve, "logging": logging,
+    })
+    record_input = _function_from_bot("record_funpay_buyer_input", {
+        "re": re, "logging": logging, "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "funpay_orders_lock": contextlib.nullcontext(), "load_funpay_orders": lambda: data,
+        "get_funpay_delivery_policy": lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+        "find_open_order_for_chat": funpay_orders.find_open_order_for_chat,
+        "reserve_funpay_order": reserve,
+    })
+    _, created = payment("77", "Buyer1", "Заказ #ABC123 оплачен", 1, 1, buyer_id="555")
+    assert created is False
+    _, result, _ = record_input(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", buyer_name="Buyer1", buyer_id="555",
+        message_id=12, offer_transport=transport,
+    )
+    assert result == "uncertain" and order["status"] == "delivery_uncertain"
+    reserve.assert_not_called()
+    transport.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_state", "retryable"),
+    [("failed", "uncertain", False), ("unknown", "uncertain", False),
+     ("failed_before_send", "failed", True)],
+)
+def test_funpay_voucher_failure_recovery_requires_pre_send_proof(outcome, expected_state, retryable):
+    import contextlib
+    import copy
+    import delivery_lifecycle
+    import funpay_orders
+
+    voucher = {"platform": "funpay", "sets": 1, "used": False}
+    database = {"vouchers": {"TEST": voucher}}
+    transport = Mock(return_value=(outcome, "simulated", None))
+    execute = _function_from_bot("execute_delivery", {
+        "re": re, "time": time, "logging": logging,
+        "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "delivery_lock": contextlib.nullcontext(), "load_voucher_database": lambda: database,
+        "voucher_redemption_block_reason": funpay_orders.voucher_redemption_block_reason,
+        "load_funpay_orders": lambda: {"orders": {}},
+        "pick_cards_for_sets": lambda *_args, **_kwargs: (
+            ["1001"], ({"steam_account": {}}, {}, {}), None
+        ),
+        "begin_delivery_attempt": delivery_lifecycle.begin_delivery_attempt,
+        "complete_delivery_attempt": delivery_lifecycle.complete_delivery_attempt,
+        "begin_delivery_transport": lambda: True, "finish_delivery_transport": lambda: None,
+        "save_json": Mock(), "DB_FILE": "unused", "pending_customer_codes": {},
+        "bot": SimpleNamespace(send_message=Mock()),
+    })
+    url = "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234"
+    assert execute(
+        1, "TEST", url, offer_transport=transport, report_pre_send_failure=True,
+    ) is False
+    assert transport.call_args.kwargs == {"report_pre_send_failure": True}
+    assert voucher["delivery_state"] == expected_state
+    assert (funpay_orders.voucher_redemption_block_reason(voucher) is None) is retryable
+    if retryable:
+        assert voucher["reserved_asset_ids"] == ["1001"]
+        assert voucher["delivery_pre_send_failure_attempt_id"] == voucher["delivery_attempt_id"]
+    else:
+        assert voucher["reserved_asset_ids"] == ["1001"]
+    saved = copy.deepcopy(voucher)
+    assert not delivery_lifecycle.recover_interrupted_delivery(
+        voucher, state_field="delivery_state", uncertain_state="uncertain"
+    )
+    assert voucher == saved
+    if not retryable:
+        assert execute(1, "TEST", url, offer_transport=transport) is False
+        transport.assert_called_once()
+
+
+def _funpay_voucher_retry_setup(voucher):
+    import contextlib
+    import copy
+    import delivery_lifecycle
+    import funpay_orders
+
+    assets = ["1001", "1002", "1003", "1004", "1005"]
+    account = {"account_id": "test", "steam_id": "76561198000000000"}
+    cache = {
+        "steam_account": account,
+        "updated_at": time.time(),
+        "games": {"Game": {f"Card {i}": [asset] for i, asset in enumerate(assets)}},
+    }
+    database = {"vouchers": {"TEST": voucher}}
+    orders = {"orders": {}}
+    pick = Mock(return_value=(
+        list(assets), (copy.deepcopy(cache), ["Game (1 сет. по 5 карт)"], []), None
+    ))
+    transport = Mock(return_value=("failed_before_send", "simulated", None))
+    messenger = SimpleNamespace(send_message=Mock())
+    execute = _function_from_bot("execute_delivery", {
+        "re": re, "time": time, "logging": logging,
+        "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "delivery_lock": contextlib.nullcontext(), "load_voucher_database": lambda: database,
+        "voucher_redemption_block_reason": funpay_orders.voucher_redemption_block_reason,
+        "load_funpay_orders": lambda: orders,
+        "pick_cards_for_sets": pick,
+        "load_verified_inventory_cache": lambda: (cache, "cache.json", None),
+        "reservation_matches_cache": lambda binding, current: binding == current["steam_account"],
+        "inventory_cache_freshness_error": funpay_orders.inventory_cache_freshness_error,
+        "reserved_asset_owners": funpay_orders.reserved_asset_owners,
+        "load_voucher_reservations": lambda: database["vouchers"],
+        "apply_reserved_assets_to_cache": lambda current, vouchers: funpay_orders.filter_reserved_assets(
+            current, orders["orders"], vouchers
+        ),
+        "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "begin_delivery_attempt": delivery_lifecycle.begin_delivery_attempt,
+        "complete_delivery_attempt": delivery_lifecycle.complete_delivery_attempt,
+        "begin_delivery_transport": lambda: True, "finish_delivery_transport": lambda: None,
+        "save_json": Mock(), "DB_FILE": "unused", "pending_customer_codes": {},
+        "bot": messenger,
+    })
+    return SimpleNamespace(
+        execute=execute, voucher=voucher, cache=cache, orders=orders,
+        assets=assets, pick=pick, transport=transport, bot=messenger,
+        url="https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+    )
+
+
+def test_funpay_voucher_pre_send_retry_reuses_reservation_and_blocks_ambiguous_replay():
+    env = _funpay_voucher_retry_setup({"platform": "funpay", "sets": 1, "used": False})
+
+    assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    assert env.voucher["reserved_asset_ids"] == env.assets
+    assert env.voucher["delivery_state"] == "failed"
+    env.pick.assert_called_once()
+    env.transport.assert_called_once()
+
+    env.transport.return_value = ("unknown", "simulated", None)
+    assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    assert env.pick.call_count == 1
+    assert env.transport.call_count == 2
+    assert env.transport.call_args.args[1] == env.assets
+    assert env.voucher["reserved_asset_ids"] == env.assets
+    assert env.voucher["delivery_state"] == "uncertain"
+
+    for _ in range(2):
+        assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    assert env.pick.call_count == 1
+    assert env.transport.call_count == 2
+    assert env.voucher["reserved_asset_ids"] == env.assets
+
+
+@pytest.mark.parametrize("damage", ["missing", "incomplete", "duplicate", "account", "conflict", "stale"])
+def test_funpay_voucher_retry_invalid_reservation_requires_manual_review(damage):
+    env = _funpay_voucher_retry_setup({"platform": "funpay", "sets": 1, "used": False})
+    assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    env.pick.reset_mock()
+    env.transport.reset_mock()
+    if damage == "missing":
+        env.voucher.pop("reserved_asset_ids")
+    elif damage == "incomplete":
+        env.cache["games"]["Game"]["Card 0"] = []
+    elif damage == "duplicate":
+        env.voucher["reserved_asset_ids"].append(env.assets[0])
+    elif damage == "account":
+        env.voucher["steam_account"] = {"account_id": "other", "steam_id": "76561198000000000"}
+    elif damage == "conflict":
+        env.orders["orders"]["other"] = {"reservation": {"asset_ids": [env.assets[0]]}}
+    else:
+        env.cache["updated_at"] = 1
+    before = __import__("copy").deepcopy(env.voucher)
+
+    for _ in range(2):
+        assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    assert env.voucher == before
+    env.pick.assert_not_called()
+    env.transport.assert_not_called()
+    assert "ручн" in env.bot.send_message.call_args.args[1].lower()
+
+
+@pytest.mark.parametrize("state", ["unknown", "uncertain", "created_unconfirmed", "offer_pending_confirmation"])
+def test_funpay_voucher_ambiguous_retry_keeps_reservation_without_transport(state):
+    env = _funpay_voucher_retry_setup({
+        "platform": "funpay", "sets": 1, "used": False,
+        "delivery_state": state, "reserved_asset_ids": ["1001"],
+    })
+    for _ in range(2):
+        assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    assert env.voucher["reserved_asset_ids"] == ["1001"]
+    env.pick.assert_not_called()
+    env.transport.assert_not_called()
+
+
+def test_funpay_voucher_repeated_pre_send_retry_keeps_same_reservation():
+    env = _funpay_voucher_retry_setup({"platform": "funpay", "sets": 1, "used": False})
+    for _ in range(3):
+        assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+        assert env.voucher["reserved_asset_ids"] == env.assets
+        assert env.voucher["delivery_state"] == "failed"
+    env.pick.assert_called_once()
+    assert env.transport.call_count == 3
+    assert all(call.args[1] == env.assets for call in env.transport.call_args_list)
+
+
+def test_funpay_voucher_successful_retry_uses_same_reservation_once():
+    env = _funpay_voucher_retry_setup({"platform": "funpay", "sets": 1, "used": False})
+    assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    env.transport.return_value = ("sent", "simulated", "98765")
+
+    assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is True
+    assert env.voucher["reserved_asset_ids"] == env.assets
+    assert env.voucher["steam_trade_offer_id"] == "98765"
+    assert env.voucher["delivery_state"] == "sent"
+    assert env.transport.call_args.args[1] == env.assets
+    assert env.execute(1, "TEST", env.url, offer_transport=env.transport) is False
+    env.pick.assert_called_once()
+    assert env.transport.call_count == 2
+
+
+@pytest.mark.parametrize("platform", [None, "funpay"])
+def test_voucher_known_steam_offer_blocks_retry_even_with_failed_state(platform):
+    import contextlib
+    import funpay_orders
+
+    voucher = {
+        "used": False, "delivery_state": "failed", "steam_trade_offer_id": "98765",
+        "sets": 1,
+    }
+    if platform is not None:
+        voucher["platform"] = platform
+    pick = Mock()
+    transport = Mock()
+    save = Mock()
+    execute = _function_from_bot("execute_delivery", {
+        "re": re, "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "delivery_lock": contextlib.nullcontext(),
+        "load_voucher_database": lambda: {"vouchers": {"TEST": voucher}},
+        "voucher_redemption_block_reason": funpay_orders.voucher_redemption_block_reason,
+        "pick_cards_for_sets": pick, "save_json": save,
+        "bot": SimpleNamespace(send_message=Mock()),
+    })
+
+    assert execute(
+        1, "TEST", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        offer_transport=transport,
+    ) is False
+    assert voucher["steam_trade_offer_id"] == "98765"
+    pick.assert_not_called()
+    transport.assert_not_called()
+    save.assert_not_called()
+
+
 def test_admin_selected_order_duplicate_or_in_progress_is_answered():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     start = source.index("selected_order_key=selected_order_key,")
@@ -1191,12 +1822,13 @@ def test_funpay_happy_path_reaches_transport_checkpoint_with_bound_order():
 
     checkpoint = []
 
-    def transport(url, assets, label):
+    def transport(url, assets, label, *, report_pre_send_failure=False):
         # SAFE CHECKPOINT: the attempt exists and nothing has been sent yet.
         checkpoint.append({
             "url": url, "assets": list(assets), "label": label,
             "status": record["status"], "attempt": record.get("delivery_attempt_id"),
             "partner": record.get("steam_partner_id"), "offer": record.get("steam_trade_offer_id"),
+            "report_pre_send_failure": report_pre_send_failure,
         })
         return "unknown", "stubbed transport: nothing sent", None
 
@@ -1217,13 +1849,14 @@ def test_funpay_happy_path_reaches_transport_checkpoint_with_bound_order():
     result_record, result, _detail = record_input(
         "77", funpay_orders.extract_steam_trade_url(buyer_message["text"]), "chat_trade_url",
         buyer_name="Buyer1", buyer_id=buyer_message["author_id"],
-        offer_transport=transport, message_id=buyer_message["id"],
+        offer_transport=transport, report_pre_send_failure=True, message_id=buyer_message["id"],
     )
 
     assert len(checkpoint) == 1
     point = checkpoint[0]
     assert point["status"] == "sending" and point["attempt"]
     assert point["partner"] == "222" and point["offer"] is None
+    assert point["report_pre_send_failure"] is True
     assert point["assets"] == ["1001", "1002"] and point["label"] == "FunPay-ABC123"
     assert result_record is record and record["delivery_buyer_name"] == "buyer1"
     # The stub reported an unknown outcome, so the order fails closed (no second send).
@@ -1284,7 +1917,7 @@ def test_funpay_polling_happy_path_reaches_transport_checkpoint():
         record["status"] = "reserved"
         return True, "ok"
 
-    def transport(url, assets, label):
+    def transport(url, assets, label, *, report_pre_send_failure=False):
         # SAFE CHECKPOINT: the attempt exists, nothing has been sent.
         order = data["orders"]["fp-order-ABC123"]
         checkpoint.append({
@@ -1473,7 +2106,7 @@ def test_funpay_polling_handles_url_then_plain_text_one_message_at_a_time(url_fo
         record["status"] = "reserved"
         return True, "ok"
 
-    def transport(trade_url, assets, label):
+    def transport(trade_url, assets, label, *, report_pre_send_failure=False):
         transport_calls.append(label)
         transported_urls.append(trade_url)
         return "unknown", "stubbed transport: nothing sent", None
@@ -1624,7 +2257,7 @@ def test_funpay_polling_handles_trade_url_in_empty_anchor():
     assert [call.args[0] for call in extract.call_args_list] == ["", fragment]
     record.assert_called_once_with(
         "77", url, "chat_trade_url", buyer_name="Buyer1", buyer_id=555,
-        offer_transport=transport, message_id=11,
+        offer_transport=transport, report_pre_send_failure=True, message_id=11,
     )
     transport.assert_not_called()
 
@@ -1684,7 +2317,7 @@ def test_unmatched_trade_url_stays_retryable_while_newer_message_is_delivered():
         record["status"] = "reserved"
         return True, "ok"
 
-    def transport(trade_url, assets, label):
+    def transport(trade_url, assets, label, *, report_pre_send_failure=False):
         transport_calls.append(label)
         return "unknown", "stubbed transport: nothing sent", None
 
@@ -1973,6 +2606,201 @@ def test_funpay_lot_raise_failure_keeps_confirmed_connection_online():
     assert state["user_id"] == 7
 
 
+def test_funpay_worker_recovers_after_temporary_connection_and_polling_errors(caplog):
+    import html as html_module
+
+    state = {
+        "online": False, "error": None, "user_id": None, "last_ping": "Never",
+        "last_raise": "Not run", "csrf_token": None, "phpsessid": None,
+    }
+
+    class Clock:
+        now = 1000
+        sleeps = 0
+
+        def time(self):
+            return self.now
+
+        def strftime(self, _format):
+            return f"ping-{self.now}"
+
+        def is_set(self):
+            return False
+
+        def wait(self, seconds):
+            assert seconds == 15
+            self.sleeps += 1
+            if self.sleeps == 3:
+                raise StopIteration
+            self.now += 180
+
+    clock = Clock()
+    response = SimpleNamespace(text='<body data-app-data="{&quot;userId&quot;: 7}">')
+    session = SimpleNamespace(
+        cookies={},
+        get=Mock(side_effect=[response, RuntimeError("temporary network failure"), response]),
+    )
+    ping = _function_from_bot(
+        "funpay_ping_and_raise",
+        {
+            "require_production_operation": lambda *_args: None,
+            "get_fp_session": lambda: (session, {"last_raise_attempt_ts": 1000}, None),
+            "fp_state": state, "re": re, "html": html_module, "json": json,
+            "time": clock,
+        },
+    )
+    snapshots = []
+
+    def poll():
+        snapshots.append((state["online"], state["error"], state["last_ping"]))
+        if len(snapshots) == 2:
+            raise RuntimeError("temporary polling failure")
+
+    worker = _function_from_bot(
+        "funpay_background_worker",
+        {
+            "migrate_funpay_delivery_config": Mock(),
+            "recover_interrupted_funpay_deliveries": Mock(),
+            "load_json": lambda *_args: {"golden_key": "test-key"},
+            "FP_CONFIG_FILE": "unused",
+            "funpay_ping_and_raise": ping,
+            "funpay_check_unread_chats": poll,
+            "funpay_stop_event": clock,
+            "time": clock,
+            "logging": logging,
+        },
+    )
+
+    with caplog.at_level(logging.ERROR), pytest.raises(StopIteration):
+        worker()
+
+    assert snapshots[0] == (True, None, "ping-1000")
+    assert snapshots[1][0] is False and "temporary network failure" in snapshots[1][1]
+    assert snapshots[1][2] == "ping-1000"
+    assert snapshots[2] == (True, None, "ping-1360")
+    assert session.get.call_count == 3
+    assert "Ошибка фонового цикла FunPay" in caplog.text
+
+
+def test_funpay_worker_stops_after_current_poll():
+    stop_event = threading.Event()
+    poll = Mock(side_effect=stop_event.set)
+    load_config = Mock(return_value={"golden_key": "test-key"})
+    recovery = Mock()
+    worker = _function_from_bot(
+        "funpay_background_worker",
+        {
+            "migrate_funpay_delivery_config": Mock(),
+            "recover_interrupted_funpay_deliveries": recovery,
+            "load_json": load_config,
+            "FP_CONFIG_FILE": "unused",
+            "funpay_ping_and_raise": Mock(),
+            "funpay_check_unread_chats": poll,
+            "funpay_stop_event": stop_event,
+            "time": time,
+            "logging": logging,
+        },
+    )
+
+    worker()
+
+    recovery.assert_called_once()
+    poll.assert_called_once_with()
+    load_config.assert_called_once()
+
+
+def test_funpay_worker_does_not_poll_when_recovery_fails(caplog):
+    recovery = Mock(side_effect=RuntimeError("recovery failed"))
+    load_config = Mock()
+    poll = Mock()
+    worker = _function_from_bot(
+        "funpay_background_worker",
+        {
+            "migrate_funpay_delivery_config": Mock(),
+            "recover_interrupted_funpay_deliveries": recovery,
+            "load_json": load_config,
+            "funpay_check_unread_chats": poll,
+            "logging": logging,
+        },
+    )
+
+    with caplog.at_level(logging.ERROR):
+        worker()
+
+    recovery.assert_called_once()
+    load_config.assert_not_called()
+    poll.assert_not_called()
+    assert "Не удалось инициализировать безопасный процесс выдачи FunPay" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("start_fails", "still_running"),
+    [(False, False), (False, True), (True, False)],
+)
+def test_funpay_worker_is_joined_before_instance_mutex_release(start_fails, still_running, caplog):
+    source = (ROOT / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    shutdown = next(
+        node for node in module.body
+        if isinstance(node, ast.Try)
+        and any(
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "release_python_instance_mutex"
+            for call in ast.walk(node)
+        )
+    )
+    events = []
+    stop_event = threading.Event()
+
+    class Worker:
+        def start(self):
+            events.append("start")
+            if start_fails:
+                raise RuntimeError("thread start failed")
+
+        def join(self, timeout=None):
+            assert stop_event.is_set()
+            events.append(("join", timeout))
+
+        def is_alive(self):
+            return still_running
+
+    def release(_handle):
+        assert stop_event.is_set()
+        events.append("release")
+
+    namespace = {
+        "threading": SimpleNamespace(Thread=lambda **_kwargs: Worker()),
+        "funpay_background_worker": Mock(),
+        "funpay_stop_event": stop_event,
+        "funpay_worker": None,
+        "start_playerok_monitor": Mock(),
+        "bot": SimpleNamespace(infinity_polling=Mock()),
+        "restart_requested": False,
+        "stop_accepting_delivery_transports": lambda: events.append("stop_transports"),
+        "wait_for_delivery_transports": lambda: events.append("wait_transports"),
+        "release_python_instance_mutex": release,
+        "_instance_mutex": object(),
+        "logging": logging,
+    }
+    code = compile(ast.Module(body=[shutdown], type_ignores=[]), "bot.py", "exec")
+
+    if start_fails:
+        with pytest.raises(RuntimeError, match="thread start failed"):
+            exec(code, namespace)
+    else:
+        exec(code, namespace)
+
+    expected = ["start", "stop_transports", "wait_transports"]
+    if not start_fails:
+        expected.append(("join", 30))
+        if still_running:
+            expected.append(("join", None))
+    assert ("retaining the instance mutex" in caplog.text) is still_running
+    assert events == expected + ["release"]
+
+
 def test_fp_key_with_whitespace_is_rejected_without_saving():
     config = {"golden_key": "a" * 32}
     called = []
@@ -2014,6 +2842,8 @@ def test_funpay_retry_with_other_steam_account_is_reported_and_not_sent():
         "key": "k1", "node_id": "77", "status": "retry_required", "buyer": "Buyer",
         "buyer_id": "5", "steam_partner_id": "111", "funpay_order_number": "ABC",
         "reservation": {"asset_ids": ["1001"]},
+        "delivery_outcome": "failed", "delivery_attempt_id": "attempt",
+        "delivery_pre_send_failure_attempt_id": "attempt", "delivery_attempt_finished_at": 1,
     }
     data = {"orders": {"k1": record}}
     saved, transport_calls = [], []
@@ -2048,6 +2878,105 @@ def test_funpay_retry_with_other_steam_account_is_reported_and_not_sent():
     assert result[1] == "recipient_mismatch"
     assert record["status"] == "retry_required" and record["steam_partner_id"] == "111"
     assert not transport_calls and not saved
+
+
+@pytest.mark.parametrize(
+    ("outcome", "proof", "offer_id"),
+    [
+        (None, "attempt", None),
+        ("unknown", "attempt", None),
+        ("uncertain", "attempt", None),
+        ("sending", "attempt", None),
+        ("created_unconfirmed", "attempt", None),
+        ("failed", None, None),
+        ("failed", "other-attempt", None),
+        ("failed", "attempt", "98765"),
+    ],
+)
+def test_funpay_retry_requires_pre_send_failure_evidence(outcome, proof, offer_id):
+    import contextlib
+    import funpay_orders
+
+    record = {
+        "key": "order", "node_id": "77", "buyer": "Buyer", "buyer_id": "5",
+        "status": "retry_required", "delivery_attempt_id": "attempt",
+        "delivery_attempt_finished_at": 1, "delivery_outcome": outcome,
+        "delivery_pre_send_failure_attempt_id": proof, "steam_trade_offer_id": offer_id,
+        "reservation": {"asset_ids": ["1001"]},
+    }
+    data = {"orders": {"order": record}}
+    reserve = Mock()
+    transport = Mock()
+    save = Mock()
+    fn = _function_from_bot("record_funpay_buyer_input", {
+        "re": re, "logging": logging,
+        "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "funpay_orders_lock": contextlib.nullcontext(),
+        "get_funpay_delivery_policy": lambda: {
+            "allow_chat_trade_url": True, "auto_delivery": True,
+        },
+        "load_funpay_orders": lambda: data,
+        "find_open_order_for_chat": funpay_orders.find_open_order_for_chat,
+        "reserve_funpay_order": reserve, "save_json": save,
+    })
+
+    returned, result, _ = fn(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", buyer_name="Buyer", buyer_id="5", offer_transport=transport,
+        message_id=12,
+    )
+
+    assert returned is record
+    assert result == ("duplicate" if offer_id else "review")
+    assert record["status"] == "retry_required"
+    assert record["reservation"]["asset_ids"] == ["1001"]
+    reserve.assert_not_called()
+    transport.assert_not_called()
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["failed", "unknown"])
+def test_funpay_unproven_transport_failure_is_uncertain(outcome):
+    import contextlib
+    import delivery_lifecycle
+    import funpay_orders
+
+    record = {
+        "key": "order", "node_id": "77", "buyer": "Buyer", "buyer_id": "5",
+        "status": "reserved", "reservation": {"asset_ids": ["1001"]},
+    }
+    data = {"orders": {"order": record}}
+    reserve = Mock()
+    transport = Mock(return_value=(outcome, "unconfirmed", None))
+    fn = _function_from_bot("record_funpay_buyer_input", {
+        "re": re, "logging": logging, "time": time,
+        "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "funpay_orders_lock": contextlib.nullcontext(),
+        "get_funpay_delivery_policy": lambda: {
+            "allow_chat_trade_url": True, "auto_delivery": True,
+        },
+        "load_funpay_orders": lambda: data, "save_json": Mock(), "FP_ORDERS_FILE": "unused",
+        "find_open_order_for_chat": funpay_orders.find_open_order_for_chat,
+        "reserve_funpay_order": reserve,
+        "reserved_asset_owners": lambda *_args: {"1001": "FunPay order"},
+        "load_voucher_reservations": lambda: {},
+        "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "begin_delivery_attempt": delivery_lifecycle.begin_delivery_attempt,
+        "complete_delivery_attempt": delivery_lifecycle.complete_delivery_attempt,
+        "begin_delivery_transport": lambda: True, "finish_delivery_transport": lambda: None,
+    })
+
+    _, result, _ = fn(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", buyer_name="Buyer", buyer_id="5", offer_transport=transport,
+        message_id=12,
+    )
+    assert result == "delivery_uncertain"
+    assert record["delivery_outcome"] == "unknown"
+    assert record["reservation"]["asset_ids"] == ["1001"]
+    assert "delivery_pre_send_failure_attempt_id" not in record
+    reserve.assert_not_called()
+    transport.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -2364,7 +3293,7 @@ def test_disabled_funpay_recovery_does_not_retry_failed_attempt_after_restart(di
         persisted.clear()
         persisted.update(copy.deepcopy(data))
 
-    transport = Mock(return_value=("failed", "stubbed failure", None))
+    transport = Mock(return_value=("failed_before_send", "stubbed failure", None))
     actual_record = _function_from_bot("record_funpay_buyer_input", {
         "re": re, "logging": logging, "time": time,
         "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
@@ -2397,6 +3326,11 @@ def test_disabled_funpay_recovery_does_not_retry_failed_attempt_after_restart(di
     env.watcher()
     assert transport.call_count == 1
     assert persisted["orders"]["order"]["status"] == "retry_required"
+    assert persisted["orders"]["order"]["delivery_outcome"] == "failed"
+    assert (
+        persisted["orders"]["order"]["delivery_pre_send_failure_attempt_id"]
+        == persisted["orders"]["order"]["delivery_attempt_id"]
+    )
     assert persisted["orders"]["order"]["delivery_input_ids"] == ["77:11"]
     assert "11" in env.config()["disabled_input_events"]["77"]
 
@@ -2480,6 +3414,62 @@ def test_disabled_funpay_same_message_respects_delivery_state(
     if expected in {"uncertain", "in_progress"}:
         assert record is order
     env.transport.assert_not_called()
+
+
+def test_funpay_uncertain_new_input_with_other_buyer_requires_manual_review():
+    import contextlib
+    import funpay_orders
+
+    order = {
+        "key": "order", "node_id": "77", "buyer": "Buyer1", "buyer_id": "555",
+        "status": "delivery_uncertain", "delivery_input_ids": ["77:11"],
+        "reservation": {"asset_ids": ["1001"]},
+    }
+    data = {"orders": {"order": order}}
+    reserve = Mock()
+    pick = Mock()
+    transport = Mock()
+    save = Mock()
+    actual_record = _function_from_bot("record_funpay_buyer_input", {
+        "re": re, "logging": logging,
+        "extract_steam_trade_url": funpay_orders.extract_steam_trade_url,
+        "funpay_orders_lock": contextlib.nullcontext(),
+        "get_funpay_delivery_policy": lambda: {
+            "allow_chat_trade_url": True, "auto_delivery": True,
+        },
+        "load_funpay_orders": lambda: data,
+        "find_open_order_for_chat": funpay_orders.find_open_order_for_chat,
+        "open_orders_for_chat": funpay_orders.open_orders_for_chat,
+        "reserve_funpay_order": reserve,
+        "pick_cards_for_sets": pick,
+        "save_json": save,
+    })
+
+    record, result, detail = actual_record(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake1234",
+        "chat_trade_url", buyer_name="Buyer1", buyer_id=999,
+        offer_transport=transport, message_id=12,
+    )
+
+    assert record is order
+    assert result == "buyer_mismatch"
+    assert "ID" in detail
+    assert order["status"] == "delivery_uncertain"
+    assert order["buyer_id"] == "555"
+    assert order["reservation"] == {"asset_ids": ["1001"]}
+    reserve.assert_not_called()
+    pick.assert_not_called()
+    transport.assert_not_called()
+    save.assert_not_called()
+
+    sent = []
+    report = _function_from_bot(
+        "_report_funpay_input_result",
+        {"bot": SimpleNamespace(send_message=lambda *args: sent.append(args))},
+    )
+    report(1, "77", record, result, detail, "chat_trade_url")
+    assert len(sent) == 1
+    assert "ручная проверка" in sent[0][1]
 
 
 def test_disabled_funpay_legacy_review_preserves_each_pending_input(disabled_funpay_polling):

@@ -50,6 +50,22 @@ def _validate_funpay_order_ledger(data: object) -> dict:
             raise FunPayOrderLedgerError(
                 "Журнал заказов FunPay содержит некорректный статус заказа."
             )
+        if "delivered_asset_ids" in record:
+            delivered = record["delivered_asset_ids"]
+            if (
+                not isinstance(delivered, list)
+                or not delivered
+                or any(
+                    not isinstance(asset, (str, int))
+                    or isinstance(asset, bool)
+                    or not str(asset).isdigit()
+                    for asset in delivered
+                )
+                or len({str(asset) for asset in delivered}) != len(delivered)
+            ):
+                raise FunPayOrderLedgerError(
+                    "Журнал заказов FunPay содержит некорректную историю переданных карточек."
+                )
         reservation = record.get("reservation")
         if reservation is None:
             continue
@@ -123,6 +139,17 @@ def _validate_funpay_order_ledger(data: object) -> dict:
     return data
 
 
+def _unique_ledger_object(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay содержит повторяющиеся поля."
+            )
+        result[key] = value
+    return result
+
+
 def _ensure_initialized_marker(marker_path: Path, content: str, subject: str) -> None:
     try:
         marker_content = marker_path.read_text(encoding="ascii")
@@ -163,8 +190,20 @@ def load_funpay_order_ledger(
 
     try:
         with ledger_path.open("r", encoding="utf-8") as ledger_file:
-            data = json.load(ledger_file)
+            data = json.load(ledger_file, object_pairs_hook=_unique_ledger_object)
     except FileNotFoundError:
+        try:
+            ledger_path.lstat()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise FunPayOrderLedgerError(
+                f"Не удалось проверить журнал FunPay ({type(exc).__name__})."
+            ) from exc
+        else:
+            raise FunPayOrderLedgerError(
+                "Журнал заказов FunPay существует, но недоступен."
+            )
         try:
             marker_exists = marker_path.exists()
             legacy_state_exists = any(Path(state_path).exists() for state_path in legacy_state_paths)
@@ -962,6 +1001,8 @@ def reserved_asset_owners(orders: dict, vouchers: dict) -> dict[str, str]:
             raise FunPayOrderLedgerError(
                 "Журнал заказов FunPay содержит некорректную запись."
             )
+        if "delivered_asset_ids" in record:
+            add_reservation(record["delivered_asset_ids"], f"FunPay {key}")
         if record.get("status") == "cancelled":
             continue
         reservation = record.get("reservation")
@@ -1030,13 +1071,31 @@ def voucher_redemption_block_reason(voucher: dict) -> str | None:
     if not isinstance(voucher, dict):
         return "Запись кода повреждена; автоматическая выдача небезопасна."
     state = str(voucher.get("delivery_state") or "").lower()
-    if voucher.get("trade_offer_id") or state in {
+    if voucher.get("platform", "funpay") == "funpay" and state in {
+        "delivery_uncertain", "offer_pending_confirmation", "completed", "unknown",
+    }:
+        return "Выдача кода требует ручной сверки; повторная отправка запрещена."
+    if voucher.get("platform", "funpay") == "funpay" and voucher.get("delivery_outcome") in {
+        "unknown", "created_unconfirmed", "sent",
+    }:
+        return "Результат предыдущей выдачи требует ручной сверки; повторная отправка запрещена."
+    if voucher.get("trade_offer_id") or (
+        voucher.get("platform", "funpay") == "funpay" and voucher.get("steam_trade_offer_id")
+    ) or state in {
         "sending", "uncertain", "sent", "created_unconfirmed"
     }:
         return (
             "У кода есть созданное или потенциально созданное Steam-предложение. "
             "Повторная выдача заблокирована, чтобы не отправить карточки дважды; проверь историю Steam."
         )
+    if voucher.get("platform", "funpay") == "funpay" and state == "failed" and (
+        voucher.get("delivery_outcome") != "failed"
+        or not voucher.get("delivery_attempt_id")
+        or voucher.get("delivery_pre_send_failure_attempt_id") != voucher.get("delivery_attempt_id")
+        or not voucher.get("delivery_attempt_finished_at")
+        or not voucher.get("reserved_asset_ids")
+    ):
+        return "Результат предыдущей попытки или её резерв не подтверждён; требуется ручная проверка Steam."
     if voucher.get("reserved_asset_ids") and state != "failed":
         return (
             "У кода есть зарезервированные карточки. Сначала проверь состояние предыдущей операции в Steam."
@@ -1049,6 +1108,8 @@ def voucher_reset_block_reason(voucher: dict) -> str | None:
     offer_block = voucher_redemption_block_reason(voucher)
     if offer_block:
         return offer_block
+    if voucher.get("platform", "funpay") == "funpay" and voucher.get("reserved_asset_ids"):
+        return "Резерв кода нельзя сбросить автоматически; требуется ручная проверка."
     if voucher.get("used"):
         return (
             "Код уже отмечен использованным. Автоматический сброс запрещён: сначала вручную "
@@ -1067,7 +1128,11 @@ def funpay_cold_start_blockers(orders: dict) -> list[tuple[str, str]]:
             blockers.append((str(key), "invalid_record"))
             continue
         status = str(record.get("status", "unknown"))
-        if status not in {"completed", "cancelled", "refunded"} or record.get("reservation"):
+        if (
+            status not in {"completed", "cancelled", "refunded"}
+            or record.get("reservation")
+            or "delivered_asset_ids" in record
+        ):
             blockers.append((str(key), status))
     return blockers
 
@@ -1111,14 +1176,29 @@ def is_funpay_system_message(html_fragment: str) -> bool:
     return False
 
 def extract_order_number(text: str) -> str | None:
-    """Extract a FunPay order identifier (which may contain letters)."""
+    """Extract a FunPay order identifier.
+
+    Unmarked identifiers must contain at least one digit to avoid
+    treating ordinary words as order numbers.
+    Explicitly marked identifiers may contain letters only, except known payment words.
+    """
     match = re.search(
-        r"(?:заказ(?:у|а|ом)?|order)\s*[№#]?\s*([A-Z0-9]{4,24})",
+        r"(?:заказ(?:у|а|ом)?|order)\s*([№#]?)\s*([A-Z0-9]{4,24})(?![A-Z0-9])",
         text or "",
         re.IGNORECASE,
     )
-    return match.group(1).upper() if match else None
+    if not match:
+        return None
 
+    marker = match.group(1)
+    order_number = match.group(2).upper()
+
+    if order_number in {"PAYMENT", "PAID", "STEAM", "FUNPAY"}:
+        return None
+    if not marker and not any(char.isdigit() for char in order_number):
+        return None
+
+    return order_number
 
 def payment_key(node_id: str, text: str) -> str:
     """Return a stable fallback key for payment messages without an order number."""
@@ -1171,6 +1251,17 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
     key = payment_key(node_id, text)
     existing = orders.get(key)
     if isinstance(existing, dict):
+        normalized_buyer_id = str(buyer_id).strip() if buyer_id is not None else None
+        existing_buyer_id = existing.get("buyer_id")
+        if (
+            normalized_buyer_id is not None
+            and existing_buyer_id is not None
+            and str(existing_buyer_id) != normalized_buyer_id
+        ):
+            existing["buyer_identity_conflict"] = True
+            return existing, False
+        if existing.get("buyer_identity_conflict"):
+            return existing, False
         # The order number is the stable FunPay identity. If FunPay exposes the
         # same still-unfulfilled payment under a new chat node, follow that
         # authenticated system event so the buyer's subsequent trade URL can match.
@@ -1182,20 +1273,9 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
             existing["node_id"] = str(node_id)
             existing["buyer"] = buyer
             existing["updated_at"] = int(time.time())
-        if buyer_id is not None:
-            normalized_buyer_id = str(buyer_id).strip()
-            existing_buyer_id = existing.get("buyer_id")
-            if existing_buyer_id is not None and str(existing_buyer_id) != normalized_buyer_id:
-                existing["buyer_identity_conflict"] = True
-                if existing.get("status") not in {
-                    "offer_sent", "offer_pending_confirmation", "completed",
-                    "delivery_uncertain", "refund_review",
-                }:
-                    existing["status"] = "identity_review"
-                    existing["updated_at"] = int(time.time())
-            elif existing_buyer_id is None and normalized_buyer_id:
-                existing["buyer_id"] = normalized_buyer_id
-                existing["updated_at"] = int(time.time())
+        if existing_buyer_id is None and normalized_buyer_id:
+            existing["buyer_id"] = normalized_buyer_id
+            existing["updated_at"] = int(time.time())
         return existing, False
 
     now = int(time.time())

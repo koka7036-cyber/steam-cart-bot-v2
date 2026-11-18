@@ -14,7 +14,12 @@ from delivery_reconciliation import (
     reconcile_delivery,
     validate_admin_audit_log,
 )
-from funpay_orders import FunPayOrderLedgerError, load_funpay_order_ledger
+from funpay_orders import (
+    FunPayOrderLedgerError,
+    filter_reserved_assets,
+    funpay_cold_start_blockers,
+    load_funpay_order_ledger,
+)
 
 
 ORDER_KEY = "fp-order-ABC123"
@@ -57,6 +62,7 @@ def _reconcile(ledger, *, outcome="success", offer_id="98765", **overrides):
         "offer_id": offer_id,
         "reason": "Проверено в Steam.",
         "confirmed": True,
+        "accepted": True,
         "asset_owners": {
             "1001": f"FunPay {ORDER_KEY}",
             "1002": f"FunPay {ORDER_KEY}",
@@ -85,6 +91,7 @@ def test_unresolved_delivery_view_is_read_only_and_minimal():
             "status": "delivery_uncertain",
             "asset_ids": ["1001", "1002"],
             "offer_id": None,
+            "delivery_outcome": "не зафиксирован",
         }
     ]
     result[0]["asset_ids"].clear()
@@ -122,6 +129,7 @@ def test_success_requires_offer_and_writes_audited_state_atomically():
     record = ledger["orders"][ORDER_KEY]
     assert record["status"] == "completed"
     assert record["reservation"] is None
+    assert record["delivered_asset_ids"] == ["1001", "1002"]
     assert record["admin_verified_offer_id"] == "98765"
     for field in (
         "buyer",
@@ -192,6 +200,53 @@ def test_reconciliation_requires_explicit_admin_confirmation():
     assert ledger == before
 
 
+def test_success_requires_explicit_accepted_confirmation():
+    ledger = _ledger()
+    before = copy.deepcopy(ledger)
+    persisted = []
+    with pytest.raises(DeliveryReconciliationError, match="принятия"):
+        _reconcile(ledger, accepted=False, persist=lambda value: persisted.append(value))
+    assert ledger == before and not persisted
+
+
+def test_success_cannot_complete_while_transport_is_sending():
+    ledger = _ledger("sending")
+    before = copy.deepcopy(ledger)
+    with pytest.raises(DeliveryReconciliationError, match="ещё выполняется"):
+        _reconcile(ledger)
+    assert ledger == before
+
+
+def test_accepted_success_after_sent_does_not_repeat_transport():
+    ledger = _ledger("reserved")
+    record = ledger["orders"][ORDER_KEY]
+    attempt = begin_delivery_attempt(
+        record, state_field="status", allowed_states={"reserved"},
+        recipient_field="steam_partner_id", recipient_id="76561198000000000",
+        asset_ids_field="reservation.asset_ids", buyer_field="delivery_buyer_name",
+        buyer_id="buyer name",
+    )
+    calls = []
+
+    def transport():
+        calls.append("sent")
+        return "sent", "98765"
+
+    outcome, offer_id = transport()
+    assert complete_delivery_attempt(
+        record, state_field="status", attempt_id=attempt, outcome=outcome,
+        offer_id=offer_id, sent_state="offer_sent", uncertain_state="delivery_uncertain",
+        failed_state="retry_required", created_unconfirmed_state="offer_pending_confirmation",
+        asset_ids_field="reservation.asset_ids",
+    ) == "offer_sent"
+    assert record["reservation"]["asset_ids"] == ["1001", "1002"]
+    first = _reconcile(ledger, outcome="success", offer_id=offer_id)
+    assert _reconcile(ledger, outcome="success", offer_id=offer_id) == first
+    assert ledger["orders"][ORDER_KEY]["reservation"] is None
+    assert ledger["orders"][ORDER_KEY]["delivered_asset_ids"] == ["1001", "1002"]
+    assert calls == ["sent"]
+
+
 def test_non_admin_cannot_authorize_reconciliation():
     assert is_reconciliation_admin(42, 42, 42, "private")
     assert not is_reconciliation_admin(42, 41, 42, "private")
@@ -199,16 +254,115 @@ def test_non_admin_cannot_authorize_reconciliation():
     assert not is_reconciliation_admin(None, 42, 42, "private")
 
 
-def test_repeated_resolution_is_rejected():
+def test_repeated_success_is_idempotent():
     ledger = _ledger()
-    _reconcile(ledger)
+    first = _reconcile(ledger)
     before = copy.deepcopy(ledger)
-
-    with pytest.raises(DeliveryReconciliationError, match="уже разрешён"):
-        _reconcile(ledger)
-
+    assert _reconcile(ledger) == first
     assert ledger == before
     assert len(ledger["delivery_admin_audit"]) == 1
+
+
+def test_legacy_completed_reservation_requires_new_accepted_confirmation():
+    ledger = _ledger()
+    reservation = copy.deepcopy(ledger["orders"][ORDER_KEY]["reservation"])
+    _reconcile(ledger)
+    record = ledger["orders"][ORDER_KEY]
+    record["reservation"] = reservation
+    record.pop("delivered_asset_ids")
+    before = copy.deepcopy(ledger)
+    with pytest.raises(DeliveryReconciliationError, match="принятия"):
+        _reconcile(ledger, outcome="confirm_sent", accepted=False)
+    assert ledger == before
+
+    event = _reconcile(ledger, outcome="confirm_sent")
+    assert event["old_state"] == event["new_state"] == "completed"
+    assert ledger["orders"][ORDER_KEY]["reservation"] is None
+    assert ledger["orders"][ORDER_KEY]["delivered_asset_ids"] == ["1001", "1002"]
+    assert len(ledger["delivery_admin_audit"]) == 2
+    assert _reconcile(ledger, outcome="confirm_sent") == event
+    assert len(ledger["delivery_admin_audit"]) == 2
+
+
+@pytest.mark.parametrize("status", ["delivery_uncertain", "uncertain", "created_unconfirmed", "offer_pending_confirmation"])
+def test_confirm_sent_releases_reservation_and_is_idempotent(status):
+    ledger = _ledger(status)
+    record = ledger["orders"][ORDER_KEY]
+    record["steam_trade_offer_id"] = "98765"
+    persist = []
+    first = _reconcile(
+        ledger, outcome="confirm_sent", offer_id="98765",
+        persist=lambda value: persist.append(copy.deepcopy(value)),
+    )
+    second = _reconcile(
+        ledger, outcome="confirm_sent", offer_id="98765",
+        persist=lambda value: persist.append(copy.deepcopy(value)),
+    )
+    assert first == second and len(persist) == 1
+    assert ledger["orders"][ORDER_KEY]["status"] == "completed"
+    assert ledger["orders"][ORDER_KEY]["reservation"] is None
+    assert ledger["orders"][ORDER_KEY]["delivered_asset_ids"] == ["1001", "1002"]
+    assert ledger["orders"][ORDER_KEY]["steam_trade_offer_id"] == "98765"
+    validate_admin_audit_log(ledger)
+
+
+def test_confirm_failed_before_send_requires_proof_and_rejects_replay():
+    ledger = _ledger("uncertain")
+    record = ledger["orders"][ORDER_KEY]
+    record.update({
+        "delivery_outcome": "failed",
+        "delivery_pre_send_failure_attempt_id": "attempt-1",
+        "delivery_attempt_finished_at": 1_700_000_001,
+    })
+    reservation = copy.deepcopy(record["reservation"])
+    event = _reconcile(ledger, outcome="confirm_failed_before_send", offer_id=None)
+    assert event["new_state"] == "retry_required"
+    assert ledger["orders"][ORDER_KEY]["reservation"] == reservation
+    with pytest.raises(DeliveryReconciliationError):
+        _reconcile(ledger, outcome="confirm_failed_before_send", offer_id=None)
+
+
+@pytest.mark.parametrize("status,offer_id,outcome", [
+    ("created_unconfirmed", "98765", "failed"),
+    ("offer_pending_confirmation", "98765", "failed"),
+    ("uncertain", "98765", "failed"),
+    ("uncertain", None, "unknown"),
+])
+def test_confirm_failed_before_send_rejects_possible_offer(status, offer_id, outcome):
+    ledger = _ledger(status)
+    record = ledger["orders"][ORDER_KEY]
+    record.update({
+        "steam_trade_offer_id": offer_id, "delivery_outcome": outcome,
+        "delivery_pre_send_failure_attempt_id": "attempt-1",
+        "delivery_attempt_finished_at": 1_700_000_001,
+    })
+    before = copy.deepcopy(ledger)
+    with pytest.raises(DeliveryReconciliationError):
+        _reconcile(ledger, outcome="confirm_failed_before_send", offer_id=None)
+    assert ledger == before
+
+
+@pytest.mark.parametrize("status", ["delivery_uncertain", "uncertain", "created_unconfirmed", "offer_pending_confirmation"])
+def test_keep_uncertain_is_read_only_and_preserves_reservation(status):
+    ledger = _ledger(status)
+    before = copy.deepcopy(ledger)
+    persisted = []
+    for _ in range(2):
+        result = _reconcile(
+            ledger, outcome="keep_uncertain", offer_id=None,
+            persist=lambda value: persisted.append(value),
+        )
+        assert result["new_state"] == status
+    assert ledger == before and not persisted
+
+
+def test_confirm_sent_rejects_different_legacy_offer():
+    ledger = _ledger("delivery_uncertain")
+    ledger["orders"][ORDER_KEY]["trade_offer_id"] = "99999"
+    before = copy.deepcopy(ledger)
+    with pytest.raises(DeliveryReconciliationError, match="offer ID"):
+        _reconcile(ledger, outcome="confirm_sent", offer_id="98765")
+    assert ledger == before
 
 
 def test_concurrent_resolution_commits_only_one_operation():
@@ -225,7 +379,7 @@ def test_concurrent_resolution_commits_only_one_operation():
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(resolve, ("b" * 32, "c" * 32)))
 
-    assert sum(result is not None for result in results) == 1
+    assert results[0] == results[1]
     assert len(ledger["delivery_admin_audit"]) == 1
     validate_admin_audit_log(ledger)
 
@@ -257,7 +411,7 @@ def test_failed_resolution_keeps_assets_reserved_and_blocks_retry():
     ) is None
 
 
-def test_uncertain_delivery_success_reconciliation_releases_reservation_once():
+def test_accepted_delivery_releases_reservation_without_returning_assets():
     # Reach delivery_uncertain through the real lifecycle, as after transport "unknown".
     ledger = _ledger(status="reserved")
     record = ledger["orders"][ORDER_KEY]
@@ -290,6 +444,7 @@ def test_uncertain_delivery_success_reconciliation_releases_reservation_once():
     # reconcile_delivery swaps in a staged copy, so the old reference is stale.
     record = ledger["orders"][ORDER_KEY]
     assert record["status"] == "completed" and record["reservation"] is None
+    assert record["delivered_asset_ids"] == ["1001", "1002"]
     assert record["admin_verified_offer_id"] == "98765"
     assert record["delivery_attempt_id"] == attempt_id
     assert not record.get("steam_trade_offer_id")  # reconciliation never invents a transport offer
@@ -298,11 +453,15 @@ def test_uncertain_delivery_success_reconciliation_releases_reservation_once():
 
     # Repeating the same confirmation must neither re-release assets nor touch state.
     after_first = copy.deepcopy(ledger)
-    with pytest.raises(DeliveryReconciliationError, match="уже разрешён"):
-        _reconcile(ledger, persist=lambda updated: persisted.append(updated), inventory_cache=inventory)
+    _reconcile(ledger, persist=lambda updated: persisted.append(updated), inventory_cache=inventory)
     assert ledger == after_first and len(persisted) == 1
     assert len(ledger["delivery_admin_audit"]) == 1
     assert inventory == inventory_before
+
+    stale_snapshot = {"games": {"Game": {"Card A": ["1001", "1003"], "Card B": ["1002"]}}}
+    filtered = filter_reserved_assets(stale_snapshot, ledger["orders"], {})
+    assert filtered["games"]["Game"] == {"Card A": ["1003"], "Card B": []}
+    assert funpay_cold_start_blockers(ledger["orders"]) == [(ORDER_KEY, "completed")]
 
 
 def test_success_keeps_existing_steam_trade_offer_id_and_rejects_a_different_one():
@@ -400,8 +559,24 @@ def test_resolution_and_audit_survive_reload(tmp_path):
     restored = load_funpay_order_ledger(ledger_path)
 
     assert restored["orders"][ORDER_KEY]["status"] == "completed"
+    assert restored["orders"][ORDER_KEY]["delivered_asset_ids"] == ["1001", "1002"]
+    stale = {"games": {"Game": {"Card A": ["1001"], "Card B": ["1002", "1003"]}}}
+    assert filter_reserved_assets(stale, restored["orders"], {})["games"]["Game"] == {
+        "Card A": [], "Card B": ["1003"],
+    }
     assert restored["delivery_admin_audit"][0]["offer_id"] == "98765"
     validate_admin_audit_log(restored)
+
+
+@pytest.mark.parametrize("history", [None, [], ["1001", "1001"], ["not-an-id"], "1001"])
+def test_corrupt_delivered_asset_history_blocks_ledger_load(tmp_path, history):
+    ledger = _ledger()
+    _reconcile(ledger)
+    ledger["orders"][ORDER_KEY]["delivered_asset_ids"] = history
+    ledger_path = tmp_path / "funpay_orders.json"
+    ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+    with pytest.raises(FunPayOrderLedgerError, match="историю переданных"):
+        load_funpay_order_ledger(ledger_path)
 
 
 def test_later_refund_review_transition_keeps_audit_history_valid(tmp_path):

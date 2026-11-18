@@ -34,6 +34,7 @@ RECONCILIATION_REQUIRED_STATUSES = {
     "uncertain",
     "offer_sent",
     "offer_pending_confirmation",
+    "created_unconfirmed",
     "refund_review",
     "identity_review",
     "review",
@@ -45,6 +46,7 @@ _RECONCILABLE_STATUSES = {
     "uncertain",
     "offer_sent",
     "offer_pending_confirmation",
+    "created_unconfirmed",
 }
 
 
@@ -177,9 +179,18 @@ def list_unresolved_deliveries(ledger: object) -> list[dict[str, Any]]:
             continue
         reservation = record.get("reservation")
         asset_ids = reservation.get("asset_ids", []) if isinstance(reservation, dict) else []
-        if not isinstance(asset_ids, list):
+        if not isinstance(asset_ids, list) or any(
+            not isinstance(asset_id, (str, int)) or isinstance(asset_id, bool)
+            or not str(asset_id).isdigit() for asset_id in asset_ids
+        ):
             raise DeliveryReconciliationError("У заказа некорректен список зарезервированных активов.")
         started_at = record.get("delivery_attempt_started_at")
+        outcome = record.get("delivery_outcome")
+        if not isinstance(outcome, str) or outcome not in {"sent", "created_unconfirmed", "failed", "unknown"}:
+            outcome = "не зафиксирован"
+        offer_id = record.get("steam_trade_offer_id")
+        if offer_id is not None and not str(offer_id).isdigit():
+            raise DeliveryReconciliationError("Offer ID заказа повреждён.")
         summaries.append({
             "order_key": str(key),
             "order_id": str(record.get("funpay_order_number") or key),
@@ -189,8 +200,8 @@ def list_unresolved_deliveries(ledger: object) -> list[dict[str, Any]]:
             "attempt_started_at": started_at if isinstance(started_at, int) else None,
             "status": str(record.get("status") or "не указан"),
             "asset_ids": [str(asset_id) for asset_id in asset_ids],
-            "offer_id": str(record["steam_trade_offer_id"])
-            if record.get("steam_trade_offer_id") is not None else None,
+            "offer_id": str(offer_id) if offer_id is not None else None,
+            "delivery_outcome": outcome,
         })
     summaries.sort(
         key=lambda item: item["attempt_started_at"] or 0,
@@ -299,6 +310,7 @@ def reconcile_delivery(
     offer_id: str | None,
     reason: str,
     confirmed: bool,
+    accepted: bool = False,
     asset_owners: Mapping[str, str],
     inventory_cache: object,
     operation_id: str | None = None,
@@ -307,13 +319,15 @@ def reconcile_delivery(
     """Atomically persist an audited decision and its matching order transition."""
     if not isinstance(ledger, dict) or not callable(persist):
         raise DeliveryReconciliationError("Нельзя безопасно открыть транзакцию сверки.")
-    if outcome not in {"success", "failed"} or confirmed is not True:
+    if outcome not in {"success", "failed", "confirm_sent", "confirm_failed_before_send", "keep_uncertain"} or confirmed is not True:
         raise DeliveryReconciliationError("Требуется явное подтверждение результата в Steam.")
+    if outcome in {"success", "confirm_sent"} and accepted is not True:
+        raise DeliveryReconciliationError("Требуется явное подтверждение принятия предложения в Steam.")
     if not isinstance(admin_id, int) or isinstance(admin_id, bool) or admin_id <= 0:
         raise DeliveryReconciliationError("Telegram ID администратора некорректен.")
     if not isinstance(reason, str) or not reason.strip():
         raise DeliveryReconciliationError("Для решения обязательна текстовая причина.")
-    if outcome == "success" and (
+    if outcome in {"success", "confirm_sent"} and (
         not isinstance(offer_id, str)
         or not offer_id.isdigit()
         or int(offer_id) <= 0
@@ -334,8 +348,35 @@ def reconcile_delivery(
     record = orders.get(order_key)
     if not isinstance(record, dict):
         raise DeliveryReconciliationError("Заказ не найден.")
-    if record.get("status") not in _RECONCILABLE_STATUSES:
+    completed_reconfirmation = False
+    if outcome in {"success", "confirm_sent"} and record.get("status") == "completed":
+        if (
+            str(record.get("admin_verified_offer_id") or "") != offer_id
+            or str(record.get("buyer_id") or "") != verified_buyer_id
+            or str(record.get("steam_partner_id") or "") != verified_steam_recipient_id
+        ):
+            raise DeliveryReconciliationError("Подтверждённая выдача не совпадает с запросом.")
+        for entry in staged.get("delivery_admin_audit", []):
+            if (
+                entry["operation_id"] == record.get("delivery_admin_audit_operation_id")
+                and entry["order_id"] == order_key
+                and entry["new_state"] == "completed"
+                and entry["offer_id"] == offer_id
+            ):
+                if record.get("reservation") is None:
+                    return copy.deepcopy(entry)
+                completed_reconfirmation = True
+                break
+        if not completed_reconfirmation:
+            raise DeliveryReconciliationError("Подтверждённая выдача не имеет записи аудита.")
+    if record.get("status") not in _RECONCILABLE_STATUSES and not completed_reconfirmation:
         raise DeliveryReconciliationError("Этот заказ уже разрешён или не требует сверки.")
+    if outcome in {"success", "confirm_sent"} and record.get("status") == "sending":
+        raise DeliveryReconciliationError("Отправка ещё выполняется; дождитесь её завершения.")
+    if outcome == "confirm_sent" and not completed_reconfirmation and record.get("status") not in {
+        "delivery_uncertain", "uncertain", "created_unconfirmed", "offer_pending_confirmation",
+    }:
+        raise DeliveryReconciliationError("Этот статус нельзя подтвердить как неопределённую доставку.")
     if record.get("funpay_refunded") or record.get("buyer_identity_conflict"):
         raise DeliveryReconciliationError(
             "Возврат или конфликт личности блокирует административное разрешение."
@@ -370,6 +411,31 @@ def reconcile_delivery(
             raise DeliveryReconciliationError(
                 "Указанный offer ID не совпадает с записью попытки отправки."
             )
+    legacy_offer_id = record.get("trade_offer_id")
+    if legacy_offer_id is not None and (
+        not str(legacy_offer_id).isdigit()
+        or int(str(legacy_offer_id)) <= 0
+        or (offer_id is not None and str(legacy_offer_id) != offer_id)
+    ):
+        raise DeliveryReconciliationError("Сохранённый offer ID повреждён или не совпадает.")
+
+    if outcome in {"confirm_failed_before_send", "keep_uncertain"}:
+        allowed_states = {"delivery_uncertain", "uncertain"}
+        if outcome == "keep_uncertain":
+            allowed_states |= {"created_unconfirmed", "offer_pending_confirmation"}
+        if record.get("status") not in allowed_states:
+            raise DeliveryReconciliationError("Действие доступно только для неопределённой доставки.")
+        if outcome == "confirm_failed_before_send" and (
+            current_offer_id is not None
+            or record.get("trade_offer_id") is not None
+            or record.get("admin_verified_offer_id") is not None
+            or offer_id is not None
+            or record.get("delivery_outcome") != "failed"
+            or not record.get("delivery_attempt_id")
+            or record.get("delivery_pre_send_failure_attempt_id") != record.get("delivery_attempt_id")
+            or not record.get("delivery_attempt_finished_at")
+        ):
+            raise DeliveryReconciliationError("Нет подтверждения отказа до отправки; требуется ручная проверка.")
 
     if offer_id is not None:
         for other_key, other in orders.items():
@@ -385,10 +451,17 @@ def reconcile_delivery(
                 )
 
     cache_asset_ids = _cached_asset_ids(inventory_cache)
-    _validate_reservation(record, order_key, asset_owners, cache_asset_ids)
+    reserved_ids = _validate_reservation(record, order_key, asset_owners, cache_asset_ids)
+    if outcome == "keep_uncertain":
+        return {"operation_id": None, "new_state": record["status"]}
 
     old_state = record["status"]
-    new_state = "completed" if outcome == "success" else "delivery_failed_review"
+    if outcome in {"success", "confirm_sent"}:
+        new_state = "completed"
+    elif outcome == "confirm_failed_before_send":
+        new_state = "retry_required"
+    else:
+        new_state = "delivery_failed_review"
     event_time = int(time.time()) if timestamp is None else timestamp
     if not isinstance(event_time, int) or isinstance(event_time, bool) or event_time < 0:
         raise DeliveryReconciliationError("Временная метка решения некорректна.")
@@ -427,7 +500,10 @@ def reconcile_delivery(
     record["status"] = new_state
     record["resolved_at"] = event_time
     record["updated_at"] = event_time
-    if outcome == "success":
+    if outcome in {"success", "confirm_sent"}:
+        if "delivered_asset_ids" in record:
+            raise DeliveryReconciliationError("История переданных активов уже существует; требуется ручная проверка.")
+        record["delivered_asset_ids"] = reserved_ids
         record["reservation"] = None
     if offer_id is not None:
         record["admin_verified_offer_id"] = offer_id

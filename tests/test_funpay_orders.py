@@ -1,3 +1,4 @@
+import pytest
 """Regression tests for safe FunPay order matching."""
 from funpay_orders import (FunPayOrderLedgerError, decode_text_attachment, download_text_attachment, extract_chat_message_fragments, extract_last_chat_message_fragment, extract_last_customer_message_fragment, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, is_funpay_system_message, mark_input_received, register_payment, reserved_asset_owners, restore_reserved_assets, voucher_redemption_block_reason, voucher_reset_block_reason)
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
@@ -450,6 +451,49 @@ def test_funpay_order_number_can_contain_letters():
     assert payment_key("123", text) == "fp-order-ABC12345"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Order paid. Steam cards 1 set",
+        "Order Steam cards paid, 1 set",
+        "Order payment received. Steam cards 1 set",
+        "Order completed. Steam cards 1 set",
+        "payment",
+        "paid",
+        "steam",
+        "funpay",
+        "Order #payment",
+        "Заказ #payment",
+        "Order #paid",
+        "Order #steam",
+        "Order #funpay",
+    ],
+)
+def test_payment_words_are_not_treated_as_unnumbered_order_ids(text):
+    from funpay_orders import extract_order_number
+
+    assert extract_order_number(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Покупатель оплатил заказ #S8QXD5R4", "S8QXD5R4"),
+        ("Order ABCD1234", "ABCD1234"),
+        ("Заказ #ABCD", "ABCD"),
+        ("Order #ABCD", "ABCD"),
+        ("Заказ №ABCD", "ABCD"),
+        ("Order ABCD", None),
+        ("Order ABC123", "ABC123"),
+        ("Order 123456", "123456"),
+    ],
+)
+def test_extract_explicit_or_unmarked_numeric_order_id(text, expected):
+    from funpay_orders import extract_order_number
+
+    assert extract_order_number(text) == expected
+
+
 def test_cold_start_is_blocked_for_unresolved_orders_and_reservations():
     orders = {
         "completed": {"status": "completed", "reservation": None},
@@ -501,11 +545,14 @@ def test_reset_blocks_used_or_previously_sent_vouchers():
     }) is not None
 
 
-def test_reset_allows_unused_voucher_or_definite_failed_attempt():
+def test_reset_allows_unused_voucher_but_blocks_funpay_failed_reservation():
     assert voucher_reset_block_reason({"used": False}) is None
     assert voucher_reset_block_reason({
-        "used": False, "delivery_state": "failed", "delivery_error": "rejected"
-    }) is None
+        "used": False, "delivery_state": "failed", "delivery_error": "rejected",
+        "delivery_outcome": "failed", "delivery_attempt_id": "attempt",
+        "delivery_pre_send_failure_attempt_id": "attempt", "delivery_attempt_finished_at": 1,
+        "reserved_asset_ids": ["123"],
+    }) is not None
     assert voucher_reset_block_reason(None) is not None
 
 
@@ -521,11 +568,35 @@ def test_redemption_guard_blocks_stale_reset_state_even_when_used_is_false():
     }) is not None
 
 
+@pytest.mark.parametrize("state", ["delivery_uncertain", "offer_pending_confirmation", "completed"])
+def test_funpay_voucher_unresolved_states_block_redemption_without_offer_id(state):
+    voucher = {"platform": "funpay", "used": False, "delivery_state": state}
+    assert voucher_redemption_block_reason(voucher) is not None
+    assert voucher_reset_block_reason(voucher) is not None
+
+
 def test_redemption_guard_allows_new_or_definitely_failed_code():
     assert voucher_redemption_block_reason({"used": False}) is None
     assert voucher_redemption_block_reason({
-        "used": False, "delivery_state": "failed"
+        "used": False, "delivery_state": "failed", "delivery_outcome": "failed",
+        "delivery_attempt_id": "attempt", "delivery_pre_send_failure_attempt_id": "attempt",
+        "delivery_attempt_finished_at": 1, "reserved_asset_ids": ["123"],
     }) is None
+    assert voucher_redemption_block_reason({
+        "used": False, "delivery_state": "failed", "delivery_outcome": "failed",
+        "delivery_attempt_id": "attempt", "delivery_pre_send_failure_attempt_id": "attempt",
+        "delivery_attempt_finished_at": 1,
+    }) is not None
+
+
+@pytest.mark.parametrize("outcome,proof", [(None, None), ("unknown", "attempt"), ("failed", None)])
+def test_funpay_voucher_failed_without_pre_send_proof_is_blocked(outcome, proof):
+    voucher = {
+        "used": False, "delivery_state": "failed", "delivery_outcome": outcome,
+        "delivery_attempt_id": "attempt", "delivery_pre_send_failure_attempt_id": proof,
+        "delivery_attempt_finished_at": 1,
+    }
+    assert voucher_redemption_block_reason(voucher) is not None
 
 
 def test_extract_chat_message_fragments_returns_all_messages_in_order():
