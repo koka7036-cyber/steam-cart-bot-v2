@@ -948,6 +948,9 @@ def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
             )
             return None, False
 
+        payment_key = f"fp-order-{str(order_number).upper()}" if order_number else None
+        existing_record = data["orders"].get(payment_key) if payment_key else None
+        state_before = existing_record.get("status") if isinstance(existing_record, dict) else None
         record, created = register_payment(
             data["orders"], node_id=str(node_id), buyer=buyer, text=text,
             sets_per_item=sets_per_item, quantity=quantity,
@@ -955,7 +958,7 @@ def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
         log_funpay_audit(
             record.get("key") if isinstance(record, dict) else order_number,
             "payment",
-            record.get("status") if isinstance(record, dict) else None,
+            state_before,
             "register_payment",
             "created" if created else "existing",
         )
