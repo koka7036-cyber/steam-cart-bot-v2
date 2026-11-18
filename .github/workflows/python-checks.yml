@@ -22,7 +22,7 @@ jobs:
       - name: Install test runner
         run: python -m pip install --upgrade pip pytest
       - name: Compile Python files
-        run: python -m compileall -q bot.py funpay_orders.py order_parser.py sales_analytics.py playerok_orders.py playerok_monitor.py
+        run: python -m compileall -q admin_migration.py production_preflight.py bot.py funpay_orders.py order_parser.py sales_analytics.py playerok_orders.py playerok_monitor.py
       - name: Run regression tests
         run: python -m pytest -q
 
@@ -47,6 +47,9 @@ jobs:
           }
           Write-Host 'Running updater local-integrity regression tests...'
           & (Join-Path $PWD 'tests/test_update_bot_integrity.ps1')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Running updater credential-manager regression tests...'
+          & (Join-Path $PWD 'tests/test_update_bot_credential_manager.ps1')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   playerok-sdk-smoke:

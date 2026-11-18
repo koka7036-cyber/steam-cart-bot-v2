@@ -225,9 +225,17 @@ __marimo__/
 .asf_path.txt
 vouchers.json
 inventory_cache.json
+inventory_cache_*.json
+steam_accounts.json
+steam_sessions/
 steam_session.json
 funpay_config.json
 funpay_orders.json
+asset_release_transactions.json
+asset_release_recovery_audit.json
+.funpay_orders.json.initialized
+.vouchers.json.initialized
+.steam-cart-bot.lock
 funpay_pending_inputs.json
 playerok_orders.json
 bot_errors.log

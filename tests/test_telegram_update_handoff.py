@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,11 +49,183 @@ def test_updater_checks_candidate_files_before_copy_and_preserves_rollback():
     assert "py -3 -m compileall -q $source.FullName" in updater
     assert "[System.Management.Automation.Language.Parser]::ParseFile" in updater
     assert "Copy failed; rolling back from" in updater
-    assert "WriteAllText($Marker" in updater
+    assert "WriteAllText($markerTemp" in updater
     assert "'steam_inventory.py'" in updater
     assert "$RequiredDeploymentFiles = @(" in updater
     assert "'steam_inventory.py'" in updater
     assert "foreach ($required in $RequiredDeploymentFiles)" in updater
+    assert "Test-LocalDeploymentFilesUnmodified" in updater
+    assert "Local changes were preserved; update stopped before installation:" in updater
+    assert "$available.Count -ne $DeploymentFiles.Count" in updater
+
+
+def test_deployment_manifest_contains_runtime_modules_and_excludes_development_files():
+    updater = read_project_file("update_bot.ps1")
+    deployment_start = updater.index("$DeploymentFiles = @(")
+    deployment_end = updater.index("\n)", deployment_start)
+    deployment = updater[deployment_start:deployment_end]
+    required_start = updater.index("$RequiredDeploymentFiles = @(")
+    required_end = updater.index("\n)", required_start)
+    required = updater[required_start:required_end]
+
+    runtime_modules = {
+        path.name
+        for path in ROOT.glob("*.py")
+    }
+    deployment_files = set(re.findall(r"'([^']+)'", deployment))
+    required_files = set(re.findall(r"'([^']+)'", required))
+    assert all(f"'{name}'" in deployment for name in runtime_modules)
+    assert all(f"'{name}'" in required for name in runtime_modules)
+    assert deployment_files == required_files
+    assert "tests" not in deployment
+    assert "requirements-dev.txt" not in deployment
+    for data_file in (
+        "vouchers.json",
+        "inventory_cache.json",
+        "funpay_orders.json",
+        "asset_release_transactions.json",
+        "asset_release_recovery_audit.json",
+    ):
+        assert data_file not in deployment
+
+
+def test_update_failure_stops_startup_and_does_not_restart_the_old_bot():
+    updater = read_project_file("update_bot.ps1")
+    launcher = read_project_file("start.bat")
+    runner = read_project_file("run_bot.ps1")
+    failure_branch = updater.index("Write-Output ('ERROR:'")
+    assert "Old installed version restart requested after update failure." not in updater
+    assert "Update failed; startup blocked." in launcher
+    assert "exit /b 1" in launcher
+    assert "$updateFailed = $true" in runner
+    assert "$exitCode = 2" in runner
+    assert failure_branch < updater.index("exit 1", failure_branch)
+
+
+def test_safe_and_test_modes_skip_asf_and_preserve_existing_process():
+    launcher = read_project_file("start.bat")
+    mode_check = launcher.index("GetEnvironmentVariable('CARD_BOT_MODE', 'Process')")
+    safe_branch = launcher.index("if errorlevel 1 (", mode_check)
+    safe_process_check = launcher.index("Get-CimInstance Win32_Process", safe_branch)
+    already_running_warning = launcher.index(
+        "ASF is already running and will be left untouched.", safe_process_check
+    )
+    safe_check_error = launcher.index("ASF state check failed; startup skipped.", safe_process_check)
+    launch_command = launcher.index("Start-Process -FilePath $path", safe_process_check)
+    ready_label = launcher.index(":ASF_READY")
+
+    assert "-ceq 'production'" in launcher
+    assert safe_branch < safe_process_check < already_running_warning
+    assert safe_process_check < safe_check_error
+    assert safe_check_error < launch_command < ready_label
+    assert launcher.index("goto ASF_READY", safe_branch) < launch_command
+    assert "Safe/test mode: ASF will not be started." in launcher
+    assert "Safe/test mode: existing ASF process left untouched." in launcher
+    assert "taskkill" not in launcher.lower()
+    assert "stop-process" not in launcher.lower()
+    assert "catch { exit 2 }" in launcher
+
+
+def test_safe_and_test_modes_skip_updater_network_access():
+    launcher = read_project_file("start.bat")
+    mode_check = launcher.index("GetEnvironmentVariable('CARD_BOT_MODE', 'Process')")
+    safe_jump = launcher.index("goto UPDATE_CHECK_COMPLETE", mode_check)
+    updater_execution = launcher.index(
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0update_bot.ps1"'
+    )
+    update_complete = launcher.index(":UPDATE_CHECK_COMPLETE")
+    asf_mode_check = launcher.index(
+        "GetEnvironmentVariable('CARD_BOT_MODE', 'Process')", update_complete
+    )
+    assert mode_check < safe_jump < updater_execution < update_complete < asf_mode_check
+    assert "Safe/test mode: updater network access is skipped." in launcher
+
+
+def test_direct_updater_and_recovery_entry_points_require_production_before_network():
+    updater = read_project_file("update_bot.ps1")
+    repair = read_project_file("repair_updater.bat")
+    updater_mode_check = updater.index(
+        "GetEnvironmentVariable('CARD_BOT_MODE', 'Process')"
+    )
+    updater_network = updater.index("Invoke-RestMethod -Uri $commitUrl")
+    updater_install = updater.index("Copy-Item -LiteralPath (Join-Path $source.FullName")
+    repair_mode_check = repair.index("GetEnvironmentVariable('CARD_BOT_MODE', 'Process')")
+    repair_network = repair.index("git -C $repo fetch")
+    repair_replace = repair.index("Copy-Item -LiteralPath $source -Destination $current")
+
+    assert "-cne 'production'" in updater
+    assert "updater network access is disabled outside production mode." in updater
+    assert updater_mode_check < updater_network < updater_install
+    assert "-ceq 'production'" in repair
+    assert "exit /b 1" in repair
+    assert repair_mode_check < repair_network < repair_replace
+
+
+def test_dependency_installers_remain_manual_and_are_not_called_by_runtime_entry_points():
+    setup = read_project_file("setup_windows.ps1")
+    playerok_setup = read_project_file("configure_playerok.ps1")
+    playerok_wrapper = read_project_file("configure_playerok.bat")
+    assert "py -3 -m pip install" in setup
+    assert playerok_setup.index("if ($consent -cne 'YES')") < playerok_setup.index(
+        "py -3 -m pip install"
+    )
+    assert "configure_playerok.ps1" in playerok_wrapper
+
+    invocation = re.compile(
+        r"""(?i)(?:-File\s+|&\s*)["']?(?:[^ "'\r\n]*[\\/])?(?:setup_windows|configure_playerok)\.ps1\b"""
+    )
+    automatic_entry_points = (
+        "start.bat",
+        "run_bot.ps1",
+        "update_bot.ps1",
+        "repair_updater.bat",
+        "install_autostart.ps1",
+        "toggle_autostart_task.ps1",
+        "bot.py",
+    )
+    for name in automatic_entry_points:
+        assert not invocation.search(read_project_file(name)), name
+
+    readme = read_project_file("README.md")
+    assert "отдельное исключение из этой сетевой изоляции" in readme
+    assert "независимо от `CARD_BOT_MODE`" in readme
+    assert "updater только переносит их файлы" in readme
+
+
+def test_asf_process_probe_errors_fail_closed_and_final_launch_is_serialized():
+    launcher = read_project_file("start.bat")
+    assert launcher.count("catch { exit 2 }") >= 3
+    assert "could not verify ASF process state; ASF startup is blocked." in launcher
+    assert "could not verify ASF process state; no ASF process will be started." in launcher
+
+    start_call = launcher.index("Start-Process -FilePath $path")
+    launch_command_start = launcher.rfind("powershell.exe", 0, start_call)
+    mutex_creation = launcher.index("Global\\CardBotASFStart", launch_command_start)
+    mutex_wait = launcher.index("$mutex.WaitOne(0)", mutex_creation)
+    process_recheck = launcher.index("Get-CimInstance Win32_Process", mutex_wait)
+    mode_recheck = launcher.index(
+        "CARD_BOT_MODE', 'Process') -cne 'production'", mutex_creation
+    )
+    assert mutex_creation < mode_recheck < mutex_wait < process_recheck < start_call
+    assert "ASF_START_RESULT=!ERRORLEVEL!" in launcher
+    assert 'if "!ASF_START_RESULT!"=="0"' in launcher
+
+
+def test_production_asf_start_still_checks_for_existing_process_first():
+    launcher = read_project_file("start.bat")
+    production_gate = launcher.index("-ceq 'production'")
+    asf_process_check = launcher.index(
+        "Get-CimInstance Win32_Process", production_gate
+    )
+    launch_command = launcher.index("Start-Process -FilePath $path", asf_process_check)
+    assert production_gate < asf_process_check < launch_command
+    assert "Production mode: ASF is already running; leaving it untouched." in launcher
+    assert "ASF process state or launch could not be verified; startup is blocked." in launcher
+    assert "Another launcher is checking ASF; no second process was started." in launcher
+    assert "Global\\CardBotASFStart" in launcher
+    assert "CARD_BOT_MODE', 'Process') -cne 'production'" in launcher
+    assert "tasklist" not in launcher.lower()
+    assert launcher.count("Get-CimInstance Win32_Process") >= 3
 
 
 def test_new_github_token_is_saved_only_after_api_and_sha_validation():
@@ -122,7 +295,7 @@ def test_funpay_watcher_uses_trusted_history_and_bounds_telegram_notice():
 def test_funpay_order_flow_supports_text_attachments_refunds_and_exact_admin_selection():
     source = read_project_file("bot.py")
     assert "def register_funpay_refund(" in source
-    assert "restore_reservation_to_cache(reservation)" in source
+    assert "restore_reservation_to_cache(reservation, data," in source
     assert 'record["status"] = "refund_review"' in source
     assert "selected_order_key=selected_order_key" in source
     assert 'call.data.startswith("fporderselect:")' in source
