@@ -11,6 +11,7 @@ def stock_from_inventory_cache(
     cache_data: dict[str, Any],
     available_counter: Callable[[dict[str, Any]], tuple[int, Any]],
     reserved_quantity: int | None = None,
+    sold_quantity: int | None = None,
 ) -> StockSnapshot:
     """Map the existing cache's available quantity into a generic stock snapshot.
 
@@ -21,4 +22,5 @@ def stock_from_inventory_cache(
     return StockSnapshot(
         available_quantity=available_quantity,
         reserved_quantity=reserved_quantity,
+        sold_quantity=sold_quantity,
     )
