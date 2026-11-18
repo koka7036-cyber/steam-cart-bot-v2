@@ -1364,3 +1364,27 @@ def test_log_funpay_audit_emits_structured_secret_free_event():
     assert isinstance(payload["timestamp"], int)
     assert "steamcommunity.com" not in message
     assert "token=" not in message
+
+
+def test_count_sold_sets_uses_only_completed_orders():
+    orders = {
+        "completed": {"status": "completed", "sets_total": 3},
+        "sent": {"status": "offer_sent", "sets_total": 5},
+        "cancelled": {"status": "cancelled", "sets_total": 2},
+        "refunded": {"status": "refunded", "sets_total": 4},
+        "review": {"status": "refund_review", "sets_total": 6},
+        "bad": {"status": "completed", "sets_total": -1},
+        "bool": {"status": "completed", "sets_total": True},
+    }
+    assert count_sold_sets(orders) == 3
+
+
+def test_count_sold_sets_accepts_full_funpay_ledger():
+    ledger = {
+        "orders": {
+            "a": {"status": "completed", "sets_total": 2},
+            "b": {"status": "completed", "sets_total": 1},
+        },
+        "refunds": {},
+    }
+    assert count_sold_sets(ledger) == 3
