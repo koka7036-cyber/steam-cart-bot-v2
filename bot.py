@@ -775,7 +775,7 @@ def send_funpay_chat_message(node_id, text):
         return False, f"Ошибка отправки: {e}"
 
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
-from funpay_orders import (compact_funpay_text, count_reserved_sets, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+from funpay_orders import (compact_funpay_text, count_reserved_sets, count_sold_sets, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
@@ -2183,10 +2183,12 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
 
     if db.get("admin_id"):
         reserved_sets = count_reserved_sets(data.get("orders", {}))
+        sold_sets = count_sold_sets(data.get("orders", {}))
         stock = stock_from_inventory_cache(
             updated_cache,
             count_available_sets,
             reserved_quantity=reserved_sets,
+            sold_quantity=sold_sets,
         )
         rem_sets = stock.available_quantity
         stock_warning = ""

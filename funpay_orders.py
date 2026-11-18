@@ -37,6 +37,28 @@ def count_reserved_sets(orders) -> int:
     return reserved_sets
 
 
+def count_sold_sets(orders) -> int:
+    """Count historically completed FunPay sales in full-set units.
+
+    Only the terminal "completed" state is counted. Offers that were merely
+    sent, cancelled, refunded, or moved to manual refund review are not treated
+    as completed sales.
+    """
+    if isinstance(orders, dict) and isinstance(orders.get("orders"), dict):
+        orders = orders["orders"]
+    if not isinstance(orders, dict):
+        return 0
+
+    sold_sets = 0
+    for record in orders.values():
+        if not isinstance(record, dict) or record.get("status") != "completed":
+            continue
+        sets_total = record.get("sets_total")
+        if isinstance(sets_total, int) and not isinstance(sets_total, bool) and sets_total >= 0:
+            sold_sets += sets_total
+    return sold_sets
+
+
 def count_cancelled_orders(orders) -> int:
     """Count cancelled/refunded FunPay orders once, including legacy refund flags."""
     if isinstance(orders, dict):

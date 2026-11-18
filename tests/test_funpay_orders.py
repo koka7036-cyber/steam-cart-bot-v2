@@ -1,5 +1,5 @@
 """Regression tests for safe FunPay order matching."""
-from funpay_orders import (decode_text_attachment, download_text_attachment, extract_chat_message_fragments, extract_last_chat_message_fragment, extract_last_customer_message_fragment, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, is_funpay_system_message, mark_input_received, register_payment, voucher_redemption_block_reason, voucher_reset_block_reason)
+from funpay_orders import (decode_text_attachment, download_text_attachment, extract_chat_message_fragments, extract_last_chat_message_fragment, extract_last_customer_message_fragment, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, count_sold_sets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, is_funpay_system_message, mark_input_received, register_payment, voucher_redemption_block_reason, voucher_reset_block_reason)
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
 
 
@@ -1364,3 +1364,27 @@ def test_log_funpay_audit_emits_structured_secret_free_event():
     assert isinstance(payload["timestamp"], int)
     assert "steamcommunity.com" not in message
     assert "token=" not in message
+
+
+def test_count_sold_sets_uses_only_completed_orders():
+    orders = {
+        "completed": {"status": "completed", "sets_total": 3},
+        "sent": {"status": "offer_sent", "sets_total": 5},
+        "cancelled": {"status": "cancelled", "sets_total": 2},
+        "refunded": {"status": "refunded", "sets_total": 4},
+        "review": {"status": "refund_review", "sets_total": 6},
+        "bad": {"status": "completed", "sets_total": -1},
+        "bool": {"status": "completed", "sets_total": True},
+    }
+    assert count_sold_sets(orders) == 3
+
+
+def test_count_sold_sets_accepts_full_funpay_ledger():
+    ledger = {
+        "orders": {
+            "a": {"status": "completed", "sets_total": 2},
+            "b": {"status": "completed", "sets_total": 1},
+        },
+        "refunds": {},
+    }
+    assert count_sold_sets(ledger) == 3
