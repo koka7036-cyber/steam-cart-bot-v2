@@ -1099,11 +1099,15 @@ def test_funpay_diagnostic_does_not_reuse_old_buyer_url_after_latest_refund():
 
 def load_send_trade_offer_function():
     import ast
+    import os
     import json
     import random
     import time
     import urllib.parse
-    import requests
+
+    class FakeRequests:
+        class RequestException(Exception):
+            pass
 
     source = open(os.path.join(ROOT, "bot.py"), "r", encoding="utf-8").read()
     tree = ast.parse(source)
@@ -1117,7 +1121,7 @@ def load_send_trade_offer_function():
         "random": random,
         "time": time,
         "urllib": urllib,
-        "requests": requests,
+        "requests": FakeRequests,
         "STEAM_LOGIN": "test-login",
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),
@@ -1128,9 +1132,7 @@ def load_send_trade_offer_function():
 
 
 def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkeypatch):
-    import requests
-
-    send_trade_offer, _ = load_send_trade_offer_function()
+    send_trade_offer, namespace = load_send_trade_offer_function()
 
     class Response:
         status_code = 200
@@ -1138,7 +1140,7 @@ def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkey
         def json(self):
             return {"success": True}
 
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(namespace["requests"], "post", lambda *args, **kwargs: Response())
 
     outcome, message, offer_id = send_trade_offer(
         "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
