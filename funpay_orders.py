@@ -17,6 +17,26 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 OPEN_STATUSES = {"awaiting_input", "input_received", "reserved", "review", "retry_required", "sending", "delivery_uncertain", "refund_review"}
 
+def count_reserved_sets(orders) -> int:
+    """Count active FunPay reservations in the same unit as available stock: sets."""
+    if isinstance(orders, dict) and isinstance(orders.get("orders"), dict):
+        orders = orders["orders"]
+    if not isinstance(orders, dict):
+        return 0
+
+    reserved_sets = 0
+    for record in orders.values():
+        if not isinstance(record, dict) or record.get("status") == "cancelled":
+            continue
+        reservation = record.get("reservation")
+        if not isinstance(reservation, dict):
+            continue
+        sets_total = record.get("sets_total")
+        if isinstance(sets_total, int) and not isinstance(sets_total, bool) and sets_total >= 0:
+            reserved_sets += sets_total
+    return reserved_sets
+
+
 def count_cancelled_orders(orders) -> int:
     """Count cancelled/refunded FunPay orders once, including legacy refund flags."""
     if isinstance(orders, dict):
