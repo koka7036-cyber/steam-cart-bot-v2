@@ -1151,7 +1151,7 @@ def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkey
     )
 
     assert outcome == "unknown"
-    assert "результат неясен" in message
+    assert "результат создания предложения неясен" in message
     assert offer_id is None
 
 
