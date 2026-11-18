@@ -1175,3 +1175,65 @@ def test_send_trade_offer_with_explicit_steam_error_is_definite_failure(monkeypa
     assert outcome == "failed"
     assert "Trade URL is invalid" in message
     assert offer_id is None
+
+
+def load_funpay_audit_function():
+    import ast
+    import json
+    import time
+
+    class FakeLogging:
+        def __init__(self):
+            self.messages = []
+
+        def info(self, template, payload):
+            self.messages.append(template % payload)
+
+    logging = FakeLogging()
+    source = open(
+        __import__("pathlib").Path(__file__).resolve().parents[1] / "bot.py",
+        "r",
+        encoding="utf-8",
+    ).read()
+    tree = ast.parse(source)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "log_funpay_audit"
+    )
+    namespace = {
+        "json": json,
+        "time": time,
+        "logging": logging,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    return namespace["log_funpay_audit"], logging
+
+
+def test_log_funpay_audit_emits_structured_secret_free_event():
+    log_funpay_audit, logging = load_funpay_audit_function()
+
+    log_funpay_audit(
+        "fp-order-ABC123",
+        "delivery",
+        "sending",
+        "send_trade_offer",
+        "delivery_uncertain",
+        "steam_result_uncertain",
+        source="funpay_steam",
+    )
+
+    assert len(logging.messages) == 1
+    message = logging.messages[0]
+    assert message.startswith("FUNPAY_AUDIT ")
+    payload = __import__("json").loads(message.split("FUNPAY_AUDIT ", 1)[1])
+    assert payload["order_id"] == "fp-order-ABC123"
+    assert payload["event"] == "delivery"
+    assert payload["state_before"] == "sending"
+    assert payload["action"] == "send_trade_offer"
+    assert payload["result"] == "delivery_uncertain"
+    assert payload["error"] == "steam_result_uncertain"
+    assert payload["source"] == "funpay_steam"
+    assert isinstance(payload["timestamp"], int)
+    assert "steamcommunity.com" not in message
+    assert "token=" not in message
