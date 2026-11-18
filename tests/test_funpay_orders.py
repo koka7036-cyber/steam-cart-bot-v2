@@ -1095,3 +1095,49 @@ def test_funpay_diagnostic_does_not_reuse_old_buyer_url_after_latest_refund():
     assert result["latest_buyer_input"]["has_trade_url"] is False
     assert "OLD_SECRET" not in repr(result)
 
+
+
+def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkeypatch):
+    import bot
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"success": True}
+
+    monkeypatch.setattr(bot, "get_steam_session", lambda: ("session", None))
+    monkeypatch.setattr(bot.requests, "post", lambda *args, **kwargs: Response())
+
+    outcome, message, offer_id = bot.send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
+        ["12345"],
+        "FunPay-123",
+    )
+
+    assert outcome == "unknown"
+    assert "результат неясен" in message
+    assert offer_id is None
+
+
+def test_send_trade_offer_with_explicit_steam_error_is_definite_failure(monkeypatch):
+    import bot
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"strError": "Trade URL is invalid"}
+
+    monkeypatch.setattr(bot, "get_steam_session", lambda: ("session", None))
+    monkeypatch.setattr(bot.requests, "post", lambda *args, **kwargs: Response())
+
+    outcome, message, offer_id = bot.send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
+        ["12345"],
+        "FunPay-123",
+    )
+
+    assert outcome == "failed"
+    assert "Trade URL is invalid" in message
+    assert offer_id is None
