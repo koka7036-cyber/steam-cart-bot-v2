@@ -774,11 +774,22 @@ from playerok_monitor import PlayerokMonitor
 
 
 def load_funpay_orders():
-    data = load_json(FP_ORDERS_FILE, {"orders": {}})
-    if not isinstance(data, dict):
-        data = {"orders": {}}
-    if not isinstance(data.get("orders"), dict):
-        data["orders"] = {}
+    """Load the FunPay order ledger fail-closed; never replace corruption with an empty ledger."""
+    if not os.path.exists(FP_ORDERS_FILE):
+        return {"orders": {}}
+
+    try:
+        with open(FP_ORDERS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("Invalid FunPay order ledger; processing is blocked.") from exc
+
+    if not isinstance(data, dict) or not isinstance(data.get("orders"), dict):
+        raise ValueError("Invalid FunPay order ledger structure; processing is blocked.")
+
+    if any(not isinstance(record, dict) for record in data["orders"].values()):
+        raise ValueError("Invalid FunPay order record; processing is blocked.")
+
     return data
 
 
