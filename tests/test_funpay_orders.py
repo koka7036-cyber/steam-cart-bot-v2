@@ -1309,6 +1309,47 @@ def test_reserve_then_refund_restores_reserved_assets():
     assert any(path == "orders.json" for path, _data in saved)
 
 
+def test_funpay_delivery_risk_gate_blocks_real_send():
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    _, _, namespace = load_reserve_and_refund_functions()
+    key = "fp-order-RISK123"
+    ledger = {"orders": {key: {
+        "key": key,
+        "node_id": "node-1",
+        "status": "reserved",
+        "reservation": {"asset_ids": ["asset-1"]},
+    }}}
+    saved = []
+    send_trade_offer = Mock()
+
+    namespace.update(
+        {
+            "funpay_orders_lock": __import__("contextlib").nullcontext(),
+            "FP_ORDERS_FILE": "orders.json",
+            "load_funpay_orders": lambda: deepcopy(ledger),
+            "save_json": lambda path, data: saved.append((path, deepcopy(data))),
+            "log_funpay_audit": Mock(),
+            "extract_steam_trade_url": lambda text: text,
+            "get_funpay_delivery_policy": lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+            "send_trade_offer": send_trade_offer,
+        }
+    )
+
+    record, result, message = namespace["record_funpay_buyer_input"](
+        "node-1",
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test-token",
+        "chat_trade_url",
+        selected_order_key=key,
+    )
+
+    assert result == "blocked"
+    assert "защитным контуром" in message
+    assert record["status"] == "review"
+    send_trade_offer.assert_not_called()
+
+
 @pytest.mark.parametrize("outcome, offer_id", [("sent", "12345"), ("unknown", None)])
 def test_funpay_late_steam_result_preserves_refund_review(outcome, offer_id):
     from copy import deepcopy
