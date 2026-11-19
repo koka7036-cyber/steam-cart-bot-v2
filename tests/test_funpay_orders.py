@@ -1224,6 +1224,7 @@ def load_reserve_and_refund_functions():
         "delivery_lock": __import__("contextlib").nullcontext(),
         "funpay_orders_lock": __import__("contextlib").nullcontext(),
     }
+    namespace["оценить_реальную_выдачу"] = lambda *args, **kwargs: (type("Результат", (), {"решение": type("Решение", (), {"value": "разрешить"})()})(), None)
     exec(
         compile(
             ast.Module(
