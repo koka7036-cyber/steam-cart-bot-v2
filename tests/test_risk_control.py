@@ -1,88 +1,93 @@
-from risk_control import RiskContext, RiskDecision, RiskMode, evaluate_risk
+from risk_control import (
+    КонтекстРиска,
+    РежимРиска,
+    РешениеРиска,
+    оценить_риск,
+)
 
 
-def test_read_only_allows_after_basic_checks() -> None:
-    result = evaluate_risk(
-        RiskContext(
-            mode=RiskMode.READ_ONLY,
-            authorized=True,
-            state_known=True,
-            conditions_ok=True,
-            preview_ready=True,
+def тест_только_чтение_разрешается_после_проверок() -> None:
+    результат = оценить_риск(
+        КонтекстРиска(
+            режим=РежимРиска.ТОЛЬКО_ЧТЕНИЕ,
+            авторизован=True,
+            состояние_известно=True,
+            условия_выполнены=True,
+            предварительный_просмотр_готов=True,
         )
     )
-    assert result.decision is RiskDecision.ALLOW
-    assert result.reason == "read_only"
+    assert результат.решение is РешениеРиска.РАЗРЕШИТЬ
+    assert результат.причина == "только_чтение"
 
 
-def test_dry_run_allows_after_preview() -> None:
-    result = evaluate_risk(
-        RiskContext(
-            mode=RiskMode.DRY_RUN,
-            authorized=True,
-            state_known=True,
-            conditions_ok=True,
-            preview_ready=True,
+def тест_пробный_запуск_разрешается_после_предпросмотра() -> None:
+    результат = оценить_риск(
+        КонтекстРиска(
+            режим=РежимРиска.ПРОБНЫЙ_ЗАПУСК,
+            авторизован=True,
+            состояние_известно=True,
+            условия_выполнены=True,
+            предварительный_просмотр_готов=True,
         )
     )
-    assert result.decision is RiskDecision.ALLOW
-    assert result.reason == "dry_run"
+    assert результат.решение is РешениеРиска.РАЗРЕШИТЬ
+    assert результат.причина == "пробный_запуск"
 
 
-def test_unknown_state_stops_before_preview_or_confirmation() -> None:
-    result = evaluate_risk(
-        RiskContext(
-            mode=RiskMode.MANUAL_CONFIRMATION,
-            authorized=True,
-            state_known=False,
-            conditions_ok=True,
-            preview_ready=True,
-            confirmed=True,
+def тест_неизвестное_состояние_останавливает_операцию() -> None:
+    результат = оценить_риск(
+        КонтекстРиска(
+            режим=РежимРиска.РУЧНОЕ_ПОДТВЕРЖДЕНИЕ,
+            авторизован=True,
+            состояние_известно=False,
+            условия_выполнены=True,
+            предварительный_просмотр_готов=True,
+            подтверждено=True,
         )
     )
-    assert result.decision is RiskDecision.STOP
-    assert result.reason == "state_unknown"
+    assert результат.решение is РешениеРиска.ОСТАНОВИТЬ
+    assert результат.причина == "состояние_неизвестно"
 
 
-def test_manual_confirmation_requires_confirmation() -> None:
-    result = evaluate_risk(
-        RiskContext(
-            mode=RiskMode.MANUAL_CONFIRMATION,
-            authorized=True,
-            state_known=True,
-            conditions_ok=True,
-            preview_ready=True,
-            confirmed=False,
+def тест_ручное_подтверждение_требует_подтверждения() -> None:
+    результат = оценить_риск(
+        КонтекстРиска(
+            режим=РежимРиска.РУЧНОЕ_ПОДТВЕРЖДЕНИЕ,
+            авторизован=True,
+            состояние_известно=True,
+            условия_выполнены=True,
+            предварительный_просмотр_готов=True,
+            подтверждено=False,
         )
     )
-    assert result.decision is RiskDecision.STOP
-    assert result.reason == "confirmation_required"
+    assert результат.решение is РешениеРиска.ОСТАНОВИТЬ
+    assert результат.причина == "требуется_подтверждение"
 
 
-def test_real_mode_stays_fail_closed() -> None:
-    result = evaluate_risk(
-        RiskContext(
-            mode=RiskMode.REAL,
-            authorized=True,
-            state_known=True,
-            conditions_ok=True,
-            preview_ready=True,
-            confirmed=True,
+def тест_реальная_операция_остаётся_заблокированной() -> None:
+    результат = оценить_риск(
+        КонтекстРиска(
+            режим=РежимРиска.РЕАЛЬНАЯ_ОПЕРАЦИЯ,
+            авторизован=True,
+            состояние_известно=True,
+            условия_выполнены=True,
+            предварительный_просмотр_готов=True,
+            подтверждено=True,
         )
     )
-    assert result.decision is RiskDecision.STOP
-    assert result.reason == "real_execution_requires_separate_approval"
+    assert результат.решение is РешениеРиска.ОСТАНОВИТЬ
+    assert результат.причина == "для_реальной_операции_требуется_отдельное_разрешение"
 
 
-def test_failed_condition_stops() -> None:
-    result = evaluate_risk(
-        RiskContext(
-            mode=RiskMode.DRY_RUN,
-            authorized=True,
-            state_known=True,
-            conditions_ok=False,
-            preview_ready=True,
+def тест_невыполненное_условие_останавливает_операцию() -> None:
+    результат = оценить_риск(
+        КонтекстРиска(
+            режим=РежимРиска.ПРОБНЫЙ_ЗАПУСК,
+            авторизован=True,
+            состояние_известно=True,
+            условия_выполнены=False,
+            предварительный_просмотр_готов=True,
         )
     )
-    assert result.decision is RiskDecision.STOP
-    assert result.reason == "conditions_failed"
+    assert результат.решение is РешениеРиска.ОСТАНОВИТЬ
+    assert результат.причина == "условия_не_выполнены"
