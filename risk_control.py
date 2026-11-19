@@ -1,7 +1,7 @@
-"""Deterministic risk gate for critical trading actions.
+"""Детерминированный контроль рисков для критических торговых действий.
 
-This module evaluates whether an action may proceed. It does not execute
-FunPay, Playerok, Steam, payment, or delivery operations.
+Модуль только принимает решение о безопасности действия.
+Он не выполняет операции FunPay, Playerok, Steam, платежей или выдачи.
 """
 from __future__ import annotations
 
@@ -9,71 +9,72 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 
-class RiskMode(StrEnum):
-    READ_ONLY = "read_only"
-    DRY_RUN = "dry_run"
-    MANUAL_CONFIRMATION = "manual_confirmation"
-    REAL = "real"
+class РежимРиска(StrEnum):
+    ТОЛЬКО_ЧТЕНИЕ = "только_чтение"
+    ПРОБНЫЙ_ЗАПУСК = "пробный_запуск"
+    РУЧНОЕ_ПОДТВЕРЖДЕНИЕ = "ручное_подтверждение"
+    РЕАЛЬНАЯ_ОПЕРАЦИЯ = "реальная_операция"
 
 
-class RiskDecision(StrEnum):
-    ALLOW = "allow"
-    STOP = "stop"
-
-
-@dataclass(frozen=True)
-class RiskContext:
-    """Facts required before a critical action may proceed."""
-
-    mode: RiskMode
-    authorized: bool
-    state_known: bool
-    conditions_ok: bool
-    preview_ready: bool
-    confirmed: bool = False
+class РешениеРиска(StrEnum):
+    РАЗРЕШИТЬ = "разрешить"
+    ОСТАНОВИТЬ = "остановить"
 
 
 @dataclass(frozen=True)
-class RiskResult:
-    """Fail-closed result of a risk evaluation."""
+class КонтекстРиска:
+    """Факты, необходимые перед критическим действием."""
 
-    decision: RiskDecision
-    reason: str
+    режим: РежимРиска
+    авторизован: bool
+    состояние_известно: bool
+    условия_выполнены: bool
+    предварительный_просмотр_готов: bool
+    подтверждено: bool = False
 
 
-def evaluate_risk(context: RiskContext) -> RiskResult:
-    """Return ALLOW only when every required safety gate is satisfied.
+@dataclass(frozen=True)
+class РезультатРиска:
+    """Результат проверки с безопасным отказом по умолчанию."""
 
-    Real execution is intentionally never authorized by this helper alone.
-    It requires explicit manual confirmation and a real-mode context.
+    решение: РешениеРиска
+    причина: str
+
+
+def оценить_риск(контекст: КонтекстРиска) -> РезультатРиска:
+    """Разрешить действие только после прохождения всех обязательных проверок.
+
+    Реальная операция намеренно не разрешается только этим модулем.
+    Для неё потребуется отдельное явное решение и дополнительный защитный контур.
     """
 
-    if not context.authorized:
-        return RiskResult(RiskDecision.STOP, "authorization_required")
+    if not контекст.авторизован:
+        return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "требуется_авторизация")
 
-    if not context.state_known:
-        return RiskResult(RiskDecision.STOP, "state_unknown")
+    if not контекст.состояние_известно:
+        return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "состояние_неизвестно")
 
-    if not context.conditions_ok:
-        return RiskResult(RiskDecision.STOP, "conditions_failed")
+    if not контекст.условия_выполнены:
+        return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "условия_не_выполнены")
 
-    if context.mode in (RiskMode.READ_ONLY, RiskMode.DRY_RUN):
-        if not context.preview_ready:
-            return RiskResult(RiskDecision.STOP, "preview_required")
-        return RiskResult(RiskDecision.ALLOW, context.mode.value)
+    if контекст.режим in (РежимРиска.ТОЛЬКО_ЧТЕНИЕ, РежимРиска.ПРОБНЫЙ_ЗАПУСК):
+        if not контекст.предварительный_просмотр_готов:
+            return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "требуется_предварительный_просмотр")
+        return РезультатРиска(РешениеРиска.РАЗРЕШИТЬ, контекст.режим.value)
 
-    if context.mode is RiskMode.MANUAL_CONFIRMATION:
-        if not context.preview_ready:
-            return RiskResult(RiskDecision.STOP, "preview_required")
-        if not context.confirmed:
-            return RiskResult(RiskDecision.STOP, "confirmation_required")
-        return RiskResult(RiskDecision.ALLOW, "manual_confirmation")
+    if контекст.режим is РежимРиска.РУЧНОЕ_ПОДТВЕРЖДЕНИЕ:
+        if not контекст.предварительный_просмотр_готов:
+            return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "требуется_предварительный_просмотр")
+        if not контекст.подтверждено:
+            return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "требуется_подтверждение")
+        return РезультатРиска(РешениеРиска.РАЗРЕШИТЬ, "ручное_подтверждение")
 
-    # Real execution is fail-closed unless the caller has explicitly supplied
-    # a confirmation through the same deterministic gate.
-    if not context.preview_ready:
-        return RiskResult(RiskDecision.STOP, "preview_required")
-    if not context.confirmed:
-        return RiskResult(RiskDecision.STOP, "confirmation_required")
+    if not контекст.предварительный_просмотр_готов:
+        return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "требуется_предварительный_просмотр")
+    if not контекст.подтверждено:
+        return РезультатРиска(РешениеРиска.ОСТАНОВИТЬ, "требуется_подтверждение")
 
-    return RiskResult(RiskDecision.STOP, "real_execution_requires_separate_approval")
+    return РезультатРиска(
+        РешениеРиска.ОСТАНОВИТЬ,
+        "для_реальной_операции_требуется_отдельное_разрешение",
+    )
