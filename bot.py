@@ -2838,10 +2838,13 @@ def funpay_chat_diagnostic_cmd(message):
     open_orders = open_orders_for_chat(orders, node_id)
     risk_preview_lines = []
     if len(open_orders) == 1:
+        cache_data = load_json(CACHE_FILE, {})
+        доступные_наборы, _ = count_available_sets(cache_data)
         risk_result, risk_preview = оценить_выдачу_в_пробном_режиме(
             open_orders[0],
             ссылка_проверена=bool(buyer_input.get("has_trade_url")),
             авторизован=True,
+            доступные_наборы=доступные_наборы,
         )
         risk_preview_lines.extend([
             "Контроль риска P1-07: "
@@ -2852,7 +2855,14 @@ def funpay_chat_diagnostic_cmd(message):
                 f"заказ {risk_preview.ключ_заказа or 'без ключа'}, "
                 f"статус {risk_preview.статус}, "
                 f"наборов {risk_preview.наборов}, "
-                f"карточек {risk_preview.карточек}"
+                f"карточек {risk_preview.карточек}, "
+                f"резерв {'готов' if risk_preview.резерв_готов else 'не готов'}, "
+                f"склад {'готов' if risk_preview.склад_готов else 'не готов'}"
+                + (
+                    f", доступно наборов {risk_preview.доступных_наборов}"
+                    if risk_preview.доступных_наборов is not None
+                    else ""
+                )
             ),
         ])
     elif len(open_orders) > 1:
