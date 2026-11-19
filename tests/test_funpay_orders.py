@@ -1701,6 +1701,79 @@ def test_blocked_fprelease_does_not_emit_success_audit():
     assert not audit_logging.messages
 
 
+def test_fprelease_keeps_reservation_after_uncertain_delivery_is_refunded():
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    from funpay_orders import extract_order_number
+
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    _, register_funpay_refund, refund_namespace = load_reserve_and_refund_functions()
+    key = "fp-order-ABC123"
+    reservation = {
+        "asset_ids": ["123"],
+        "asset_locations": [{"game": "Game A", "card": "Card A", "asset_id": "123"}],
+        "picked_games": ["Game A"],
+        "created_at": 1,
+    }
+    cache = {"games": {"Game A": {"Card A": []}}, "total_cards": 0}
+    files = {
+        "orders.json": {
+            "orders": {key: {"status": "delivery_uncertain", "reservation": reservation}}
+        },
+        "cache.json": deepcopy(cache),
+    }
+
+    def save_json(path, data):
+        files[path] = deepcopy(data)
+
+    save = Mock(side_effect=save_json)
+
+    def restore_to_cache(reservation):
+        restored = restore_reserved_assets(files["cache.json"], reservation)
+        assert restored is not None
+        save("cache.json", restored)
+        return True
+
+    restore = Mock(side_effect=restore_to_cache)
+    notify = Mock()
+    namespace["bot"].send_message = notify
+    namespace.update(restore_reservation_to_cache=restore, save_json=save)
+    refund_namespace.update(namespace, extract_order_number=extract_order_number)
+    refund_namespace["load_funpay_orders"] = lambda: deepcopy(files["orders.json"])
+
+    result, _ = register_funpay_refund("node-1", "Возврат по заказу #ABC123.")
+
+    assert result == "manual_review"
+    expected_ledger = deepcopy(files["orders.json"])
+    record = expected_ledger["orders"][key]
+    assert record["status"] == "refund_review"
+    assert record["reservation"] == reservation
+    assert "steam_trade_offer_id" not in record
+    restore.assert_not_called()
+    assert files["cache.json"] == cache
+    save.reset_mock()
+    audit_before = list(audit_logging.messages)
+
+    for _ in range(2):
+        loaded_ledger = deepcopy(files["orders.json"])
+        load = Mock(return_value=loaded_ledger)
+        namespace["load_funpay_orders"] = load
+        notify.reset_mock()
+
+        namespace["funpay_release_cmd"](make_admin_message(f"/fprelease {key}"))
+
+        load.assert_called_once_with()
+        assert loaded_ledger == files["orders.json"] == expected_ledger
+        assert files["cache.json"] == cache
+        restore.assert_not_called()
+        save.assert_not_called()
+        assert audit_logging.messages == audit_before
+        notify.assert_called_once()
+        assert "ручная сверка" in notify.call_args.args[1]
+        assert "/fpofferresolve" not in notify.call_args.args[1]
+
+
 def test_fprelease_audit_requires_successful_restore_and_ledger_save():
     import json
     from copy import deepcopy

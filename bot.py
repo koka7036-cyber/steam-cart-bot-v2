@@ -3032,6 +3032,12 @@ def funpay_release_cmd(message):
         if record.get("status") == "cancelled" and not record.get("reservation"):
             bot.send_message(message.chat.id, "ℹ️ Заказ уже отменён.")
             return
+        if record.get("status") == "refund_review":
+            bot.send_message(
+                message.chat.id,
+                "❌ Резерв не снят: после возврата требуется ручная сверка состояния выдачи в Steam и FunPay."
+            )
+            return
         if record.get("status") in {"sending", "delivery_uncertain", "offer_sent", "offer_pending_confirmation", "completed"} or record.get("steam_trade_offer_id"):
             bot.send_message(
                 message.chat.id,
