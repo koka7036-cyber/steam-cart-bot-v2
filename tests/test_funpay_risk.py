@@ -1,4 +1,4 @@
-from funpay_risk import оценить_выдачу_в_пробном_режиме
+from funpay_risk import оценить_выдачу_в_пробном_режиме, оценить_реальную_выдачу
 from risk_control import РешениеРиска
 
 
