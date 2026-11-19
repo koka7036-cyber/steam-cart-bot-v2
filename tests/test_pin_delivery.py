@@ -21,7 +21,7 @@ def test_pin_delivery_notifies_admin_with_available_stock():
         "save_json": Mock(),
         "send_trade_offer": Mock(return_value=("sent", "", "offer-id")),
         "time": Mock(time=Mock(return_value=123)),
-        "apply_reserved_assets_to_cache": Mock(),
+        "apply_reserved_assets_to_cache": Mock(return_value=updated_cache),
         "pending_customer_codes": {},
         "count_reserved_sets": Mock(),
         "count_sold_sets": Mock(),
