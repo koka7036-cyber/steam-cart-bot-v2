@@ -2162,7 +2162,7 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
     voucher["delivery_state"] = outcome
     voucher.pop("delivery_error", None)
     save_json(DB_FILE, db)
-    apply_reserved_assets_to_cache(updated_cache, vouchers=db.get("vouchers", {}))
+    updated_cache = apply_reserved_assets_to_cache(updated_cache, vouchers=db.get("vouchers", {}))
     save_json(CACHE_FILE, updated_cache)
     pending_customer_codes.pop(chat_id, None)
 

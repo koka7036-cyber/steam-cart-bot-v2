@@ -45,3 +45,49 @@ def test_pin_delivery_notifies_admin_with_available_stock():
         "Остаток доступных сетов: 4\n"
         "🚨 Критический остаток: меньше 5 полных сетов. Обнови склад и проверь запас.",
     )
+
+
+def test_pin_delivery_saves_recounted_total_cards():
+    bot_path = Path(__file__).resolve().parents[1] / "bot.py"
+    tree = ast.parse(bot_path.read_text(encoding="utf-8"))
+    functions = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"_execute_delivery_locked", "pick_cards_for_sets"}
+    ]
+    initial_cache = {
+        "total_cards": 10,
+        "games": {"Game": {f"Card {i}": [str(i), str(i + 5)] for i in range(5)}},
+    }
+
+    def filter_cache(cache, **_kwargs):
+        games = {
+            game: {card: list(assets) for card, assets in cards.items()}
+            for game, cards in cache["games"].items()
+        }
+        return {
+            "games": games,
+            "total_cards": sum(len(assets) for cards in games.values() for assets in cards.values()),
+        }
+
+    save_json = Mock()
+    namespace = {
+        "bot": Mock(),
+        "load_json": Mock(return_value=initial_cache),
+        "inventory_cache_freshness_error": Mock(return_value=None),
+        "save_json": save_json,
+        "send_trade_offer": Mock(return_value=("sent", "", "offer-id")),
+        "time": Mock(time=Mock(return_value=123)),
+        "apply_reserved_assets_to_cache": Mock(side_effect=filter_cache),
+        "pending_customer_codes": {},
+        "DB_FILE": "db.json",
+        "CACHE_FILE": "cache.json",
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), str(bot_path), "exec"), namespace)
+
+    db = {"vouchers": {"PIN": {"sets": 1}}}
+    assert namespace["_execute_delivery_locked"](1, "PIN", "stub-trade-url", db) is True
+    filename, saved_cache = save_json.call_args.args
+    assert filename == "cache.json"
+    assert sum(len(assets) for cards in saved_cache["games"].values() for assets in cards.values()) == 5
+    assert saved_cache["total_cards"] == 5
