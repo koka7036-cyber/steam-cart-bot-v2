@@ -1164,6 +1164,14 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
             logging.error("FunPay order %s disappeared while Steam offer was being sent.", order_key)
             return None, "uncertain", "Запись заказа не найдена после отправки; проверь Steam вручную."
 
+        if record.get("status") == "refund_review" or record.get("funpay_refunded") is True:
+            if offer_id and outcome in {"sent", "created_unconfirmed"}:
+                record["steam_trade_offer_id"] = str(offer_id)
+                record["steam_offer_confirmed"] = outcome == "sent"
+                record["trade_offer_created_at"] = int(time.time())
+                save_json(FP_ORDERS_FILE, data)
+            return record, "refunded", "Результат Steam получен после возврата; нужна ручная сверка."
+
         record["updated_at"] = int(time.time())
         record["last_delivery_message"] = str(result_message)[:350]
         audit_error = {

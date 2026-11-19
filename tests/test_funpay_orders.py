@@ -1214,7 +1214,9 @@ def load_reserve_and_refund_functions():
         node.name: node
         for node in tree.body
         if isinstance(node, ast.FunctionDef)
-        and node.name in {"reserve_funpay_order", "register_funpay_refund"}
+        and node.name in {
+            "reserve_funpay_order", "register_funpay_refund", "record_funpay_buyer_input"
+        }
     }
     namespace = {
         "time": __import__("time"),
@@ -1224,10 +1226,7 @@ def load_reserve_and_refund_functions():
     exec(
         compile(
             ast.Module(
-                body=[
-                    functions["reserve_funpay_order"],
-                    functions["register_funpay_refund"],
-                ],
+                body=list(functions.values()),
                 type_ignores=[],
             ),
             "bot.py",
@@ -1304,6 +1303,71 @@ def test_reserve_then_refund_restores_reserved_assets():
     assert restored_reservation["picked_games"] == [{"game": "Game A"}]
     assert isinstance(restored_reservation["created_at"], int)
     assert any(path == "orders.json" for path, _data in saved)
+
+
+@pytest.mark.parametrize("outcome, offer_id", [("sent", "12345"), ("unknown", None)])
+def test_funpay_late_steam_result_preserves_refund_review(outcome, offer_id):
+    from copy import deepcopy
+    from threading import Lock
+    from unittest.mock import Mock
+
+    _, register_refund, namespace = load_reserve_and_refund_functions()
+    key = "fp-order-ABC123"
+    reservation = {"asset_ids": ["123"], "asset_locations": [{"asset_id": "123"}]}
+    ledger = {"orders": {key: {
+        "key": key, "node_id": "node-1", "status": "reserved", "reservation": reservation,
+    }}}
+    files = {"orders.json": deepcopy(ledger), "cache.json": {"total_cards": 0}}
+    cache_before = deepcopy(files["cache.json"])
+    lock = Lock()
+    restore = Mock()
+    audit = Mock()
+    url = "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test-token"
+
+    def save_json(path, data):
+        assert lock.locked()
+        files[path] = deepcopy(data)
+
+    def send_trade_offer(*_args):
+        assert not lock.locked()
+        assert files["orders.json"]["orders"][key]["status"] == "sending"
+        result, _ = register_refund("node-1", "Возврат по заказу #ABC123.")
+        assert result == "manual_review"
+        assert files["orders.json"]["orders"][key]["status"] == "refund_review"
+        return outcome, "Steam response details", offer_id
+
+    namespace.update(
+        funpay_orders_lock=lock,
+        FP_ORDERS_FILE="orders.json",
+        load_funpay_orders=lambda: deepcopy(files["orders.json"]),
+        save_json=save_json,
+        restore_reservation_to_cache=restore,
+        log_funpay_audit=audit,
+        extract_order_number=lambda _text: "ABC123",
+        extract_steam_trade_url=extract_steam_trade_url,
+        get_funpay_delivery_policy=lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+        send_trade_offer=send_trade_offer,
+    )
+
+    record, result, _ = namespace["record_funpay_buyer_input"](
+        "node-1", url, "chat_trade_url", selected_order_key=key,
+    )
+
+    assert result == "refunded"
+    assert record == files["orders.json"]["orders"][key]
+    assert record["status"] == "refund_review"
+    assert record["funpay_refunded"] is True
+    assert record["reservation"] == reservation
+    assert record.get("steam_trade_offer_id") == offer_id
+    if offer_id:
+        assert record["steam_offer_confirmed"] is True
+        assert "trade_offer_created_at" in record
+    assert "last_delivery_message" not in record
+    assert files["cache.json"] == cache_before
+    restore.assert_not_called()
+    audit.assert_called_once_with(
+        key, "refund", "sending", "register_refund", "manual_review", "unsafe_refund_state",
+    )
 
 
 def load_funpay_audit_function():
