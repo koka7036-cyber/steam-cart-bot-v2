@@ -70,10 +70,8 @@ def test_real_mode_stays_fail_closed() -> None:
             confirmed=True,
         )
     )
-    assert result == (
-        RiskDecision.STOP,
-        "real_execution_requires_separate_approval",
-    )
+    assert result.decision is RiskDecision.STOP
+    assert result.reason == "real_execution_requires_separate_approval"
 
 
 def test_failed_condition_stops() -> None:
@@ -86,4 +84,5 @@ def test_failed_condition_stops() -> None:
             preview_ready=True,
         )
     )
-    assert result.decision is RiskDecision.STOP\n    assert result.reason == "conditions_failed"
+    assert result.decision is RiskDecision.STOP
+    assert result.reason == "conditions_failed"
