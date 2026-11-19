@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from risk_control import КонтекстРиска, РежимРиска, РезультатРиска, оценить_риск
+from risk_control import КонтекстРиска, РежимРиска, РезультатРиска, РешениеРиска, оценить_риск
 
 
 @dataclass(frozen=True)
