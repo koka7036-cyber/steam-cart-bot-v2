@@ -1223,6 +1223,9 @@ def load_reserve_and_refund_functions():
         "time": __import__("time"),
         "delivery_lock": __import__("contextlib").nullcontext(),
         "funpay_orders_lock": __import__("contextlib").nullcontext(),
+        "RiskContext": __import__("risk_control").RiskContext,
+        "RiskMode": __import__("risk_control").RiskMode,
+        "evaluate_risk": __import__("risk_control").evaluate_risk,
     }
     exec(
         compile(
@@ -1348,6 +1351,7 @@ def test_funpay_late_steam_result_preserves_refund_review(outcome, offer_id):
         extract_steam_trade_url=extract_steam_trade_url,
         get_funpay_delivery_policy=lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
         send_trade_offer=send_trade_offer,
+        evaluate_risk=lambda _context: type("RiskResult", (), {"decision": type("Decision", (), {"value": "allow"})()})(),
     )
 
     record, result, _ = namespace["record_funpay_buyer_input"](
