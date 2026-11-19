@@ -3,6 +3,7 @@ import re
 import html
 import json
 import logging
+from risk_control import RiskContext, RiskMode, evaluate_risk
 import time
 import base64
 import random
@@ -1179,6 +1180,38 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
             f"Начата отправка Steam-предложения по входу {input_kind}; ссылка не сохраняется в журнале."
         )
         save_json(FP_ORDERS_FILE, data)
+
+    risk_result = evaluate_risk(
+        RiskContext(
+            mode=RiskMode.REAL,
+            authorized=False,
+            state_known=True,
+            conditions_ok=True,
+            preview_ready=True,
+            confirmed=False,
+        )
+    )
+    if risk_result.decision.value != "allow":
+        with funpay_orders_lock:
+            data = load_funpay_orders()
+            record = data["orders"].get(order_key)
+            if isinstance(record, dict):
+                record["status"] = "review"
+                record["updated_at"] = int(time.time())
+                record.setdefault("notes", []).append(
+                    f"Risk gate заблокировал Steam-выдачу: {risk_result.reason}."
+                )
+                save_json(FP_ORDERS_FILE, data)
+                log_funpay_audit(
+                    order_key,
+                    "delivery",
+                    "sending",
+                    "risk_gate",
+                    "blocked",
+                    risk_result.reason,
+                )
+                return record, "blocked", "Выдача заблокирована защитным контуром; требуется ручная проверка."
+        return None, "blocked", "Выдача заблокирована защитным контуром; требуется ручная проверка."
 
     outcome, result_message, offer_id = send_trade_offer(
         normalized_url, asset_ids, f"FunPay-{order_label}"
