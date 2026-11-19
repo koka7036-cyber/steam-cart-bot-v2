@@ -1,4 +1,6 @@
 """Regression tests for safe FunPay order matching."""
+import pytest
+
 from funpay_orders import (decode_text_attachment, download_text_attachment, extract_chat_message_fragments, extract_last_chat_message_fragment, extract_last_customer_message_fragment, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, count_sold_sets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, is_funpay_system_message, mark_input_received, register_payment, voucher_redemption_block_reason, voucher_reset_block_reason)
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
 
@@ -1557,6 +1559,48 @@ def test_fpofferresolve_returned_audits_only_after_restore_and_ledger_save():
             "error": "",
             "source": "funpay_admin",
         }
+
+
+@pytest.mark.parametrize("resolution", ("accepted", "returned"))
+def test_fpofferresolve_rejects_sending_without_side_effects(resolution):
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    ledger = {"orders": {"order-1": {
+        "status": "sending",
+        "reservation": {
+            "asset_ids": ["123"],
+            "asset_locations": [{"asset_id": "123", "game": "test-game", "card": "test-card"}],
+            "picked_games": {"test-game": 1},
+            "created_at": 1,
+        },
+    }}}
+    before = deepcopy(ledger)
+    restore = Mock(return_value=True)
+    save = Mock()
+    send_offer = Mock()
+    reply = Mock()
+    namespace["bot"].send_message = reply
+    namespace.update(
+        load_funpay_orders=lambda: ledger,
+        restore_reservation_to_cache=restore,
+        save_json=save,
+        send_trade_offer=send_offer,
+    )
+
+    namespace["funpay_offer_resolve_cmd"](
+        make_admin_message(f"/fpofferresolve order-1 {resolution}")
+    )
+
+    assert ledger == before
+    restore.assert_not_called()
+    save.assert_not_called()
+    assert not audit_logging.messages
+    send_offer.assert_not_called()
+    reply.assert_called_once()
+    assert reply.call_args.args[0] == 7
+    assert "отправка Steam ещё не завершена" in reply.call_args.args[1]
 
 
 def test_fpofferresolve_rejection_or_replay_does_not_change_state_or_audit():

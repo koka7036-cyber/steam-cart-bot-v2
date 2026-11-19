@@ -2964,12 +2964,18 @@ def funpay_offer_resolve_cmd(message):
         if not isinstance(record, dict):
             bot.send_message(message.chat.id, "❌ Заказ не найден.")
             return
-        if record.get("status") not in {
-            "offer_sent", "offer_pending_confirmation", "delivery_uncertain", "sending"
+        state_before = record.get("status")
+        if state_before == "sending":
+            bot.send_message(
+                message.chat.id,
+                "❌ Ручная сверка недоступна: текущая отправка Steam ещё не завершена."
+            )
+            return
+        if state_before not in {
+            "offer_sent", "offer_pending_confirmation", "delivery_uncertain"
         }:
             bot.send_message(message.chat.id, "❌ У заказа нет предложения, которое нужно сверить.")
             return
-        state_before = record["status"]
         if resolution == "accepted":
             record["reservation"] = None
             record["status"] = "completed"
