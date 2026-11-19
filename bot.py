@@ -599,7 +599,7 @@ def get_fp_session():
     cfg = load_json(FP_CONFIG_FILE, {"golden_key": ""})
     golden_key = cfg.get("golden_key", "").strip()
     if not golden_key:
-        return None, None, "Не задан golden_key (отправь /fp КЛЮЧ)"
+        return None, None, "Не задан golden_key (отправь /fp_set_key КЛЮЧ)"
 
     s = requests.Session()
     s.headers.update({
@@ -620,6 +620,7 @@ def funpay_ping_and_raise(force_raise=False, raise_lots=True):
 
     try:
         r = s.get("https://funpay.com/", timeout=15)
+        r.raise_for_status()
         if "PHPSESSID" in s.cookies:
             fp_state["phpsessid"] = s.cookies["PHPSESSID"]
 
@@ -721,6 +722,7 @@ def funpay_ping_and_raise(force_raise=False, raise_lots=True):
 
         return True, f"Онлайн активен (ID: {user_id})"
     except Exception as e:
+        fp_state["online"] = False
         fp_state["error"] = f"Ошибка связи с FunPay: {e}"
         return False, fp_state["error"]
 
@@ -736,6 +738,7 @@ def send_funpay_chat_message(node_id, text):
 
     try:
         r = s.get(f"https://funpay.com/chat/?node={node_id}", timeout=15)
+        r.raise_for_status()
         match = re.search(r'data-app-data="([^"]+)"', r.text)
         if not match:
             return False, "Не удалось получить csrf-token чата."
@@ -805,6 +808,9 @@ def load_funpay_orders():
 
     if any(not isinstance(record, dict) for record in data["orders"].values()):
         raise ValueError("Invalid FunPay order record; processing is blocked.")
+
+    if not isinstance(data.get("refunds", {}), dict):
+        raise ValueError("Invalid FunPay refund index; processing is blocked.")
 
     return data
 
@@ -2669,7 +2675,7 @@ def funpay_cold_start_cmd(message):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_path = f"{FP_ORDERS_FILE}.backup_{stamp}.json"
         shutil.copy2(FP_ORDERS_FILE, backup_path)
-        save_json(FP_ORDERS_FILE, {"orders": {}})
+        save_json(FP_ORDERS_FILE, {**data, "orders": {}})
         log_funpay_audit(
             "",
             "manual_state_change",
@@ -3145,7 +3151,7 @@ def show_funpay_key_status(message):
         status = "🔴 Ключ FunPay не задан."
     bot.send_message(
         message.chat.id,
-        f"{status}\n\nЧтобы задать или заменить ключ, отправь команду:\n`/fp ТВОЙ_GOLDEN_KEY`\n\nПолный ключ не показывается в панели.",
+        f"{status}\n\nЧтобы задать или заменить ключ, отправь команду:\n`/fp_set_key ТВОЙ_GOLDEN_KEY`\n\nПолный ключ не показывается в панели.",
         parse_mode="Markdown",
         reply_markup=build_admin_keyboard()
     )
@@ -3170,17 +3176,17 @@ def _send_funpay_readonly_status(message):
     status_icon = "🟢 ОНЛАЙН" if fp_state.get("online") else "🔴 НЕ ПОДТВЕРЖДЁН"
     key_status = "настроен" if golden_key_configured else "не задан"
     text = (
-        "📡 **Статус FunPay**\n\n"
-        f"• Подключение: **{status_icon}**\n"
-        f"• ID аккаунта: `{fp_state.get('user_id') or '—'}`\n"
-        f"• Последний пинг: `{fp_state.get('last_ping', 'Никогда')}`\n"
-        f"• Ключ: **{key_status}**\n"
-        f"• Диагностика: {connection_detail}\n"
-        f"• Автоподнятие лотов: `{fp_state.get('last_raise', 'Без изменений этой проверкой')}`\n\n"
+        "📡 <b>Статус FunPay</b>\n\n"
+        f"• Подключение: <b>{status_icon}</b>\n"
+        f"• ID аккаунта: <code>{html.escape(str(fp_state.get('user_id') or '—'))}</code>\n"
+        f"• Последний пинг: <code>{html.escape(str(fp_state.get('last_ping', 'Никогда')))}</code>\n"
+        f"• Ключ: <b>{key_status}</b>\n"
+        f"• Диагностика: {html.escape(connection_detail)}\n"
+        f"• Автоподнятие лотов: <code>{html.escape(str(fp_state.get('last_raise', 'Без изменений этой проверкой')))}</code>\n\n"
         "🔒 Команда работает только в режиме чтения: конфигурация и Golden Key не изменяются, "
         "поднятие лотов не запускается."
     )
-    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="Markdown")
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.message_handler(commands=["fp"])
 def funpay_status_cmd(message):
@@ -3421,16 +3427,16 @@ def check_fp_status(message):
     else:
         connection_detail = "Подключение подтверждено."
     text = (
-        f"📡 **Статус системы FunPay:**\n\n"
-        f"• Статус: **{status_icon}** (ID: `{fp_state['user_id']}`)\n"
-        f"• Последний пинг: `{fp_state['last_ping']}`\n"
-        f"• Автоподнятие лотов: `{fp_state['last_raise']}`\n"
-        f"• Диагностика: {connection_detail}\n"
-        f"• Автовыдача FunPay: **Приостановлена до подтверждения разрешенного способа передачи**\n"
-        f"• Автозапуск Windows: **{auto_status}**\n\n"
+        f"📡 <b>Статус системы FunPay:</b>\n\n"
+        f"• Статус: <b>{status_icon}</b> (ID: <code>{html.escape(str(fp_state['user_id']))}</code>)\n"
+        f"• Последний пинг: <code>{html.escape(str(fp_state['last_ping']))}</code>\n"
+        f"• Автоподнятие лотов: <code>{html.escape(str(fp_state['last_raise']))}</code>\n"
+        f"• Диагностика: {html.escape(connection_detail)}\n"
+        f"• Автовыдача FunPay: <b>Приостановлена до подтверждения разрешенного способа передачи</b>\n"
+        f"• Автозапуск Windows: <b>{auto_status}</b>\n\n"
         "🔐 Не отправляй golden_key в групповые чаты и не публикуй его в сообщениях покупателям."
     )
-    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="Markdown")
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("fpreply_"))
 def callback_fp_reply(call):

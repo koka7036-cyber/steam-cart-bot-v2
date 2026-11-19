@@ -1215,7 +1215,8 @@ def load_reserve_and_refund_functions():
         for node in tree.body
         if isinstance(node, ast.FunctionDef)
         and node.name in {
-            "reserve_funpay_order", "register_funpay_refund", "record_funpay_buyer_input"
+            "reserve_funpay_order", "register_funpay_payment", "register_funpay_refund",
+            "record_funpay_buyer_input",
         }
     }
     namespace = {
@@ -2007,7 +2008,9 @@ def test_fpcoldstart_audits_only_after_archive_and_clear(monkeypatch):
         else:
             copy.assert_called_once()
         if outcome in {"success", "save_error"}:
-            save.assert_called_once_with("orders.json", {"orders": {}})
+            save.assert_called_once_with(
+                "orders.json", {"orders": {}, "terminal_order_keys": {"order-1": status}}
+            )
         else:
             save.assert_not_called()
         if outcome != "success":
@@ -2015,7 +2018,7 @@ def test_fpcoldstart_audits_only_after_archive_and_clear(monkeypatch):
             assert not audit_logging.messages
             continue
 
-        assert ledger == {"orders": {}}
+        assert ledger == {"orders": {}, "terminal_order_keys": {"order-1": status}}
         [entry] = audit_logging.messages
         payload = json.loads(entry.removeprefix("FUNPAY_AUDIT "))
         assert payload["event"] == "manual_state_change"
@@ -2027,8 +2030,87 @@ def test_fpcoldstart_audits_only_after_archive_and_clear(monkeypatch):
         command(message)
 
         copy.assert_called_once()
-        save.assert_called_once_with("orders.json", {"orders": {}})
+        save.assert_called_once_with("orders.json", ledger)
         assert audit_logging.messages == [entry]
+
+
+def test_fpcoldstart_preserves_payment_and_refund_dedupe(monkeypatch):
+    import shutil
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    from funpay_orders import extract_order_number, payment_key
+
+    node_id = "node-1"
+    paid = "Покупатель оплатил заказ #ABC123: 1 сет Steam."
+    paid_without_number = "Оплата получена: 1 сет Steam."
+    completed_key = payment_key(node_id, paid)
+    cancelled_key = payment_key(node_id, paid_without_number)
+    previous_keys = {"fp-order-OLD123": "refunded"}
+    refunds = {"REF123": {"node_id": node_id, "refunded_at": 1}}
+    ledger = {
+        "orders": {
+            completed_key: {"status": "completed", "reservation": None},
+            cancelled_key: {"status": "cancelled", "reservation": None},
+        },
+        "terminal_order_keys": previous_keys,
+        "refunds": refunds,
+    }
+    original = deepcopy(ledger)
+    archived = []
+    admin, _ = make_funpay_admin_command_namespace()
+    _, register_refund, flow = load_reserve_and_refund_functions()
+
+    def save_ledger(path, data):
+        nonlocal ledger
+        assert path == "orders.json"
+        ledger = deepcopy(data)
+
+    copy = Mock(side_effect=lambda *_args: archived.append(deepcopy(ledger)))
+    save = Mock(side_effect=save_ledger)
+    reserve = Mock()
+    restore = Mock()
+    monkeypatch.setattr(shutil, "copy2", copy)
+    admin.update(
+        funpay_cold_start_blockers=funpay_cold_start_blockers,
+        load_funpay_orders=lambda: deepcopy(ledger),
+        save_json=save,
+    )
+    flow.update(
+        admin,
+        register_payment=register_payment,
+        extract_order_number=extract_order_number,
+        payment_key=payment_key,
+        reserve_funpay_order=reserve,
+        restore_reservation_to_cache=restore,
+    )
+
+    admin["funpay_cold_start_cmd"](make_admin_message("/fpcoldstart CONFIRM"))
+
+    assert archived == [original]
+    assert ledger == {
+        "orders": {},
+        "terminal_order_keys": {**previous_keys, completed_key: "completed", cancelled_key: "cancelled"},
+        "refunds": refunds,
+    }
+    after_clear = deepcopy(ledger)
+    save.reset_mock()
+    for text in (paid, paid_without_number, "Оплачен заказ #OLD123: 1 сет Steam."):
+        assert flow["register_funpay_payment"](node_id, "buyer", text, 1, 1) == (None, False)
+    for number in ("REF123", "OLD123"):
+        assert register_refund(node_id, f"Возврат по заказу #{number}.") == ("duplicate", None)
+    assert ledger == after_clear
+    save.assert_not_called()
+    reserve.assert_not_called()
+    restore.assert_not_called()
+
+    # A refund not previously recorded must not be mistaken for a replay.
+    refund = "Возврат по заказу #ABC123."
+    assert register_refund(node_id, refund) == ("unmatched", None)
+    assert "ABC123" in ledger["refunds"]
+    assert register_refund(node_id, refund) == ("duplicate", None)
+    assert ledger["orders"] == {}
+    restore.assert_not_called()
 
 
 def test_count_sold_sets_uses_only_completed_orders():

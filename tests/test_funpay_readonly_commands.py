@@ -1,4 +1,13 @@
+import ast
+import html
+import json
 from pathlib import Path
+import re
+import time
+from unittest.mock import Mock
+
+import pytest
+import requests
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,3 +75,132 @@ def test_funpay_status_documented_commands_do_not_trigger_lot_raise():
     assert '@bot.message_handler(commands=["fp_status"])' in source
     assert '@bot.message_handler(commands=["fp_set_key"])' in source
     assert "Для установки/замены Golden Key используй `/fp_set_key`." in source
+
+
+@pytest.mark.parametrize("failure", ("timeout", "http_error", "invalid_json", None))
+def test_readonly_ping_reports_current_connection_without_writing_config(failure):
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "funpay_ping_and_raise"
+    )
+    response = Mock()
+    response.text = '<div data-app-data="{&quot;userId&quot;: 123}"></div>'
+    session = Mock(cookies={})
+    session.get.return_value = response
+    if failure == "timeout":
+        session.get.side_effect = requests.Timeout("test timeout")
+    elif failure == "http_error":
+        response.raise_for_status.side_effect = requests.HTTPError("test HTTP 503")
+    elif failure == "invalid_json":
+        response.text = '<div data-app-data="{broken"></div>'
+    config = {"golden_key": "test-key", "last_raise_ts": 1}
+    save = Mock()
+    namespace = {
+        "get_fp_session": lambda: (session, config, None),
+        "fp_state": {"online": True, "error": None},
+        "re": re, "json": json, "html": html, "time": time,
+        "save_json": save,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    ok, detail = namespace["funpay_ping_and_raise"](raise_lots=False)
+
+    assert ok is (failure is None)
+    assert namespace["fp_state"]["online"] is (failure is None)
+    if failure:
+        assert detail == namespace["fp_state"]["error"]
+        assert detail
+    else:
+        assert namespace["fp_state"]["user_id"] == 123
+        assert namespace["fp_state"]["error"] is None
+    session.post.assert_not_called()
+    save.assert_not_called()
+    assert config == {"golden_key": "test-key", "last_raise_ts": 1}
+
+
+@pytest.mark.parametrize("handler", ("_send_funpay_readonly_status", "check_fp_status"))
+def test_readonly_status_preserves_error_text_without_telegram_markup(handler):
+    from types import SimpleNamespace
+    from xml.etree import ElementTree
+
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == handler
+    )
+    function.decorator_list = []
+    diagnostic = "ReadTimeout: upstream_node[503] <retry> & `details"
+    send = Mock()
+    ping = Mock(return_value=(False, diagnostic))
+    config = {"golden_key": "test-key"}
+    save = Mock()
+    namespace = {
+        "DB_FILE": "db.json", "FP_CONFIG_FILE": "config.json",
+        "load_json": lambda path, _default: {"admin_id": 7} if path == "db.json" else config,
+        "funpay_ping_and_raise": ping,
+        "fp_state": {
+            "online": False, "error": diagnostic, "user_id": 123,
+            "last_ping": "12:00", "last_raise": "not confirmed",
+        },
+        "bot": SimpleNamespace(send_message=send),
+        "build_admin_keyboard": lambda: None,
+        "is_autostart_enabled": lambda: False,
+        "save_json": save,
+        "html": html,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    namespace[handler](
+        SimpleNamespace(chat=SimpleNamespace(id=7), from_user=SimpleNamespace(id=7)),
+    )
+
+    send.assert_called_once()
+    assert send.call_args.kwargs["parse_mode"] == "HTML"
+    rendered = ElementTree.fromstring(f"<message>{send.call_args.args[1]}</message>")
+    assert diagnostic in "".join(rendered.itertext())
+    assert all(node.tag in {"message", "b", "code"} for node in rendered.iter())
+    assert "test-key" not in send.call_args.args[1]
+    if handler == "_send_funpay_readonly_status":
+        ping.assert_called_once_with(raise_lots=False)
+    else:
+        ping.assert_not_called()
+    save.assert_not_called()
+    assert config == {"golden_key": "test-key"}
+
+
+@pytest.mark.parametrize("handler", ("get_fp_session", "show_funpay_key_status"))
+def test_missing_funpay_key_guidance_uses_explicit_setup_command(handler):
+    from types import SimpleNamespace
+
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == handler
+    )
+    function.decorator_list = []
+    send = Mock()
+    session = Mock()
+    save = Mock()
+    namespace = {
+        "DB_FILE": "db.json", "FP_CONFIG_FILE": "config.json",
+        "load_json": lambda path, _default: {"admin_id": 7} if path == "db.json" else {},
+        "bot": SimpleNamespace(send_message=send),
+        "requests": SimpleNamespace(Session=session),
+        "build_admin_keyboard": lambda: None,
+        "save_json": save,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    if handler == "get_fp_session":
+        result_session, config, guidance = namespace[handler]()
+        assert result_session is config is None
+    else:
+        namespace[handler](
+            SimpleNamespace(chat=SimpleNamespace(id=7), from_user=SimpleNamespace(id=7)),
+        )
+        send.assert_called_once()
+        guidance = send.call_args.args[1]
+
+    assert "/fp_set_key" in guidance
+    assert "/fp " not in guidance
+    session.assert_not_called()
+    save.assert_not_called()
