@@ -778,7 +778,7 @@ def send_funpay_chat_message(node_id, text):
         return False, f"Ошибка отправки: {e}"
 
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
-from funpay_orders import (compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+from funpay_orders import (compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
@@ -811,6 +811,9 @@ def load_funpay_orders():
 
     if not isinstance(data.get("refunds", {}), dict):
         raise ValueError("Invalid FunPay refund index; processing is blocked.")
+
+    if not isinstance(data.get("terminal_order_keys", {}), dict):
+        raise ValueError("Invalid FunPay terminal order index; processing is blocked.")
 
     return data
 
@@ -955,8 +958,19 @@ def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
             )
             return None, False
 
-        payment_key = f"fp-order-{str(order_number).upper()}" if order_number else None
-        existing_record = data["orders"].get(payment_key) if payment_key else None
+        computed_payment_key = payment_key(str(node_id), text)
+        terminal_order_keys = data.get("terminal_order_keys", {})
+        if computed_payment_key in terminal_order_keys:
+            log_funpay_audit(
+                computed_payment_key,
+                "payment",
+                terminal_order_keys.get(computed_payment_key),
+                "register_payment",
+                "ignored_replay",
+            )
+            return None, False
+
+        existing_record = data["orders"].get(computed_payment_key) if computed_payment_key else None
         state_before = existing_record.get("status") if isinstance(existing_record, dict) else None
         record, created = register_payment(
             data["orders"], node_id=str(node_id), buyer=buyer, text=text,
@@ -994,6 +1008,13 @@ def register_funpay_refund(node_id, text):
             refunds = {}
             data["refunds"] = refunds
         refund_key = f"fp-order-{order_number}"
+        terminal_order_keys = data.get("terminal_order_keys", {})
+        if terminal_order_keys.get(refund_key) == "refunded":
+            log_funpay_audit(
+                refund_key, "refund", "refunded", "register_refund", "duplicate"
+            )
+            return "duplicate", None
+
         record = data["orders"].get(refund_key)
         state_before = record.get("status") if isinstance(record, dict) else None
 
@@ -2675,7 +2696,18 @@ def funpay_cold_start_cmd(message):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_path = f"{FP_ORDERS_FILE}.backup_{stamp}.json"
         shutil.copy2(FP_ORDERS_FILE, backup_path)
-        save_json(FP_ORDERS_FILE, {**data, "orders": {}})
+        terminal_keys = dict(data.get("terminal_order_keys", {}))
+        terminal_keys.update({
+            key: record["status"]
+            for key, record in orders.items()
+            if isinstance(record, dict)
+            and record.get("status") in {"completed", "cancelled", "refunded"}
+            and not record.get("reservation")
+        })
+        save_json(
+            FP_ORDERS_FILE,
+            {**data, "orders": {}, "terminal_order_keys": terminal_keys},
+        )
         log_funpay_audit(
             "",
             "manual_state_change",
