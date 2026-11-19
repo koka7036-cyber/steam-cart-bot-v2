@@ -16,6 +16,7 @@ import requests
 import rsa
 import telebot
 from telebot import types, apihelper
+from funpay_risk import оценить_выдачу_в_пробном_режиме
 from runtime_paths import resolve_runtime_paths
 from steam_inventory import (
     SteamInventoryPaginationError,
@@ -2828,6 +2829,37 @@ def funpay_chat_diagnostic_cmd(message):
     orders = orders_data.get("orders", {})
     summary = summarize_funpay_chat_diagnostics(timeline, orders, node_id)
     policy = get_funpay_delivery_policy()
+
+    # Read-only P1-07 risk preview: no reservation, Steam request or state change.
+    open_orders = open_orders_for_chat(orders, node_id)
+    risk_preview_lines = []
+    if len(open_orders) == 1:
+        risk_result, risk_preview = оценить_выдачу_в_пробном_режиме(
+            open_orders[0],
+            ссылка_проверена=bool(buyer_input.get("has_trade_url")),
+            авторизован=True,
+        )
+        risk_preview_lines.extend([
+            "Контроль риска P1-07: "
+            + ("🟢 пробный запуск разрешён" if risk_result.решение.value == "разрешить" else "🔴 остановлен"),
+            f"Причина: {risk_result.причина}",
+            (
+                "Предварительный просмотр: "
+                f"заказ {risk_preview.ключ_заказа or 'без ключа'}, "
+                f"статус {risk_preview.статус}, "
+                f"наборов {risk_preview.наборов}, "
+                f"карточек {risk_preview.карточек}"
+            ),
+        ])
+    elif len(open_orders) > 1:
+        risk_preview_lines.append(
+            "Контроль риска P1-07: 🔴 остановлен — в чате несколько активных заказов; "
+            "без выбора заказа пробный запуск не разрешается."
+        )
+    else:
+        risk_preview_lines.append(
+            "Контроль риска P1-07: 🔴 остановлен — активный оплаченный заказ не найден."
+        )
 
     buyer_id = summary.get("buyer_id")
     latest = summary.get("latest") or {}
