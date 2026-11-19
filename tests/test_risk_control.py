@@ -11,7 +11,8 @@ def test_read_only_allows_after_basic_checks() -> None:
             preview_ready=True,
         )
     )
-    assert result == (RiskDecision.ALLOW, "read_only")
+    assert result.decision is RiskDecision.ALLOW
+    assert result.reason == "read_only"
 
 
 def test_dry_run_allows_after_preview() -> None:
@@ -24,7 +25,8 @@ def test_dry_run_allows_after_preview() -> None:
             preview_ready=True,
         )
     )
-    assert result == (RiskDecision.ALLOW, "dry_run")
+    assert result.decision is RiskDecision.ALLOW
+    assert result.reason == "dry_run"
 
 
 def test_unknown_state_stops_before_preview_or_confirmation() -> None:
@@ -38,7 +40,8 @@ def test_unknown_state_stops_before_preview_or_confirmation() -> None:
             confirmed=True,
         )
     )
-    assert result == (RiskDecision.STOP, "state_unknown")
+    assert result.decision is RiskDecision.STOP
+    assert result.reason == "state_unknown"
 
 
 def test_manual_confirmation_requires_confirmation() -> None:
@@ -52,7 +55,8 @@ def test_manual_confirmation_requires_confirmation() -> None:
             confirmed=False,
         )
     )
-    assert result == (RiskDecision.STOP, "confirmation_required")
+    assert result.decision is RiskDecision.STOP
+    assert result.reason == "confirmation_required"
 
 
 def test_real_mode_stays_fail_closed() -> None:
@@ -82,4 +86,4 @@ def test_failed_condition_stops() -> None:
             preview_ready=True,
         )
     )
-    assert result == (RiskDecision.STOP, "conditions_failed")
+    assert result.decision is RiskDecision.STOP\n    assert result.reason == "conditions_failed"
