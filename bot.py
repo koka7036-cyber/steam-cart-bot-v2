@@ -16,7 +16,7 @@ import requests
 import rsa
 import telebot
 from telebot import types, apihelper
-from funpay_risk import оценить_выдачу_в_пробном_режиме
+from funpay_risk import оценить_выдачу_в_пробном_режиме, оценить_реальную_выдачу
 from runtime_paths import resolve_runtime_paths
 from steam_inventory import (
     SteamInventoryPaginationError,
@@ -1180,6 +1180,33 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
             f"Начата отправка Steam-предложения по входу {input_kind}; ссылка не сохраняется в журнале."
         )
         save_json(FP_ORDERS_FILE, data)
+
+    результат_риска, _просмотр = оценить_реальную_выдачу(
+        {**record, "status": state_before_delivery},
+        ссылка_проверена=True,
+        авторизован=bool(policy["auto_delivery"]),
+    )
+    if результат_риска.решение.value != "разрешить":
+        with funpay_orders_lock:
+            data = load_funpay_orders()
+            record = data["orders"].get(order_key)
+            if isinstance(record, dict):
+                record["status"] = state_before_delivery
+                record["updated_at"] = int(time.time())
+                record.setdefault("notes", []).append(
+                    f"Реальная Steam-выдача остановлена контролем риска: {результат_риска.причина}."
+                )
+                save_json(FP_ORDERS_FILE, data)
+                log_funpay_audit(
+                    order_key,
+                    "delivery",
+                    "sending",
+                    "оценить_реальную_выдачу",
+                    "blocked_risk",
+                    результат_риска.причина,
+                    source="funpay_risk",
+                )
+                return record, "blocked_risk", "Реальная Steam-выдача заблокирована контролем риска."
 
     outcome, result_message, offer_id = send_trade_offer(
         normalized_url, asset_ids, f"FunPay-{order_label}"
