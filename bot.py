@@ -2830,6 +2830,10 @@ def funpay_chat_diagnostic_cmd(message):
     summary = summarize_funpay_chat_diagnostics(timeline, orders, node_id)
     policy = get_funpay_delivery_policy()
 
+    buyer_id = summary.get("buyer_id")
+    latest = summary.get("latest") or {}
+    buyer_input = summary.get("latest_buyer_input") or {}
+
     # Read-only P1-07 risk preview: no reservation, Steam request or state change.
     open_orders = open_orders_for_chat(orders, node_id)
     risk_preview_lines = []
@@ -2860,10 +2864,7 @@ def funpay_chat_diagnostic_cmd(message):
         risk_preview_lines.append(
             "Контроль риска P1-07: 🔴 остановлен — активный оплаченный заказ не найден."
         )
-
-    buyer_id = summary.get("buyer_id")
-    latest = summary.get("latest") or {}
-    buyer_input = summary.get("latest_buyer_input") or {}
+    lines.extend(risk_preview_lines)
     lines.extend([
         "FunPay API: ✅ доступен",
         f"ID покупателя в чате: {buyer_id if buyer_id is not None else 'не определён'}",
