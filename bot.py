@@ -3304,6 +3304,26 @@ def funpay_status_alias_cmd(message):
     _send_funpay_readonly_status(message)
 
 
+@bot.message_handler(commands=["asf_status"])
+def статус_asf_cmd(message):
+    """Read-only ASF status command; never changes ASF configuration."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+        return
+
+    доступен, результат = проверить_доступность_asf()
+    if доступен:
+        текст = "🟢 ASF доступен через IPC.\\n\\n" + str(результат)[:1200]
+    else:
+        текст = "🔴 ASF недоступен через IPC.\\n\\n" + str(результат)[:1200]
+
+    bot.send_message(
+        message.chat.id,
+        текст,
+        reply_markup=build_admin_keyboard(),
+    )
+
+
 @bot.message_handler(commands=["fp_set_key"])
 def set_fp_key(message):
     """Explicit admin-only Golden Key configuration; never raises lots."""
