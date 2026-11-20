@@ -1129,7 +1129,9 @@ def load_send_trade_offer_function():
         "STEAM_LOGIN": "test-login",
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),
-        "asf_command": lambda command: (True, "ok"),
+        "проверить_доступность_asf": lambda: (True, "ok"),
+        "получить_код_2фа_asf": lambda имя: (True, "A1B2C"),
+        "подтвердить_2фа_asf": lambda имя: (True, "ok"),
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     return namespace["send_trade_offer"], namespace
