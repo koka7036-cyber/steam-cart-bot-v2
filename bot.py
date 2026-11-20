@@ -18,6 +18,7 @@ import telebot
 from telebot import types, apihelper
 from funpay_risk import оценить_выдачу_в_пробном_режиме, оценить_реальную_выдачу
 from runtime_paths import resolve_runtime_paths
+from steam_asf import выполнить_команду_asf, получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf
 from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -29,7 +30,6 @@ TG_TOKEN = os.getenv("TG_TOKEN", "")
 STEAM_ID = os.getenv("STEAM_ID", "")
 STEAM_LOGIN = os.getenv("STEAM_LOGIN", "")
 STEAM_PASSWORD = os.getenv("STEAM_PASSWORD", "")
-ASF_IPC_URL = "http://127.0.0.1:1242/Api/Command"
 
 BASE_DIR, DATA_DIR = resolve_runtime_paths(__file__, os.getenv("CARDBOT_DATA_DIR") or None)
 UPDATE_COMMIT_MARKER = os.path.join(BASE_DIR, ".bot_update_commit.txt")
@@ -1838,13 +1838,6 @@ def funpay_background_worker():
         time.sleep(15)
 
 # --- МОДУЛЬ 3: STEAM & ASF ---
-def asf_command(cmd):
-    try:
-        r = requests.post(ASF_IPC_URL, json={"Command": cmd}, timeout=15)
-        data = r.json()
-        return data.get("Success", False), data.get("Result", "")
-    except Exception as e:
-        return False, f"Нет связи с ASF: {e}"
 
 def get_steam_session(force_new=False, password_override=None):
     sess = load_json(SESSION_FILE, {})
@@ -1894,7 +1887,7 @@ def get_steam_session(force_new=False, password_override=None):
             return None, "Steam отклонил автологин."
 
         print("[Steam] [3/3] Запрос принят. Проверяю подтверждение Steam Guard через ASF...", flush=True)
-        ok, asf_res = asf_command(f"2fa {STEAM_LOGIN}")
+        ok, asf_res = получить_код_2фа_asf(STEAM_LOGIN)
         if not ok:
             return None, f"Не удалось получить 2FA из ASF: {asf_res}"
 
@@ -2147,7 +2140,7 @@ def send_trade_offer(trade_url, asset_ids, code):
 
     offer_id = str(res_json["tradeofferid"])
     time.sleep(2)
-    confirmation_ok, confirmation_message = asf_command(f"2faok {STEAM_LOGIN}")
+    confirmation_ok, confirmation_message = подтвердить_2фа_asf(STEAM_LOGIN)
     if confirmation_ok:
         return "sent", f"Предложение Steam #{offer_id} создано; ASF подтвердил запрос подтверждения.", offer_id
     return (
@@ -2989,7 +2982,7 @@ def funpay_chat_diagnostic_cmd(message):
     steam_age = time.time() - float(steam_session.get("timestamp", 0) or 0)
     steam_ok = bool(steam_session.get("steamLoginSecure")) and 0 <= steam_age < 43200
     lines.append("Steam-сессия: " + ("актуальна по локальному сроку" if steam_ok else "отсутствует/устарела"))
-    asf_ok, _asf_message = asf_command("status")
+    asf_ok, _asf_message = проверить_доступность_asf()
     lines.append("ASF: " + ("доступен" if asf_ok else "не отвечает/не запущен"))
     lines.append("Приём ссылок: " + ("ВКЛ" if policy["allow_chat_trade_url"] else "ВЫКЛ"))
     lines.append("Автовыдача: " + ("ВКЛ" if policy["auto_delivery"] else "ВЫКЛ"))
