@@ -36,5 +36,13 @@ def test_only_explicit_payment_confirmation_is_accepted():
     assert not is_paid_order_notification("Оплата не прошла")
 
 
+def test_unpaid_english_order_is_not_treated_as_paid():
+    assert not is_paid_order_notification("Buyer Alex has not paid for order #ABCD1234")
+    assert not is_paid_order_notification("Buyer Alex not paid for order #ABCD1234")
+    assert not is_paid_order_notification("Buyer Alex hasn't paid for order #ABCD1234")
+    assert not is_paid_order_notification("Buyer Alex hasn’t paid for order #ABCD1234")
+    assert is_paid_order_notification("Buyer Alex has paid for order #ABCD1234")
+
+
 def test_quantity_is_capped_to_supported_limit():
     assert detect_order_sets_and_quantity("SET1 quantity: 999") == (1, 100)

@@ -90,6 +90,19 @@ def test_payment_registration_is_idempotent_for_order_number():
     assert len(orders) == 1
 
 
+@pytest.mark.parametrize("damaged", [None, [], "invalid"])
+def test_payment_registration_rejects_damaged_existing_record(damaged):
+    orders = {"fp-order-123456": damaged}
+
+    with pytest.raises(ValueError, match="order record"):
+        register_payment(
+            orders, node_id="123", buyer="Buyer", text="Заказ #123456 оплачен",
+            sets_per_item=1, quantity=1,
+        )
+
+    assert orders == {"fp-order-123456": damaged}
+
+
 def test_different_explicit_order_numbers_do_not_collapse():
     orders = {}
     first, created_first = register_payment(

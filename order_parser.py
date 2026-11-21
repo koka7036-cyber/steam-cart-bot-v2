@@ -8,7 +8,9 @@ def is_paid_order_notification(order_text):
     text = html.unescape(order_text or "").lower().replace("ё", "е")
     if re.search(
         r"\bне\s+(?:оплатил|оплачен|оплачена|оплачено|оплачены)\b|"
-        r"\bоплата\s+не\s+(?:прошла|получена|подтверждена)\b",
+        r"\bоплата\s+не\s+(?:прошла|получена|подтверждена)\b|"
+        r"\bnot\s+paid\b|"
+        r"\b(?:hasn|haven|hadn)['’]t\s+paid\b",
         text,
     ):
         return False

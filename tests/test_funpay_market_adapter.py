@@ -61,6 +61,16 @@ def test_unmapped_lot_is_not_assigned_to_the_product():
     assert получить_снимок_funpay(session, "product", "42", {"123"}).предложения == ()
 
 
+def test_снимок_funpay_не_сравнивает_цены_разных_валют():
+    session = _session('<div class="tc">' + _row("123", "10 $") + _row("999", "100 ₽") + "</div>")
+
+    snapshot = получить_снимок_funpay(session, "product", "42", {"123", "999"})
+
+    assert snapshot.количество_предложений == 2
+    with pytest.raises(ValueError, match="валют"):
+        _ = snapshot.минимальная_цена
+
+
 def test_quantity_with_grouping_is_normalized():
     session = _session('<div class="tc">' + _row(amount="1\u00a0234") + "</div>")
     assert получить_снимок_funpay(session, "product", "42", {"123"}).предложения[0].количество == 1234

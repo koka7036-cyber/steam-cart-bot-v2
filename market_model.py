@@ -48,8 +48,11 @@ class СнимокРынка:
 
     @property
     def минимальная_цена(self) -> Decimal | None:
+        """Return a minimum only when all offers use the same currency."""
         if not self.предложения:
             return None
+        if len({предложение.валюта.strip().upper() for предложение in self.предложения}) != 1:
+            raise ValueError("Нельзя сравнивать цены предложений в разных валютах.")
         return min(предложение.цена for предложение in self.предложения)
 
 

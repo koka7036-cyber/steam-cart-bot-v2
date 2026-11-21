@@ -833,11 +833,14 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
     """Create exactly one record for a payment notification.
 
     Returns ``(record, created)``. A repeated FunPay notification reuses the
-    existing record and can never create a second inventory reservation.
+    existing record and can never create a second inventory reservation. An
+    invalid existing record raises ValueError instead of replacing its state.
     """
     key = payment_key(node_id, text)
     existing = orders.get(key)
-    if isinstance(existing, dict):
+    if key in orders:
+        if not isinstance(existing, dict):
+            raise ValueError("Invalid FunPay order record; processing is blocked.")
         # The order number is the stable FunPay identity. If FunPay exposes the
         # same still-unfulfilled payment under a new chat node, follow that
         # authenticated system event so the buyer's subsequent trade URL can match.
