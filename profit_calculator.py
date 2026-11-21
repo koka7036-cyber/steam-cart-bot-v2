@@ -89,3 +89,40 @@ def calculate_profit(
             profit=sale_price - total_cost,
             break_even_price=price_step * minimum_steps,
         )
+
+
+def calculate_minimum_profitable_price(
+    *,
+    purchase_price: Decimal,
+    purchase_currency: str,
+    sale_currency: str,
+    exchange_rate: Decimal,
+    other_costs: Decimal,
+    risk_reserve: Decimal,
+    commission_rate: Decimal,
+    marketplace_commission_rate: Decimal,
+    price_step: Decimal,
+    minimum_profit: Decimal,
+) -> Decimal:
+    """Return the lowest price meeting the per-unit profit target in sale currency."""
+    for name, value in (("risk_reserve", risk_reserve), ("minimum_profit", minimum_profit)):
+        if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+            raise ValueError(f"{name} must be a finite non-negative Decimal")
+
+    with localcontext() as context:
+        context.prec = 20 + 2 * sum(
+            len(value.as_tuple().digits) + abs(value.as_tuple().exponent)
+            for value in (risk_reserve, minimum_profit)
+        )
+        return calculate_profit(
+            purchase_price=purchase_price,
+            purchase_currency=purchase_currency,
+            sale_price=Decimal(0),
+            sale_currency=sale_currency,
+            exchange_rate=exchange_rate,
+            other_costs=other_costs,
+            risk_reserve=risk_reserve + minimum_profit,
+            commission_rate=commission_rate,
+            marketplace_commission_rate=marketplace_commission_rate,
+            price_step=price_step,
+        ).break_even_price

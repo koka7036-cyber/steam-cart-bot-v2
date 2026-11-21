@@ -2,7 +2,7 @@ from decimal import Decimal, localcontext
 
 import pytest
 
-from profit_calculator import calculate_profit
+from profit_calculator import calculate_minimum_profitable_price, calculate_profit
 
 
 def _calculate(**changes):
@@ -87,3 +87,56 @@ def test_invalid_or_inconsistent_inputs_are_rejected(changes):
 def test_same_currency_requires_unit_rate():
     result = _calculate(purchase_currency=" rub ", exchange_rate=Decimal("1"))
     assert result.cost_before_sale_fees == Decimal("60")
+
+
+def _minimum_price(**changes):
+    values = {
+        "purchase_price": Decimal("10"),
+        "purchase_currency": "usd",
+        "sale_currency": "rub",
+        "exchange_rate": Decimal("90"),
+        "other_costs": Decimal("30"),
+        "risk_reserve": Decimal("20"),
+        "commission_rate": Decimal("0.10"),
+        "marketplace_commission_rate": Decimal("0.05"),
+        "price_step": Decimal("0.01"),
+        "minimum_profit": Decimal("70"),
+    }
+    values.update(changes)
+    return calculate_minimum_profitable_price(**values)
+
+
+def test_minimum_price_meets_profit_target_at_smallest_price_step():
+    price = _minimum_price()
+
+    assert price == Decimal("1200")
+    assert _calculate(sale_price=price).profit >= Decimal("70")
+    assert _calculate(sale_price=price - Decimal("0.01")).profit < Decimal("70")
+
+
+def test_minimum_price_with_zero_target_is_break_even():
+    assert _minimum_price(minimum_profit=Decimal("0")) == _calculate().break_even_price
+
+
+def test_minimum_price_does_not_depend_on_caller_decimal_precision():
+    with localcontext() as context:
+        context.prec = 3
+        price = _minimum_price(risk_reserve=Decimal("20.001"), minimum_profit=Decimal("70.001"))
+
+    assert price == Decimal("1200.01")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"minimum_profit": Decimal("-1")},
+        {"minimum_profit": Decimal("NaN")},
+        {"minimum_profit": 1.5},
+        {"risk_reserve": Decimal("Infinity")},
+        {"price_step": Decimal("0")},
+        {"commission_rate": Decimal("0.95")},
+    ],
+)
+def test_minimum_price_rejects_invalid_inputs(changes):
+    with pytest.raises(ValueError):
+        _minimum_price(**changes)

@@ -2,7 +2,7 @@
 import pytest
 
 from inventory_stock_adapter import stock_from_inventory_cache
-from stock_model import StockSnapshot
+from stock_model import StockSnapshot, stock_pause_reason
 
 
 def test_stock_snapshot_preserves_unknown_dimensions():
@@ -22,6 +22,32 @@ def test_stock_snapshot_calculates_total_when_all_components_are_known():
     )
 
     assert stock.total_tracked_quantity == 14
+
+
+def test_remaining_stock_includes_reservations_but_not_sold_units():
+    stock = StockSnapshot(available_quantity=7, reserved_quantity=2, sold_quantity=5)
+
+    assert stock.remaining_quantity == 9
+    assert StockSnapshot(available_quantity=0, reserved_quantity=0).remaining_quantity == 0
+    assert StockSnapshot(available_quantity=7, reserved_quantity=2).remaining_quantity == 9
+
+
+def test_remaining_stock_is_unknown_when_a_component_is_missing():
+    assert StockSnapshot(available_quantity=7).remaining_quantity is None
+    assert StockSnapshot(available_quantity=None, reserved_quantity=2).remaining_quantity is None
+
+
+def test_stock_pause_reason_uses_available_not_reserved_or_sold():
+    assert stock_pause_reason(
+        StockSnapshot(available_quantity=0, reserved_quantity=2, sold_quantity=5)
+    ) == "stock_unavailable"
+    assert stock_pause_reason(StockSnapshot(available_quantity=1)) is None
+
+
+def test_stock_pause_reason_blocks_unknown_and_rejects_invalid_snapshot():
+    assert stock_pause_reason(StockSnapshot(available_quantity=None)) == "stock_unknown"
+    with pytest.raises(ValueError):
+        stock_pause_reason(None)
 
 
 def test_stock_thresholds_must_be_ordered():

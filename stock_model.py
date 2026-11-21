@@ -51,3 +51,30 @@ class StockSnapshot:
             + self.reserved_quantity
             + self.sold_quantity
         )
+
+    @property
+    def remaining_quantity(self) -> int | None:
+        """Return available + reserved stock, excluding sold units.
+
+        Available and reserved quantities must describe disjoint units.
+        Unknown quantities remain unknown.
+        """
+        if self.available_quantity is None or self.reserved_quantity is None:
+            return None
+        return self.available_quantity + self.reserved_quantity
+
+
+def stock_pause_reason(stock: StockSnapshot) -> str | None:
+    """Preview the stock-related pause reason without changing automation state.
+
+    Reserved and sold units are not available for a new sale. A missing available
+    quantity requires a pause; None means only this check found no pause reason.
+    The caller must verify the snapshot's freshness and all other conditions.
+    """
+    if not isinstance(stock, StockSnapshot):
+        raise ValueError("stock must be a StockSnapshot")
+    if stock.available_quantity is None:
+        return "stock_unknown"
+    if stock.available_quantity == 0:
+        return "stock_unavailable"
+    return None
