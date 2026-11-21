@@ -103,6 +103,18 @@ def test_payment_registration_rejects_damaged_existing_record(damaged):
     assert orders == {"fp-order-123456": damaged}
 
 
+def test_payment_registration_rejects_empty_existing_record():
+    orders = {"fp-order-123456": {}}
+
+    with pytest.raises(ValueError, match="order record"):
+        register_payment(
+            orders, node_id="123", buyer="Buyer", text="Заказ #123456 оплачен",
+            sets_per_item=1, quantity=1,
+        )
+
+    assert orders == {"fp-order-123456": {}}
+
+
 def test_different_explicit_order_numbers_do_not_collapse():
     orders = {}
     first, created_first = register_payment(
@@ -1217,6 +1229,106 @@ def test_send_trade_offer_with_explicit_steam_error_is_definite_failure(monkeypa
     assert offer_id is None
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [None, [], {"success": True}, {"tradeofferid": None}, {"tradeofferid": ""},
+     {"tradeofferid": "  "}, {"tradeofferid": []}, {"tradeofferid": {}},
+     {"tradeofferid": True}, {"strError": ["unexpected"]}],
+)
+def test_send_trade_offer_ambiguous_success_is_unknown(monkeypatch, payload):
+    from unittest.mock import Mock
+
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    response = Mock(status_code=200)
+    response.json.return_value = payload
+    post = Mock(return_value=response)
+    confirmation = Mock()
+    monkeypatch.setattr(namespace["requests"], "post", post)
+    namespace["подтвердить_2фа_asf"] = confirmation
+
+    result = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test",
+        ["12345"], "test",
+    )
+
+    assert result[0] == "unknown"
+    assert result[2] is None
+    post.assert_called_once()
+    confirmation.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["invalid_json", "timeout"])
+def test_send_trade_offer_ambiguous_exception_is_unknown(monkeypatch, failure):
+    from unittest.mock import Mock
+
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    response = Mock(status_code=200)
+    response.json.side_effect = ValueError("invalid JSON")
+    post = Mock(return_value=response)
+    if failure == "timeout":
+        post.side_effect = namespace["requests"].RequestException("timeout")
+    monkeypatch.setattr(namespace["requests"], "post", post)
+
+    result = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test",
+        ["12345"], "test",
+    )
+
+    assert result[0] == "unknown"
+    assert result[2] is None
+    post.assert_called_once()
+
+
+@pytest.mark.parametrize("offer_id", ["12345", 12345, 1, "1", "0001"])
+def test_send_trade_offer_valid_id_still_succeeds(monkeypatch, offer_id):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    response = Mock(status_code=200)
+    response.json.return_value = {"tradeofferid": offer_id}
+    post = Mock(return_value=response)
+    confirmation = Mock(return_value=(True, "ok"))
+    monkeypatch.setattr(namespace["requests"], "post", post)
+    namespace.update(time=SimpleNamespace(sleep=Mock()), подтвердить_2фа_asf=confirmation)
+
+    outcome, _message, actual_id = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test",
+        ["12345"], "test",
+    )
+
+    assert (outcome, actual_id) == ("sent", str(offer_id))
+    post.assert_called_once()
+    confirmation.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "offer_id",
+    [0, -1, 1.0, -1.0, True, False, None, "", " ", " 1", "1 ",
+     "1 2", "0", "000", "٠", "١٢", "²", "1٢", "-1", "+1", "1.0", "abc", [], {}],
+)
+def test_send_trade_offer_invalid_id_is_unknown(monkeypatch, offer_id):
+    from unittest.mock import Mock
+
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    response = Mock(status_code=200)
+    response.json.return_value = {"tradeofferid": offer_id}
+    post = Mock(return_value=response)
+    confirmation = Mock()
+    monkeypatch.setattr(namespace["requests"], "post", post)
+    namespace["подтвердить_2фа_asf"] = confirmation
+
+    result = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test",
+        ["12345"], "test",
+    )
+
+    assert result[0] == "unknown"
+    assert result[2] is None
+    post.assert_called_once()
+    confirmation.assert_not_called()
+
+
 def load_reserve_and_refund_functions():
     import ast
     import pathlib
@@ -1252,6 +1364,261 @@ def load_reserve_and_refund_functions():
         namespace,
     )
     return namespace["reserve_funpay_order"], namespace["register_funpay_refund"], namespace
+
+
+@pytest.mark.parametrize(
+    "unexpected,payload",
+    [(False, None), (True, None)]
+    + [(False, {"tradeofferid": value}) for value in
+       (0, -1, 1.0, True, False, None, "", " ", " 1", "0", "-1", "abc", "١٢", "²", [], {})],
+)
+def test_funpay_ambiguous_response_blocks_repeat_post(monkeypatch, unexpected, payload):
+    import logging
+    from copy import deepcopy
+    from threading import Lock
+    from unittest.mock import Mock
+
+    send_trade_offer, steam = load_send_trade_offer_function()
+    response = Mock(status_code=200)
+    response.json.return_value = payload
+    post = Mock(return_value=response)
+    monkeypatch.setattr(steam["requests"], "post", post)
+    _, _, namespace = load_reserve_and_refund_functions()
+    key = "fp-order-ABC123"
+    reservation = {"asset_ids": ["123"], "asset_locations": [{"asset_id": "123"}]}
+    files = {"orders.json": {"orders": {key: {
+        "key": key, "node_id": "node-1", "status": "reserved", "reservation": reservation,
+    }}}}
+    audit = Mock()
+
+    def send(*args):
+        result = send_trade_offer(*args)
+        if unexpected:
+            return "unexpected", result[1], result[2]
+        return result
+
+    namespace.update(
+        funpay_orders_lock=Lock(),
+        FP_ORDERS_FILE="orders.json",
+        load_funpay_orders=lambda: deepcopy(files["orders.json"]),
+        save_json=lambda path, data: files.update({path: deepcopy(data)}),
+        log_funpay_audit=audit,
+        logging=logging,
+        extract_steam_trade_url=extract_steam_trade_url,
+        get_funpay_delivery_policy=lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+        send_trade_offer=send,
+    )
+    url = "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test"
+    process = namespace["record_funpay_buyer_input"]
+
+    record, outcome, _ = process("node-1", url, "chat", selected_order_key=key)
+    assert outcome == "delivery_uncertain"
+    assert record["reservation"] == reservation
+    assert files["orders.json"]["orders"][key]["reservation"] == reservation
+    assert audit.call_args.args[5] == "steam_result_uncertain"
+
+    record, outcome, _ = process("node-1", url, "chat", selected_order_key=key)
+    assert outcome == "uncertain"
+    assert record["reservation"] == reservation
+    post.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "payload, confirmation, expected",
+    [({"strError": "rejected"}, True, "retry_required"),
+     ({"tradeofferid": "456"}, True, "offer_sent"),
+     ({"tradeofferid": "456"}, False, "offer_pending_confirmation")],
+)
+def test_funpay_definite_steam_results_keep_existing_states(monkeypatch, payload, confirmation, expected):
+    from copy import deepcopy
+    from threading import Lock
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    send_trade_offer, steam = load_send_trade_offer_function()
+    response = Mock(status_code=200)
+    response.json.return_value = payload
+    post = Mock(return_value=response)
+    monkeypatch.setattr(steam["requests"], "post", post)
+    steam.update(
+        time=SimpleNamespace(sleep=Mock()),
+        подтвердить_2фа_asf=Mock(return_value=(confirmation, "test")),
+    )
+    _, _, namespace = load_reserve_and_refund_functions()
+    key = "fp-order-ABC123"
+    reservation = {"asset_ids": ["123"]}
+    files = {"orders.json": {"orders": {key: {
+        "key": key, "node_id": "node-1", "status": "reserved", "reservation": reservation,
+    }}}}
+    namespace.update(
+        funpay_orders_lock=Lock(),
+        FP_ORDERS_FILE="orders.json",
+        load_funpay_orders=lambda: deepcopy(files["orders.json"]),
+        save_json=lambda path, data: files.update({path: deepcopy(data)}),
+        log_funpay_audit=Mock(),
+        extract_steam_trade_url=extract_steam_trade_url,
+        get_funpay_delivery_policy=lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+        send_trade_offer=send_trade_offer,
+    )
+
+    record, outcome, _ = namespace["record_funpay_buyer_input"](
+        "node-1", "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test",
+        "chat", selected_order_key=key,
+    )
+
+    assert outcome == expected
+    assert record["reservation"] == reservation
+    assert record.get("steam_trade_offer_id") == ("456" if expected != "retry_required" else None)
+    post.assert_called_once()
+
+
+def test_funpay_recovers_after_offer_id_save_fails_before_replace(tmp_path, monkeypatch):
+    import ast
+    import json
+    import logging
+    import os
+    import tempfile
+    from pathlib import Path
+    from threading import Lock
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    key = "fp-order-ABC123"
+    reservation = {"asset_ids": ["123"], "asset_locations": [{"asset_id": "123"}]}
+    ledger_path = tmp_path / "funpay_orders.json"
+    ledger_path.write_text(json.dumps({"orders": {key: {
+        "key": key, "node_id": "node-1", "status": "reserved", "reservation": reservation,
+    }}}), encoding="utf-8")
+    url = "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test"
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    functions = [
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"save_json", "load_funpay_orders", "recover_interrupted_funpay_deliveries"}
+    ]
+
+    def post_offer(*_args, **_kwargs):
+        stored = json.loads(ledger_path.read_text(encoding="utf-8"))["orders"][key]
+        assert stored["status"] == "sending"
+        assert stored["reservation"] == reservation
+        assert "steam_trade_offer_id" not in stored
+        response = Mock(status_code=200)
+        response.json.return_value = {"tradeofferid": "456"}
+        return response
+
+    send_trade_offer, steam = load_send_trade_offer_function()
+    post = Mock(side_effect=post_offer)
+    confirmation = Mock(return_value=(True, "ok"))
+    monkeypatch.setattr(steam["requests"], "post", post)
+    steam.update(time=SimpleNamespace(sleep=Mock()), подтвердить_2фа_asf=confirmation)
+
+    def replace_before_failure(source_path, target_path):
+        candidate = json.loads(Path(source_path).read_text(encoding="utf-8"))["orders"][key]
+        if candidate.get("steam_trade_offer_id") == "456":
+            assert candidate["status"] == "offer_sent"
+            raise OSError("synthetic failure before atomic replace")
+        os.replace(source_path, target_path)
+
+    replace = Mock(side_effect=replace_before_failure)
+
+    def make_process(replace_file):
+        _, _, namespace = load_reserve_and_refund_functions()
+        namespace.update(
+            os=SimpleNamespace(
+                path=os.path, fdopen=os.fdopen, fsync=os.fsync, unlink=os.unlink, replace=replace_file,
+            ),
+            json=json,
+            tempfile=tempfile,
+            logging=logging,
+            funpay_orders_lock=Lock(),
+            FP_ORDERS_FILE=str(ledger_path),
+            DB_FILE="synthetic-vouchers",
+            load_json=Mock(return_value={"vouchers": {}}),
+            bot=Mock(),
+            log_funpay_audit=Mock(),
+            extract_steam_trade_url=extract_steam_trade_url,
+            get_funpay_delivery_policy=lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+            оценить_реальную_выдачу=Mock(return_value=(
+                SimpleNamespace(решение=SimpleNamespace(value="разрешить")), None,
+            )),
+            send_trade_offer=send_trade_offer,
+        )
+        exec(compile(ast.Module(body=functions, type_ignores=[]), "bot.py", "exec"), namespace)
+        return namespace
+
+    process = make_process(replace)
+    with pytest.raises(OSError, match="synthetic failure before atomic replace"):
+        process["record_funpay_buyer_input"]("node-1", url, "chat", selected_order_key=key)
+
+    assert replace.call_count == 2
+    confirmation.assert_called_once()
+    stored = json.loads(ledger_path.read_text(encoding="utf-8"))["orders"][key]
+    assert stored["status"] == "sending"
+    assert stored["reservation"] == reservation
+    assert "steam_trade_offer_id" not in stored
+
+    restarted = make_process(os.replace)
+    assert restarted["load_funpay_orders"]()["orders"][key] == stored
+    restarted["recover_interrupted_funpay_deliveries"]()
+    stored = restarted["load_funpay_orders"]()["orders"][key]
+    assert stored["status"] == "delivery_uncertain"
+    assert stored["reservation"] == reservation
+    assert "steam_trade_offer_id" not in stored
+
+    record, outcome, _ = restarted["record_funpay_buyer_input"](
+        "node-1", url, "chat", selected_order_key=key,
+    )
+    assert outcome == "uncertain"
+    assert record["status"] == "delivery_uncertain"
+    assert restarted["load_funpay_orders"]()["orders"][key] == stored
+    post.assert_called_once()
+    restarted["оценить_реальную_выдачу"].assert_not_called()
+
+
+@pytest.mark.parametrize("payload", [[], {"tradeofferid": 0}, {"tradeofferid": 1.0}])
+def test_pin_ambiguous_response_preserves_reservation_and_blocks_repeat(monkeypatch, payload):
+    import ast
+    from copy import deepcopy
+    from pathlib import Path
+    from threading import Lock
+    from unittest.mock import Mock
+
+    send_trade_offer, steam = load_send_trade_offer_function()
+    response = Mock(status_code=200)
+    response.json.return_value = payload
+    post = Mock(return_value=response)
+    monkeypatch.setattr(steam["requests"], "post", post)
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    functions = [
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"execute_delivery", "_execute_delivery_locked"}
+    ]
+    files = {"db.json": {"vouchers": {"PIN": {"sets": 1}}}}
+    namespace = {
+        "delivery_lock": Lock(),
+        "DB_FILE": "db.json",
+        "load_json": lambda path, _default: deepcopy(files[path]),
+        "save_json": lambda path, data: files.update({path: deepcopy(data)}),
+        "voucher_redemption_block_reason": voucher_redemption_block_reason,
+        "bot": Mock(),
+        "pick_cards_for_sets": Mock(return_value=(["123"], ({}, [], {}), None)),
+        "pending_customer_codes": {},
+        "send_trade_offer": send_trade_offer,
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "bot.py", "exec"), namespace)
+    url = "https://steamcommunity.com/tradeoffer/new/?partner=123&token=test"
+    execute = namespace["execute_delivery"]
+
+    assert execute(1, "PIN", url, {}) is False
+    voucher = files["db.json"]["vouchers"]["PIN"]
+    assert voucher["delivery_state"] == "uncertain"
+    assert voucher["reserved_asset_ids"] == ["123"]
+    assert not voucher.get("used")
+    assert execute(1, "PIN", url, {}) is False
+    assert files["db.json"]["vouchers"]["PIN"] == voucher
+    post.assert_called_once()
+    namespace["pick_cards_for_sets"].assert_called_once()
 
 
 def test_reserve_then_refund_restores_reserved_assets():
@@ -1385,6 +1752,125 @@ def test_funpay_late_steam_result_preserves_refund_review(outcome, offer_id):
     audit.assert_called_once_with(
         key, "refund", "sending", "register_refund", "manual_review", "unsafe_refund_state",
     )
+
+
+@pytest.mark.parametrize("change", ["refund", "refunded", "missing", "newer", "flag", "unchanged"])
+def test_funpay_risk_rejection_preserves_concurrent_order_state(change):
+    import logging
+    from copy import deepcopy
+    from threading import Lock
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    _, register_refund, namespace = load_reserve_and_refund_functions()
+    key = "fp-order-ABC123"
+    reservation = {"asset_ids": ["123"], "asset_locations": [{"asset_id": "123"}]}
+    files = {"orders.json": {"orders": {key: {
+        "key": key, "node_id": "node-1", "status": "reserved", "reservation": reservation,
+    }}}}
+    lock = Lock()
+    send = Mock()
+    restore = Mock()
+    risk_snapshot = None
+
+    def save_json(path, data):
+        assert lock.locked()
+        files[path] = deepcopy(data)
+
+    def reject_risk(*_args, **_kwargs):
+        nonlocal risk_snapshot
+        assert not lock.locked()
+        assert files["orders.json"]["orders"][key]["status"] == "sending"
+        if change == "refund":
+            result, _ = register_refund("node-1", "Возврат по заказу #ABC123.")
+            assert result == "manual_review"
+        else:
+            with lock:
+                if change == "missing":
+                    del files["orders.json"]["orders"][key]
+                elif change == "newer":
+                    files["orders.json"]["orders"][key]["status"] = "delivery_uncertain"
+                elif change == "flag":
+                    files["orders.json"]["orders"][key]["funpay_refunded"] = True
+                elif change == "refunded":
+                    files["orders.json"]["orders"][key]["status"] = "refunded"
+        risk_snapshot = deepcopy(files["orders.json"])
+        return SimpleNamespace(
+            решение=SimpleNamespace(value="остановить"), причина="test",
+        ), None
+
+    namespace.update(
+        funpay_orders_lock=lock,
+        FP_ORDERS_FILE="orders.json",
+        load_funpay_orders=lambda: deepcopy(files["orders.json"]),
+        save_json=save_json,
+        restore_reservation_to_cache=restore,
+        log_funpay_audit=Mock(),
+        logging=logging,
+        extract_order_number=lambda _text: "ABC123",
+        extract_steam_trade_url=lambda _text: "synthetic-url",
+        get_funpay_delivery_policy=lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+        send_trade_offer=send,
+        оценить_реальную_выдачу=reject_risk,
+    )
+
+    record, result, detail = namespace["record_funpay_buyer_input"](
+        "node-1", "synthetic-url", "chat_trade_url", selected_order_key=key,
+    )
+
+    send.assert_not_called()
+    restore.assert_not_called()
+    if change == "unchanged":
+        assert result == "blocked_risk"
+        assert record["status"] == "reserved"
+        assert record["reservation"] == reservation
+    else:
+        assert files["orders.json"] == risk_snapshot
+        if change == "missing":
+            assert record is None
+            assert result == "uncertain"
+        else:
+            assert record == files["orders.json"]["orders"][key]
+            assert record["reservation"] == reservation
+            if change == "refund":
+                assert result == "refunded"
+                assert record["status"] == "refund_review"
+                assert record["funpay_refunded"] is True
+            elif change == "flag":
+                assert result == "uncertain"
+                assert "ручн" in detail
+                assert record["status"] == "sending"
+                assert record["funpay_refunded"] is True
+            elif change == "refunded":
+                assert result == "refunded"
+                assert record["status"] == "refunded"
+            else:
+                assert result == "uncertain"
+                assert record["status"] == "delivery_uncertain"
+
+
+def test_funpay_uncertain_input_result_reports_manual_check():
+    import ast
+    import pathlib
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    source = (pathlib.Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_report_funpay_input_result"
+    )
+    send_message = Mock()
+    namespace = {"bot": SimpleNamespace(send_message=send_message)}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["_report_funpay_input_result"](
+        7, "node-1", {"key": "fp-order-ABC123"}, "uncertain",
+        "Требуется ручная проверка.", "chat_trade_url",
+    )
+
+    send_message.assert_called_once()
+    assert "ручная проверка" in send_message.call_args.args[1]
 
 
 def load_funpay_audit_function():
@@ -1540,7 +2026,7 @@ def test_fpofferresolve_audits_success_without_logging_user_input_or_secrets():
     )
 
     namespace["funpay_offer_resolve_cmd"](
-        make_admin_message(f"/fpofferresolve {trade_url} accepted")
+        make_admin_message(f"/fpofferresolve {trade_url} STEAM_CREDENTIAL accepted")
     )
 
     assert record["status"] == "completed"
@@ -1605,7 +2091,7 @@ def test_fpofferresolve_returned_audits_only_after_restore_and_ledger_save():
             save_json=save,
         )
         command = namespace["funpay_offer_resolve_cmd"]
-        message = make_admin_message(f"/fpofferresolve {key} returned")
+        message = make_admin_message(f"/fpofferresolve {key} test-offer-id returned")
         if outcome == "save_failed":
             with pytest.raises(OSError, match="test ledger write failure"):
                 command(message)
@@ -1671,7 +2157,7 @@ def test_fpofferresolve_rejects_sending_without_side_effects(resolution):
     )
 
     namespace["funpay_offer_resolve_cmd"](
-        make_admin_message(f"/fpofferresolve order-1 {resolution}")
+        make_admin_message(f"/fpofferresolve order-1 123 {resolution}")
     )
 
     assert ledger == before
@@ -1691,14 +2177,18 @@ def test_fpofferresolve_rejection_or_replay_does_not_change_state_or_audit():
     for args, status, replay in (
         ("order-1", "offer_sent", False),
         ("order-1 invalid", "offer_sent", False),
-        ("unknown-order returned", "offer_sent", False),
-        ("order-1 returned", "reserved", False),
-        ("order-1 accepted", "offer_sent", True),
-        ("order-1 returned", "offer_sent", True),
+        ("order-1 accepted", "offer_sent", False),
+        ("order-1 returned", "offer_sent", False),
+        ("order-1 123 invalid", "offer_sent", False),
+        ("unknown-order 123 returned", "offer_sent", False),
+        ("order-1 123 returned", "reserved", False),
+        ("order-1 123 accepted", "offer_sent", True),
+        ("order-1 123 returned", "offer_sent", True),
     ):
         namespace, audit_logging = make_funpay_admin_command_namespace()
         ledger = {"orders": {"order-1": {
             "status": status,
+            "steam_trade_offer_id": "123",
             "reservation": {
                 "asset_ids": ["123"],
                 "asset_locations": [{"asset_id": "123", "game": "test-game", "card": "test-card"}],
@@ -1728,6 +2218,72 @@ def test_fpofferresolve_rejection_or_replay_does_not_change_state_or_audit():
         save.assert_not_called()
         assert ledger == before
         assert audit_logging.messages == audit_before
+
+
+@pytest.mark.parametrize("old_resolution", ("accepted", "returned"))
+def test_fpofferresolve_rejects_old_offer_after_new_offer(old_resolution):
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    reservation = {
+        "asset_ids": ["123"],
+        "asset_locations": [{"asset_id": "123", "game": "test-game", "card": "test-card"}],
+    }
+    record = {"status": "offer_sent", "reservation": reservation, "steam_trade_offer_id": "111"}
+    ledger = {"orders": {"order-1": record}}
+    restore, save, notify = Mock(return_value=True), Mock(), Mock()
+    namespace["bot"].send_message = notify
+    namespace.update(load_funpay_orders=lambda: ledger, restore_reservation_to_cache=restore, save_json=save)
+    command = namespace["funpay_offer_resolve_cmd"]
+    command(make_admin_message("/fpofferresolve order-1 111 returned"))
+    assert record["status"] == "retry_required"
+    restore.assert_called_once_with(reservation)
+
+    new_reservation = {
+        "asset_ids": ["456"],
+        "asset_locations": [{"asset_id": "456", "game": "test-game", "card": "test-card"}],
+    }
+    record.update(status="offer_sent", reservation=new_reservation, steam_trade_offer_id="222")
+    before = deepcopy(ledger)
+    audit_before = audit_logging.messages.copy()
+    restore.reset_mock()
+    save.reset_mock()
+    notify.reset_mock()
+
+    command(make_admin_message(f"/fpofferresolve order-1 111 {old_resolution}"))
+
+    assert ledger == before
+    restore.assert_not_called()
+    save.assert_not_called()
+    assert audit_logging.messages == audit_before
+    assert "не совпадает" in notify.call_args.args[1]
+
+
+@pytest.mark.parametrize("stored_offer_id", (None, ""))
+@pytest.mark.parametrize("resolution", ("accepted", "returned"))
+def test_fpofferresolve_rejects_order_without_saved_offer_id(stored_offer_id, resolution):
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    record = {
+        "status": "delivery_uncertain", "steam_trade_offer_id": stored_offer_id,
+        "reservation": {"asset_ids": ["123"], "asset_locations": [{"asset_id": "123"}]},
+    }
+    ledger = {"orders": {"order-1": record}}
+    before = deepcopy(ledger)
+    restore, save, notify = Mock(), Mock(), Mock()
+    namespace["bot"].send_message = notify
+    namespace.update(load_funpay_orders=lambda: ledger, restore_reservation_to_cache=restore, save_json=save)
+
+    namespace["funpay_offer_resolve_cmd"](make_admin_message(f"/fpofferresolve order-1 111 {resolution}"))
+
+    assert ledger == before
+    restore.assert_not_called()
+    save.assert_not_called()
+    assert not audit_logging.messages
+    assert "не сохранён" in notify.call_args.args[1]
 
 
 def test_fprelease_audits_successful_reservation_release():

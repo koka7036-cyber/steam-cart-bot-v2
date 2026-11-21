@@ -588,6 +588,39 @@ fp_state = {
     "error": None
 }
 
+funpay_worker_thread = None
+funpay_worker_state = {
+    "status": "STOPPED",
+    "error": None,
+    "last_poll": None,
+    "last_poll_monotonic": None,
+    "last_poll_ok": False,
+}
+
+
+def funpay_monitor_status_text():
+    status = funpay_worker_state["status"]
+    if status == "RUNNING" and (funpay_worker_thread is None or not funpay_worker_thread.is_alive()):
+        status = "STOPPED"
+    last_poll = funpay_worker_state["last_poll"]
+    last_poll_monotonic = funpay_worker_state["last_poll_monotonic"]
+    if status != "RUNNING":
+        monitoring = "не работает: worker остановлен"
+    elif not funpay_worker_state["last_poll_ok"] or last_poll_monotonic is None:
+        monitoring = "не подтверждён: нет успешного последнего опроса"
+    elif not 0 <= time.monotonic() - last_poll_monotonic <= 120:
+        monitoring = "опрос устарел"
+    else:
+        monitoring = "недавний опрос; полнота обработки не подтверждена"
+    error = funpay_worker_state["error"]
+    return (
+        f"Worker: {status}\n"
+        f"Мониторинг: {monitoring}\n"
+        f"Последний успешный опрос чатов: {last_poll or 'Никогда'}"
+        + (f"\nОшибка worker: {error}" if error else "")
+    )
+
+
 active_reply_target = {}
 pending_customer_codes = {}
 delivery_lock = threading.Lock()
@@ -1190,27 +1223,41 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
         with funpay_orders_lock:
             data = load_funpay_orders()
             record = data["orders"].get(order_key)
-            if isinstance(record, dict):
-                record["status"] = state_before_delivery
-                record["updated_at"] = int(time.time())
-                record.setdefault("notes", []).append(
-                    f"Реальная Steam-выдача остановлена контролем риска: {результат_риска.причина}."
-                )
-                save_json(FP_ORDERS_FILE, data)
-                log_funpay_audit(
-                    order_key,
-                    "delivery",
-                    "sending",
-                    "оценить_реальную_выдачу",
-                    "blocked_risk",
-                    результат_риска.причина,
-                    source="funpay_risk",
-                )
-                return record, "blocked_risk", "Реальная Steam-выдача заблокирована контролем риска."
+            if not isinstance(record, dict):
+                logging.error("FunPay order %s disappeared while risk was being checked.", order_key)
+                return None, "uncertain", "Запись заказа не найдена после проверки риска; нужна ручная проверка."
+            if record.get("status") in {"refunded", "refund_review"}:
+                return record, "refunded", "Заказ возвращён или требует ручной проверки после возврата."
+            if record.get("funpay_refunded"):
+                return record, "uncertain", "Получен сигнал возврата; состояние заказа требует ручной проверки."
+            if record.get("status") != "sending":
+                logging.warning("FunPay order %s changed state while risk was being checked.", order_key)
+                return record, "uncertain", "Состояние заказа изменилось при проверке риска; нужна ручная проверка."
+            record["status"] = state_before_delivery
+            record["updated_at"] = int(time.time())
+            record.setdefault("notes", []).append(
+                f"Реальная Steam-выдача остановлена контролем риска: {результат_риска.причина}."
+            )
+            save_json(FP_ORDERS_FILE, data)
+            log_funpay_audit(
+                order_key,
+                "delivery",
+                "sending",
+                "оценить_реальную_выдачу",
+                "blocked_risk",
+                результат_риска.причина,
+                source="funpay_risk",
+            )
+            return record, "blocked_risk", "Реальная Steam-выдача заблокирована контролем риска."
 
     outcome, result_message, offer_id = send_trade_offer(
         normalized_url, asset_ids, f"FunPay-{order_label}"
     )
+    if outcome not in ("sent", "created_unconfirmed", "failed", "unknown"):
+        logging.error("Unexpected Steam delivery outcome for FunPay order %s.", order_key)
+        outcome = "unknown"
+        result_message = "Неизвестный результат Steam-отправки; необходима ручная проверка."
+        offer_id = None
 
     with funpay_orders_lock:
         data = load_funpay_orders()
@@ -1401,6 +1448,7 @@ def _report_funpay_input_result(admin_id, node_id, input_record, input_result, d
 
 
 def funpay_check_unread_chats():
+    funpay_worker_state["last_poll_ok"] = False
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
     if not admin_id:
@@ -1424,6 +1472,14 @@ def funpay_check_unread_chats():
 
         blocks = r.text.split('<a href="https://funpay.com/chat/?node=')[1:]
         changed = False
+        app_data_match = re.search(r'data-app-data="([^"]+)"', r.text)
+        try:
+            app_data = json.loads(html.unescape(app_data_match.group(1))) if app_data_match else None
+        except (ValueError, TypeError):
+            app_data = None
+        poll_complete = isinstance(app_data, dict) and bool(app_data.get("userId"))
+        if not poll_complete:
+            logging.warning("Не удалось подтвердить авторизацию в ответе FunPay-чатов.")
 
         # Migrate old raw preview signatures to hashes so local config no longer
         # retains message text (which could include a trade URL).
@@ -1522,11 +1578,13 @@ def funpay_check_unread_chats():
                     last_message_html = latest_buyer_message["html"]
                     full_text = latest_buyer_message["text"]
                 elif timeline["buyer_id"] is None:
+                    poll_complete = False
                     logging.warning(
                         "FunPay buyer author ID could not be resolved for chat %s; delivery input ignored.",
                         node_id,
                     )
             except Exception as exc:
+                poll_complete = False
                 logging.warning(
                     "Не удалось прочитать структурированную историю FunPay #node%s: %s",
                     node_id,
@@ -1736,6 +1794,10 @@ def funpay_check_unread_chats():
             cfg["seen_msgs"] = seen_msgs
             cfg["seen_input_events"] = seen_input_events
             save_json(FP_CONFIG_FILE, cfg)
+        if poll_complete:
+            funpay_worker_state["last_poll"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            funpay_worker_state["last_poll_monotonic"] = time.monotonic()
+            funpay_worker_state["last_poll_ok"] = True
     except Exception:
         logging.exception("Ошибка проверки непрочитанных чатов FunPay")
 @bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("fporderselect:"))
@@ -1819,23 +1881,42 @@ def handle_funpay_order_selection(call):
 def funpay_background_worker():
     # The owner explicitly approved this custom chat-based fulfillment workflow.
     # It does not activate FunPay's built-in "Automatic delivery" field or send external links.
+    funpay_worker_state.update(
+        status="STOPPED", error=None, last_poll=None, last_poll_monotonic=None, last_poll_ok=False
+    )
     try:
+        stage = "миграция"
         migrate_funpay_delivery_config()
+        stage = "восстановление"
         recover_interrupted_funpay_deliveries()
-    except Exception:
+    except Exception as exc:
+        funpay_worker_state.update(status="ERROR", error=f"{stage}: {type(exc).__name__}")
         logging.exception("Не удалось инициализировать безопасный процесс выдачи FunPay")
-    last_ping_time = 0
-    while True:
-        try:
-            cfg = load_json(FP_CONFIG_FILE, {"golden_key": ""})
-            if cfg.get("golden_key"):
-                if time.time() - last_ping_time >= 180:
-                    funpay_ping_and_raise(force_raise=False)
-                    last_ping_time = time.time()
-                funpay_check_unread_chats()
-        except Exception:
-            logging.exception("Ошибка фонового цикла FunPay")
-        time.sleep(15)
+        return
+    funpay_worker_state["status"] = "RUNNING"
+    try:
+        last_ping_time = 0
+        while True:
+            try:
+                cfg = load_json(FP_CONFIG_FILE, {"golden_key": ""})
+                if cfg.get("golden_key"):
+                    if time.time() - last_ping_time >= 180:
+                        funpay_ping_and_raise(force_raise=False)
+                        last_ping_time = time.time()
+                    funpay_check_unread_chats()
+                else:
+                    funpay_worker_state["last_poll_ok"] = False
+            except Exception:
+                funpay_worker_state["last_poll_ok"] = False
+                logging.exception("Ошибка фонового цикла FunPay")
+            time.sleep(15)
+    except Exception as exc:
+        funpay_worker_state.update(status="ERROR", error=f"worker: {type(exc).__name__}")
+        logging.exception("FunPay worker неожиданно завершился")
+        raise
+    finally:
+        if funpay_worker_state["status"] == "RUNNING":
+            funpay_worker_state["status"] = "STOPPED"
 
 # --- МОДУЛЬ 3: STEAM & ASF ---
 
@@ -2128,17 +2209,31 @@ def send_trade_offer(trade_url, asset_ids, code):
             return "failed", f"Steam отклонил запрос (HTTP {response.status_code}).", None
         return "unknown", "Steam вернул непонятный ответ; результат создания предложения неясен.", None
 
-    if response.status_code >= 400 or not isinstance(res_json, dict):
+    if response.status_code >= 400:
         return "failed", f"Steam отклонил запрос (HTTP {response.status_code}).", None
+    if not isinstance(res_json, dict):
+        return "unknown", "Steam вернул непонятный ответ; результат создания предложения неясен.", None
     if "tradeofferid" not in res_json:
-        error_text = str(res_json.get("strError") or "").strip()[:240]
+        error = res_json.get("strError")
+        error_text = error.strip()[:240] if isinstance(error, str) else ""
         if error_text:
             return "failed", f"Steam отклонил обмен: {error_text}", None
         # A successful HTTP response without an offer ID is not proof that the
         # offer was rejected. Keep the result quarantined and never retry automatically.
         return "unknown", "Steam не вернул ID предложения и не сообщил явный отказ; результат неясен.", None
 
-    offer_id = str(res_json["tradeofferid"])
+    raw_offer_id = res_json["tradeofferid"]
+    if isinstance(raw_offer_id, int) and not isinstance(raw_offer_id, bool):
+        valid_offer_id = raw_offer_id > 0
+    elif isinstance(raw_offer_id, str):
+        valid_offer_id = raw_offer_id.isascii() and raw_offer_id.isdigit() and any(
+            digit != "0" for digit in raw_offer_id
+        )
+    else:
+        valid_offer_id = False
+    if not valid_offer_id:
+        return "unknown", "Steam вернул некорректный ID предложения; результат создания неясен.", None
+    offer_id = str(raw_offer_id)
     time.sleep(2)
     confirmation_ok, confirmation_message = подтвердить_2фа_asf(STEAM_LOGIN)
     if confirmation_ok:
@@ -2703,7 +2798,8 @@ def funpay_cold_start_cmd(message):
                 f"Заказы: {html.escape(preview + more)}\n"
                 "Сначала завершите заказ или выполните /fprelease только если Steam-предложение точно не создавалось. "
                 "Для отправленного/неопределённого предложения сначала проверьте Steam и используйте "
-                "/fpofferresolve КЛЮЧ accepted|returned.\n"
+                "/fpofferresolve КЛЮЧ ID_ПРЕДЛОЖЕНИЯ accepted|returned. "
+                "Если ID не сохранён в заказе, нужна ручная сверка.\n"
                 "После завершения всех заказов команда /fpcoldstart CONFIRM снова станет доступна."
             )
             return
@@ -2779,6 +2875,7 @@ def funpay_chat_diagnostic_cmd(message):
     lines = [
         "🩺 ДИАГНОСТИКА FUNPAY — БЕЗ ВЫДАЧИ",
         f"Чат: #{node_id}",
+        funpay_monitor_status_text(),
     ]
 
     session, _cfg, session_error = get_fp_session()
@@ -3058,15 +3155,16 @@ def funpay_offer_resolve_cmd(message):
     if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
         return
     parts = (message.text or "").strip().split()
-    if len(parts) != 3 or parts[2].lower() not in {"accepted", "returned"}:
+    if len(parts) != 4 or parts[3].lower() not in {"accepted", "returned"}:
         bot.send_message(
             message.chat.id,
-            "Использование: /fpofferresolve КЛЮЧ accepted|returned\n"
-            "Команда допустима только после ручной проверки истории предложения в Steam."
+            "Использование: /fpofferresolve КЛЮЧ ID_ПРЕДЛОЖЕНИЯ accepted|returned\n"
+            "Укажи ID конкретного предложения после ручной проверки истории Steam. "
+            "Если ID не сохранён в заказе, нужна ручная сверка."
         )
         return
 
-    key, resolution = parts[1], parts[2].lower()
+    key, offer_id, resolution = parts[1], parts[2], parts[3].lower()
     with funpay_orders_lock:
         data = load_funpay_orders()
         record = data["orders"].get(key)
@@ -3084,6 +3182,19 @@ def funpay_offer_resolve_cmd(message):
             "offer_sent", "offer_pending_confirmation", "delivery_uncertain"
         }:
             bot.send_message(message.chat.id, "❌ У заказа нет предложения, которое нужно сверить.")
+            return
+        current_offer_id = record.get("steam_trade_offer_id")
+        if not current_offer_id:
+            bot.send_message(
+                message.chat.id,
+                "❌ ID предложения не сохранён в заказе. Нужна ручная сверка; заказ и резерв не изменены."
+            )
+            return
+        if str(current_offer_id) != offer_id:
+            bot.send_message(
+                message.chat.id,
+                "❌ ID предложения не совпадает с текущим предложением заказа. Заказ и резерв не изменены."
+            )
             return
         if resolution == "accepted":
             record["reservation"] = None
@@ -3156,7 +3267,8 @@ def funpay_release_cmd(message):
         if record.get("status") in {"sending", "delivery_uncertain", "offer_sent", "offer_pending_confirmation", "completed"} or record.get("steam_trade_offer_id"):
             bot.send_message(
                 message.chat.id,
-                "❌ У заказа есть или могло быть создано предложение Steam. Используй /fpofferresolve КЛЮЧ accepted|returned после проверки истории Steam."
+                "❌ У заказа есть или могло быть создано предложение Steam. После проверки истории Steam используй "
+                "/fpofferresolve КЛЮЧ ID_ПРЕДЛОЖЕНИЯ accepted|returned. Если ID не сохранён в заказе, нужна ручная сверка."
             )
             return
         if record.get("status") == "retry_required" and not record.get("reservation"):
@@ -3272,7 +3384,8 @@ def _send_funpay_readonly_status(message):
     key_status = "настроен" if golden_key_configured else "не задан"
     text = (
         "📡 <b>Статус FunPay</b>\n\n"
-        f"• Подключение: <b>{status_icon}</b>\n"
+        f"• API FunPay: <b>{status_icon}</b>\n"
+        f"{html.escape(funpay_monitor_status_text())}\n"
         f"• ID аккаунта: <code>{html.escape(str(fp_state.get('user_id') or '—'))}</code>\n"
         f"• Последний пинг: <code>{html.escape(str(fp_state.get('last_ping', 'Никогда')))}</code>\n"
         f"• Ключ: <b>{key_status}</b>\n"
@@ -3386,7 +3499,8 @@ def build_funpay_dashboard_text():
     return (
         "📊 <b>ПАНЕЛЬ FUNPAY</b>\n"
         "━━━━━━━━━━━━━━━━━━\n"
-        f"📡 Подключение: <b>{'🟢 онлайн' if fp_state.get('online') else '🔴 не подключён'}</b>\n"
+        f"📡 API FunPay: <b>{'🟢 онлайн' if fp_state.get('online') else '🔴 не подключён'}</b>\n"
+        f"{html.escape(funpay_monitor_status_text())}\n"
         f"🕒 Последний пинг: <code>{html.escape(str(fp_state.get('last_ping', 'Никогда')))}</code>\n"
         f"📦 Доступно полных сетов в кэше: <b>{available_sets}</b>\n"
         "━━━━━━━━━━━━━━━━━━\n"
@@ -3529,7 +3643,7 @@ def check_fp_status(message):
         return
     # Read the last known state only. Connectivity checks and scheduled lot raises
     # are handled by the background worker, never by this read-only dashboard.
-    status_icon = "🟢 ОНЛАЙН АКТИВЕН" if fp_state["online"] else "🔴 НЕ ПОДКЛЮЧЕН"
+    status_icon = "🟢 ОНЛАЙН" if fp_state["online"] else "🔴 НЕ ПОДКЛЮЧЕН"
     auto_status = "ВКЛЮЧЕН 🟢" if is_autostart_enabled() else "ВЫКЛЮЧЕН 🔴"
     cfg = load_json(FP_CONFIG_FILE, {})
     golden_key_configured = bool(str(cfg.get("golden_key", "")).strip())
@@ -3543,7 +3657,8 @@ def check_fp_status(message):
         connection_detail = "Подключение подтверждено."
     text = (
         f"📡 <b>Статус системы FunPay:</b>\n\n"
-        f"• Статус: <b>{status_icon}</b> (ID: <code>{html.escape(str(fp_state['user_id']))}</code>)\n"
+        f"• API FunPay: <b>{status_icon}</b> (ID: <code>{html.escape(str(fp_state['user_id']))}</code>)\n"
+        f"{html.escape(funpay_monitor_status_text())}\n"
         f"• Последний пинг: <code>{html.escape(str(fp_state['last_ping']))}</code>\n"
         f"• Автоподнятие лотов: <code>{html.escape(str(fp_state['last_raise']))}</code>\n"
         f"• Диагностика: {html.escape(connection_detail)}\n"
@@ -3768,8 +3883,9 @@ def handle_all_messages(message):
                 f"Steam: {steam_status}; "
                 f"логин {'задан' if STEAM_LOGIN else 'не задан'}, ID {'задан' if STEAM_ID else 'не задан'}\n"
                 f"Кэш склада: {cache_status}\n"
-                f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; "
+                f"API FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; "
                 f"{'ключ настроен' if str(cfg.get('golden_key', '')).strip() else 'ключ не задан'}\n"
+                f"{html.escape(funpay_monitor_status_text())}\n"
                 f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}\n"
                 f"Автозапуск Windows: {'включён' if is_autostart_enabled() else 'выключен'}\n"
                 f"Автоподнятие лотов: {fp_state.get('last_raise', 'Нет данных')}\n"
@@ -3919,7 +4035,8 @@ if _instance_mutex is None:
     raise SystemExit(23)
 
 try:
-    threading.Thread(target=funpay_background_worker, daemon=True).start()
+    funpay_worker_thread = threading.Thread(target=funpay_background_worker, daemon=True)
+    funpay_worker_thread.start()
     start_playerok_monitor()
     # Long-poll timeout is shorter than the HTTP read timeout so transient socket resets
     # are treated as retriable transport errors by pyTelegramBotAPI's infinity loop.

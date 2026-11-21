@@ -227,6 +227,96 @@ def test_funpay_dashboard_explains_text_attachment_input_mode():
 
 
 
+def load_funpay_background_worker():
+    import ast
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "funpay_background_worker"
+    )
+    namespace = {
+        "migrate_funpay_delivery_config": Mock(),
+        "recover_interrupted_funpay_deliveries": Mock(),
+        "logging": SimpleNamespace(exception=Mock()),
+        "load_json": Mock(return_value={"golden_key": "synthetic"}),
+        "FP_CONFIG_FILE": "synthetic-config",
+        "funpay_ping_and_raise": Mock(),
+        "funpay_check_unread_chats": Mock(),
+        "funpay_worker_state": {
+            "status": "STOPPED", "error": None, "last_poll": None,
+            "last_poll_monotonic": None, "last_poll_ok": False,
+        },
+        "time": SimpleNamespace(time=Mock(return_value=1000), sleep=Mock(side_effect=KeyboardInterrupt)),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    return namespace
+
+
+def test_funpay_worker_stops_when_initialization_fails():
+    for failing_function in ("migrate_funpay_delivery_config", "recover_interrupted_funpay_deliveries"):
+        namespace = load_funpay_background_worker()
+        namespace[failing_function].side_effect = ValueError("synthetic initialization error")
+
+        assert namespace["funpay_background_worker"]() is None
+
+        namespace["logging"].exception.assert_called_once()
+        assert namespace["funpay_worker_state"]["status"] == "ERROR"
+        assert namespace["funpay_worker_state"]["error"] == (
+            "миграция: ValueError" if failing_function == "migrate_funpay_delivery_config"
+            else "восстановление: ValueError"
+        )
+        namespace["load_json"].assert_not_called()
+        namespace["funpay_ping_and_raise"].assert_not_called()
+        namespace["funpay_check_unread_chats"].assert_not_called()
+        namespace["time"].sleep.assert_not_called()
+        if failing_function == "migrate_funpay_delivery_config":
+            namespace["recover_interrupted_funpay_deliveries"].assert_not_called()
+        else:
+            namespace["migrate_funpay_delivery_config"].assert_called_once()
+            namespace["recover_interrupted_funpay_deliveries"].assert_called_once()
+
+
+def test_funpay_worker_runs_after_successful_recovery():
+    import pytest
+    from unittest.mock import Mock, call
+
+    namespace = load_funpay_background_worker()
+    sequence = Mock()
+    sequence.attach_mock(namespace["migrate_funpay_delivery_config"], "migration")
+    sequence.attach_mock(namespace["recover_interrupted_funpay_deliveries"], "recovery")
+    sequence.attach_mock(namespace["funpay_ping_and_raise"], "ping")
+    sequence.attach_mock(namespace["funpay_check_unread_chats"], "watcher")
+    namespace["funpay_check_unread_chats"].side_effect = lambda: (
+        namespace["funpay_worker_state"]["status"] == "RUNNING"
+        or pytest.fail("worker must be running before watching")
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        namespace["funpay_background_worker"]()
+
+    assert sequence.mock_calls == [call.migration(), call.recovery(), call.ping(force_raise=False), call.watcher()]
+    namespace["time"].sleep.assert_called_once_with(15)
+    namespace["logging"].exception.assert_not_called()
+    assert namespace["funpay_worker_state"]["status"] == "STOPPED"
+
+
+def test_funpay_worker_unexpected_exit_is_not_running():
+    import pytest
+
+    namespace = load_funpay_background_worker()
+    namespace["time"].sleep.side_effect = RuntimeError("synthetic failure")
+
+    with pytest.raises(RuntimeError):
+        namespace["funpay_background_worker"]()
+
+    assert namespace["funpay_worker_state"]["status"] == "ERROR"
+    assert namespace["funpay_worker_state"]["error"] == "worker: RuntimeError"
+    namespace["logging"].exception.assert_called_once()
+
+
 def test_interrupted_funpay_delivery_is_persisted_as_uncertain_before_watching():
     source = read_project_file("bot.py")
     recovery_start = source.index("def recover_interrupted_funpay_deliveries")

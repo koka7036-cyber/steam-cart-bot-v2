@@ -839,7 +839,7 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
     key = payment_key(node_id, text)
     existing = orders.get(key)
     if key in orders:
-        if not isinstance(existing, dict):
+        if not isinstance(existing, dict) or not existing:
             raise ValueError("Invalid FunPay order record; processing is blocked.")
         # The order number is the stable FunPay identity. If FunPay exposes the
         # same still-unfulfilled payment under a new chat node, follow that

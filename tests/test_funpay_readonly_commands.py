@@ -146,6 +146,7 @@ def test_readonly_status_preserves_error_text_without_telegram_markup(handler):
         "bot": SimpleNamespace(send_message=send),
         "build_admin_keyboard": lambda: None,
         "is_autostart_enabled": lambda: False,
+        "funpay_monitor_status_text": lambda: "Worker: STOPPED\nМониторинг: не работает",
         "save_json": save,
         "html": html,
     }
@@ -166,6 +167,143 @@ def test_readonly_status_preserves_error_text_without_telegram_markup(handler):
         ping.assert_not_called()
     save.assert_not_called()
     assert config == {"golden_key": "test-key"}
+
+
+@pytest.mark.parametrize("handler,text", [
+    ("funpay_status_cmd", "/fp"),
+    ("funpay_status_cmd", "/fp status"),
+    ("funpay_status_alias_cmd", "/fp_status"),
+    ("check_fp_status", ""),
+    ("build_funpay_dashboard_text", ""),
+])
+def test_status_distinguishes_online_api_from_stopped_worker(handler, text):
+    import threading
+    from types import SimpleNamespace
+
+    tree = ast.parse(read_project_file("bot.py"))
+    names = {
+        "funpay_monitor_status_text", "_send_funpay_readonly_status",
+        "funpay_status_cmd", "funpay_status_alias_cmd", "check_fp_status",
+        "build_funpay_dashboard_text",
+    }
+    functions = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in names
+    ]
+    for function in functions:
+        function.decorator_list = []
+    send, save, ping = Mock(), Mock(), Mock(return_value=(True, "ok"))
+    config = {"golden_key": "synthetic"}
+    namespace = {
+        "DB_FILE": "db", "FP_CONFIG_FILE": "cfg", "CACHE_FILE": "cache",
+        "load_json": lambda path, default: {"admin_id": 7} if path == "db" else (config if path == "cfg" else {}),
+        "funpay_ping_and_raise": ping, "save_json": save,
+        "fp_state": {"online": True, "error": None, "user_id": 123, "last_ping": "12:00", "last_raise": "—"},
+        "funpay_worker_state": {
+            "status": "STOPPED", "error": None, "last_poll": "2026-01-01 12:00:00",
+            "last_poll_monotonic": 99, "last_poll_ok": True,
+        },
+        "funpay_worker_thread": None, "time": SimpleNamespace(monotonic=lambda: 100),
+        "get_funpay_delivery_policy": lambda: {}, "funpay_orders_lock": threading.Lock(),
+        "load_funpay_orders": lambda: {"orders": {}},
+        "bot": SimpleNamespace(send_message=send), "build_admin_keyboard": lambda: None,
+        "is_autostart_enabled": lambda: False, "html": html,
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "bot.py", "exec"), namespace)
+    if handler == "build_funpay_dashboard_text":
+        result = namespace[handler]()
+    else:
+        message = SimpleNamespace(chat=SimpleNamespace(id=7), from_user=SimpleNamespace(id=7), text=text)
+        namespace[handler](message)
+        result = send.call_args.args[1]
+    assert "API FunPay:" in result
+    assert "🟢" in result
+    assert "Worker: STOPPED" in result
+    assert "Мониторинг: не работает" in result
+    assert "Последний успешный опрос чатов: 2026-01-01 12:00:00" in result
+    assert "ОНЛАЙН АКТИВЕН" not in result
+    save.assert_not_called()
+    if handler in {"funpay_status_cmd", "funpay_status_alias_cmd"}:
+        ping.assert_called_once_with(raise_lots=False)
+    else:
+        ping.assert_not_called()
+    assert config == {"golden_key": "synthetic"}
+
+
+def test_monitoring_freshness_requires_alive_worker_and_successful_recent_poll():
+    from types import SimpleNamespace
+
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "funpay_monitor_status_text")
+    state = {
+        "status": "RUNNING", "error": None, "last_poll": "2026-01-01 12:00:00",
+        "last_poll_monotonic": 100, "last_poll_ok": True,
+    }
+    thread = Mock()
+    thread.is_alive.return_value = True
+    namespace = {"funpay_worker_state": state, "funpay_worker_thread": thread, "time": SimpleNamespace(monotonic=lambda: 200)}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    status = namespace["funpay_monitor_status_text"]
+
+    assert "недавний опрос; полнота обработки не подтверждена" in status()
+    state["last_poll_ok"] = False
+    assert "не подтверждён" in status()
+    state["last_poll_ok"] = True
+    namespace["time"].monotonic = lambda: 220
+    assert "недавний опрос" in status()
+    namespace["time"].monotonic = lambda: 221
+    assert "опрос устарел" in status()
+    thread.is_alive.return_value = False
+    assert "Worker: STOPPED" in status()
+    assert "Мониторинг: не работает" in status()
+    state.update(status="ERROR", error="восстановление: ValueError")
+    assert "Worker: ERROR" in status()
+    assert "Ошибка worker: восстановление: ValueError" in status()
+
+
+@pytest.mark.parametrize("outcome", ("success", "missing_admin", "chat_failure", "history_failure", "unauthenticated", "invalid_app_data"))
+def test_chat_poll_timestamp_only_records_complete_success(outcome):
+    from types import SimpleNamespace
+
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "funpay_check_unread_chats")
+    authenticated_page = '<div data-app-data="{&quot;userId&quot;: 123}"></div>'
+    response = Mock(text=authenticated_page)
+    session = Mock(cookies={})
+    session.get.return_value = response
+    if outcome == "chat_failure":
+        session.get.side_effect = requests.Timeout("synthetic")
+    elif outcome == "history_failure":
+        response.text += '<a href="https://funpay.com/chat/?node=12" class="unread">'
+        session.get.side_effect = [response, requests.Timeout("synthetic")]
+    elif outcome == "unauthenticated":
+        response.text = "<html>login</html>"
+    elif outcome == "invalid_app_data":
+        response.text = '<div data-app-data="{broken"></div>'
+    state = {"last_poll": "previous", "last_poll_monotonic": 10, "last_poll_ok": True}
+    config = {"seen_msgs": {}, "seen_input_events": {}}
+    namespace = {
+        "funpay_worker_state": state, "DB_FILE": "db", "FP_CONFIG_FILE": "cfg",
+        "load_json": lambda path, default: {"admin_id": None if outcome == "missing_admin" else 7},
+        "get_fp_session": lambda: (session, config, None), "save_json": Mock(),
+        "logging": SimpleNamespace(exception=Mock(), warning=Mock()),
+        "time": SimpleNamespace(strftime=lambda fmt: "2026-01-01 12:00:00", monotonic=lambda: 100),
+        "message_signature": lambda *args: "synthetic", "re": re, "html": html, "json": json,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    namespace["funpay_check_unread_chats"]()
+
+    if outcome == "success":
+        assert state == {"last_poll": "2026-01-01 12:00:00", "last_poll_monotonic": 100, "last_poll_ok": True}
+        namespace["logging"].exception.assert_not_called()
+        namespace["logging"].warning.assert_not_called()
+    else:
+        assert state == {"last_poll": "previous", "last_poll_monotonic": 10, "last_poll_ok": False}
+    if outcome == "history_failure":
+        assert session.get.call_count == 2
+        namespace["logging"].warning.assert_called_once()
+    session.post.assert_not_called()
+    namespace["save_json"].assert_not_called()
 
 
 @pytest.mark.parametrize("handler", ("get_fp_session", "show_funpay_key_status"))
