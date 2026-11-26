@@ -3165,6 +3165,22 @@ def get_active_steam_account():
         }
     return None
 
+def asf_inventory_summary(bot_name, app_id=753, context_id=6):
+    """Return ASF's read-only inventory summary; it is not an asset catalog."""
+    if not isinstance(bot_name, str) or not bot_name.strip():
+        return None, "Не выбран ASF-аккаунт."
+    try:
+        require_production_operation("ASF inventory summary")
+        ok, result = asf_command(f"inventory {bot_name.strip()}")
+    except OperationBlockedError as exc:
+        return None, str(exc)
+    if not ok or not isinstance(result, str):
+        return None, "ASF не вернул сводку инвентаря."
+    marker = f"{int(app_id)}" if isinstance(app_id, int) and not isinstance(app_id, bool) else str(app_id)
+    context_marker = f"{int(context_id)}" if isinstance(context_id, int) and not isinstance(context_id, bool) else str(context_id)
+    matching = [line for line in result.splitlines() if marker in line and context_marker in line]
+    return ("\n".join(matching) if matching else result), None
+
 def asf_bots_info():
     """ASF bot name -> {steam_id, online}; (None, reason) when ASF cannot answer."""
     try:
