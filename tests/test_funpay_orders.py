@@ -1138,6 +1138,23 @@ def load_send_trade_offer_function():
     return namespace["send_trade_offer"], namespace
 
 
+def test_send_trade_offer_without_reservation_is_blocked_before_network(monkeypatch):
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    namespace["_trade_offer_authorization_is_valid"] = lambda authorization, asset_ids: (False, "резерв отсутствует")
+    called = []
+    monkeypatch.setattr(namespace["requests"], "post", lambda *args, **kwargs: called.append(args) or None)
+
+    outcome, message, offer_id = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
+        ["12345"], "FunPay-123",
+    )
+
+    assert outcome == "failed"
+    assert "резерв" in message
+    assert offer_id is None
+    assert called == []
+
+
 def test_send_trade_offer_without_offer_id_and_without_error_is_uncertain(monkeypatch):
     send_trade_offer, namespace = load_send_trade_offer_function()
 
@@ -2139,3 +2156,5 @@ def test_count_sold_sets_accepts_full_funpay_ledger():
         "refunds": {},
     }
     assert count_sold_sets(ledger) == 3
+
+
