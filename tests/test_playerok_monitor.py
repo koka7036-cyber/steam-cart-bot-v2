@@ -120,6 +120,16 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
         on_event=on_event,
         recovery_ledger=(path, lock),
     )
+    if rejected_fields:
+        asyncio.run(monitor._run())
+        assert state["started"] is False
+        assert state["listener"] is None
+        assert [event["event_type"] for event in state["events"]] == ["INITIAL_SYNC"]
+        assert monitor.status()["state"] == "error"
+        assert monitor.status()["last_sync_error"] == "RecoveryDealNeedsReview"
+        assert path.read_bytes() == original
+        return
+
     with pytest.raises(StopAfterListenerStart):
         asyncio.run(monitor._run())
 
@@ -138,9 +148,6 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert [event["has_trade_url"] for event in state["events"][1:]] == [False, True]
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
-    if rejected_fields:
-        assert path.read_bytes() == original
-        assert monitor.status()["last_sync_error"] == "RecoveryDealNeedsReview"
 
 
 @pytest.mark.parametrize("page, expected", [
