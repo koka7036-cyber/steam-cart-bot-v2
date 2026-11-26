@@ -467,25 +467,37 @@ def run_preflight(
             manual_intervention=not active_session_ok,
         ))
         reserved_count = 0
+        reserved_account_mismatch = 0
         ledger = _read_json_object(runtime / "funpay_orders.json")
         if ledger and isinstance(ledger.get("orders"), dict):
-            reserved_count = sum(
-                1 for record in ledger["orders"].values()
-                if isinstance(record, dict) and record.get("status") == "reserved"
-            )
-        reserved_status = "PASS" if reserved_count == 0 or active_session_ok else "WARN"
+            for record in ledger["orders"].values():
+                if not isinstance(record, dict) or record.get("status") != "reserved":
+                    continue
+                reserved_count += 1
+                reservation = record.get("reservation")
+                if (
+                    not isinstance(reservation, dict)
+                    or not active
+                    or reservation.get("account_id") != active
+                    or str(reservation.get("steam_id") or "")
+                    != str(accounts["accounts"][active]["steam_id"] or "")
+                ):
+                    reserved_account_mismatch += 1
+        reserved_ready = active_session_ok and reserved_account_mismatch == 0
+        reserved_status = "PASS" if reserved_count == 0 or reserved_ready else "WARN"
         checks.append(_check(
             "reserved_order_readiness",
             reserved_status,
             (
                 "Нет заказов в статусе reserved."
                 if reserved_count == 0
-                else f"Заказов reserved: {reserved_count}; выбранная Steam-сессия готова для следующей проверки."
-                if active_session_ok
-                else f"Заказов reserved: {reserved_count}; готовая свежая сессия выбранного Steam-аккаунта отсутствует."
+                else f"Заказов reserved: {reserved_count}; все резервы относятся к выбранному аккаунту, сессия готова."
+                if reserved_account_mismatch == 0 and active_session_ok
+                else f"Заказов reserved: {reserved_count}; несоответствий аккаунту: {reserved_account_mismatch}."
+                + ("" if active_session_ok else " Свежая сессия выбранного аккаунта отсутствует.")
             ),
-            "Зарезервированный заказ нельзя безопасно продолжать без сессии именно выбранного аккаунта.",
-            "Авторизовать выбранный Steam-аккаунт в контролируемом режиме; выдача автоматически не запускается.",
+            "Зарезервированный заказ нельзя безопасно продолжать без сессии именно аккаунта резерва.",
+            "Авторизовать нужный Steam-аккаунт или выбрать аккаунт, которому принадлежит резерв; выдача автоматически не запускается.",
             manual_intervention=reserved_status != "PASS",
         ))
     playerok_orders = runtime / "playerok_orders.json"

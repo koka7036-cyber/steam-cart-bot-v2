@@ -302,6 +302,35 @@ def test_preflight_warns_when_reserved_funpay_order_has_no_active_steam_session(
     assert "private-order-id" not in json.dumps(report)
 
 
+def test_preflight_accepts_reserved_order_matching_active_steam_session(tmp_path):
+    import time
+    project = tmp_path / "project"
+    runtime = tmp_path / "runtime"
+    _project(project)
+    _ready_runtime(runtime)
+    steam_id = "76561198000000000"
+    (runtime / "steam_accounts.json").write_text(json.dumps({"active": "selected", "accounts": {
+        "selected": {"steam_id": steam_id, "asf_bot": "selected"}
+    }}), encoding="utf-8")
+    (runtime / "steam_sessions").mkdir()
+    (runtime / "steam_sessions" / "selected.json").write_text(json.dumps({
+        "steamLoginSecure": steam_id + "%7C%7Cprivate-test-token",
+        "timestamp": time.time() - 60,
+    }), encoding="utf-8")
+    (runtime / "funpay_orders.json").write_text(json.dumps({"orders": {
+        "private-order-id": {"status": "reserved", "reservation": {
+            "account_id": "selected", "steam_id": steam_id
+        }}
+    }}), encoding="utf-8")
+    report = production_preflight.run_preflight(
+        project, runtime, profile="production", environ=_production_env(),
+        dependency_finder=_all_packages,
+    )
+    check = next(item for item in report["checks"] if item["check"] == "reserved_order_readiness")
+    assert check["status"] == "PASS"
+    assert "private-order-id" not in json.dumps(report)
+
+
 def test_unsupported_python_version_fails(tmp_path):
     project = tmp_path / "project"
     runtime = tmp_path / "runtime"
