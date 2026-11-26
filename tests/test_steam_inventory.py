@@ -4,6 +4,7 @@ import pytest
 from steam_inventory import (
     SteamInventoryPaginationError,
     collect_inventory_pages,
+    parse_retry_after_seconds,
 )
 
 
@@ -220,3 +221,10 @@ def test_collect_inventory_pages_rejects_assets_without_class_or_instance_id():
                 "more_items": 0,
             }
         )
+
+
+def test_parse_retry_after_seconds_clamps_invalid_and_extreme_values():
+    assert parse_retry_after_seconds("45") == 45
+    assert parse_retry_after_seconds(None) == 120
+    assert parse_retry_after_seconds("1") == 30
+    assert parse_retry_after_seconds("99999") == 3600
