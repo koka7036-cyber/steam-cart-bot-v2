@@ -3785,6 +3785,39 @@ def test_sales_dashboard_excludes_order_reserved_cards_from_available_sets():
     assert "Полных сетов в кэше: **1**" not in text
 
 
+def test_identity_review_blocks_order_selection_without_storing_input():
+    from contextlib import nullcontext
+
+    sent = []
+    pending = {}
+    queue = _function_from_bot("_queue_funpay_order_selection", {
+        "time": time,
+        "pending_funpay_input_selections": pending,
+        "pending_funpay_input_selections_lock": nullcontext(),
+        "bot": SimpleNamespace(send_message=lambda *args, **kwargs: sent.append((args, kwargs))),
+        "uuid": __import__("uuid"),
+        "types": SimpleNamespace(
+            InlineKeyboardMarkup=lambda *args, **kwargs: None,
+            InlineKeyboardButton=lambda *args, **kwargs: None,
+        ),
+    })
+
+    queue(
+        1, "77", "Buyer", "555",
+        "https://steamcommunity.com/tradeoffer/new/?partner=222&token=abc",
+        "chat_trade_url",
+        [
+            {"key": "ok", "status": "reserved"},
+            {"key": "identity", "status": "identity_review"},
+        ],
+    )
+
+    assert pending == {}
+    assert len(sent) == 1
+    assert "конфликт личности покупателя" in sent[0][0][1]
+    assert "reply_markup" not in sent[0][1]
+
+
 def test_supplier_dashboard_in_safe_mode_does_not_call_api(monkeypatch):
     import html
     import os
@@ -4094,7 +4127,6 @@ def test_operator_reconciliation_view_reads_confirmed_ledger_without_recovery():
     read_ledger.assert_called_once_with("orders.json", read_only=True)
     page = bot_stub.send_message.call_args_list[0].args[1]
     assert "identity_review" in page and "stock-a" in page and "2345" in page
-    assert '"sending", "delivery_uncertain", "refund_review", "identity_review"' in (ROOT / "bot.py").read_text(encoding="utf-8-sig")
     assert "76561198000012345" not in page
     assert "2023-11-14 22:13:20 UTC" in page
     assert "Попытка:</b> не зафиксировано" in page

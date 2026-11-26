@@ -1729,10 +1729,15 @@ def _queue_funpay_order_selection(
         or order.get("funpay_refunded")
     ]
     if blocking:
+        reason = (
+            "конфликт личности покупателя"
+            if any(order.get("status") == "identity_review" for order in blocking)
+            else "отправка с неопределённым результатом или возврат"
+        )
         bot.send_message(
             admin_id,
-            f"⚠️ В чате FunPay #{node_id} есть отправка с неопределённым результатом "
-            "или возврат. Автоматический выбор заказа запрещён; сначала проверь Steam/FunPay."
+            f"⚠️ В чате FunPay #{node_id} есть {reason}. "
+            "Автоматический выбор заказа запрещён; сначала проверь Steam/FunPay."
         )
         return
 
