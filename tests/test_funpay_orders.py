@@ -771,10 +771,18 @@ def test_compact_funpay_text_collapses_blank_layout_and_truncates():
     assert shortened.endswith("[сообщение сокращено]")
 
 
-def test_register_payment_rebinds_only_unfulfilled_order_to_current_chat():
+@pytest.mark.parametrize("saved_id,new_id,expected_node", [
+    ("555", "555", "222"),
+    (None, "555", "111"),
+    ("555", None, "111"),
+    ("unknown", "unknown", "111"),
+])
+def test_register_payment_rebinds_only_with_matching_buyer_identity(saved_id, new_id, expected_node):
     order = make_order("fp-order-ABCD1234", node_id="111")
     order["funpay_order_number"] = "ABCD1234"
     order["status"] = "reserved"
+    order["payment_message_id"] = 25
+    order["buyer_id"] = saved_id
     orders = {order["key"]: order}
 
     record, created = register_payment(
@@ -784,12 +792,42 @@ def test_register_payment_rebinds_only_unfulfilled_order_to_current_chat():
         text="Покупатель Buyer оплатил заказ #ABCD1234: 1 полный сет Steam",
         sets_per_item=1,
         quantity=1,
+        buyer_id=new_id,
     )
 
     assert not created
     assert record is order
-    assert record["node_id"] == "222"
-    assert record["buyer"] == "Buyer"
+    assert record["node_id"] == expected_node
+    assert record["buyer_id"] == saved_id
+    if expected_node == "222":
+        assert record["buyer"] == "Buyer"
+        assert record["payment_chat_id"] == "111"
+    else:
+        assert "payment_chat_id" not in record
+    assert record["payment_message_id"] == 25
+
+
+@pytest.mark.parametrize("buyer,buyer_id,expected_id,conflict", [
+    ("Buyer Name", "555", "555", False),
+    (" buyer  NAME ", 555, "555", False),
+    ("Another Buyer", "555", None, True),
+    ("Buyer Name", "not-an-id", None, False),
+])
+def test_legacy_payment_requires_matching_buyer_before_binding_id(buyer, buyer_id, expected_id, conflict):
+    order = make_order("fp-order-ABCD1234", node_id="111")
+    order.update(buyer="Buyer Name", reservation={"asset_ids": ["501"]})
+    orders = {order["key"]: order}
+
+    record, created = register_payment(
+        orders, node_id="111", buyer=buyer,
+        text="Покупатель оплатил заказ #ABCD1234", sets_per_item=1, quantity=1,
+        buyer_id=buyer_id,
+    )
+
+    assert not created
+    assert record.get("buyer_id") == expected_id
+    assert bool(record.get("buyer_identity_conflict")) is conflict
+    assert record["reservation"] == {"asset_ids": ["501"]}
 
 
 def test_register_payment_does_not_rebind_an_order_with_existing_offer():
@@ -1305,3 +1343,44 @@ def test_funpay_diagnostic_does_not_reuse_old_buyer_url_after_latest_refund():
     assert result["latest_buyer_input"]["message_id"] is None
     assert result["latest_buyer_input"]["has_trade_url"] is False
     assert "OLD_SECRET" not in repr(result)
+
+
+@pytest.mark.parametrize("buyer_id", [True, False, 0, -1, "unknown", "１２３", "1" * 31])
+def test_new_payment_rejects_invalid_buyer_without_mutating_orders(buyer_id):
+    orders = {}
+    with pytest.raises(FunPayOrderLedgerError, match="Invalid buyer identity"):
+        register_payment(
+            orders, node_id="111", buyer="Buyer",
+            text="Payment #ABCD1234", sets_per_item=1, quantity=1,
+            buyer_id=buyer_id,
+        )
+    assert orders == {}
+
+
+def test_identity_correction_preserves_reservation_and_blocks_delivery():
+    import copy
+    from funpay_orders import prepare_seller_identity_correction
+    record = {"status": "identity_review", "buyer_id": "10", "buyer_identity_conflict": True,
+              "node_id": "50", "payment_message_id": "7", "funpay_order_number": "ABCD1234",
+              "reservation": {"asset_ids": ["101", "102"]}}
+    history = {"chat": {"node": {"id": "50", "name": "users-10-20"}, "messages": [
+        {"id": 7, "author": 0, "html": '<a href="/users/20/">Buyer</a> оплатил заказ #ABCD1234'}]}}
+    before = copy.deepcopy(record)
+    result = prepare_seller_identity_correction(record, history, "10")
+    assert record == before
+    assert result["buyer_id"] == "20"
+    assert result["status"] == "identity_review"
+    assert result["reservation"] == before["reservation"]
+    assert result["identity_correction"]["previous_buyer_id"] == "10"
+    assert result["identity_correction"]["delivery_reconciliation_required"]
+    for mutate in (
+        lambda h: h["chat"]["node"].update(id="51"),
+        lambda h: h["chat"]["messages"][0].update(author=20),
+        lambda h: h["chat"]["messages"][0].update(id=8),
+        lambda h: h["chat"]["messages"][0].update(html='заказ #OTHER123'),
+    ):
+        wrong = copy.deepcopy(history)
+        mutate(wrong)
+        with pytest.raises((FunPayOrderLedgerError, ValueError)):
+            prepare_seller_identity_correction(record, wrong, "10")
+        assert record == before

@@ -160,6 +160,25 @@ def test_read_only_lock_never_creates_a_missing_file_or_parent(tmp_path):
     assert not lock_path.parent.exists()
 
 
+def test_first_open_acquires_os_lock_before_initializing_file(tmp_path, monkeypatch):
+    lock_path = tmp_path / ".test-lock"
+    lock = InterProcessFileLock(lock_path, timeout=1)
+    acquire = lock._acquire_os_lock
+    sizes_at_acquire = []
+
+    def observe_first_lock(handle, deadline):
+        sizes_at_acquire.append(os.fstat(handle.fileno()).st_size)
+        acquire(handle, deadline)
+
+    monkeypatch.setattr(lock, "_acquire_os_lock", observe_first_lock)
+
+    with lock:
+        assert lock_path.stat().st_size == 1
+
+    assert sizes_at_acquire == [0]
+    assert lock_path.read_bytes() == b"\0"
+
+
 def test_read_only_lock_does_not_initialize_an_empty_file(tmp_path):
     lock_path = tmp_path / "runtime.lock"
     lock_path.write_bytes(b"")

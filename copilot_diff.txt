@@ -1,0 +1,2561 @@
+﻿diff --git a/bot.py b/bot.py
+index 0623fb9..d4710c3 100644
+--- a/bot.py
++++ b/bot.py
+@@ -16,21 +16,52 @@ import requests
+ import rsa
+ import telebot
+ from telebot import types, apihelper
+-from runtime_paths import resolve_runtime_paths
++from runtime_paths import resolve_runtime_paths, runtime_instance_mutex_name
+ from steam_inventory import (
+     SteamInventoryPaginationError,
+     SteamInventoryRateLimitError,
+     collect_inventory_pages,
+ )
++from delivery_lifecycle import (
++    begin_delivery_attempt,
++    complete_delivery_attempt,
++    recover_interrupted_delivery,
++)
++from delivery_reconciliation import (
++    DeliveryReconciliationError,
++    is_reconciliation_admin,
++    list_unresolved_deliveries,
++    reconcile_delivery,
++)
++from asset_release import (
++    AssetReleaseError,
++    build_asset_release_updates,
++    preview_asset_release,
++)
++from asset_release_transactions import (
++    AssetReleaseRecoveryAudit,
++    AssetReleaseTransactionError,
++    AssetReleaseTransactionJournal,
++)
++from shared_storage_lock import InterProcessFileLock, SharedThreadLock
++from operation_guard import OperationBlockedError, require_production_operation
+ 
+ # --- ╨Ъ╨Ю╨Э╨д╨Ш╨У╨г╨а╨Р╨ж╨Ш╨п ---
+ TG_TOKEN = os.getenv("TG_TOKEN", "")
++TG_ADMIN_ID = os.getenv("TG_ADMIN_ID", "").strip()
+ STEAM_ID = os.getenv("STEAM_ID", "")
+ STEAM_LOGIN = os.getenv("STEAM_LOGIN", "")
+ STEAM_PASSWORD = os.getenv("STEAM_PASSWORD", "")
+ ASF_IPC_URL = "http://127.0.0.1:1242/Api/Command"
+ 
++# Telegram polling and bot API calls are external network operations too.
++require_production_operation("Telegram bot startup")
++
+ BASE_DIR, DATA_DIR = resolve_runtime_paths(__file__, os.getenv("CARDBOT_DATA_DIR") or None)
++SHARED_DATA_LOCK = InterProcessFileLock(
++    os.path.join(DATA_DIR, ".steam-cart-bot.lock"),
++    timeout=15.0,
++)
+ UPDATE_COMMIT_MARKER = os.path.join(BASE_DIR, ".bot_update_commit.txt")
+ 
+ 
+@@ -52,6 +83,19 @@ SESSION_FILE = os.path.join(DATA_DIR, "steam_session.json")
+ FP_CONFIG_FILE = os.path.join(DATA_DIR, "funpay_config.json")
+ FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
+ PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
++ASSET_RELEASE_JOURNAL = AssetReleaseTransactionJournal(
++    DATA_DIR,
++    allowed_targets={
++        os.path.basename(FP_ORDERS_FILE),
++        os.path.basename(CACHE_FILE),
++        os.path.basename(DB_FILE),
++    },
++    lock=SHARED_DATA_LOCK,
++)
++ASSET_RELEASE_RECOVERY_AUDIT = AssetReleaseRecoveryAudit(
++    DATA_DIR,
++    lock=SHARED_DATA_LOCK,
++)
+ 
+ if not TG_TOKEN:
+     raise RuntimeError("╨г╤Б╤В╨░╨╜╨╛╨▓╨╕ ╨┐╨╡╤А╨╡╨╝╨╡╨╜╨╜╤Г╤О ╨╛╨║╤А╤Г╨╢╨╡╨╜╨╕╤П TG_TOKEN ╨┐╨╡╤А╨╡╨┤ ╨╖╨░╨┐╤Г╤Б╨║╨╛╨╝ ╨▒╨╛╤В╨░.")
+@@ -67,30 +111,69 @@ except Exception:
+     BOT_USERNAME = "PeakSteamCards_bot"
+ 
+ def load_json(filename, default):
+-    if os.path.exists(filename):
++    with SHARED_DATA_LOCK:
++        ASSET_RELEASE_JOURNAL.recover_pending()
+         try:
+             with open(filename, "r", encoding="utf-8") as f:
+                 return json.load(f)
+-        except Exception:
+-            pass
+-    return default
++        except FileNotFoundError:
++            return default
++        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
++            logging.error(
++                "Could not load JSON file %s (%s).",
++                os.path.basename(filename),
++                type(exc).__name__,
++            )
++            raise
+ 
+ def save_json(filename, data):
+-    target = os.path.abspath(filename)
+-    directory = os.path.dirname(target)
+-    fd, temp_path = tempfile.mkstemp(prefix=".cardbot-", suffix=".tmp", dir=directory)
+-    try:
+-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+-            json.dump(data, f, ensure_ascii=False, indent=2)
+-            f.flush()
+-            os.fsync(f.fileno())
+-        os.replace(temp_path, target)
+-    except Exception:
++    with SHARED_DATA_LOCK:
++        ASSET_RELEASE_JOURNAL.recover_pending()
++        target = os.path.abspath(filename)
++        wal_targets = {
++            os.path.normcase(os.path.abspath(FP_ORDERS_FILE)): os.path.basename(
++                FP_ORDERS_FILE
++            ),
++            os.path.normcase(os.path.abspath(CACHE_FILE)): os.path.basename(CACHE_FILE),
++            os.path.normcase(os.path.abspath(DB_FILE)): os.path.basename(DB_FILE),
++        }
++        wal_target = wal_targets.get(os.path.normcase(target))
++        if wal_target is not None:
++            ASSET_RELEASE_JOURNAL.commit(
++                uuid.uuid4().hex,
++                {wal_target: data},
++            )
++            return
++        directory = os.path.dirname(target)
++        fd, temp_path = tempfile.mkstemp(prefix=".cardbot-", suffix=".tmp", dir=directory)
+         try:
+-            os.unlink(temp_path)
+-        except OSError:
+-            pass
+-        raise
++            with os.fdopen(fd, "w", encoding="utf-8") as f:
++                json.dump(data, f, ensure_ascii=False, indent=2)
++                f.flush()
++                os.fsync(f.fileno())
++            os.replace(temp_path, target)
++        except Exception:
++            try:
++                os.unlink(temp_path)
++            except OSError:
++                pass
++            raise
++
++
++def update_funpay_config(updates=None, mapping_updates=None):
++    """Merge a small FunPay config update without overwriting concurrent fields."""
++    with SHARED_DATA_LOCK:
++        config = load_json(FP_CONFIG_FILE, {})
++        for key, value in (updates or {}).items():
++            config[key] = value
++        for field, values in (mapping_updates or {}).items():
++            existing = config.get(field)
++            merged = dict(existing) if isinstance(existing, dict) else {}
++            merged.update(values)
++            config[field] = merged
++        save_json(FP_CONFIG_FILE, config)
++        return config
++
+ 
+ logging.basicConfig(
+     filename=os.path.join(DATA_DIR, "bot_errors.log"),
+@@ -574,13 +657,26 @@ fp_state = {
+ 
+ active_reply_target = {}
+ pending_customer_codes = {}
+-delivery_lock = threading.Lock()
+-funpay_orders_lock = threading.Lock()
++delivery_lock = SharedThreadLock(SHARED_DATA_LOCK)
++funpay_orders_lock = SharedThreadLock(SHARED_DATA_LOCK)
++pending_funpay_reconciliations = {}
++pending_funpay_reconciliations_lock = threading.Lock()
++pending_funpay_asset_releases = {}
++pending_funpay_asset_releases_lock = threading.Lock()
+ pending_funpay_input_selections = {}
+-playerok_orders_lock = threading.RLock()
++pending_funpay_input_selections_lock = threading.Lock()
++delivery_transport_condition = threading.Condition()
++delivery_transports_stopping = False
++active_delivery_transports = 0
++playerok_orders_lock = SharedThreadLock(SHARED_DATA_LOCK)
+ playerok_monitor = None
+ 
+ def get_fp_session():
++    try:
++        require_production_operation("FunPay API access")
++    except OperationBlockedError as exc:
++        return None, None, str(exc)
++
+     cfg = load_json(FP_CONFIG_FILE, {"golden_key": ""})
+     golden_key = cfg.get("golden_key", "").strip()
+     if not golden_key:
+@@ -596,7 +692,45 @@ def get_fp_session():
+         s.cookies.set("PHPSESSID", fp_state["phpsessid"], domain="funpay.com")
+     return s, cfg, None
+ 
++
++def begin_delivery_transport():
++    global active_delivery_transports
++    with delivery_transport_condition:
++        if delivery_transports_stopping:
++            return False
++        active_delivery_transports += 1
++        return True
++
++
++def finish_delivery_transport():
++    global active_delivery_transports
++    with delivery_transport_condition:
++        if active_delivery_transports <= 0:
++            raise RuntimeError("Delivery transport activity counter is unbalanced.")
++        active_delivery_transports -= 1
++        if active_delivery_transports == 0:
++            delivery_transport_condition.notify_all()
++
++
++def stop_accepting_delivery_transports():
++    global delivery_transports_stopping
++    with delivery_transport_condition:
++        delivery_transports_stopping = True
++
++
++def wait_for_delivery_transports():
++    with delivery_transport_condition:
++        while active_delivery_transports:
++            delivery_transport_condition.wait()
++
++
+ def funpay_ping_and_raise(force_raise=False):
++    try:
++        require_production_operation("FunPay lot raise")
++    except OperationBlockedError as exc:
++        fp_state["error"] = str(exc)
++        return False, str(exc)
++
+     s, cfg, err = get_fp_session()
+     if err:
+         fp_state["online"] = False
+@@ -638,7 +772,7 @@ def funpay_ping_and_raise(force_raise=False):
+             # raise request every 15 seconds from the background polling loop.
+             attempt_time = time.time()
+             cfg["last_raise_attempt_ts"] = attempt_time
+-            save_json(FP_CONFIG_FILE, cfg)
++            update_funpay_config({"last_raise_attempt_ts": attempt_time})
+             prof = s.get(f"https://funpay.com/users/{user_id}/", timeout=15)
+             prof.raise_for_status()
+             nodes = sorted(set(re.findall(r'https://funpay\.com/lots/(\d+)/trade', prof.text)))
+@@ -697,7 +831,11 @@ def funpay_ping_and_raise(force_raise=False):
+                     fp_state["last_raise"] = f"╨Я╨╛╨┤╨╜╤П╤В╨╕╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╛: {raised_cnt}/{len(nodes)} ╤А╨░╨╖╨┤╨╡╨╗╨╛╨▓ ╨▓ {time.strftime('%H:%M')}"
+                 else:
+                     fp_state["last_raise"] = f"╨Я╨╛╨┤╨╜╤П╤В╨╕╨╡ ╨╜╨╡ ╨┐╨╛╨╗╨╜╨╛╤Б╤В╤М╤О ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╛: {raised_cnt}/{len(nodes)} ╤А╨░╨╖╨┤╨╡╨╗╨╛╨▓; ╨╛╤И╨╕╨▒╨╛╨║/╨┐╤А╨╛╨┐╤Г╤Б╨║╨╛╨▓: {failed_cnt}"
+-                save_json(FP_CONFIG_FILE, cfg)
++                update_funpay_config(
++                    {
++                        "last_raise_ts": cfg["last_raise_ts"]
++                    } if "last_raise_ts" in cfg else {}
++                )
+ 
+         return True, f"╨Ю╨╜╨╗╨░╨╣╨╜ ╨░╨║╤В╨╕╨▓╨╡╨╜ (ID: {user_id})"
+     except Exception as e:
+@@ -705,12 +843,17 @@ def funpay_ping_and_raise(force_raise=False):
+         return False, fp_state["error"]
+ 
+ def send_funpay_chat_message(node_id, text):
++    try:
++        require_production_operation("FunPay chat message")
++    except OperationBlockedError as exc:
++        return False, str(exc)
++
+     # The account has received a moderation warning. This integration can only
+     # send ordinary support text: it must never become a channel for directing
+     # a buyer to an external site, messenger, or delivery flow.
+     if re.search(r"(?:https?://|www\.|t\.me|telegram|discord|steamcommunity)", text or "", re.IGNORECASE):
+         return False, "╨Ю╤В╨┐╤А╨░╨▓╨║╨░ ╤Б╤Б╤Л╨╗╨╛╨║ ╨▓╨╛ ╨▓╨╜╨╡╤И╨╜╨╕╨╣ ╤Б╨╡╤А╨▓╨╕╤Б ╤З╨╡╤А╨╡╨╖ FunPay ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨░ ╨╖╨░╤Й╨╕╤В╨╛╨╣ ╨╝╨╛╨┤╨╡╤А╨░╤Ж╨╕╨╕."
+-    s, cfg, err = get_fp_session()
++    s, _, err = get_fp_session()
+     if err:
+         return False, err
+ 
+@@ -744,10 +887,9 @@ def send_funpay_chat_message(node_id, text):
+         response_data = res_json.get("response")
+         if isinstance(response_data, dict) and not response_data.get("error"):
+             # ╨Ю╨▒╨╜╨╛╨▓╨╗╤П╨╡╨╝ ╨╛╤В╨╝╨╡╤В╨║╤Г ╤В╨╛╨╗╤М╨║╨╛ ╨┐╨╛╤Б╨╗╨╡ ╨┐╨╛╨╗╨╛╨╢╨╕╤В╨╡╨╗╤М╨╜╨╛╨│╨╛ ╨╛╤В╨▓╨╡╤В╨░ FunPay.
+-            seen = cfg.get("seen_msgs", {})
+-            seen[str(node_id)] = f"me:{text}"
+-            cfg["seen_msgs"] = seen
+-            save_json(FP_CONFIG_FILE, cfg)
++            update_funpay_config(
++                mapping_updates={"seen_msgs": {str(node_id): f"me:{text}"}}
++            )
+             return True, "╨б╨╛╨╛╨▒╤Й╨╡╨╜╨╕╨╡ ╨┤╨╛╤Б╤В╨░╨▓╨╗╨╡╨╜╨╛!"
+         return False, f"FunPay ╨╜╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗ ╨╛╤В╨┐╤А╨░╨▓╨║╤Г: {res_json}"
+     except Exception as e:
+@@ -755,7 +897,7 @@ def send_funpay_chat_message(node_id, text):
+         return False, f"╨Ю╤И╨╕╨▒╨║╨░ ╨╛╤В╨┐╤А╨░╨▓╨║╨╕: {e}"
+ 
+ from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
+-from funpay_orders import (compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
++from funpay_orders import (FunPayOrderLedgerError, compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, load_funpay_order_ledger, load_voucher_database as load_persisted_voucher_database, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, register_payment, message_signature, reserved_asset_owners, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+ from sales_analytics import summarize_sales
+ from playerok_orders import (
+     active_orders_for_chat,
+@@ -769,12 +911,58 @@ from playerok_monitor import PlayerokMonitor
+ 
+ 
+ def load_funpay_orders():
+-    data = load_json(FP_ORDERS_FILE, {"orders": {}})
+-    if not isinstance(data, dict):
+-        data = {"orders": {}}
+-    if not isinstance(data.get("orders"), dict):
+-        data["orders"] = {}
+-    return data
++    with SHARED_DATA_LOCK:
++        try:
++            ASSET_RELEASE_JOURNAL.recover_pending()
++            return load_funpay_order_ledger(
++                FP_ORDERS_FILE,
++                legacy_state_paths=(
++                    DB_FILE,
++                    CACHE_FILE,
++                    SESSION_FILE,
++                    PLAYEROK_ORDERS_FILE,
++                ),
++                initialize=lambda initial: ASSET_RELEASE_JOURNAL.commit(
++                    uuid.uuid4().hex,
++                    {os.path.basename(FP_ORDERS_FILE): initial},
++                ),
++            )
++        except FunPayOrderLedgerError as exc:
++            logging.error(
++                "FunPay order ledger is unavailable; operations requiring order history are blocked: %s",
++                exc,
++            )
++            raise
++
++
++def load_voucher_database():
++    """Read the voucher database strictly so corruption cannot enable replay."""
++    with SHARED_DATA_LOCK:
++        try:
++            ASSET_RELEASE_JOURNAL.recover_pending()
++            return load_persisted_voucher_database(
++                DB_FILE,
++                legacy_state_paths=(
++                    CACHE_FILE,
++                    SESSION_FILE,
++                    PLAYEROK_ORDERS_FILE,
++                ),
++                initialize=lambda initial: ASSET_RELEASE_JOURNAL.commit(
++                    uuid.uuid4().hex,
++                    {os.path.basename(DB_FILE): initial},
++                ),
++            )
++        except FunPayOrderLedgerError as exc:
++            logging.error(
++                "Voucher database is unavailable; delivery operations are blocked: %s",
++                exc,
++            )
++            raise
++
++
++def load_voucher_reservations():
++    """Read voucher reservations strictly so a damaged database cannot free stock."""
++    return load_voucher_database().get("vouchers", {})
+ 
+ 
+ def get_funpay_delivery_policy():
+@@ -789,26 +977,27 @@ def get_funpay_delivery_policy():
+ 
+ def migrate_funpay_delivery_config():
+     """Enable the custom chat-based workflow, without touching FunPay's own site toggle."""
+-    cfg = load_json(FP_CONFIG_FILE, {})
+-    changed = False
+-    if cfg.get("delivery_input_mode") != "chat_only":
+-        cfg["delivery_input_mode"] = "chat_only"
+-        changed = True
+-    # Set safe defaults only when the options have never been configured.
+-    # Never force an administrator's explicit OFF choice back to ON at startup.
+-    if "allow_chat_trade_url" not in cfg:
+-        cfg["allow_chat_trade_url"] = True
+-        changed = True
+-    # Safety release gate: pause custom delivery once on the first startup
+-    # with workflow v4, until a controlled end-to-end test has passed.
+-    # An administrator may explicitly re-enable it after that test.
+-    workflow_version = int(cfg.get("funpay_workflow_version", 0) or 0)
+-    if workflow_version < 4:
+-        cfg["auto_delivery_funpay"] = False
+-        cfg["funpay_workflow_version"] = 4
+-        changed = True
+-    if changed:
+-        save_json(FP_CONFIG_FILE, cfg)
++    with SHARED_DATA_LOCK:
++        cfg = load_json(FP_CONFIG_FILE, {})
++        changed = False
++        if cfg.get("delivery_input_mode") != "chat_only":
++            cfg["delivery_input_mode"] = "chat_only"
++            changed = True
++        # Set safe defaults only when the options have never been configured.
++        # Never force an administrator's explicit OFF choice back to ON at startup.
++        if "allow_chat_trade_url" not in cfg:
++            cfg["allow_chat_trade_url"] = True
++            changed = True
++        # Safety release gate: pause custom delivery once on the first startup
++        # with workflow v4, until a controlled end-to-end test has passed.
++        # An administrator may explicitly re-enable it after that test.
++        workflow_version = int(cfg.get("funpay_workflow_version", 0) or 0)
++        if workflow_version < 4:
++            cfg["auto_delivery_funpay"] = False
++            cfg["funpay_workflow_version"] = 4
++            changed = True
++        if changed:
++            save_json(FP_CONFIG_FILE, cfg)
+ 
+ 
+ def recover_interrupted_funpay_deliveries():
+@@ -817,26 +1006,25 @@ def recover_interrupted_funpay_deliveries():
+     with funpay_orders_lock:
+         data = load_funpay_orders()
+         for key, record in data["orders"].items():
+-            if isinstance(record, dict) and record.get("status") == "sending":
+-                record["status"] = "delivery_uncertain"
+-                record["updated_at"] = int(time.time())
+-                record.setdefault("notes", []).append(
+-                    "╨С╨╛╤В ╨┐╨╡╤А╨╡╨╖╨░╨┐╤Г╤Б╤В╨╕╨╗╤Б╤П ╨▓╨╛ ╨▓╤А╨╡╨╝╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨╕ Steam-╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П; ╨┐╨╛╨▓╤В╨╛╤А╨╜╨░╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨░ ╨▓╨╛ ╨╕╨╖╨▒╨╡╨╢╨░╨╜╨╕╨╡ ╨┤╤Г╨▒╨╗╤П."
+-                )
++            if recover_interrupted_delivery(
++                record, state_field="status", uncertain_state="delivery_uncertain"
++            ):
+                 changed_keys.append(key)
+         if changed_keys:
+             save_json(FP_ORDERS_FILE, data)
+ 
+-    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+-    voucher_changes = False
+-    for code, voucher in db.get("vouchers", {}).items():
+-        if isinstance(voucher, dict) and voucher.get("delivery_state") == "sending":
+-            voucher["delivery_state"] = "uncertain"
+-            voucher["delivery_error"] = "╨С╨╛╤В ╨┐╨╡╤А╨╡╨╖╨░╨┐╤Г╤Б╤В╨╕╨╗╤Б╤П ╨▓╨╛ ╨▓╤А╨╡╨╝╤П ╨╖╨░╨┐╤А╨╛╤Б╨░; ╨┐╤А╨╛╨▓╨╡╤А╤М ╨╕╤Б╤В╨╛╤А╨╕╤О Steam ╨▓╤А╤Г╤З╨╜╤Г╤О."
+-            voucher_changes = True
+-            changed_keys.append(f"╨║╨╛╨┤ {code}")
+-    if voucher_changes:
+-        save_json(DB_FILE, db)
++    with delivery_lock:
++        db = load_voucher_database()
++        voucher_changes = False
++        for code, voucher in db.get("vouchers", {}).items():
++            if recover_interrupted_delivery(
++                voucher, state_field="delivery_state", uncertain_state="uncertain"
++            ):
++                voucher["delivery_error"] = "╨С╨╛╤В ╨┐╨╡╤А╨╡╨╖╨░╨┐╤Г╤Б╤В╨╕╨╗╤Б╤П ╨▓╨╛ ╨▓╤А╨╡╨╝╤П ╨╖╨░╨┐╤А╨╛╤Б╨░; ╨┐╤А╨╛╨▓╨╡╤А╤М ╨╕╤Б╤В╨╛╤А╨╕╤О Steam ╨▓╤А╤Г╤З╨╜╤Г╤О."
++                voucher_changes = True
++                changed_keys.append(f"╨║╨╛╨┤ {code}")
++        if voucher_changes:
++            save_json(DB_FILE, db)
+ 
+     if changed_keys and db.get("admin_id"):
+         bot.send_message(
+@@ -847,8 +1035,48 @@ def recover_interrupted_funpay_deliveries():
+         )
+ 
+ 
+-def restore_reservation_to_cache(reservation):
+-    """Atomically validate and restore a complete reservation after verified return."""
++def restore_reservation_to_cache(reservation, ledger_data, owner_key):
++    with SHARED_DATA_LOCK:
++        return _restore_reservation_to_cache_locked(reservation, ledger_data, owner_key)
++
++
++def _restore_reservation_to_cache_locked(reservation, ledger_data, owner_key):
++    """Validate a complete reservation and return its staged cache, without writing."""
++    try:
++        current_ledger = load_funpay_orders()
++    except FunPayOrderLedgerError as exc:
++        logging.error("Refusing to restore reservation without a verified current ledger: %s", exc)
++        return False
++    current_orders = current_ledger.get("orders")
++    supplied_orders = ledger_data.get("orders") if isinstance(ledger_data, dict) else None
++    supplied_record = supplied_orders.get(owner_key) if isinstance(supplied_orders, dict) else None
++    current_record = current_orders.get(owner_key) if isinstance(current_orders, dict) else None
++    if (
++        not isinstance(supplied_record, dict)
++        or not isinstance(current_record, dict)
++        or supplied_record.get("reservation") != current_record.get("reservation")
++    ):
++        logging.error("Refusing to restore a stale or changed FunPay reservation.")
++        return False
++    orders = current_orders
++    if not isinstance(orders, dict) or owner_key not in orders:
++        logging.error("Refusing to restore a reservation without its verified FunPay ledger.")
++        return False
++    reservation_ids = reservation.get("asset_ids") if isinstance(reservation, dict) else None
++    if not isinstance(reservation_ids, list):
++        return False
++    try:
++        other_owners = reserved_asset_owners(
++            {key: record for key, record in orders.items() if key != owner_key},
++            load_voucher_reservations(),
++        )
++    except FunPayOrderLedgerError as exc:
++        logging.error("Refusing to restore reservation while asset ownership is unclear: %s", exc)
++        return False
++    if {str(asset_id) for asset_id in reservation_ids} & set(other_owners):
++        logging.error("Refusing to restore a Steam asset held by another active reservation.")
++        return False
++
+     with delivery_lock:
+         cache = load_json(CACHE_FILE, {})
+         restored_cache = restore_reserved_assets(cache, reservation)
+@@ -856,17 +1084,31 @@ def restore_reservation_to_cache(reservation):
+             logging.error(
+                 "Refusing to restore malformed/incomplete FunPay reservation; cache unchanged."
+             )
+-            return False
+-        save_json(CACHE_FILE, restored_cache)
+-    return True
++            return None
++    return restored_cache
+ 
+ 
+-def reserve_funpay_order(record, ledger_data=None):
+-    """Reserve exact card asset IDs once, journal them first, then update the cache."""
++def reserve_funpay_order(record, ledger_data):
++    """Atomically reserve exact asset IDs in the ledger and the inventory cache."""
++    orders = ledger_data.get("orders") if isinstance(ledger_data, dict) else None
++    if not isinstance(orders, dict) or not any(
++        existing_record is record for existing_record in orders.values()
++    ):
++        raise FunPayOrderLedgerError(
++            "╨Э╨╡╨╗╤М╨╖╤П ╤Б╨╛╨╖╨┤╨░╤В╤М ╤А╨╡╨╖╨╡╤А╨▓ ╨▒╨╡╨╖ ╨╖╨░╨┐╨╕╤Б╨╕ ╨▓ ╨┐╤А╨╛╨▓╨╡╤А╨╡╨╜╨╜╨╛╨╝ ╨╢╤Г╤А╨╜╨░╨╗╨╡ FunPay."
++        )
+     with delivery_lock:
++        if load_funpay_orders() != ledger_data:
++            raise FunPayOrderLedgerError(
++                "╨Ц╤Г╤А╨╜╨░╨╗ FunPay ╨╕╨╖╨╝╨╡╨╜╨╕╨╗╤Б╤П ╨┤╨╛ ╤Б╨╛╨╖╨┤╨░╨╜╨╕╤П ╤А╨╡╨╖╨╡╤А╨▓╨░; ╨╛╨┐╨╡╤А╨░╤Ж╨╕╤П ╨╛╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨░."
++            )
+         if record.get("reservation"):
+             return True, "╨а╨╡╨╖╨╡╤А╨▓ ╤Г╨╢╨╡ ╤Б╤Г╤Й╨╡╤Б╤В╨▓╤Г╨╡╤В."
+-        asset_ids, cache_bundle, err = pick_cards_for_sets(record["sets_total"])
++        asset_ids, cache_bundle, err = pick_cards_for_sets(
++            record["sets_total"],
++            orders=orders,
++            vouchers=load_voucher_reservations(),
++        )
+         if err:
+             record["status"] = "review"
+             record.setdefault("notes", []).append(f"╨а╨╡╨╖╨╡╤А╨▓ ╨╜╨╡ ╤Б╨╛╨╖╨┤╨░╨╜: {err}")
+@@ -881,14 +1123,19 @@ def reserve_funpay_order(record, ledger_data=None):
+         }
+         record["status"] = "reserved"
+         record["updated_at"] = int(time.time())
+-        # Journal the exact asset reservation before changing the cache on disk.
+-        if ledger_data is not None:
+-            save_json(FP_ORDERS_FILE, ledger_data)
+-        save_json(CACHE_FILE, updated_cache)
++        ASSET_RELEASE_JOURNAL.commit(
++            uuid.uuid4().hex,
++            {
++                os.path.basename(FP_ORDERS_FILE): ledger_data,
++                os.path.basename(CACHE_FILE): updated_cache,
++            },
++        )
+         return True, "╨Ъ╨░╤А╤В╨╛╤З╨║╨╕ ╨╖╨░╤А╨╡╨╖╨╡╤А╨▓╨╕╤А╨╛╨▓╨░╨╜╤Л."
+ 
+ 
+-def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
++def register_funpay_payment(
++    node_id, buyer, text, sets_per_item, quantity, buyer_id=None
++):
+     """Create an idempotent paid order unless FunPay has already refunded it."""
+     order_number = extract_order_number(text)
+     with funpay_orders_lock:
+@@ -907,7 +1154,12 @@ def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
+         record, created = register_payment(
+             data["orders"], node_id=str(node_id), buyer=buyer, text=text,
+             sets_per_item=sets_per_item, quantity=quantity,
++            buyer_id=buyer_id,
+         )
++        if record.get("buyer_identity_conflict"):
++            record["status"] = "identity_review"
++            save_json(FP_ORDERS_FILE, data)
++            return record, False
+         # Persist even when the order already existed: a verified repeat alert may
+         # safely move an unfulfilled order to the current FunPay chat node.
+         save_json(FP_ORDERS_FILE, data)
+@@ -964,7 +1216,8 @@ def register_funpay_refund(node_id, text):
+         # manual reconciliation instead of restoring potentially delivered assets.
+         unsafe_statuses = {
+             "sending", "delivery_uncertain", "offer_sent",
+-            "offer_pending_confirmation", "completed",
++            "offer_pending_confirmation", "completed", "delivery_failed_review",
++            "delivery_failed_assets_released",
+         }
+         if record.get("steam_trade_offer_id") or record.get("status") in unsafe_statuses:
+             record["status"] = "refund_review"
+@@ -976,8 +1229,10 @@ def register_funpay_refund(node_id, text):
+             return "manual_review", record
+ 
+         reservation = record.get("reservation")
++        restored_cache = None
+         if isinstance(reservation, dict):
+-            if not restore_reservation_to_cache(reservation):
++            restored_cache = restore_reservation_to_cache(reservation, data, refund_key)
++            if restored_cache is None:
+                 record["status"] = "refund_review"
+                 record.setdefault("notes", []).append(
+                     "FunPay ╤Б╨╛╨╛╨▒╤Й╨╕╨╗ ╨╛ ╨▓╨╛╨╖╨▓╤А╨░╤В╨╡, ╨╜╨╛ ╤А╨╡╨╖╨╡╤А╨▓ ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╨▓╨╡╤А╨╜╤Г╤В╤М ╨▓ ╨║╤Н╤И. "
+@@ -991,21 +1246,46 @@ def register_funpay_refund(node_id, text):
+         record.setdefault("notes", []).append(
+             "╨Я╨╛╨╗╤Г╤З╨╡╨╜╨╛ ╤Б╨╕╤Б╤В╨╡╨╝╨╜╨╛╨╡ ╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╨╡ FunPay ╨╛ ╨▓╨╛╨╖╨▓╤А╨░╤В╨╡; ╤А╨╡╨╖╨╡╤А╨▓ ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╤Б╨╜╤П╤В."
+         )
+-        save_json(FP_ORDERS_FILE, data)
++        if restored_cache is None:
++            save_json(FP_ORDERS_FILE, data)
++        else:
++            ASSET_RELEASE_JOURNAL.commit(
++                uuid.uuid4().hex,
++                {
++                    os.path.basename(FP_ORDERS_FILE): data,
++                    os.path.basename(CACHE_FILE): restored_cache,
++                },
++            )
+         return "refunded", record
+ 
+ 
+-def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key=None):
++def record_funpay_buyer_input(
++    node_id,
++    trade_url,
++    input_kind,
++    selected_order_key=None,
++    buyer_name=None,
++    buyer_id=None,
++    *,
++    offer_transport,
++):
+     """Safely bind a validated Steam URL to exactly one paid FunPay order and send once."""
+     normalized_url = extract_steam_trade_url(trade_url)
+     if not normalized_url:
+         return None, "invalid_url", "╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▓╤Л╨┤╨╡╨╗╨╕╤В╤М ╤А╨╛╨▓╨╜╨╛ ╨╛╨┤╨╜╤Г ╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Г╤О Steam trade-╤Б╤Б╤Л╨╗╨║╤Г."
+-
+-    policy = get_funpay_delivery_policy()
+-    if not policy["allow_chat_trade_url"] or not policy["auto_delivery"]:
+-        return None, "disabled", "╨Р╨▓╤В╨╛╨▓╤Л╨┤╨░╤З╨░ ╨╛╤В╨║╨╗╤О╤З╨╡╨╜╨░ ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨╛╨╣ FunPay; ╨╖╨░╨║╨░╨╖ ╨╛╤Б╤В╨░╨▓╨╗╨╡╨╜ ╨▒╨╡╨╖ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╨╕╨╣."
++    partner_match = re.search(r"(?:\?|&)partner=(\d+)(?:&|$)", normalized_url)
++    if not partner_match or not str(buyer_id or "").strip().isdigit():
++        return None, "invalid_identity", "╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╤А╨╛╨▓╨╡╤А╨╕╤В╤М ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П ╨╕╨╗╨╕ Steam ID ╨╕╨╖ trade-╤Б╤Б╤Л╨╗╨║╨╕."
++    steam_partner_id = partner_match.group(1)
++    normalized_buyer = " ".join(str(buyer_name or "").casefold().split())
++    if not normalized_buyer:
++        return None, "invalid_identity", "╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╤В╤М ╨╛╤В╨┐╤А╨░╨▓╨╕╤В╨╡╨╗╤П trade-╤Б╤Б╤Л╨╗╨║╨╕."
+ 
+     with funpay_orders_lock:
++        policy = get_funpay_delivery_policy()
++        if not policy["allow_chat_trade_url"] or not policy["auto_delivery"]:
++            return None, "disabled", "╨Р╨▓╤В╨╛╨▓╤Л╨┤╨░╤З╨░ ╨╛╤В╨║╨╗╤О╤З╨╡╨╜╨░ ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨╛╨╣ FunPay; ╨╖╨░╨║╨░╨╖ ╨╛╤Б╤В╨░╨▓╨╗╨╡╨╜ ╨▒╨╡╨╖ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╨╕╨╣."
++
+         data = load_funpay_orders()
+         if selected_order_key is not None:
+             record = data["orders"].get(str(selected_order_key))
+@@ -1046,6 +1326,16 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
+ 
+         if record.get("funpay_refunded") or record.get("status") in {"refunded", "refund_review"}:
+             return record, "refunded", "╨Ч╨░╨║╨░╨╖ ╨▓╨╛╨╖╨▓╤А╨░╤Й╤С╨╜ ╨╕╨╗╨╕ ╤В╤А╨╡╨▒╤Г╨╡╤В ╤А╤Г╤З╨╜╨╛╨╣ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╨┐╨╛╤Б╨╗╨╡ ╨▓╨╛╨╖╨▓╤А╨░╤В╨░; Steam-╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨░."
++        if record.get("buyer_identity_conflict") or record.get("status") == "identity_review":
++            return record, "identity_review", "╨Я╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤М ╨╖╨░╨║╨░╨╖╨░ ╨╜╨╡ ╤Б╨╛╨▓╨┐╨░╨╗ ╤Б ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╤С╨╜╨╜╤Л╨╝ ╤Б╨╛╨▒╤Л╤В╨╕╨╡╨╝ ╨╛╨┐╨╗╨░╤В╤Л."
++        expected_buyer = " ".join(str(record.get("buyer") or "").casefold().split())
++        if expected_buyer != normalized_buyer:
++            return record, "buyer_mismatch", "╨Ю╤В╨┐╤А╨░╨▓╨╕╤В╨╡╨╗╤М trade-╤Б╤Б╤Л╨╗╨║╨╕ ╨╜╨╡ ╤Б╨╛╨▓╨┐╨░╨┤╨░╨╡╤В ╤Б ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╨╡╨╝ ╨╛╨┐╨╗╨░╤З╨╡╨╜╨╜╨╛╨│╨╛ ╨╖╨░╨║╨░╨╖╨░."
++        stored_buyer_id = record.get("buyer_id")
++        if stored_buyer_id is not None and str(stored_buyer_id) != str(buyer_id):
++            return record, "buyer_mismatch", "ID ╨╛╤В╨┐╤А╨░╨▓╨╕╤В╨╡╨╗╤П trade-╤Б╤Б╤Л╨╗╨║╨╕ ╨╜╨╡ ╤Б╨╛╨▓╨┐╨░╨┤╨░╨╡╤В ╤Б ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╨╡╨╝ ╨╖╨░╨║╨░╨╖╨░."
++        if stored_buyer_id is None:
++            record["buyer_id"] = str(buyer_id)
+ 
+         if record.get("steam_trade_offer_id") or record.get("status") in {
+             "offer_sent", "offer_pending_confirmation", "completed", "cancelled"
+@@ -1057,6 +1347,9 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
+         if record.get("status") == "delivery_uncertain":
+             return record, "uncertain", "╨а╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨┐╤А╨╡╨┤╤Л╨┤╤Г╤Й╨╡╨╣ ╨┐╨╛╨┐╤Л╤В╨║╨╕ ╨╜╨╡╨╕╨╖╨▓╨╡╤Б╤В╨╡╨╜; ╨┐╨╛╨▓╤В╨╛╤А╨╜╨░╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨░."
+ 
++        if record.get("status") not in {"awaiting_input", "input_received", "reserved", "retry_required"}:
++            return record, "review", "╨б╤В╨░╤В╤Г╤Б ╨╖╨░╨║╨░╨╖╨░ ╤В╤А╨╡╨▒╤Г╨╡╤В ╤А╤Г╤З╨╜╨╛╨╣ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕; ╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨░."
++
+         if not record.get("reservation"):
+             reserved, reserve_message = reserve_funpay_order(record, data)
+             if not reserved or not record.get("reservation"):
+@@ -1076,51 +1369,102 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
+ 
+         order_key = str(record.get("key") or "")
+         order_label = str(record.get("funpay_order_number") or order_key)
+-        record["status"] = "sending"
++        try:
++            owners = reserved_asset_owners(data["orders"], load_voucher_reservations())
++        except FunPayOrderLedgerError as exc:
++            return record, "review", f"╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╨┐╤А╨╛╨▓╨╡╤А╨╕╤В╤М ╤А╨╡╨╖╨╡╤А╨▓ ({type(exc).__name__})."
++        if any(owners.get(asset_id) != f"FunPay {order_key}" for asset_id in asset_ids):
++            record["status"] = "review"
++            record.setdefault("notes", []).append(
++                "╨а╨╡╨╖╨╡╤А╨▓ Steam ╨╛╤В╤Б╤Г╤В╤Б╤В╨▓╤Г╨╡╤В ╨╕╨╗╨╕ ╨║╨╛╨╜╤Д╨╗╨╕╨║╤В╤Г╨╡╤В ╤Б ╨┤╤А╤Г╨│╨╛╨╣ ╨╛╨┐╨╡╤А╨░╤Ж╨╕╨╡╨╣; ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨░╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨╛╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨░."
++            )
++            save_json(FP_ORDERS_FILE, data)
++            return record, "review", "╨Э╨╡╨╗╤М╨╖╤П ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╤В╤М ╤Г╨╜╨╕╨║╨░╨╗╤М╨╜╨╛╨╡ ╨▓╨╗╨░╨┤╨╡╨╜╨╕╨╡ ╤А╨╡╨╖╨╡╤А╨▓╨╛╨╝."
++
++        attempt_id = begin_delivery_attempt(
++            record,
++            state_field="status",
++            allowed_states={"reserved", "retry_required", "input_received", "awaiting_input"},
++            recipient_field="steam_partner_id",
++            recipient_id=steam_partner_id,
++            asset_ids_field="reservation.asset_ids",
++            buyer_field="delivery_buyer_name",
++            buyer_id=normalized_buyer,
++        )
++        if attempt_id is None:
++            return record, "duplicate", "╨Ч╨░╨║╨░╨╖ ╤Г╨╢╨╡ ╨╛╨▒╤А╨░╨▒╨░╤В╤Л╨▓╨░╨╡╤В╤Б╤П ╨╗╨╕╨▒╨╛ buyer/Steam ID ╨╕╨╖╨╝╨╡╨╜╨╕╨╗╤Б╤П."
++        record["buyer_id"] = str(buyer_id)
+         record["input_kind"] = input_kind
+         record["input_received_at"] = int(time.time())
+-        record["delivery_attempt_started_at"] = int(time.time())
+-        record["delivery_attempts"] = int(record.get("delivery_attempts", 0)) + 1
+-        record["updated_at"] = int(time.time())
+         record.setdefault("notes", []).append(
+             f"╨Э╨░╤З╨░╤В╨░ ╨╛╤В╨┐╤А╨░╨▓╨║╨░ Steam-╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П ╨┐╨╛ ╨▓╤Е╨╛╨┤╤Г {input_kind}; ╤Б╤Б╤Л╨╗╨║╨░ ╨╜╨╡ ╤Б╨╛╤Е╤А╨░╨╜╤П╨╡╤В╤Б╤П ╨▓ ╨╢╤Г╤А╨╜╨░╨╗╨╡."
+         )
+         save_json(FP_ORDERS_FILE, data)
+ 
+-    outcome, result_message, offer_id = send_trade_offer(
+-        normalized_url, asset_ids, f"FunPay-{order_label}"
+-    )
++    if not begin_delivery_transport():
++        outcome, result_message, offer_id = (
++            "unknown",
++            "╨Я╤А╨╛╤Ж╨╡╤Б╤Б ╨╖╨░╨▓╨╡╤А╤И╨░╨╡╤В ╤А╨░╨▒╨╛╤В╤Г; ╨╜╨╛╨▓╨░╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨╜╨╡ ╨╜╨░╤З╨╕╨╜╨░╨╗╨░╤Б╤М.",
++            None,
++        )
++    else:
++        try:
++            outcome, result_message, offer_id = offer_transport(
++                normalized_url, asset_ids, f"FunPay-{order_label}"
++            )
++        except Exception as exc:
++            logging.error(
++                "FunPay Steam delivery raised after attempt start (order=%s, error=%s).",
++                order_key,
++                type(exc).__name__,
++            )
++            outcome, result_message, offer_id = (
++                "unknown",
++                f"╨Ю╤В╨┐╤А╨░╨▓╨║╨░ ╨╖╨░╨▓╨╡╤А╤И╨╕╨╗╨░╤Б╤М ╨╕╤Б╨║╨╗╤О╤З╨╡╨╜╨╕╨╡╨╝ {type(exc).__name__}; ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨╜╨╡╨╕╨╖╨▓╨╡╤Б╤В╨╡╨╜.",
++                None,
++            )
++        finally:
++            finish_delivery_transport()
+ 
+     with funpay_orders_lock:
+         data = load_funpay_orders()
+         record = data["orders"].get(order_key)
+-        if not isinstance(record, dict):
++        if not isinstance(record, dict) or record.get("delivery_attempt_id") != attempt_id:
+             logging.error("FunPay order %s disappeared while Steam offer was being sent.", order_key)
+             return None, "uncertain", "╨Ч╨░╨┐╨╕╤Б╤М ╨╖╨░╨║╨░╨╖╨░ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜╨░ ╨┐╨╛╤Б╨╗╨╡ ╨╛╤В╨┐╤А╨░╨▓╨║╨╕; ╨┐╤А╨╛╨▓╨╡╤А╤М Steam ╨▓╤А╤Г╤З╨╜╤Г╤О."
+ 
+-        record["updated_at"] = int(time.time())
++        next_status = complete_delivery_attempt(
++            record,
++            state_field="status",
++            attempt_id=attempt_id,
++            outcome=outcome,
++            offer_id=offer_id,
++            sent_state="offer_sent",
++            uncertain_state="delivery_uncertain",
++            failed_state="retry_required",
++            created_unconfirmed_state="offer_pending_confirmation",
++            asset_ids_field="reservation.asset_ids",
++            preserve_state_if=lambda current: bool(current.get("funpay_refunded"))
++            or current.get("status") == "identity_review",
++        )
++        if next_status == "stale":
++            return None, "uncertain", "╨б╨╛╤Б╤В╨╛╤П╨╜╨╕╨╡ ╨┐╨╛╨┐╤Л╤В╨║╨╕ ╨╕╨╖╨╝╨╡╨╜╨╕╨╗╨╛╤Б╤М; ╨┐╤А╨╛╨▓╨╡╤А╤М Steam ╨▓╤А╤Г╤З╨╜╤Г╤О."
+         record["last_delivery_message"] = str(result_message)[:350]
+-        if outcome == "sent":
+-            record["status"] = "offer_sent"
+-            record["steam_trade_offer_id"] = str(offer_id)
++        if outcome == "sent" and offer_id:
+             record["steam_offer_confirmed"] = True
+             record["trade_offer_created_at"] = int(time.time())
+-        elif outcome == "created_unconfirmed":
++        elif outcome == "created_unconfirmed" and offer_id:
+             # The offer exists: never retry its creation. ASF confirmation may still be pending.
+-            record["status"] = "offer_pending_confirmation"
+-            record["steam_trade_offer_id"] = str(offer_id)
+             record["steam_offer_confirmed"] = False
+             record["trade_offer_created_at"] = int(time.time())
+             record.setdefault("notes", []).append("Steam ╤Б╨╛╨╖╨┤╨░╨╗ ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡, ╨╜╨╛ ASF ╨╜╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗ ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╛╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡.")
+-        elif outcome == "unknown":
+-            record["status"] = "delivery_uncertain"
++        elif record.get("status") == "delivery_uncertain":
+             record.setdefault("notes", []).append(
+                 "╨Ю╤В╨▓╨╡╤В Steam ╨╜╨╡ ╨┐╨╛╨╖╨▓╨╛╨╗╨╕╨╗ ╨╛╨┐╤А╨╡╨┤╨╡╨╗╨╕╤В╤М ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В. ╨Я╨╛╨▓╤В╨╛╤А╨╜╨░╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╕ ╨╖╨░╨┐╤А╨╡╤Й╨╡╨╜╨░ ╨▓╨╛ ╨╕╨╖╨▒╨╡╨╢╨░╨╜╨╕╨╡ ╨┤╤Г╨▒╨╗╨╕╤А╨╛╨▓╨░╨╜╨╕╤П."
+             )
+-        else:
++        elif record.get("status") == "retry_required":
+             # A definite rejection did not return a tradeofferid. Keep stock reserved
+             # and allow the buyer to send corrected data; do not save the URL.
+-            record["status"] = "retry_required"
+             record.setdefault("notes", []).append("Steam ╨▓╨╡╤А╨╜╤Г╨╗ ╨╛╤В╨║╨░╨╖ ╨▒╨╡╨╖ ID ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П; ╤А╨╡╨╖╨╡╤А╨▓ ╤Б╨╛╤Е╤А╨░╨╜╤С╨╜, ╨┐╨╛╨▓╤В╨╛╤А ╨▓╨╛╨╖╨╝╨╛╨╢╨╡╨╜ ╨┐╨╛╤Б╨╗╨╡ ╨╜╨╛╨▓╨╛╨│╨╛ ╨▓╤Е╨╛╨┤╨░.")
+         save_json(FP_ORDERS_FILE, data)
+         return record, record["status"], result_message
+@@ -1134,16 +1478,19 @@ def apply_reserved_assets_to_cache(cache_data, orders=None, vouchers=None):
+     if orders is None:
+         orders = load_funpay_orders().get("orders", {})
+     if vouchers is None:
+-        vouchers = load_json(DB_FILE, {"admin_id": None, "vouchers": {}}).get("vouchers", {})
++        vouchers = load_voucher_reservations()
+     return filter_reserved_assets(cache_data, orders, vouchers)
+ 
+ 
+-def _queue_funpay_order_selection(admin_id, node_id, sender_name, trade_url, input_kind, candidates):
++def _queue_funpay_order_selection(
++    admin_id, node_id, sender_name, buyer_id, trade_url, input_kind, candidates
++):
+     """Keep a trade URL in memory only while an admin explicitly selects its order."""
+     now = time.time()
+-    for token, pending in list(pending_funpay_input_selections.items()):
+-        if now - float(pending.get("created_at", 0) or 0) > 600:
+-            pending_funpay_input_selections.pop(token, None)
++    with pending_funpay_input_selections_lock:
++        for token, pending in list(pending_funpay_input_selections.items()):
++            if now - float(pending.get("created_at", 0) or 0) > 600:
++                pending_funpay_input_selections.pop(token, None)
+ 
+     if not candidates or len(candidates) > 8:
+         bot.send_message(
+@@ -1167,15 +1514,17 @@ def _queue_funpay_order_selection(admin_id, node_id, sender_name, trade_url, inp
+         return
+ 
+     token = uuid.uuid4().hex[:12]
+-    pending_funpay_input_selections[token] = {
+-        "admin_id": int(admin_id),
+-        "node_id": str(node_id),
+-        "sender_name": str(sender_name),
+-        "trade_url": trade_url,
+-        "input_kind": input_kind,
+-        "order_keys": [str(order.get("key")) for order in candidates],
+-        "created_at": now,
+-    }
++    with pending_funpay_input_selections_lock:
++        pending_funpay_input_selections[token] = {
++            "admin_id": int(admin_id),
++            "node_id": str(node_id),
++            "sender_name": str(sender_name),
++            "buyer_id": str(buyer_id),
++            "trade_url": trade_url,
++            "input_kind": input_kind,
++            "order_keys": [str(order.get("key")) for order in candidates],
++            "created_at": now,
++        }
+     markup = types.InlineKeyboardMarkup(row_width=1)
+     for index, order in enumerate(candidates):
+         order_no = order.get("funpay_order_number") or order.get("key") or "╨▒╨╡╨╖ ╨╜╨╛╨╝╨╡╤А╨░"
+@@ -1269,9 +1618,11 @@ def funpay_check_unread_chats():
+ 
+     seen_msgs_value = cfg.get("seen_msgs", {})
+     seen_msgs = seen_msgs_value if isinstance(seen_msgs_value, dict) else {}
++    initial_seen_msgs = dict(seen_msgs)
+     first_run = "seen_msgs" not in cfg or not isinstance(seen_msgs_value, dict)
+     seen_inputs_value = cfg.get("seen_input_events", {})
+     seen_input_events = seen_inputs_value if isinstance(seen_inputs_value, dict) else {}
++    initial_seen_input_events = dict(seen_input_events)
+ 
+     try:
+         r = s.get("https://funpay.com/chat/", timeout=15)
+@@ -1433,7 +1784,12 @@ def funpay_check_unread_chats():
+                 if event_sets not in (1, 5) or not event_mentions_product:
+                     continue
+                 record, created = register_funpay_payment(
+-                    node_id, sender_name, payment_text, event_sets, event_quantity
++                    node_id,
++                    sender_name,
++                    payment_text,
++                    event_sets,
++                    event_quantity,
++                    buyer_id=timeline["buyer_id"],
+                 )
+                 if record is None:
+                     # A later refund was already recorded for this exact order ID.
+@@ -1477,9 +1833,10 @@ def funpay_check_unread_chats():
+             if not latest_buyer_message or (not full_text.strip() and not attachment_href and not has_file):
+                 # A latest system alert is not buyer input. Cancel any stale in-memory
+                 # order-selection prompt for this chat; an older URL must not survive a refund.
+-                for token, pending in list(pending_funpay_input_selections.items()):
+-                    if str(pending.get("node_id")) == str(node_id):
+-                        pending_funpay_input_selections.pop(token, None)
++                with pending_funpay_input_selections_lock:
++                    for token, pending in list(pending_funpay_input_selections.items()):
++                        if str(pending.get("node_id")) == str(node_id):
++                            pending_funpay_input_selections.pop(token, None)
+                 seen_msgs[node_id] = sig
+                 changed = True
+                 first_run = False
+@@ -1544,12 +1901,23 @@ def funpay_check_unread_chats():
+ 
+             if trade_url:
+                 input_record, input_result, detail = record_funpay_buyer_input(
+-                    node_id, trade_url, input_kind
++                    node_id,
++                    trade_url,
++                    input_kind,
++                    buyer_name=sender_name,
++                    buyer_id=latest_buyer_message.get("author_id"),
++                    offer_transport=send_trade_offer,
+                 )
+                 if input_result == "ambiguous":
+                     candidates = open_orders_for_chat(load_funpay_orders().get("orders", {}), node_id)
+                     _queue_funpay_order_selection(
+-                        admin_id, node_id, sender_name, trade_url, input_kind, candidates
++                        admin_id,
++                        node_id,
++                        sender_name,
++                        latest_buyer_message.get("author_id"),
++                        trade_url,
++                        input_kind,
++                        candidates,
+                     )
+                 else:
+                     _report_funpay_input_result(
+@@ -1590,9 +1958,18 @@ def funpay_check_unread_chats():
+             first_run = False
+ 
+         if changed or first_run:
+-            cfg["seen_msgs"] = seen_msgs
+-            cfg["seen_input_events"] = seen_input_events
+-            save_json(FP_CONFIG_FILE, cfg)
++            update_funpay_config(
++                mapping_updates={
++                    "seen_msgs": {
++                        key: value for key, value in seen_msgs.items()
++                        if initial_seen_msgs.get(key) != value
++                    },
++                    "seen_input_events": {
++                        key: value for key, value in seen_input_events.items()
++                        if initial_seen_input_events.get(key) != value
++                    },
++                }
++            )
+     except Exception:
+         logging.exception("╨Ю╤И╨╕╨▒╨║╨░ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╨╜╨╡╨┐╤А╨╛╤З╨╕╤В╨░╨╜╨╜╤Л╤Е ╤З╨░╤В╨╛╨▓ FunPay")
+ @bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("fporderselect:"))
+@@ -1622,29 +1999,35 @@ def handle_funpay_order_selection(call):
+         bot.answer_callback_query(call.id, "╨Э╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Л╨╣ ╨▓╤Л╨▒╨╛╤А.")
+         return
+ 
+-    pending = pending_funpay_input_selections.get(token)
+-    if not isinstance(pending, dict):
+-        bot.answer_callback_query(call.id, "╨Т╤Л╨▒╨╛╤А ╨╕╤Б╤В╤С╨║. ╨Я╨╛╨┐╤А╨╛╤Б╨╕ ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П ╨╛╤В╨┐╤А╨░╨▓╨╕╤В╤М ╤Б╤Б╤Л╨╗╨║╤Г ╨╡╤Й╤С ╤А╨░╨╖.")
+-        return
+-    if (
+-        int(pending.get("admin_id", 0) or 0) != int(admin_id)
+-        or time.time() - float(pending.get("created_at", 0) or 0) > 600
+-    ):
+-        pending_funpay_input_selections.pop(token, None)
+-        bot.answer_callback_query(call.id, "╨Т╤Л╨▒╨╛╤А ╨╕╤Б╤В╤С╨║.")
++    selection_error = None
++    with pending_funpay_input_selections_lock:
++        pending = pending_funpay_input_selections.get(token)
++        if not isinstance(pending, dict):
++            selection_error = "╨Т╤Л╨▒╨╛╤А ╨╕╤Б╤В╤С╨║. ╨Я╨╛╨┐╤А╨╛╤Б╨╕ ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П ╨╛╤В╨┐╤А╨░╨▓╨╕╤В╤М ╤Б╤Б╤Л╨╗╨║╤Г ╨╡╤Й╤С ╤А╨░╨╖."
++        elif (
++            int(pending.get("admin_id", 0) or 0) != int(admin_id)
++            or time.time() - float(pending.get("created_at", 0) or 0) > 600
++        ):
++            pending_funpay_input_selections.pop(token, None)
++            selection_error = "╨Т╤Л╨▒╨╛╤А ╨╕╤Б╤В╤С╨║."
++        else:
++            order_keys = pending.get("order_keys", [])
++            if not isinstance(order_keys, list) or index < 0 or index >= len(order_keys):
++                selection_error = "╨Ч╨░╨║╨░╨╖ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜."
++            else:
++                # Claim the one-shot selection atomically before any delivery work.
++                pending = pending_funpay_input_selections.pop(token)
++    if selection_error:
++        bot.answer_callback_query(call.id, selection_error)
+         return
+ 
+     order_keys = pending.get("order_keys", [])
+-    if not isinstance(order_keys, list) or index < 0 or index >= len(order_keys):
+-        bot.answer_callback_query(call.id, "╨Ч╨░╨║╨░╨╖ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜.")
+-        return
+-
+-    # Pop before the network request: Telegram callback retries cannot send twice.
+-    pending_funpay_input_selections.pop(token, None)
+     selected_order_key = str(order_keys[index])
+     node_id = str(pending.get("node_id"))
+     trade_url = pending.get("trade_url")
+     input_kind = str(pending.get("input_kind") or "chat_trade_url")
++    buyer_name = pending.get("sender_name")
++    buyer_id = pending.get("buyer_id")
+     if not isinstance(trade_url, str) or not extract_steam_trade_url(trade_url):
+         bot.answer_callback_query(call.id, "╨б╤Б╤Л╨╗╨║╨░ ╨▒╨╛╨╗╤М╤И╨╡ ╨╜╨╡╨┤╨╛╤Б╤В╤Г╨┐╨╜╨░. ╨Я╨╛╨┐╤А╨╛╤Б╨╕ ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П ╨┐╤А╨╕╤Б╨╗╨░╤В╤М ╨╡╤С ╤Б╨╜╨╛╨▓╨░.")
+         return
+@@ -1656,6 +2039,9 @@ def handle_funpay_order_selection(call):
+             trade_url,
+             input_kind,
+             selected_order_key=selected_order_key,
++            buyer_name=buyer_name,
++            buyer_id=buyer_id,
++            offer_transport=send_trade_offer,
+         )
+         _report_funpay_input_result(
+             admin_id, node_id, input_record, input_result, detail, input_kind
+@@ -1696,14 +2082,29 @@ def funpay_background_worker():
+ 
+ # --- ╨Ь╨Ю╨Ф╨г╨Ы╨м 3: STEAM & ASF ---
+ def asf_command(cmd):
++    try:
++        require_production_operation("ASF command")
++    except OperationBlockedError as exc:
++        return False, str(exc)
+     try:
+         r = requests.post(ASF_IPC_URL, json={"Command": cmd}, timeout=15)
+         data = r.json()
+-        return data.get("Success", False), data.get("Result", "")
++        if not isinstance(data, dict):
++            return False, "ASF ╨▓╨╡╤А╨╜╤Г╨╗ ╨╜╨╡╨┐╨╛╨╜╤П╤В╨╜╤Л╨╣ ╨╛╤В╨▓╨╡╤В."
++        if data.get("Success", False):
++            return True, data.get("Result", "")
++        # Raw ASF failure text may contain account data, so it is never returned.
++        return False, "ASF ╨╛╤В╨║╨╗╨╛╨╜╨╕╨╗ ╨║╨╛╨╝╨░╨╜╨┤╤Г."
+     except Exception as e:
+-        return False, f"╨Э╨╡╤В ╤Б╨▓╤П╨╖╨╕ ╤Б ASF: {e}"
++        logging.warning("ASF request failed (%s)", type(e).__name__)
++        return False, f"╨Э╨╡╤В ╤Б╨▓╤П╨╖╨╕ ╤Б ASF: {type(e).__name__}"
+ 
+ def get_steam_session(force_new=False, password_override=None):
++    try:
++        require_production_operation("Steam authentication")
++    except OperationBlockedError as exc:
++        return None, str(exc)
++
+     sess = load_json(SESSION_FILE, {})
+     if not force_new and sess.get("steamLoginSecure") and time.time() - sess.get("timestamp", 0) < 43200:
+         print("[Steam] [тЬУ] ╨Ш╤Б╨┐╨╛╨╗╤М╨╖╤Г╨╡╨╝ ╤Б╨╛╤Е╤А╨░╨╜╤С╨╜╨╜╤Г╤О ╤Б╨╡╤Б╤Б╨╕╤О Steam.", flush=True)
+@@ -1753,11 +2154,12 @@ def get_steam_session(force_new=False, password_override=None):
+         print("[Steam] [3/3] ╨Ч╨░╨┐╤А╨╛╤Б ╨┐╤А╨╕╨╜╤П╤В. ╨Я╤А╨╛╨▓╨╡╤А╤П╤О ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡ Steam Guard ╤З╨╡╤А╨╡╨╖ ASF...", flush=True)
+         ok, asf_res = asf_command(f"2fa {STEAM_LOGIN}")
+         if not ok:
+-            return None, f"╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╨╛╨╗╤Г╤З╨╕╤В╤М 2FA ╨╕╨╖ ASF: {asf_res}"
++            return None, "╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╨╛╨╗╤Г╤З╨╕╤В╤М ╨║╨╛╨┤ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П Steam Guard ╨╕╨╖ ASF."
+ 
+         match = re.search(r":\s*([A-Z0-9]{5})\b", asf_res)
+         if not match:
+-            return None, f"╨Э╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨║╨╛╨┤ 2FA ╨▓ ╨╛╤В╨▓╨╡╤В╨╡ ASF: {asf_res}"
++            logging.warning("ASF returned no parseable Steam Guard code.")
++            return None, "╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╤А╨╛╤З╨╕╤В╨░╤В╤М ╨║╨╛╨┤ Steam Guard ╨╕╨╖ ╨╛╤В╨▓╨╡╤В╨░ ASF."
+         twofa_code = match.group(1)
+ 
+         update_payload = {"client_id": client_id, "steamid": steamid, "code": twofa_code, "code_type": 3}
+@@ -1795,6 +2197,11 @@ def get_steam_session(force_new=False, password_override=None):
+         return None, f"╨Ю╤И╨╕╨▒╨║╨░ ╨░╨▓╤В╨╛╤А╨╕╨╖╨░╤Ж╨╕╨╕ Steam: {type(e).__name__}. ╨Я╤А╨╛╨▓╨╡╤А╤М ╨╕╨╜╤В╨╡╤А╨╜╨╡╤В, ╨╗╨╛╨│╨╕╨╜ ╨╕ ╨┐╨░╤А╨╛╨╗╤М."
+ 
+ def update_inventory_cache():
++    try:
++        require_production_operation("Steam inventory request")
++    except OperationBlockedError as exc:
++        return None, str(exc)
++
+     steam_login_secure, _ = get_steam_session()
+     session_id = "".join(random.choices("0123456789abcdef", k=24))
+     cookies = {"sessionid": session_id, "Steam_Language": "russian"}
+@@ -1860,12 +2267,12 @@ def update_inventory_cache():
+     # asset held by a pending/uncertain offer so the next refresh cannot sell it twice.
+     with funpay_orders_lock:
+         order_data = load_funpay_orders()
+-        db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
++        vouchers = load_voucher_reservations()
+         with delivery_lock:
+             cache_data = apply_reserved_assets_to_cache(
+                 cache_data,
+                 orders=order_data.get("orders", {}),
+-                vouchers=db.get("vouchers", {}),
++                vouchers=vouchers,
+             )
+             save_json(CACHE_FILE, cache_data)
+     return cache_data, None
+@@ -1883,11 +2290,13 @@ def count_available_sets(cache_data):
+                 details.append((game_name, unique_count, sets_in_game))
+     return total_sets, details
+ 
+-def pick_cards_for_sets(sets_needed):
++def pick_cards_for_sets(sets_needed, orders=None, vouchers=None):
+     cache_data = load_json(CACHE_FILE, {})
+     # Refresh the exclusion set on every selection. Items can remain in Steam's
+     # inventory while a trade offer is pending and must not be offered twice.
+-    cache_data = apply_reserved_assets_to_cache(cache_data)
++    cache_data = apply_reserved_assets_to_cache(
++        cache_data, orders=orders, vouchers=vouchers
++    )
+     games = cache_data.get("games", {})
+     if not games:
+         return None, None, "╨Ъ╤Н╤И ╨┐╤Г╤Б╤В! ╨Э╨░╨╢╨╝╨╕ ┬лЁЯФД ╨Ю╨▒╨╜╨╛╨▓╨╕╤В╤М ╨║╤Н╤И ╤Б╨║╨╗╨░╨┤╨░┬╗."
+@@ -1925,6 +2334,11 @@ def pick_cards_for_sets(sets_needed):
+ 
+ def send_trade_offer(trade_url, asset_ids, code):
+     """Create one Steam trade offer and distinguish definite failure from uncertain outcome."""
++    try:
++        require_production_operation("Steam trade offer")
++    except OperationBlockedError as exc:
++        return "unknown", str(exc), None
++
+     normalized_url = extract_steam_trade_url(trade_url)
+     if not normalized_url:
+         return "failed", "╨Э╨╡╨▓╨╡╤А╨╜╨░╤П Steam trade-╤Б╤Б╤Л╨╗╨║╨░ (╤В╤А╨╡╨▒╤Г╤О╤В╤Б╤П partner ╨╕ token).", None
+@@ -1993,91 +2407,189 @@ def send_trade_offer(trade_url, asset_ids, code):
+     if response.status_code >= 400 or not isinstance(res_json, dict):
+         return "failed", f"Steam ╨╛╤В╨║╨╗╨╛╨╜╨╕╨╗ ╨╖╨░╨┐╤А╨╛╤Б (HTTP {response.status_code}).", None
+     if "tradeofferid" not in res_json:
+-        error_text = str(res_json.get("strError") or "Steam ╨╜╨╡ ╨▓╨╡╤А╨╜╤Г╨╗ ID ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П")[:240]
+-        return "failed", f"Steam ╨╛╤В╨║╨╗╨╛╨╜╨╕╨╗ ╨╛╨▒╨╝╨╡╨╜: {error_text}", None
++        return "failed", "Steam ╨╜╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗ ╤Б╨╛╨╖╨┤╨░╨╜╨╕╨╡ trade offer.", None
+ 
+     offer_id = str(res_json["tradeofferid"])
+     time.sleep(2)
+-    confirmation_ok, confirmation_message = asf_command(f"2faok {STEAM_LOGIN}")
++    confirmation_ok, _confirmation_message = asf_command(f"2faok {STEAM_LOGIN}")
+     if confirmation_ok:
+         return "sent", f"╨Я╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ Steam #{offer_id} ╤Б╨╛╨╖╨┤╨░╨╜╨╛; ASF ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗ ╨╖╨░╨┐╤А╨╛╤Б ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П.", offer_id
+     return (
+         "created_unconfirmed",
+-        f"╨Я╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ Steam #{offer_id} ╤Г╨╢╨╡ ╤Б╨╛╨╖╨┤╨░╨╜╨╛, ╨╜╨╛ ASF ╨╜╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗ ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╛╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡: {str(confirmation_message)[:180]}. ╨Я╨╛╨▓╤В╨╛╤А╨╜╨╛ ╨╜╨╡ ╨╛╤В╨┐╤А╨░╨▓╨╗╤П╤В╤М.",
++        f"╨Я╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ Steam #{offer_id} ╤Г╨╢╨╡ ╤Б╨╛╨╖╨┤╨░╨╜╨╛, ╨╜╨╛ ASF ╨╜╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗ ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╛╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡. ╨Я╨╛╨▓╤В╨╛╤А╨╜╨╛ ╨╜╨╡ ╨╛╤В╨┐╤А╨░╨▓╨╗╤П╤В╤М.",
+         offer_id,
+     )
+ 
+ 
+-def execute_delivery(chat_id, code, trade_url, db):
+-    # Serialize a delivery transaction and re-read the code under the lock.
++def execute_delivery(chat_id, code, trade_url, db=None, *, offer_transport):
++    """Reserve and send one code-backed delivery without holding the stock lock on I/O."""
++    normalized_url = extract_steam_trade_url(trade_url)
++    if not normalized_url:
++        bot.send_message(chat_id, "тЭМ ╨Э╨╡╨▓╨╡╤А╨╜╨░╤П ╨╕╨╗╨╕ ╨╜╨╡╨╛╨┤╨╜╨╛╨╖╨╜╨░╤З╨╜╨░╤П Steam trade-╤Б╤Б╤Л╨╗╨║╨░.")
++        return False
++    partner_match = re.search(r"(?:\?|&)partner=(\d+)(?:&|$)", normalized_url)
++    if not partner_match:
++        bot.send_message(chat_id, "тЭМ ╨Т Steam trade-╤Б╤Б╤Л╨╗╨║╨╡ ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╤А╨╛╨▓╨╡╤А╨╕╤В╤М ID ╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤П.")
++        return False
++    steam_partner_id = partner_match.group(1)
++
+     with delivery_lock:
+-        current_db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
++        current_db = load_voucher_database()
+         voucher = current_db.get("vouchers", {}).get(code)
+         if not isinstance(voucher, dict) or voucher.get("used"):
+             bot.send_message(chat_id, "тЭМ ╨н╤В╨╛╤В ╨┐╨╕╨╜-╨║╨╛╨┤ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨╕╨╗╨╕ ╤Г╨╢╨╡ ╨▒╤Л╨╗ ╨░╨║╤В╨╕╨▓╨╕╤А╨╛╨▓╨░╨╜ ╤А╨░╨╜╨╡╨╡!")
+             return False
+         redemption_block = voucher_redemption_block_reason(voucher)
+         if redemption_block:
++            bot.send_message(chat_id, f"тЪая╕П ╨Т╤Л╨┤╨░╤З╨░ ╨║╨╛╨┤╨░ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨░: {redemption_block}")
++            return False
++        if (
++            voucher.get("delivery_chat_id") is not None
++            and str(voucher["delivery_chat_id"]) != str(chat_id)
++        ):
++            bot.send_message(
++                chat_id,
++                "тЫФ ╨н╤В╨╛╤В ╨║╨╛╨┤ ╤Г╨╢╨╡ ╨┐╤А╨╕╨▓╤П╨╖╨░╨╜ ╨║ ╨┤╤А╤Г╨│╨╛╨╝╤Г Telegram-╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤О; ╨▓╤Л╨┤╨░╤З╨░ ╨╛╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨░.",
++            )
++            return False
++        if (
++            voucher.get("steam_partner_id") is not None
++            and str(voucher["steam_partner_id"]) != steam_partner_id
++        ):
+             bot.send_message(
+                 chat_id,
+-                f"тЪая╕П ╨Т╤Л╨┤╨░╤З╨░ ╨║╨╛╨┤╨░ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨░: {redemption_block}"
++                "тЫФ ╨Ф╨╗╤П ╤Н╤В╨╛╨│╨╛ ╨║╨╛╨┤╨░ ╤Г╨╢╨╡ ╨╖╨░╤Д╨╕╨║╤Б╨╕╤А╨╛╨▓╨░╨╜ ╨┤╤А╤Г╨│╨╛╨╣ Steam-╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤М; ╨▓╤Л╨┤╨░╤З╨░ ╨╛╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨░.",
+             )
+             return False
+-        return _execute_delivery_locked(chat_id, code, trade_url, current_db)
++        if voucher.get("sets") not in {1, 5}:
++            bot.send_message(chat_id, "тЫФ ╨Т ╨║╨╛╨┤╨╡ ╨╜╨╡╨║╨╛╤А╤А╨╡╨║╤В╨╜╨╛╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤Б╨╡╤В╨╛╨▓; ╨╜╤Г╨╢╨╜╨░ ╤А╤Г╤З╨╜╨░╤П ╨┐╤А╨╛╨▓╨╡╤А╨║╨░.")
++            return False
+ 
++        selected_assets, cache_bundle, err = pick_cards_for_sets(
++            voucher["sets"],
++            orders=load_funpay_orders().get("orders", {}),
++            vouchers=current_db.get("vouchers", {}),
++        )
++        if err:
++            bot.send_message(chat_id, f"тЭМ {err}")
++            return False
+ 
+-def _execute_delivery_locked(chat_id, code, trade_url, db):
+-    voucher = db["vouchers"][code]
+-    sets_needed = voucher["sets"]
+-    platform_tag = voucher.get("platform", "funpay").upper()
+-    bot.send_message(chat_id, f"╨Ъ╨╛╨┤ {code} ╨┐╤А╨╛╨▓╨╡╤А╨╡╨╜! ╨б╨╛╨▒╨╕╤А╨░╤О {sets_needed} ╨┐╨╛╨╗╨╜╤Л╤Е ╤Б╨╡╤В(╨╛╨▓) ╨╕ ╨╛╤В╨┐╤А╨░╨▓╨╗╤П╤О ╤В╤А╨╡╨╣╨┤...")
++        updated_cache, picked_games_info, _asset_locations = cache_bundle
++        voucher["reserved_asset_ids"] = list(selected_assets)
++        attempt_id = begin_delivery_attempt(
++            voucher,
++            state_field="delivery_state",
++            allowed_states={None, "failed"},
++            recipient_field="steam_partner_id",
++            recipient_id=steam_partner_id,
++            asset_ids_field="reserved_asset_ids",
++            buyer_field="delivery_chat_id",
++            buyer_id=str(chat_id),
++        )
++        if attempt_id is None:
++            voucher.pop("reserved_asset_ids", None)
++            bot.send_message(
++                chat_id,
++                "тЫФ ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨░╤В╨╛╨╝╨░╤А╨╜╨╛ ╨╖╨░╨║╤А╨╡╨┐╨╕╤В╤М ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П, ╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤П ╨╕ ╤А╨╡╨╖╨╡╤А╨▓. ╨Я╨╛╨▓╤В╨╛╤А╨╕ ╨╛╨▒╤А╨░╤Й╨╡╨╜╨╕╨╡ ╨║ ╨┐╤А╨╛╨┤╨░╨▓╤Ж╤Г.",
++            )
++            return False
++        platform_tag = str(voucher.get("platform", "funpay")).upper()
++        save_json(DB_FILE, current_db)
+ 
+-    selected_assets, cache_bundle, err = pick_cards_for_sets(sets_needed)
+-    if err:
+-        bot.send_message(chat_id, f"тЭМ {err}")
+-        return False
++    bot.send_message(
++        chat_id,
++        f"╨Ъ╨╛╨┤ {code} ╨┐╤А╨╛╨▓╨╡╤А╨╡╨╜! ╨а╨╡╨╖╨╡╤А╨▓ ╤Б╨╛╤Е╤А╨░╨╜╤С╨╜, ╨╛╤В╨┐╤А╨░╨▓╨╗╤П╤О ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ ╨┤╨╗╤П ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╤С╨╜╨╜╨╛╨│╨╛ Steam-╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤П...",
++    )
++    filtered_cache = updated_cache
++    if not begin_delivery_transport():
++        outcome, result_msg, offer_id = (
++            "unknown",
++            "╨Я╤А╨╛╤Ж╨╡╤Б╤Б ╨╖╨░╨▓╨╡╤А╤И╨░╨╡╤В ╤А╨░╨▒╨╛╤В╤Г; ╨╜╨╛╨▓╨░╤П ╨╛╤В╨┐╤А╨░╨▓╨║╨░ ╨╜╨╡ ╨╜╨░╤З╨╕╨╜╨░╨╗╨░╤Б╤М.",
++            None,
++        )
++    else:
++        try:
++            outcome, result_msg, offer_id = offer_transport(
++                normalized_url, selected_assets, code
++            )
++        except Exception as exc:
++            logging.error(
++                "Code-backed Steam delivery raised after attempt start (code=%s, error=%s).",
++                code,
++                type(exc).__name__,
++            )
++            outcome, result_msg, offer_id = (
++                "unknown",
++                f"╨Ю╤В╨┐╤А╨░╨▓╨║╨░ ╨╖╨░╨▓╨╡╤А╤И╨╕╨╗╨░╤Б╤М ╨╕╤Б╨║╨╗╤О╤З╨╡╨╜╨╕╨╡╨╝ {type(exc).__name__}; ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨╜╨╡╨╕╨╖╨▓╨╡╤Б╤В╨╡╨╜.",
++                None,
++            )
++        finally:
++            finish_delivery_transport()
+ 
+-    updated_cache, picked_games_info, _asset_locations = cache_bundle
+-    # Persist the exact assets before the network request so a timeout/restart
+-    # cannot make them appear available for another order.
+-    voucher["delivery_state"] = "sending"
+-    voucher["reserved_asset_ids"] = list(selected_assets)
+-    save_json(DB_FILE, db)
++    with delivery_lock:
++        current_db = load_voucher_database()
++        voucher = current_db["vouchers"].get(code)
++        if (
++            not isinstance(voucher, dict)
++            or voucher.get("delivery_attempt_id") != attempt_id
++        ):
++            logging.error("Voucher %s changed during Steam delivery; manual reconciliation required.", code)
++            return False
++        result_state = complete_delivery_attempt(
++            voucher,
++            state_field="delivery_state",
++            attempt_id=attempt_id,
++            outcome=outcome,
++            offer_id=offer_id,
++            sent_state="sent",
++            uncertain_state="uncertain",
++            failed_state="failed",
++            created_unconfirmed_state="created_unconfirmed",
++            asset_ids_field="reserved_asset_ids",
++            release_assets_on_failure=True,
++        )
++        if result_state == "stale":
++            return False
++        outcome = voucher.get("delivery_outcome")
++        voucher["delivery_error"] = str(result_msg)[:300] if outcome != "sent" else None
++        if outcome in {"sent", "created_unconfirmed"}:
++            voucher["used"] = True
++            voucher["used_at"] = int(time.time())
++            voucher.pop("delivery_error", None)
++        save_json(DB_FILE, current_db)
+ 
+-    outcome, result_msg, offer_id = send_trade_offer(trade_url, selected_assets, code)
+     if outcome == "unknown":
+-        voucher["delivery_state"] = "uncertain"
+-        voucher["delivery_error"] = result_msg[:300]
+-        save_json(DB_FILE, db)
+         bot.send_message(
+             chat_id,
+-            "тЪая╕П ╨Ч╨░╨┐╤А╨╛╤Б ╨║ Steam ╨╖╨░╨▓╨╡╤А╤И╨╕╨╗╤Б╤П ╤Б ╨╜╨╡╨╛╨┐╤А╨╡╨┤╨╡╨╗╤С╨╜╨╜╤Л╨╝ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В╨╛╨╝. ╨Ъ╨╛╨┤ ╨▓╤А╨╡╨╝╨╡╨╜╨╜╨╛ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜, "
+-            "╤З╤В╨╛╨▒╤Л ╨╜╨╡ ╨╛╤В╨┐╤А╨░╨▓╨╕╤В╤М ╨╛╨▒╨╝╨╡╨╜ ╨┤╨▓╨░╨╢╨┤╤Л. ╨Р╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А ╨┤╨╛╨╗╨╢╨╡╨╜ ╨┐╤А╨╛╨▓╨╡╤А╨╕╤В╤М ╨╕╤Б╤В╨╛╤А╨╕╤О ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╣ Steam."
++            "тЪая╕П ╨а╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨╛╤В╨┐╤А╨░╨▓╨║╨╕ Steam ╨╜╨╡╨╕╨╖╨▓╨╡╤Б╤В╨╡╨╜. ╨Ъ╨╛╨┤ ╨╕ ╨║╨░╤А╤В╨╛╤З╨║╨╕ ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╤Л; ╨╜╨╡ ╨╛╤В╨┐╤А╨░╨▓╨╗╤П╨╣ ╨║╨╛╨┤ ╨┐╨╛╨▓╤В╨╛╤А╨╜╨╛. ╨Э╤Г╨╢╨╜╨░ ╤А╤Г╤З╨╜╨░╤П ╤Б╨▓╨╡╤А╨║╨░ Steam.",
+         )
+         pending_customer_codes.pop(chat_id, None)
+         return False
+-
+     if outcome == "failed":
+-        voucher["delivery_state"] = "failed"
+-        voucher.pop("reserved_asset_ids", None)
+-        voucher["delivery_error"] = result_msg[:300]
+-        save_json(DB_FILE, db)
+         bot.send_message(
+             chat_id,
+-            f"тЪая╕П Steam ╨╜╨╡ ╤Б╨╛╨╖╨┤╨░╨╗ ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ (╨║╨╛╨┤ ╨╜╨╡ ╨╕╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜):\n{result_msg}\n\n"
+-            "╨Я╤А╨╛╨▓╨╡╤А╤М╤В╨╡ ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨╕ ╨┐╤А╨╕╨▓╨░╤В╨╜╨╛╤Б╤В╨╕ ╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╤П Steam ╨╕ ╨╛╤В╨┐╤А╨░╨▓╤М╤В╨╡ ╨║╨╛╤А╤А╨╡╨║╤В╨╜╤Г╤О ╤В╤А╨╡╨╣╨┤-╤Б╤Б╤Л╨╗╨║╤Г ╨╡╤Й╤С ╤А╨░╨╖."
++            f"тЪая╕П Steam ╤П╨▓╨╜╨╛ ╨╛╤В╨║╨╗╨╛╨╜╨╕╨╗ ╨╖╨░╨┐╤А╨╛╤Б; ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ ╨╜╨╡ ╤Б╨╛╨╖╨┤╨░╨╜╨╛:\n{result_msg}\n\n"
++            "╨Ъ╨╛╨┤ ╨╝╨╛╨╢╨╜╨╛ ╨┐╨╛╨▓╤В╨╛╤А╨╕╤В╤М ╤В╨╛╨╗╤М╨║╨╛ ╨┤╨╗╤П ╤В╨╛╨│╨╛ ╨╢╨╡ Telegram-╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П ╨╕ Steam-╨░╨║╨║╨░╤Г╨╜╤В╨░.",
+         )
+         pending_customer_codes[chat_id] = code
+         return False
++    if outcome not in {"sent", "created_unconfirmed"} or not offer_id:
++        return False
+ 
+-    voucher["used"] = True
+-    voucher["used_at"] = int(time.time())
+-    voucher["trade_offer_id"] = str(offer_id)
+-    voucher["delivery_state"] = outcome
+-    voucher.pop("delivery_error", None)
+-    save_json(DB_FILE, db)
+-    apply_reserved_assets_to_cache(updated_cache, vouchers=db.get("vouchers", {}))
+-    save_json(CACHE_FILE, updated_cache)
++    try:
++        with delivery_lock:
++            latest_cache = load_json(CACHE_FILE, {})
++            latest_vouchers = load_voucher_reservations()
++            filtered_cache = apply_reserved_assets_to_cache(
++                latest_cache,
++                vouchers=latest_vouchers,
++            )
++            save_json(CACHE_FILE, filtered_cache)
++    except Exception as exc:
++        logging.error(
++            "Could not persist filtered inventory cache after offer creation (%s).",
++            type(exc).__name__,
++        )
+     pending_customer_codes.pop(chat_id, None)
+ 
+     games_str = ", ".join(picked_games_info)
+@@ -2095,8 +2607,8 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
+         )
+     bot.send_message(chat_id, customer_text)
+ 
+-    if db.get("admin_id"):
+-        rem_sets, _ = count_available_sets(updated_cache)
++    if current_db.get("admin_id"):
++        rem_sets, _ = count_available_sets(filtered_cache)
+         stock_warning = ""
+         if rem_sets < 5:
+             stock_warning = "\nЁЯЪи ╨Ъ╤А╨╕╤В╨╕╤З╨╡╤Б╨║╨╕╨╣ ╨╛╤Б╤В╨░╤В╨╛╨║: ╨╝╨╡╨╜╤М╤И╨╡ 5 ╨┐╨╛╨╗╨╜╤Л╤Е ╤Б╨╡╤В╨╛╨▓. ╨Ю╨▒╨╜╨╛╨▓╨╕ ╤Б╨║╨╗╨░╨┤ ╨╕ ╨┐╤А╨╛╨▓╨╡╤А╤М ╨╖╨░╨┐╨░╤Б."
+@@ -2104,7 +2616,7 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
+             stock_warning = "\nтЪая╕П ╨Э╨╕╨╖╨║╨╕╨╣ ╨╛╤Б╤В╨░╤В╨╛╨║: ╨╝╨╡╨╜╤М╤И╨╡ 10 ╨┐╨╛╨╗╨╜╤Л╤Е ╤Б╨╡╤В╨╛╨▓. ╨Я╤А╨╛╨▓╨╡╤А╤М ╨╖╨░╨┐╨░╤Б."
+         label = "╤Б╨╛╨╖╨┤╨░╨╜╨╛" if outcome == "sent" else "╤Б╨╛╨╖╨┤╨░╨╜╨╛, ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡ ╤В╤А╨╡╨▒╤Г╨╡╤В ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕"
+         bot.send_message(
+-            db["admin_id"],
++            current_db["admin_id"],
+             f"ЁЯТ░ ╨Я╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ Steam {label} ({platform_tag})!\n"
+             f"╨Ъ╨╛╨┤: {code}\n"
+             f"ID ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П: {offer_id}\n"
+@@ -2343,7 +2855,7 @@ def handle_playerok_event(event):
+ 
+ def handle_playerok_monitor_status(status):
+     state = status.get("state")
+-    if state not in {"listening", "missing_dependency", "error"}:
++    if state not in {"listening", "missing_dependency", "error", "blocked_by_policy"}:
+         return
+     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+     admin_id = db.get("admin_id")
+@@ -2358,6 +2870,7 @@ def handle_playerok_monitor_status(status):
+         ),
+         "missing_dependency": "тЪая╕П Playerok: ╨╜╨╡ ╤Г╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨░ ╨┤╨╛╨┐╨╛╨╗╨╜╨╕╤В╨╡╨╗╤М╨╜╨░╤П ╨▒╨╕╨▒╨╗╨╕╨╛╤В╨╡╨║╨░. ╨Ч╨░╨┐╤Г╤Б╤В╨╕ configure_playerok.bat ╤В╨╛╨╗╤М╨║╨╛ ╨┐╨╛╤Б╨╗╨╡ ╨┐╤А╨╛╤З╤В╨╡╨╜╨╕╤П ╨┐╤А╨╡╨┤╤Г╨┐╤А╨╡╨╢╨┤╨╡╨╜╨╕╤П ╨╛ ╨╜╨╡╨╛╤Д╨╕╤Ж╨╕╨░╨╗╤М╨╜╨╛╨╝ API.",
+         "error": f"тЪая╕П Playerok: ╨┐╨╛╨┤╨║╨╗╤О╤З╨╡╨╜╨╕╨╡ ╨╛╤Б╤В╨░╨╜╨╛╨▓╨╕╨╗╨╛╤Б╤М ({html.escape(str(status.get('last_error') or '╨╜╨╡╨╕╨╖╨▓╨╡╤Б╤В╨╜╨░╤П ╨╛╤И╨╕╨▒╨║╨░'))}). ╨Я╤А╨╛╨▓╨╡╤А╤М ╤Б╤В╨░╤В╤Г╤Б ╨▓╤А╤Г╤З╨╜╤Г╤О; ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╕╤Е ╨┤╨╡╨╣╤Б╤В╨▓╨╕╨╣ ╨╜╨╡ ╨▓╤Л╨┐╨╛╨╗╨╜╤П╨╗╨╛╤Б╤М.",
++        "blocked_by_policy": "ЁЯФТ Playerok: ╨▓╨╜╨╡╤И╨╜╨╡╨╡ ╨┐╨╛╨┤╨║╨╗╤О╤З╨╡╨╜╨╕╨╡ ╨╖╨░╨┐╤А╨╡╤Й╨╡╨╜╨╛ ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╤Л╨╝ ╤А╨╡╨╢╨╕╨╝╨╛╨╝.",
+     }
+     try:
+         bot.send_message(admin_id, messages[state], parse_mode="HTML")
+@@ -2396,6 +2909,7 @@ def build_admin_keyboard():
+     if section == "stock":
+         markup.add("ЁЯФД ╨Ю╨▒╨╜╨╛╨▓╨╕╤В╤М ╨║╤Н╤И ╤Б╨║╨╗╨░╨┤╨░", "ЁЯУК ╨Ю╤Б╤В╨░╤В╨║╨╕ ╨▓ ╨║╤Н╤И╨╡")
+         markup.add("ЁЯУЛ ╨Я╨░╨╜╨╡╨╗╤М FunPay тАФ ╤Б╨▓╨╛╨┤╨║╨░", "ЁЯУЛ ╨Я╨╛╤Б╨╗╨╡╨┤╨╜╨╕╨╡ ╨╖╨░╨║╨░╨╖╤Л FunPay")
++        markup.add("тЪая╕П ╨б╨▓╨╡╤А╨║╨░ Steam")
+         markup.add("ЁЯФ╡ Playerok тАФ ╨┐╨░╨╜╨╡╨╗╤М", "ЁЯУЛ ╨Я╨╛╤Б╨╗╨╡╨┤╨╜╨╕╨╡ ╤Б╨┤╨╡╨╗╨║╨╕ Playerok")
+         markup.add(ADMIN_BACK_MENU)
+     elif section == "funpay":
+@@ -2409,6 +2923,7 @@ def build_admin_keyboard():
+         markup.add("ЁЯЪж ╨Р╨▓╤В╨╛╨▓╤Л╨┤╨░╤З╨░: ╨Т╨Ъ╨Ы ЁЯЯв" if delivery_on else "ЁЯЪж ╨Р╨▓╤В╨╛╨▓╤Л╨┤╨░╤З╨░: ╨Т╨л╨Ъ╨Ы ЁЯФ┤")
+         markup.add("ЁЯУи ╨Я╤А╨╕╤С╨╝ ╤Б╤Б╤Л╨╗╨╛╨║: ╨Т╨Ъ╨Ы ЁЯЯв" if input_on else "ЁЯУи ╨Я╤А╨╕╤С╨╝ ╤Б╤Б╤Л╨╗╨╛╨║: ╨Т╨л╨Ъ╨Ы ЁЯФ┤")
+         markup.add("ЁЯУЛ ╨Я╨░╨╜╨╡╨╗╤М FunPay тАФ ╤Б╨▓╨╛╨┤╨║╨░", "ЁЯУЛ ╨Я╨╛╤Б╨╗╨╡╨┤╨╜╨╕╨╡ ╨╖╨░╨║╨░╨╖╤Л FunPay")
++        markup.add("тЪая╕П ╨б╨▓╨╡╤А╨║╨░ Steam")
+         markup.add("ЁЯФД ╨Я╤А╨╛╨▓╨╡╤А╨╕╤В╤М ╤Б╨╛╨╡╨┤╨╕╨╜╨╡╨╜╨╕╨╡ FunPay", ADMIN_BACK_MENU)
+     elif section == "playerok":
+         markup.add("ЁЯФ╡ Playerok тАФ ╨┐╨░╨╜╨╡╨╗╤М", "ЁЯУЛ ╨Я╨╛╤Б╨╗╨╡╨┤╨╜╨╕╨╡ ╤Б╨┤╨╡╨╗╨║╨╕ Playerok")
+@@ -2440,12 +2955,36 @@ def get_tradeurl_help_markup():
+ 
+ @bot.message_handler(commands=["start"])
+ def start_cmd(message):
+-    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+-    if db["admin_id"] is None:
+-        db["admin_id"] = message.chat.id
+-        save_json(DB_FILE, db)
+-
+-    if message.chat.id == db["admin_id"]:
++    with delivery_lock:
++        db = load_voucher_database()
++        if db.get("admin_id") is None:
++            if not re.fullmatch(r"[1-9][0-9]*", TG_ADMIN_ID):
++                logging.error(
++                    "TG_ADMIN_ID must be configured before an administrator can be initialized."
++                )
++                bot.send_message(
++                    message.chat.id,
++                    "тЪая╕П ╨Р╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А ╨╡╤Й╤С ╨╜╨╡ ╨╜╨░╤Б╤В╤А╨╛╨╡╨╜. ╨Т╨╗╨░╨┤╨╡╨╗╨╡╤Ж ╨┤╨╛╨╗╨╢╨╡╨╜ ╨╖╨░╨┤╨░╤В╤М TG_ADMIN_ID ╨╕ ╨┐╨╡╤А╨╡╨╖╨░╨┐╤Г╤Б╤В╨╕╤В╤М ╨▒╨╛╤В╨░.",
++                )
++                return
++            configured_admin_id = int(TG_ADMIN_ID)
++            if (
++                message.chat.type == "private"
++                and message.from_user
++                and message.chat.id == message.from_user.id == configured_admin_id
++            ):
++                db["admin_id"] = configured_admin_id
++                save_json(DB_FILE, db)
++
++    is_admin = (
++        isinstance(db.get("admin_id"), int)
++        and not isinstance(db.get("admin_id"), bool)
++        and db["admin_id"] > 0
++        and message.chat.type == "private"
++        and message.from_user
++        and message.chat.id == message.from_user.id == db["admin_id"]
++    )
++    if is_admin:
+         bot.send_message(
+             message.chat.id,
+             f"ЁЯСЛ **╨Ъ╨╛╨╝╨▒╨░╨╣╨╜ v5.2 MULTI-MARKET (╨Ш╨╖╨╛╨╗╨╕╤А╨╛╨▓╨░╨╜╨╜╤Л╨╡ ╨▒╨░╨╖╤Л FunPay / Playerok) ╨╖╨░╨┐╤Г╤Й╨╡╨╜!**\n"
+@@ -2467,36 +3006,37 @@ def start_cmd(message):
+ 
+ @bot.message_handler(commands=["reset"])
+ def reset_voucher_cmd(message):
+-    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+-    if message.chat.id != db.get("admin_id"):
+-        return
+-    parts = message.text.split()
+-    if len(parts) < 2:
+-        bot.send_message(message.chat.id, "╨Ш╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜╨╕╨╡: `/reset SET1-XXXXXX`", parse_mode="Markdown")
+-        return
+-    code = parts[1].strip().upper()
+-    voucher = db.get("vouchers", {}).get(code)
+-    if not isinstance(voucher, dict):
+-        bot.send_message(message.chat.id, f"тЭМ ╨Ъ╨╛╨┤ `{code}` ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨▓ ╨▒╨░╨╖╨╡.", parse_mode="Markdown")
+-        return
++    with delivery_lock:
++        db = load_voucher_database()
++        if message.chat.id != db.get("admin_id"):
++            return
++        parts = (message.text or "").split()
++        if len(parts) < 2:
++            bot.send_message(message.chat.id, "╨Ш╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜╨╕╨╡: `/reset SET1-XXXXXX`", parse_mode="Markdown")
++            return
++        code = parts[1].strip().upper()
++        voucher = db.get("vouchers", {}).get(code)
++        if not isinstance(voucher, dict):
++            bot.send_message(message.chat.id, f"тЭМ ╨Ъ╨╛╨┤ `{code}` ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨▓ ╨▒╨░╨╖╨╡.", parse_mode="Markdown")
++            return
+ 
+-    reset_block = voucher_reset_block_reason(voucher)
+-    if reset_block:
+-        bot.send_message(
+-            message.chat.id,
+-            f"тЫФ ╨Ъ╨╛╨┤ `{code}` ╨╜╨╡ ╤Б╨▒╤А╨╛╤И╨╡╨╜. {reset_block}",
+-            parse_mode="Markdown",
+-        )
+-        return
++        reset_block = voucher_reset_block_reason(voucher)
++        if reset_block:
++            bot.send_message(
++                message.chat.id,
++                f"тЫФ ╨Ъ╨╛╨┤ `{code}` ╨╜╨╡ ╤Б╨▒╤А╨╛╤И╨╡╨╜. {reset_block}",
++                parse_mode="Markdown",
++            )
++            return
+ 
+-    voucher["used"] = False
+-    voucher["sent_to_fp"] = False
+-    voucher.pop("used_at", None)
+-    voucher.pop("delivery_error", None)
+-    if voucher.get("delivery_state") == "failed":
+-        voucher.pop("delivery_state", None)
+-        voucher.pop("reserved_asset_ids", None)
+-    save_json(DB_FILE, db)
++        voucher["used"] = False
++        voucher["sent_to_fp"] = False
++        voucher.pop("used_at", None)
++        voucher.pop("delivery_error", None)
++        if voucher.get("delivery_state") == "failed":
++            voucher.pop("delivery_state", None)
++            voucher.pop("reserved_asset_ids", None)
++        save_json(DB_FILE, db)
+     bot.send_message(message.chat.id, f"тЬЕ ╨Ъ╨╛╨┤ `{code}` ╤Б╨▒╤А╨╛╤И╨╡╨╜. ╨Я╤А╨╛╨▓╨╡╤А╨║╨╕ ╨┐╨╛╨▓╤В╨╛╤А╨╜╨╛╨╣ ╨▓╤Л╨┤╨░╤З╨╕ ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╤Л.", parse_mode="Markdown")
+ 
+ 
+@@ -2743,7 +3283,7 @@ def funpay_chat_diagnostic_cmd(message):
+         effective_cache = apply_reserved_assets_to_cache(
+             cache,
+             orders=orders,
+-            vouchers=load_json(DB_FILE, {"admin_id": None, "vouchers": {}}).get("vouchers", {}),
++            vouchers=load_voucher_reservations(),
+         )
+         available_sets, _details = count_available_sets(effective_cache)
+     except Exception:
+@@ -2830,124 +3370,676 @@ def funpay_orders_cmd(message):
+     bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown")
+ 
+ 
+-@bot.message_handler(commands=["fpofferresolve"])
+-def funpay_offer_resolve_cmd(message):
+-    """Manually reconcile an offer only after its real status was checked in Steam."""
++def _is_reconciliation_admin_message(message):
+     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+-        return
+-    parts = (message.text or "").strip().split()
+-    if len(parts) != 3 or parts[2].lower() not in {"accepted", "returned"}:
+-        bot.send_message(
++    return bool(
++        message
++        and message.from_user
++        and is_reconciliation_admin(
++            db.get("admin_id"),
++            message.from_user.id,
+             message.chat.id,
+-            "╨Ш╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜╨╕╨╡: /fpofferresolve ╨Ъ╨Ы╨о╨з accepted|returned\n"
+-            "╨Ъ╨╛╨╝╨░╨╜╨┤╨░ ╨┤╨╛╨┐╤Г╤Б╤В╨╕╨╝╨░ ╤В╨╛╨╗╤М╨║╨╛ ╨┐╨╛╤Б╨╗╨╡ ╤А╤Г╤З╨╜╨╛╨╣ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╨╕╤Б╤В╨╛╤А╨╕╨╕ ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П ╨▓ Steam."
++            message.chat.type,
+         )
+-        return
++    )
+ 
+-    key, resolution = parts[1], parts[2].lower()
+-    with funpay_orders_lock:
+-        data = load_funpay_orders()
+-        record = data["orders"].get(key)
+-        if not isinstance(record, dict):
+-            bot.send_message(message.chat.id, "тЭМ ╨Ч╨░╨║╨░╨╖ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜.")
+-            return
+-        if record.get("status") not in {
+-            "offer_sent", "offer_pending_confirmation", "delivery_uncertain", "sending"
+-        }:
+-            bot.send_message(message.chat.id, "тЭМ ╨г ╨╖╨░╨║╨░╨╖╨░ ╨╜╨╡╤В ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П, ╨║╨╛╤В╨╛╤А╨╛╨╡ ╨╜╤Г╨╢╨╜╨╛ ╤Б╨▓╨╡╤А╨╕╤В╤М.")
+-            return
+-        if resolution == "accepted":
+-            record["reservation"] = None
+-            record["status"] = "completed"
+-            record["resolved_at"] = int(time.time())
+-            record.setdefault("notes", []).append(
+-                "╨Р╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗ ╨┐╤А╨╕╨╜╤П╤В╨╕╨╡ ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П ╨▓ Steam."
+-            )
+-            result_text = "тЬЕ ╨Ч╨░╨║╨░╨╖ ╨╛╤В╨╝╨╡╤З╨╡╨╜ ╨╖╨░╨▓╨╡╤А╤И╤С╨╜╨╜╤Л╨╝. ╨Ъ╨░╤А╤В╨╛╤З╨║╨╕ ╨╛╨▒╤А╨░╤В╨╜╨╛ ╨▓ ╤Б╨║╨╗╨░╨┤ ╨╜╨╡ ╨▓╨╛╨╖╨▓╤А╨░╤Й╨░╨╗╨╕╤Б╤М."
+-        else:
+-            reservation = record.get("reservation")
+-            if not isinstance(reservation, dict) or not reservation.get("asset_locations"):
+-                bot.send_message(
+-                    message.chat.id,
+-                    "тЭМ ╨г ╨╖╨░╨║╨░╨╖╨░ ╨╜╨╡╤В ╨┐╨╛╨╗╨╜╨╛╨│╨╛ ╤А╨╡╨╖╨╡╤А╨▓╨░. ╨Р╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╛╨╡ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╨╡ ╨╜╨╡╨▓╨╛╨╖╨╝╨╛╨╢╨╜╨╛; ╨╜╤Г╨╢╨╜╨░ ╤А╤Г╤З╨╜╨░╤П ╤Б╨▓╨╡╤А╨║╨░ ╤Б╨║╨╗╨░╨┤╨░."
+-                )
+-                return
+-            restored = restore_reservation_to_cache(reservation)
+-            if not restored:
+-                bot.send_message(message.chat.id, "тЭМ ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╤М ╤А╨╡╨╖╨╡╤А╨▓; ╨┤╨░╨╜╨╜╤Л╨╡ ╨╖╨░╨║╨░╨╖╨░ ╨╜╨╡ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╤Л.")
+-                return
+-            record["reservation"] = None
+-            record.pop("steam_trade_offer_id", None)
+-            record["steam_offer_confirmed"] = False
+-            record["status"] = "retry_required"
+-            record["resolved_at"] = int(time.time())
+-            record.setdefault("notes", []).append(
+-                "╨Р╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╨╗, ╤З╤В╨╛ ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ ╨╛╤В╨╝╨╡╨╜╨╡╨╜╨╛/╨╛╤В╨║╨╗╨╛╨╜╨╡╨╜╨╛/╨╕╤Б╤В╨╡╨║╨╗╨╛ ╨╕ ╨║╨░╤А╤В╨╛╤З╨║╨╕ ╨▓╨╡╤А╨╜╤Г╨╗╨╕╤Б╤М ╨▓ ╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╤М."
++
++def _is_wal_admin_message(message):
++    if (
++        not message
++        or not message.from_user
++        or not message.chat
++        or message.chat.type != "private"
++        or message.chat.id != message.from_user.id
++    ):
++        return False
++    try:
++        with SHARED_DATA_LOCK:
++            with open(DB_FILE, "r", encoding="utf-8") as data_file:
++                db = json.load(data_file)
++    except (OSError, UnicodeError, json.JSONDecodeError):
++        logging.exception("Could not read the configured admin for WAL diagnostics.")
++        return False
++    return bool(
++        isinstance(db, dict)
++        and is_reconciliation_admin(
++            db.get("admin_id"),
++            message.from_user.id,
++            message.chat.id,
++            message.chat.type,
++        )
++    )
++
++
++def _format_wal_diagnosis(diagnosis):
++    status_labels = {
++        "idle": "╨Э╨╡╨╖╨░╨▓╨╡╤А╤И╤С╨╜╨╜╤Л╤Е ╤В╤А╨░╨╜╨╖╨░╨║╤Ж╨╕╨╣ ╨╜╨╡╤В",
++        "completed": "╨Я╨╛╤Б╨╗╨╡╨┤╨╜╤П╤П ╤В╤А╨░╨╜╨╖╨░╨║╤Ж╨╕╤П ╨╖╨░╨▓╨╡╤А╤И╨╡╨╜╨░",
++        "recoverable": "╨в╤А╨░╨╜╨╖╨░╨║╤Ж╨╕╤О ╨╝╨╛╨╢╨╜╨╛ ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╤М",
++        "ambiguous": "╨Э╨╡╨╛╨┤╨╜╨╛╨╖╨╜╨░╤З╨╜╨╛╨╡ ╤Б╨╛╤Б╤В╨╛╤П╨╜╨╕╨╡ тАФ ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╕╨╡ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╨╕╤П ╨╖╨░╨┐╤А╨╡╤Й╨╡╨╜╤Л",
++    }
++    lines = [
++        "<b>╨Ф╨╕╨░╨│╨╜╨╛╤Б╤В╨╕╨║╨░ WAL ╨╛╤Б╨▓╨╛╨▒╨╛╨╢╨┤╨╡╨╜╨╕╤П ╤А╨╡╨╖╨╡╤А╨▓╨╛╨▓</b>",
++        f"<b>╨б╨╛╤Б╤В╨╛╤П╨╜╨╕╨╡:</b> {html.escape(status_labels.get(diagnosis['status'], '╨Э╨╡╨╕╨╖╨▓╨╡╤Б╤В╨╜╨╛'))}",
++    ]
++    transaction_id = diagnosis.get("transaction_id")
++    if transaction_id:
++        lines.append(f"<b>Transaction ID:</b> <code>{html.escape(transaction_id)}</code>")
++    lines.append(f"<b>╨н╤В╨░╨┐:</b> {html.escape(diagnosis['stage'])}")
++    files = diagnosis.get("files", [])
++    if files:
++        lines.append("<b>╨д╨░╨╣╨╗╤Л ╨╕ ╤Д╨░╨║╤В╨╕╤З╨╡╤Б╨║╨╛╨╡ ╤Б╨╛╤Б╤В╨╛╤П╨╜╨╕╨╡:</b>")
++        lines.extend(
++            f"тАв <code>{html.escape(item['name'])}</code>: "
++            f"{html.escape(item['state'])}"
++            for item in files
++        )
++    issues = diagnosis.get("issues", [])
++    if issues:
++        lines.append("<b>╨а╨░╤Б╤Е╨╛╨╢╨┤╨╡╨╜╨╕╤П:</b>")
++        lines.extend(f"тАв {html.escape(issue)}" for issue in issues)
++    lines.append(
++        f"<b>╨а╨╡╨║╨╛╨╝╨╡╨╜╨┤╨░╤Ж╨╕╤П:</b> {html.escape(diagnosis['recommended_action'])}"
++    )
++    lines.append("╨б╨╛╨┤╨╡╤А╨╢╨╕╨╝╨╛╨╡ ╤Д╨░╨╣╨╗╨╛╨▓, ╤Б╨╡╨║╤А╨╡╤В╤Л ╨╕ ╨║╨╛╨╜╤В╤А╨╛╨╗╤М╨╜╤Л╨╡ ╤Б╤Г╨╝╨╝╤Л ╨╜╨╡ ╨╛╤В╨╛╨▒╤А╨░╨╢╨░╤О╤В╤Б╤П.")
++    return "\n".join(lines)
++
++
++@bot.message_handler(commands=["fpwaldia"])
++def funpay_wal_diagnosis_cmd(message):
++    if not _is_wal_admin_message(message):
++        return
++    try:
++        diagnosis = ASSET_RELEASE_JOURNAL.diagnose()
++    except AssetReleaseTransactionError:
++        logging.exception("Could not diagnose the asset-release WAL.")
++        bot.send_message(
++            message.chat.id,
++            "тЭМ ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╤А╨╛╤З╨╕╤В╨░╤В╤М ╤Б╨╛╤Б╤В╨╛╤П╨╜╨╕╨╡ WAL. ╨Ш╨╖╨╝╨╡╨╜╨╡╨╜╨╕╤П ╨╜╨╡ ╨▓╤Л╨┐╨╛╨╗╨╜╤П╨╗╨╕╤Б╤М; "
++            "╨╛╨┐╨╡╤А╨░╤Ж╨╕╨╕ ╤Б╨╛ ╤Б╨║╨╗╨░╨┤╨╛╨╝ ╨╝╨╛╨│╤Г╤В ╨╛╤Б╤В╨░╨▓╨░╤В╤М╤Б╤П ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╨╜╤Л╨╝╨╕.",
++        )
++        return
++
++    markup = None
++    if diagnosis["status"] == "recoverable" and diagnosis["transaction_id"]:
++        markup = types.InlineKeyboardMarkup()
++        markup.add(
++            types.InlineKeyboardButton(
++                "тЬЕ ╨Я╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨░╤О ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛╨╡ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╨╡",
++                callback_data=f"fpwalrecover:{diagnosis['transaction_id']}",
+             )
+-            result_text = "тЬЕ ╨а╨╡╨╖╨╡╤А╨▓ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜. ╨Ч╨░╨║╨░╨╖ ╨╢╨┤╤С╤В ╨╜╨╛╨▓╤Г╤О trade-╤Б╤Б╤Л╨╗╨║╤Г/╤В╨╡╨║╤Б╤В╨╛╨▓╤Л╨╣ ╤Д╨░╨╣╨╗."
+-        record["updated_at"] = int(time.time())
+-        save_json(FP_ORDERS_FILE, data)
+-    bot.send_message(message.chat.id, result_text)
++        )
++    bot.send_message(
++        message.chat.id,
++        _format_wal_diagnosis(diagnosis),
++        parse_mode="HTML",
++        reply_markup=markup,
++    )
+ 
+ 
+-@bot.message_handler(commands=["fprelease"])
+-def funpay_release_cmd(message):
+-    """Release an undelivered reservation by its journal key, with an audit note."""
++@bot.callback_query_handler(
++    func=lambda call: bool(call.data) and call.data.startswith("fpwalrecover:")
++)
++def confirm_funpay_wal_recovery(call):
++    if (
++        not call.message
++        or call.message.chat.type != "private"
++        or not call.from_user
++        or call.message.chat.id != call.from_user.id
++        or not _is_wal_admin_message(call.message)
++    ):
++        return
++    transaction_id = call.data.split(":", 1)[1]
++    try:
++        with SHARED_DATA_LOCK:
++            diagnosis, _audit_entry = ASSET_RELEASE_JOURNAL.recover_pending_with_audit(
++                transaction_id=transaction_id,
++                admin_telegram_id=call.from_user.id,
++                audit=ASSET_RELEASE_RECOVERY_AUDIT,
++            )
++    except AssetReleaseTransactionError:
++        logging.exception("The administrator's WAL recovery decision was not completed.")
++        bot.answer_callback_query(call.id, "Recovery ╨╖╨░╨┐╤А╨╡╤Й╤С╨╜ ╨╕╨╗╨╕ ╨╜╨╡ ╨╖╨░╨▓╨╡╤А╤И╤С╨╜.")
++        bot.send_message(
++            call.message.chat.id,
++            "тЭМ WAL ╨╕╨╖╨╝╨╡╨╜╨╕╨╗╤Б╤П, ╨╜╨╡╨╛╨┤╨╜╨╛╨╖╨╜╨░╤З╨╡╨╜ ╨╗╨╕╨▒╨╛ ╨░╤Г╨┤╨╕╤В ╨╜╨╡ ╤Б╨╛╤Е╤А╨░╨╜╤С╨╜. "
++            "╨д╨░╨╣╨╗╤Л ╨╜╨╡ ╨╕╤Б╨┐╤А╨░╨▓╨╗╤П╨╗╨╕╤Б╤М ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╕; ╨┐╨╛╨▓╤В╨╛╤А╨╜╨╛ ╨╖╨░╨┐╤А╨╛╤Б╨╕ /fpwaldia.",
++        )
++        return
++
++    bot.answer_callback_query(call.id, "Recovery ╨╖╨░╨▓╨╡╤А╤И╤С╨╜.")
++    bot.edit_message_reply_markup(
++        call.message.chat.id, call.message.message_id, reply_markup=None
++    )
++    bot.send_message(
++        call.message.chat.id,
++        _format_wal_diagnosis(diagnosis),
++        parse_mode="HTML",
++    )
++
++
++def _format_funpay_reconciliation_pages(deliveries):
++    pages = []
++    current = ["тЪая╕П <b>╨Т╤Л╨┤╨░╤З╨╕, ╤В╤А╨╡╨▒╤Г╤О╤Й╨╕╨╡ ╤Б╨▓╨╡╤А╨║╨╕</b> (╤В╨╛╨╗╤М╨║╨╛ ╨┐╤А╨╛╤Б╨╝╨╛╤В╤А)"]
++    for delivery in deliveries:
++        attempt = delivery["attempt_started_at"]
++        attempt_text = (
++            time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(attempt))
++            if attempt is not None else "╨╜╨╡ ╨╖╨░╤Д╨╕╨║╤Б╨╕╤А╨╛╨▓╨░╨╜╨╛"
++        )
++        assets = ", ".join(delivery["asset_ids"]) or "╨╜╨╡╤В ╨┤╨░╨╜╨╜╤Л╤Е"
++        block = (
++            f"\n\n<b>╨Ч╨░╨║╨░╨╖:</b> {html.escape(delivery['order_id'])}\n"
++            f"<b>╨Ъ╨╗╤О╤З:</b> <code>{html.escape(delivery['order_key'])}</code>\n"
++            f"<b>╨Я╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤М:</b> {html.escape(delivery['buyer'])} "
++            f"(ID: <code>{html.escape(delivery['buyer_id'])}</code>)\n"
++            f"<b>Steam-╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤М:</b> <code>{html.escape(delivery['steam_recipient_id'])}</code>\n"
++            f"<b>╨Я╨╛╨┐╤Л╤В╨║╨░:</b> {html.escape(attempt_text)}\n"
++            f"<b>╨б╤В╨░╤В╤Г╤Б:</b> {html.escape(delivery['status'])}\n"
++            f"<b>╨а╨╡╨╖╨╡╤А╨▓╨╕╤А╨╛╨▓╨░╨╜╨╜╤Л╨╡ ╨░╨║╤В╨╕╨▓╤Л:</b> <code>{html.escape(assets)}</code>\n"
++            f"<b>Offer ID:</b> <code>{html.escape(delivery['offer_id'] or '╨╜╨╡╤В')}</code>"
++        )
++        if len("\n".join(current)) + len(block) > 3500 and len(current) > 1:
++            pages.append("\n".join(current))
++            current = ["тЪая╕П <b>╨Т╤Л╨┤╨░╤З╨╕, ╤В╤А╨╡╨▒╤Г╤О╤Й╨╕╨╡ ╤Б╨▓╨╡╤А╨║╨╕</b> (╨┐╤А╨╛╨┤╨╛╨╗╨╢╨╡╨╜╨╕╨╡)"]
++        current.append(block)
++    if len(current) > 1:
++        pages.append("\n".join(current))
++    return pages
++
++
++def show_funpay_unresolved_deliveries(message):
++    if not _is_reconciliation_admin_message(message):
++        return
++    try:
++        with funpay_orders_lock:
++            ledger = load_funpay_orders()
++            deliveries = list_unresolved_deliveries(ledger)
++    except (FunPayOrderLedgerError, DeliveryReconciliationError):
++        logging.exception("Could not read the delivery reconciliation view.")
++        bot.send_message(
++            message.chat.id,
++            "тЭМ ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╨┐╤А╨╛╤З╨╕╤В╨░╤В╤М ╨╢╤Г╤А╨╜╨░╨╗ ╤Б╨▓╨╡╤А╨║╨╕. ╨Ф╨░╨╜╨╜╤Л╨╡ ╨╜╨╡ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╤Л.",
++        )
++        return
++
++    if not deliveries:
++        bot.send_message(message.chat.id, "тЬЕ ╨Э╨╡╨╖╨░╨▓╨╡╤А╤И╤С╨╜╨╜╤Л╤Е ╨▓╤Л╨┤╨░╤З ╨┤╨╗╤П ╤Б╨▓╨╡╤А╨║╨╕ ╨╜╨╡╤В.")
++        return
++    for page in _format_funpay_reconciliation_pages(deliveries):
++        bot.send_message(message.chat.id, page, parse_mode="HTML")
++    bot.send_message(
++        message.chat.id,
++        "╨з╤В╨╛╨▒╤Л ╨╛╤В╨║╤А╤Л╤В╤М ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡, ╤Б╨╜╨░╤З╨░╨╗╨░ ╨┐╤А╨╛╨▓╨╡╤А╤М╤В╨╡ ╤А╨╡╨░╨╗╤М╨╜╤Л╨╣ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨▓ Steam:\n"
++        "/fpdeliveryresolve <╨║╨╗╤О╤З> success <offer_id> <buyer_id> <steam_recipient_id>\n"
++        "/fpdeliveryresolve <╨║╨╗╤О╤З> failed <offer_id|-> <buyer_id> <steam_recipient_id> <╨┐╤А╨╕╤З╨╕╨╜╨░>\n"
++        "╨Ю╨▒╨╡ ╨╛╨┐╨╡╤А╨░╤Ж╨╕╨╕ ╨┐╨╛╤В╤А╨╡╨▒╤Г╤О╤В ╨╛╤В╨┤╨╡╨╗╤М╨╜╨╛╨│╨╛ ╨╜╨░╨╢╨░╤В╨╕╤П ╨║╨╜╨╛╨┐╨║╨╕ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П. ╨Э╨╡╤Г╤Б╨┐╨╡╤И╨╜╨░╤П ╨▓╤Л╨┤╨░╤З╨░ "
++        "╨╛╤Б╤В╨░╨╜╨╡╤В╤Б╤П ╨╖╨░╤А╨╡╨╖╨╡╤А╨▓╨╕╤А╨╛╨▓╨░╨╜╨╜╨╛╨╣; ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╛╨│╨╛ ╨▓╨╛╨╖╨▓╤А╨░╤В╨░ ╨║╨░╤А╤В╨╛╤З╨╡╨║ ╨╕╨╗╨╕ retry ╨╜╨╡ ╨▒╤Г╨┤╨╡╤В.\n"
++        "╨Я╨╛╤Б╨╗╨╡ ╤А╤Г╤З╨╜╨╛╨╣ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╨▓╨╛╨╖╨▓╤А╨░╤В╨░ ╨▓╤Б╨╡╤Е ╨░╨║╤В╨╕╨▓╨╛╨▓: /fpassetsrelease <╨║╨╗╤О╤З> release "
++        "<asset_id,asset_id,...> <╨╛╤Б╨╜╨╛╨▓╨░╨╜╨╕╨╡>.",
++    )
++
++
++@bot.message_handler(commands=["fpuncertain"])
++def funpay_unresolved_deliveries_cmd(message):
++    show_funpay_unresolved_deliveries(message)
++
++
++@bot.message_handler(func=lambda message: message.text == "тЪая╕П ╨б╨▓╨╡╤А╨║╨░ Steam")
++def funpay_unresolved_deliveries_button(message):
++    show_funpay_unresolved_deliveries(message)
++
++
++@bot.message_handler(commands=["fpdeliveryresolve"])
++def funpay_delivery_resolve_cmd(message):
++    if not _is_reconciliation_admin_message(message):
++        return
++    parts = (message.text or "").strip().split(maxsplit=6)
++    if len(parts) < 3 or parts[2].lower() not in {"success", "failed"}:
++        bot.send_message(
++            message.chat.id,
++            "╨г╤Б╨┐╨╡╤Е: /fpdeliveryresolve <╨║╨╗╤О╤З> success <offer_id> <buyer_id> <steam_recipient_id>\n"
++            "╨Э╨╡╤Г╤Б╨┐╨╡╤Е: /fpdeliveryresolve <╨║╨╗╤О╤З> failed <offer_id|-> <buyer_id> "
++            "<steam_recipient_id> <╨┐╤А╨╕╤З╨╕╨╜╨░>",
++        )
++        return
++
++    outcome = parts[2].lower()
++    if outcome == "success" and len(parts) == 6:
++        _, order_key, _, offer_id, buyer_id, recipient_id = parts
++        reason = "╨Р╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А ╤Б╨▓╨╡╤А╨╕╨╗ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В, offer ID, ╨╖╨░╨║╨░╨╖, ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П ╨╕ ╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤П ╨▓ Steam."
++    elif outcome == "failed" and len(parts) == 7:
++        _, order_key, _, raw_offer_id, buyer_id, recipient_id, reason = parts
++        offer_id = None if raw_offer_id == "-" else raw_offer_id
++        if not reason.strip():
++            bot.send_message(message.chat.id, "тЭМ ╨Ф╨╗╤П ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╤С╨╜╨╜╨╛╨│╨╛ ╨╜╨╡╤Г╤Б╨┐╨╡╤Е╨░ ╨╛╨▒╤П╨╖╨░╤В╨╡╨╗╤М╨╜╨░ ╨┐╤А╨╕╤З╨╕╨╜╨░.")
++            return
++    else:
++        bot.send_message(message.chat.id, "тЭМ ╨д╨╛╤А╨╝╨░╤В ╨║╨╛╨╝╨░╨╜╨┤╤Л ╨╜╨╡ ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╨╡╤В ╨▓╤Л╨▒╤А╨░╨╜╨╜╨╛╨╝╤Г ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В╤Г.")
++        return
++
++    if not buyer_id.isdigit() or not recipient_id.isdigit():
++        bot.send_message(message.chat.id, "тЭМ Buyer ID ╨╕ Steam recipient ID ╨┤╨╛╨╗╨╢╨╜╤Л ╨▒╤Л╤В╤М ╤З╨╕╤Б╨╗╨░╨╝╨╕.")
++        return
++    if outcome == "success" and (
++        offer_id is None or not offer_id.isdigit() or int(offer_id) <= 0
++    ):
++        bot.send_message(message.chat.id, "тЭМ ╨Ф╨╗╤П ╤Г╤Б╨┐╨╡╤И╨╜╨╛╨╣ ╨▓╤Л╨┤╨░╤З╨╕ ╨╜╤Г╨╢╨╡╨╜ ╨┐╤А╨╛╨▓╨╡╤А╨╡╨╜╨╜╤Л╨╣ ╨┐╨╛╨╗╨╛╨╢╨╕╤В╨╡╨╗╤М╨╜╤Л╨╣ offer ID.")
++        return
++    if offer_id is not None and (not offer_id.isdigit() or int(offer_id) <= 0):
++        bot.send_message(message.chat.id, "тЭМ Offer ID ╨┤╨╛╨╗╨╢╨╡╨╜ ╨▒╤Л╤В╤М ╨┐╨╛╨╗╨╛╨╢╨╕╤В╨╡╨╗╤М╨╜╤Л╨╝ ╤З╨╕╤Б╨╗╨╛╨╝ ╨╕╨╗╨╕ ╤Б╨╕╨╝╨▓╨╛╨╗╨╛╨╝ '-'.")
++        return
++
++    try:
++        with funpay_orders_lock:
++            ledger = load_funpay_orders()
++            unresolved = list_unresolved_deliveries(ledger)
++            if not any(item["order_key"] == order_key for item in unresolved):
++                bot.send_message(message.chat.id, "тЭМ ╨Ч╨░╨║╨░╨╖ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨╕╨╗╨╕ ╤Г╨╢╨╡ ╨╜╨╡ ╤В╤А╨╡╨▒╤Г╨╡╤В ╤Б╨▓╨╡╤А╨║╨╕.")
++                return
++    except (FunPayOrderLedgerError, DeliveryReconciliationError):
++        logging.exception("Could not prepare an administrative delivery reconciliation.")
++        bot.send_message(message.chat.id, "тЭМ ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╨┐╤А╨╛╨▓╨╡╤А╨╕╤В╤М ╨╖╨░╨║╨░╨╖.")
++        return
++
++    now = time.time()
++    token = uuid.uuid4().hex
++    with pending_funpay_reconciliations_lock:
++        for expired_token, pending in list(pending_funpay_reconciliations.items()):
++            if now - float(pending.get("created_at", 0) or 0) > 600:
++                pending_funpay_reconciliations.pop(expired_token, None)
++        if len(pending_funpay_reconciliations) >= 100:
++            bot.send_message(message.chat.id, "тП│ ╨б╨╗╨╕╤И╨║╨╛╨╝ ╨╝╨╜╨╛╨│╨╛ ╨╛╨╢╨╕╨┤╨░╤О╤Й╨╕╤Е ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╣. ╨Я╨╛╨▓╤В╨╛╤А╨╕ ╨┐╨╛╨╖╨╢╨╡.")
++            return
++        pending_funpay_reconciliations[token] = {
++            "admin_id": message.from_user.id,
++            "chat_id": message.chat.id,
++            "created_at": now,
++            "order_key": order_key,
++            "outcome": outcome,
++            "offer_id": offer_id,
++            "buyer_id": buyer_id,
++            "recipient_id": recipient_id,
++            "reason": reason,
++        }
++    markup = types.InlineKeyboardMarkup()
++    markup.add(
++        types.InlineKeyboardButton(
++            "тЬЕ ╨п ╨┐╤А╨╛╨▓╨╡╤А╨╕╨╗ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨▓ Steam",
++            callback_data=f"fpdeliveryconfirm:{token}",
++        ),
++        types.InlineKeyboardButton("╨Ю╤В╨╝╨╡╨╜╨░", callback_data=f"fpdeliverycancel:{token}"),
++    )
++    result_label = "╤Г╤Б╨┐╨╡╤И╨╜╤Г╤О" if outcome == "success" else "╨╜╨╡╤Г╤Б╨┐╨╡╤И╨╜╤Г╤О"
++    bot.send_message(
++        message.chat.id,
++        f"╨Я╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕ {result_label} ╨▓╤Л╨┤╨░╤З╤Г ╨╖╨░╨║╨░╨╖╨░ <code>{html.escape(order_key)}</code>.\n"
++        f"╨Я╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤М: <code>{html.escape(buyer_id)}</code>; "
++        f"Steam-╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤М: <code>{html.escape(recipient_id)}</code>; "
++        f"offer ID: <code>{html.escape(offer_id or '╨╜╨╡ ╤Г╨║╨░╨╖╨░╨╜')}</code>.\n"
++        "╨Э╨░╨╢╨╕╨╝╨░╨╣ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡ ╤В╨╛╨╗╤М╨║╨╛ ╨┐╨╛╤Б╨╗╨╡ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╤Д╨░╨║╤В╨╕╤З╨╡╤Б╨║╨╛╨╣ ╨╕╤Б╤В╨╛╤А╨╕╨╕ Steam ╨╕ ╤Б╨╛╨▓╨┐╨░╨┤╨╡╨╜╨╕╤П "
++        "╨╖╨░╨║╨░╨╖╨░, ╨┐╨╛╨║╤Г╨┐╨░╤В╨╡╨╗╤П ╨╕ ╨┐╨╛╨╗╤Г╤З╨░╤В╨╡╨╗╤П. "
++        + (
++            "╨Я╤А╨╕ ╨╜╨╡╤Г╤Б╨┐╨╡╤Е╨╡ ╤В╨░╨║╨╢╨╡ ╨┐╤А╨╛╨▓╨╡╤А╤М ╤Д╨░╨║╤В╨╕╤З╨╡╤Б╨║╨╛╨╡ ╤Б╨╛╤Б╤В╨╛╤П╨╜╨╕╨╡ ╨║╨░╨╢╨┤╨╛╨│╨╛ ╨╖╨░╤А╨╡╨╖╨╡╤А╨▓╨╕╤А╨╛╨▓╨░╨╜╨╜╨╛╨│╨╛ ╨░╨║╤В╨╕╨▓╨░ ╨▓ Steam. "
++            if outcome == "failed" else ""
++        )
++        + "╨Я╤А╨╕ ╨╜╨╡╤Г╤Б╨┐╨╡╤Е╨╡ ╨░╨║╤В╨╕╨▓╤Л ╨╜╨╡ ╨╛╤Б╨▓╨╛╨▒╨╛╨╢╨┤╨░╤О╤В╤Б╤П ╨╕ retry ╨╜╨╡ ╨╖╨░╨┐╤Г╤Б╨║╨░╨╡╤В╤Б╤П.",
++        reply_markup=markup,
++        parse_mode="HTML",
++    )
++
++
++@bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("fpdeliverycancel:"))
++def cancel_funpay_delivery_reconciliation(call):
+     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+-    if message.chat.id != db.get("admin_id"):
++    if (
++        not call.message
++        or not call.from_user
++        or not is_reconciliation_admin(
++            db.get("admin_id"),
++            call.from_user.id,
++            call.message.chat.id,
++            call.message.chat.type,
++        )
++    ):
++        bot.answer_callback_query(call.id, "╨Э╨╡╤В ╨┤╨╛╤Б╤В╤Г╨┐╨░.")
+         return
+-    parts = (message.text or "").split(maxsplit=1)
+-    if len(parts) != 2:
+-        bot.send_message(message.chat.id, "╨Ш╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜╨╕╨╡: `/fprelease ╨Ъ╨Ы╨о╨з_╨Ш╨Ч_fporders`", parse_mode="Markdown")
++    token = (call.data or "").split(":", 1)[1]
++    with pending_funpay_reconciliations_lock:
++        pending = pending_funpay_reconciliations.get(token)
++        if (
++            not isinstance(pending, dict)
++            or pending.get("admin_id") != call.from_user.id
++            or pending.get("chat_id") != call.message.chat.id
++        ):
++            bot.answer_callback_query(call.id, "╨Я╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡ ╤Г╨╢╨╡ ╨╕╤Б╤В╨╡╨║╨╗╨╛.")
++            return
++        pending_funpay_reconciliations.pop(token, None)
++    bot.answer_callback_query(call.id, "╨б╨▓╨╡╤А╨║╨░ ╨╛╤В╨╝╨╡╨╜╨╡╨╜╨░.")
++    bot.send_message(call.message.chat.id, "╨б╨▓╨╡╤А╨║╨░ ╨╛╤В╨╝╨╡╨╜╨╡╨╜╨░; ╨╖╨░╨║╨░╨╖ ╨╕ ╤А╨╡╨╖╨╡╤А╨▓ ╨╜╨╡ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╤Л.")
++
++
++@bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("fpdeliveryconfirm:"))
++def confirm_funpay_delivery_reconciliation(call):
++    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
++    if (
++        not call.message
++        or not call.from_user
++        or not is_reconciliation_admin(
++            db.get("admin_id"),
++            call.from_user.id,
++            call.message.chat.id,
++            call.message.chat.type,
++        )
++    ):
++        bot.answer_callback_query(call.id, "╨Э╨╡╤В ╨┤╨╛╤Б╤В╤Г╨┐╨░.")
+         return
+-    key = parts[1].strip()
++
++    token = (call.data or "").split(":", 1)[1]
++    with pending_funpay_reconciliations_lock:
++        pending = pending_funpay_reconciliations.get(token)
++        if (
++            not isinstance(pending, dict)
++            or pending.get("admin_id") != call.from_user.id
++            or pending.get("chat_id") != call.message.chat.id
++            or time.time() - float(pending.get("created_at", 0) or 0) > 600
++        ):
++            pending_funpay_reconciliations.pop(token, None)
++            bot.answer_callback_query(call.id, "╨Я╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡ ╨╕╤Б╤В╨╡╨║╨╗╨╛ ╨╕╨╗╨╕ ╤Г╨╢╨╡ ╨╕╤Б╨┐╨╛╨╗╤М╨╖╨╛╨▓╨░╨╜╨╛.")
++            return
++        pending_funpay_reconciliations.pop(token, None)
++
+     with funpay_orders_lock:
+-        data = load_funpay_orders()
+-        record = data["orders"].get(key)
+-        if not isinstance(record, dict):
+-            bot.send_message(message.chat.id, "тЭМ ╨Ч╨░╨║╨░╨╖ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜.")
++        try:
++            ledger = load_funpay_orders()
++            asset_owners = reserved_asset_owners(
++                ledger["orders"], load_voucher_reservations()
++            )
++            audit_entry = reconcile_delivery(
++                ledger,
++                persist=lambda updated: save_json(FP_ORDERS_FILE, updated),
++                order_key=pending["order_key"],
++                outcome=pending["outcome"],
++                admin_id=pending["admin_id"],
++                verified_buyer_id=pending["buyer_id"],
++                verified_steam_recipient_id=pending["recipient_id"],
++                offer_id=pending["offer_id"],
++                reason=pending["reason"],
++                confirmed=True,
++                asset_owners=asset_owners,
++                inventory_cache=load_json(CACHE_FILE, {}),
++            )
++        except DeliveryReconciliationError as exc:
++            bot.answer_callback_query(call.id, "╨б╨▓╨╡╤А╨║╨░ ╨╛╤В╨║╨╗╨╛╨╜╨╡╨╜╨░.")
++            bot.send_message(
++                call.message.chat.id,
++                f"тЭМ ╨б╨▓╨╡╤А╨║╨░ ╨╜╨╡ ╨▓╤Л╨┐╨╛╨╗╨╜╨╡╨╜╨░: {html.escape(str(exc))}. ╨Ч╨░╨║╨░╨╖ ╨╕ ╤А╨╡╨╖╨╡╤А╨▓ ╨╜╨╡ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╤Л.",
++                parse_mode="HTML",
++            )
+             return
+-        if record.get("status") in {"sending", "delivery_uncertain", "offer_sent", "offer_pending_confirmation", "completed"} or record.get("steam_trade_offer_id"):
++        except (FunPayOrderLedgerError, OSError, TypeError, ValueError):
++            logging.exception(
++                "Could not persist the order and its administrative audit entry."
++            )
++            bot.answer_callback_query(call.id, "╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╤Б╨╛╤Е╤А╨░╨╜╨╕╤В╤М ╤Б╨▓╨╡╤А╨║╤Г.")
+             bot.send_message(
+-                message.chat.id,
+-                "тЭМ ╨г ╨╖╨░╨║╨░╨╖╨░ ╨╡╤Б╤В╤М ╨╕╨╗╨╕ ╨╝╨╛╨│╨╗╨╛ ╨▒╤Л╤В╤М ╤Б╨╛╨╖╨┤╨░╨╜╨╛ ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╨╡ Steam. ╨Ш╤Б╨┐╨╛╨╗╤М╨╖╤Г╨╣ /fpofferresolve ╨Ъ╨Ы╨о╨з accepted|returned ╨┐╨╛╤Б╨╗╨╡ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╨╕╤Б╤В╨╛╤А╨╕╨╕ Steam."
++                call.message.chat.id,
++                "тЭМ ╨Ц╤Г╤А╨╜╨░╨╗ ╨░╤Г╨┤╨╕╤В╨░ ╨╕ ╤Б╨╛╤Б╤В╨╛╤П╨╜╨╕╨╡ ╨╖╨░╨║╨░╨╖╨░ ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╤Б╨╛╤Е╤А╨░╨╜╨╕╤В╤М. "
++                "╨Ю╨┐╨╡╤А╨░╤Ж╨╕╤П ╨╜╨╡ ╤Б╤З╨╕╤В╨░╨╡╤В╤Б╤П ╨▓╤Л╨┐╨╛╨╗╨╜╨╡╨╜╨╜╨╛╨╣; ╨┐╤А╨╛╨▓╨╡╤А╤М ╨╢╤Г╤А╨╜╨░╨╗ ╨┐╨╡╤А╨╡╨┤ ╨┐╨╛╨▓╤В╨╛╤А╨╛╨╝.",
+             )
+             return
+-        if record.get("status") == "retry_required" and not record.get("reservation"):
+-            bot.send_message(message.chat.id, "тЭМ ╨а╨╡╨╖╨╡╤А╨▓╨░ ╤Г╨╢╨╡ ╨╜╨╡╤В; ╨╖╨░╨║╨░╨╖ ╨╛╨╢╨╕╨┤╨░╨╡╤В ╨╜╨╛╨▓╤Л╨╡ ╨┤╨░╨╜╨╜╤Л╨╡, ╨░ ╨╜╨╡ ╤Б╨╜╤П╤В╨╕╨╡ ╤А╨╡╨╖╨╡╤А╨▓╨░.")
++
++    bot.answer_callback_query(call.id, "╨а╨╡╤И╨╡╨╜╨╕╨╡ ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╨╛.")
++    bot.send_message(
++        call.message.chat.id,
++        f"тЬЕ ╨б╨▓╨╡╤А╨║╨░ ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╨░. Operation ID: <code>{audit_entry['operation_id']}</code>; "
++        f"╨╜╨╛╨▓╤Л╨╣ ╤Б╤В╨░╤В╤Г╤Б: <code>{html.escape(audit_entry['new_state'])}</code>.",
++        parse_mode="HTML",
++    )
++
++
++@bot.message_handler(commands=["fpofferresolve"])
++def funpay_offer_resolve_cmd(message):
++    if not _is_reconciliation_admin_message(message):
++        return
++    bot.send_message(
++        message.chat.id,
++        "╨н╤В╨░ ╨╜╨╡╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨░╤П ╨║╨╛╨╝╨░╨╜╨┤╨░ ╨╛╤В╨║╨╗╤О╤З╨╡╨╜╨░. ╨Ш╤Б╨┐╨╛╨╗╤М╨╖╤Г╨╣ /fpuncertain ╨╕ "
++        "/fpdeliveryresolve: ╨╜╤Г╨╢╨╜╤Л offer ID, ╤Б╨▓╨╡╤А╨║╨░ buyer/recipient ╨╕ ╨╛╤В╨┤╨╡╨╗╤М╨╜╨╛╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡.",
++    )
++
++
++@bot.message_handler(commands=["fprelease"])
++def funpay_release_cmd(message):
++    if not _is_reconciliation_admin_message(message):
++        return
++    bot.send_message(
++        message.chat.id,
++        "╨Р╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨╛╨╡ ╤Б╨╜╤П╤В╨╕╨╡ ╤А╨╡╨╖╨╡╤А╨▓╨░ ╨╛╤В╨║╨╗╤О╤З╨╡╨╜╨╛. ╨Ф╨╗╤П ╨╜╨╡╤Г╤Б╨┐╨╡╤И╨╜╨╛╨│╨╛ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В╨░ ╨╕╤Б╨┐╨╛╨╗╤М╨╖╤Г╨╣ "
++        "/fpdeliveryresolve; ╤А╨╡╨╖╨╡╤А╨▓ ╨╛╤Б╤В╨░╨╜╨╡╤В╤Б╤П ╤Г╨┤╨╡╤А╨╢╨░╨╜╨╜╤Л╨╝ ╨┤╨╛ ╨╛╤В╨┤╨╡╨╗╤М╨╜╨╛╨╣ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕ ╨░╨║╤В╨╕╨▓╨╛╨▓.",
++    )
++
++
++@bot.message_handler(commands=["fpassetsrelease"])
++def funpay_assets_release_cmd(message):
++    if not _is_reconciliation_admin_message(message):
++        return
++    parts = (message.text or "").strip().split(maxsplit=4)
++    if (
++        len(parts) != 5
++        or parts[2].lower() != "release"
++        or not parts[3]
++        or not parts[4].strip()
++    ):
++        bot.send_message(
++            message.chat.id,
++            "╨д╨╛╤А╨╝╨░╤В: /fpassetsrelease <╨║╨╗╤О╤З> release <asset_id,asset_id,...> <╨╛╤Б╨╜╨╛╨▓╨░╨╜╨╕╨╡>\n"
++            "╨г╨║╨░╨╖╤Л╨▓╨░╨╣ ╤В╨╛╨╗╤М╨║╨╛ ╨░╨║╤В╨╕╨▓╤Л ╨╕╨╖ ╨╖╨░╨║╨░╨╖╨░, ╨║╨░╨╢╨┤╤Л╨╣ ╨┤╨╛╨╗╨╢╨╡╨╜ ╨▒╤Л╤В╤М ╨▓╤А╤Г╤З╨╜╤Г╤О ╨┐╤А╨╛╨▓╨╡╤А╨╡╨╜ "
++            "╨▓ ╨░╨║╤В╤Г╨░╨╗╤М╨╜╨╛╨╝ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨╛╨╝ Steam-╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╨╡.",
++        )
++        return
++
++    _, order_key, _, asset_ids_text, reason = parts
++    confirmed_asset_ids = asset_ids_text.split(",")
++    try:
++        with SHARED_DATA_LOCK:
++            ASSET_RELEASE_JOURNAL.recover_pending()
++            ledger = load_funpay_orders()
++            db = load_voucher_database()
++            vouchers = db.get("vouchers", {})
++            cache = load_json(CACHE_FILE, {})
++            owners = reserved_asset_owners(ledger["orders"], vouchers)
++            preview = preview_asset_release(
++                ledger,
++                order_key=order_key,
++                admin_id=message.from_user.id,
++                configured_admin_id=db.get("admin_id"),
++                chat_id=message.chat.id,
++                chat_type=message.chat.type,
++                vouchers=vouchers,
++                asset_owners=owners,
++                confirmed_inventory_asset_ids=confirmed_asset_ids,
++                inventory_cache=cache,
++            )
++    except (FunPayOrderLedgerError, AssetReleaseError, AssetReleaseTransactionError):
++        logging.exception("Could not prepare an administrative Steam asset release.")
++        bot.send_message(
++            message.chat.id,
++            "тЭМ ╨Ю╤Б╨▓╨╛╨▒╨╛╨╢╨┤╨╡╨╜╨╕╨╡ ╨╛╤В╨║╨╗╨╛╨╜╨╡╨╜╨╛: ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╤В╤М ╤Ж╨╡╨╗╨╛╤Б╤В╨╜╨╛╤Б╤В╤М ╨╖╨░╨║╨░╨╖╨░, "
++            "╤А╨╡╨╖╨╡╤А╨▓╨░ ╨╕ ╨░╨║╤В╨╕╨▓╨╜╨╛╨│╨╛ ╤Б╨║╨╗╨░╨┤╨░. ╨Ф╨░╨╜╨╜╤Л╨╡ ╨╜╨╡ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╤Л.",
++        )
++        return
++
++    token = uuid.uuid4().hex
++    with pending_funpay_asset_releases_lock:
++        now = time.time()
++        for expired_token, pending in list(pending_funpay_asset_releases.items()):
++            if pending["expires_at"] < now:
++                pending_funpay_asset_releases.pop(expired_token, None)
++        if len(pending_funpay_asset_releases) >= 100:
++            bot.send_message(
++                message.chat.id,
++                "тЭМ ╨б╨╗╨╕╤И╨║╨╛╨╝ ╨╝╨╜╨╛╨│╨╛ ╨╛╨╢╨╕╨┤╨░╤О╤Й╨╕╤Е ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╣. ╨Я╨╛╨▓╤В╨╛╤А╨╕ ╨┐╨╛╨╖╨╢╨╡.",
++            )
+             return
+-        if record.get("status") == "delivered":
+-            bot.send_message(message.chat.id, "тЭМ ╨Э╨╡╨╗╤М╨╖╤П ╤Б╨╜╤П╤В╤М ╤А╨╡╨╖╨╡╤А╨▓ ╤Б ╤Г╨╢╨╡ ╨▓╤Л╨┤╨░╨╜╨╜╨╛╨│╨╛ ╨╖╨░╨║╨░╨╖╨░.")
++        pending_funpay_asset_releases[token] = {
++            "order_key": order_key,
++            "asset_ids": list(preview["asset_ids"]),
++            "reason": reason.strip(),
++            "admin_id": message.from_user.id,
++            "expires_at": now + 300,
++        }
++
++    markup = types.InlineKeyboardMarkup()
++    markup.row(
++        types.InlineKeyboardButton(
++            "тЬЕ ╨Я╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨░╤О ╨▓╨╛╨╖╨▓╤А╨░╤В ╨░╨║╤В╨╕╨▓╨╛╨▓ ╨╕ ╨╛╤Б╨▓╨╛╨▒╨╛╨╢╨┤╨╡╨╜╨╕╨╡",
++            callback_data=f"fpassetsreleaseconfirm:{token}",
++        ),
++        types.InlineKeyboardButton(
++            "╨Ю╤В╨╝╨╡╨╜╨░", callback_data=f"fpassetsreleasecancel:{token}"
++        ),
++    )
++    bot.send_message(
++        message.chat.id,
++        "╨Я╤А╨╛╨▓╨╡╤А╤М, ╤З╤В╨╛ ╨║╨░╨╢╨┤╤Л╨╣ ╨░╨║╤В╨╕╨▓ ╨┤╨╡╨╣╤Б╤В╨▓╨╕╤В╨╡╨╗╤М╨╜╨╛ ╨╜╨░╤Е╨╛╨┤╨╕╤В╤Б╤П ╨▓ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╨╛╨╝ Steam-╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╨╡ "
++        "╨╕ ╨╛╤В╤Б╤Г╤В╤Б╤В╨▓╤Г╨╡╤В ╨▓ ╨╛╤В╨┐╤А╨░╨▓╨╗╨╡╨╜╨╜╤Л╤Е ╨┐╤А╨╡╨┤╨╗╨╛╨╢╨╡╨╜╨╕╤П╤Е.\n"
++        f"╨Ч╨░╨║╨░╨╖: {preview['funpay_order_number']} ({preview['order_key']})\n"
++        f"╨Р╨║╤В╨╕╨▓╤Л: {', '.join(preview['asset_ids'])}\n"
++        f"╨Ю╤Б╨╜╨╛╨▓╨░╨╜╨╕╨╡: {reason.strip()}\n"
++        "╨Я╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡ ╨▓╤Л╨┐╨╛╨╗╨╜╨╕╤В ╨╛╨┤╨╜╤Г ╨░╤В╨╛╨╝╨░╤А╨╜╨╛ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨░╨▓╨╗╨╕╨▓╨░╨╡╨╝╤Г╤О ╨╛╨┐╨╡╤А╨░╤Ж╨╕╤О; "
++        "╨▓ ╨║╤Н╤И╨╡ ╨╜╨░╨╗╨╕╤З╨╕╨╡ ╨░╨║╤В╨╕╨▓╨░ ╨┤╨╛╨║╨░╨╖╨░╤В╨╡╨╗╤М╤Б╤В╨▓╨╛╨╝ ╨▓╨╛╨╖╨▓╤А╨░╤В╨░ ╨╜╨╡ ╤Б╤З╨╕╤В╨░╨╡╤В╤Б╤П.",
++        reply_markup=markup,
++    )
++
++
++@bot.callback_query_handler(
++    func=lambda call: bool(call.data)
++    and call.data.startswith("fpassetsreleasecancel:")
++)
++def cancel_funpay_assets_release(call):
++    if (
++        not call.message
++        or call.message.chat.type != "private"
++        or not call.from_user
++        or call.message.chat.id != call.from_user.id
++        or not _is_reconciliation_admin_message(call.message)
++    ):
++        return
++    token = call.data.split(":", 1)[1]
++    with pending_funpay_asset_releases_lock:
++        pending = pending_funpay_asset_releases.get(token)
++        if pending and pending["admin_id"] == call.from_user.id:
++            pending_funpay_asset_releases.pop(token, None)
++    bot.answer_callback_query(call.id, "╨Ю╨┐╨╡╤А╨░╤Ж╨╕╤П ╨╛╤В╨╝╨╡╨╜╨╡╨╜╨░.")
++    bot.edit_message_reply_markup(
++        call.message.chat.id, call.message.message_id, reply_markup=None
++    )
++
++
++@bot.callback_query_handler(
++    func=lambda call: bool(call.data)
++    and call.data.startswith("fpassetsreleaseconfirm:")
++)
++def confirm_funpay_assets_release(call):
++    if (
++        not call.message
++        or call.message.chat.type != "private"
++        or not call.from_user
++        or call.message.chat.id != call.from_user.id
++        or not _is_reconciliation_admin_message(call.message)
++    ):
++        return
++    token = call.data.split(":", 1)[1]
++    with pending_funpay_asset_releases_lock:
++        pending = pending_funpay_asset_releases.get(token)
++        if (
++            not pending
++            or pending["expires_at"] < time.time()
++            or pending["admin_id"] != call.from_user.id
++        ):
++            pending_funpay_asset_releases.pop(token, None)
++            bot.answer_callback_query(call.id, "╨Я╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╨╡ ╨╛╤В╤Б╤Г╤В╤Б╤В╨▓╤Г╨╡╤В ╨╕╨╗╨╕ ╨╕╤Б╤В╨╡╨║╨╗╨╛.")
+             return
+-        reservation = record.get("reservation")
+-        if reservation:
+-            restored = restore_reservation_to_cache(reservation)
+-            if not restored:
+-                # Never erase the only reservation journal when stock restoration fails.
+-                bot.send_message(
+-                    message.chat.id,
+-                    "тЭМ ╨а╨╡╨╖╨╡╤А╨▓ ╨╜╨╡ ╤Б╨╜╤П╤В: ╨╖╨░╨┐╨╕╤Б╤М ╨╜╨╡╨┐╨╛╨╗╨╜╨░╤П ╨╕╨╗╨╕ ╤Б╨║╨╗╨░╨┤ ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╤М. "
+-                    "╨Ч╨░╨║╨░╨╖ ╨╕ ╤А╨╡╨╖╨╡╤А╨▓ ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╤Л ╨┤╨╗╤П ╤А╤Г╤З╨╜╨╛╨╣ ╨┐╤А╨╛╨▓╨╡╤А╨║╨╕."
+-                )
+-                return
+-        else:
+-            restored = False
++        pending_funpay_asset_releases.pop(token, None)
+ 
+-        record["reservation"] = None
+-        record["status"] = "cancelled"
+-        record["updated_at"] = int(time.time())
+-        record.setdefault("notes", []).append(
+-            "╨а╨╡╨╖╨╡╤А╨▓ ╤Б╨╜╤П╤В ╨░╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А╨╛╨╝ ╤З╨╡╤А╨╡╨╖ /fprelease."
+-            if restored else "╨Ч╨░╨║╨░╨╖ ╨╛╤В╨╝╨╡╨╜╤С╨╜ ╨░╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А╨╛╨╝; ╨░╨║╤В╨╕╨▓╨╜╨╛╨│╨╛ ╤А╨╡╨╖╨╡╤А╨▓╨░ ╨╜╨╡ ╨▒╤Л╨╗╨╛."
++    transaction_id = uuid.uuid4().hex
++    try:
++        with SHARED_DATA_LOCK:
++            ASSET_RELEASE_JOURNAL.recover_pending()
++            db = load_voucher_database()
++            if not is_reconciliation_admin(
++                db.get("admin_id"),
++                call.from_user.id,
++                call.message.chat.id,
++                call.message.chat.type,
++            ):
++                raise AssetReleaseError("╨Я╨╛╨╗╨╜╨╛╨╝╨╛╤З╨╕╤П ╨░╨┤╨╝╨╕╨╜╨╕╤Б╤В╤А╨░╤В╨╛╤А╨░ ╨╕╨╖╨╝╨╡╨╜╨╕╨╗╨╕╤Б╤М.")
++            ledger = load_funpay_orders()
++            vouchers = db.get("vouchers", {})
++            cache = load_json(CACHE_FILE, {})
++            owners = reserved_asset_owners(ledger["orders"], vouchers)
++            updated_ledger, updated_cache, event = build_asset_release_updates(
++                ledger,
++                cache,
++                order_key=pending["order_key"],
++                vouchers=vouchers,
++                asset_owners=owners,
++                confirmed_inventory_asset_ids=pending["asset_ids"],
++                admin_id=call.from_user.id,
++                configured_admin_id=db.get("admin_id"),
++                chat_id=call.message.chat.id,
++                chat_type=call.message.chat.type,
++                reason=pending["reason"],
++                explicit_release=True,
++                restore_assets=restore_reserved_assets,
++                transaction_id=transaction_id,
++            )
++            ASSET_RELEASE_JOURNAL.commit(
++                transaction_id,
++                {
++                    os.path.basename(FP_ORDERS_FILE): updated_ledger,
++                    os.path.basename(CACHE_FILE): updated_cache,
++                },
++            )
++            persisted_ledger = load_funpay_orders()
++            persisted_record = persisted_ledger["orders"][pending["order_key"]]
++            if (
++                persisted_record.get("status")
++                != "delivery_failed_assets_released"
++                or persisted_record.get("delivery_asset_release_operation_id")
++                != event["transaction_id"]
++            ):
++                raise AssetReleaseTransactionError(
++                    "╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╤В╤М ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╨╕╨╡ ╤А╨╡╤И╨╡╨╜╨╕╤П ╨╕ ╨░╤Г╨┤╨╕╤В╨░."
++                )
++    except (
++        AssetReleaseError,
++        AssetReleaseTransactionError,
++        FunPayOrderLedgerError,
++    ):
++        logging.exception("Administrative Steam asset release was not confirmed.")
++        bot.answer_callback_query(call.id, "╨Ю╤Б╨▓╨╛╨▒╨╛╨╢╨┤╨╡╨╜╨╕╨╡ ╨╜╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╛.")
++        bot.send_message(
++            call.message.chat.id,
++            "тЭМ ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨┐╨╛╨┤╤В╨▓╨╡╤А╨┤╨╕╤В╤М ╨╖╨░╨▓╨╡╤А╤И╨╡╨╜╨╕╨╡ ╨╛╤Б╨▓╨╛╨▒╨╛╨╢╨┤╨╡╨╜╨╕╤П. ╨Э╨╡ ╨╖╨░╨┐╤Г╤Б╨║╨░╨╣ ╨┐╨╛╨▓╤В╨╛╤А╨╜╤Г╤О ╨▓╤Л╨┤╨░╤З╤Г. "
++            "╨Я╤А╨╕ ╨╜╨╡╨╖╨░╨▓╨╡╤А╤И╤С╨╜╨╜╨╛╨╣ ╤В╤А╨░╨╜╨╖╨░╨║╤Ж╨╕╨╕ ╨┤╨░╨╜╨╜╤Л╨╡ ╨╛╤Б╤В╨░╤О╤В╤Б╤П ╨╖╨░╨▒╨╗╨╛╨║╨╕╤А╨╛╨▓╨░╨╜╤Л ╨┤╨╛ ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛╨│╨╛ recovery.",
+         )
+-        save_json(FP_ORDERS_FILE, data)
++        return
++
++    bot.answer_callback_query(call.id, "╨а╨╡╨╖╨╡╤А╨▓ ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╨╛╤Б╨▓╨╛╨▒╨╛╨╢╨┤╤С╨╜.")
++    bot.edit_message_reply_markup(
++        call.message.chat.id, call.message.message_id, reply_markup=None
++    )
+     bot.send_message(
+-        message.chat.id,
+-        "тЬЕ ╨а╨╡╨╖╨╡╤А╨▓ ╤Б╨╜╤П╤В ╨╕ ╨║╨░╤А╤В╨╛╤З╨║╨╕ ╨▓╨╛╨╖╨▓╤А╨░╤Й╨╡╨╜╤Л ╨╜╨░ ╤Б╨║╨╗╨░╨┤."
+-        if restored else "тЬЕ ╨Ч╨░╨║╨░╨╖ ╨┐╨╛╨╝╨╡╤З╨╡╨╜ ╨╛╤В╨╝╨╡╨╜╤С╨╜╨╜╤Л╨╝; ╨░╨║╤В╨╕╨▓╨╜╨╛╨│╨╛ ╤А╨╡╨╖╨╡╤А╨▓╨░ ╨╜╨╡ ╨▒╤Л╨╗╨╛."
++        call.message.chat.id,
++        f"тЬЕ ╨а╨╡╨╖╨╡╤А╨▓ ╨╖╨░╨║╨░╨╖╨░ {pending['order_key']} ╨╛╤Б╨▓╨╛╨▒╨╛╨╢╨┤╤С╨╜ ╨┐╨╛╤Б╨╗╨╡ ╨┐╨╛╨┤╤В╨▓╨╡╤А╨╢╨┤╨╡╨╜╨╕╤П Steam-╨╕╨╜╨▓╨╡╨╜╤В╨░╤А╤П.\n"
++        f"Transaction ID: {transaction_id}\n"
++        f"╨Р╨║╤В╨╕╨▓╤Л: {', '.join(event['asset_ids'])}\n"
++        "╨а╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨╖╨░╨┐╨╕╤Б╨░╨╜ ╨▓ hash-chain ╨╢╤Г╤А╨╜╨░╨╗ ╨░╤Г╨┤╨╕╤В╨░; ╨░╨▓╤В╨╛╨╝╨░╤В╨╕╤З╨╡╤Б╨║╨░╤П ╨┐╨╛╨▓╤В╨╛╤А╨╜╨░╤П ╨▓╤Л╨┤╨░╤З╨░ ╨╖╨░╨┐╤А╨╡╤Й╨╡╨╜╨░.",
+     )
+ 
++
+ @bot.message_handler(func=lambda m: m.text == "ЁЯФЧ ╨У╨┤╨╡ ╨▓╨╖╤П╤В╤М ╤В╤А╨╡╨╣╨┤-╤Б╤Б╤Л╨╗╨║╤Г?")
+ def customer_help_tradeurl(message):
+     bot.send_message(
+@@ -3014,16 +4106,17 @@ def set_fp_key(message):
+             bot.send_message(message.chat.id, "ЁЯФ┤ ╨Ъ╨╗╤О╤З FunPay ╨╜╨╡ ╨╖╨░╨┤╨░╨╜. ╨Ю╤В╨┐╤А╨░╨▓╤М: `/fp ╨в╨Т╨Ю╨Щ_GOLDEN_KEY`", parse_mode="Markdown")
+         return
+     key = parts[1].strip()
+-    config = load_json(FP_CONFIG_FILE, {})
+-    config["golden_key"] = key
+-    config["last_raise_ts"] = 0
+-    # Accept one Steam trade URL from chat text or a small FunPay-hosted text attachment.
+-    # External file hosting is never accepted.
+-    config["delivery_input_mode"] = "chat_only"
+-    config["allow_chat_trade_url"] = True
+-    config.setdefault("auto_delivery_funpay", False)
+-    # Do not downgrade workflow_version here: startup migration owns the safety gate.
+-    save_json(FP_CONFIG_FILE, config)
++    with SHARED_DATA_LOCK:
++        config = load_json(FP_CONFIG_FILE, {})
++        config["golden_key"] = key
++        config["last_raise_ts"] = 0
++        # Accept one Steam trade URL from chat text or a small FunPay-hosted text attachment.
++        # External file hosting is never accepted.
++        config["delivery_input_mode"] = "chat_only"
++        config["allow_chat_trade_url"] = True
++        config.setdefault("auto_delivery_funpay", False)
++        # Do not downgrade workflow_version here: startup migration owns the safety gate.
++        save_json(FP_CONFIG_FILE, config)
+     bot.send_message(message.chat.id, "тП│ ╨Я╤А╨╛╨▓╨╡╤А╤П╤О ╨║╨╗╤О╤З `golden_key` ╨╜╨░ FunPay...", parse_mode="Markdown")
+     ok, msg = funpay_ping_and_raise(force_raise=True)
+     if ok:
+@@ -3101,9 +4194,10 @@ def toggle_funpay_auto_delivery(message):
+     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+     if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+         return
+-    cfg = load_json(FP_CONFIG_FILE, {})
+-    cfg["auto_delivery_funpay"] = not (cfg.get("auto_delivery_funpay", False) is True)
+-    save_json(FP_CONFIG_FILE, cfg)
++    with SHARED_DATA_LOCK:
++        cfg = load_json(FP_CONFIG_FILE, {})
++        cfg["auto_delivery_funpay"] = not (cfg.get("auto_delivery_funpay", False) is True)
++        save_json(FP_CONFIG_FILE, cfg)
+     state = "╨Т╨Ъ╨Ы╨о╨з╨Х╨Э╨Р" if cfg["auto_delivery_funpay"] else "╨Т╨л╨Ъ╨Ы╨о╨з╨Х╨Э╨Р"
+     bot.send_message(message.chat.id, f"ЁЯЪж ╨Р╨▓╤В╨╛╨▓╤Л╨┤╨░╤З╨░ FunPay {state}.", reply_markup=build_admin_keyboard())
+ 
+@@ -3112,9 +4206,10 @@ def toggle_funpay_link_input(message):
+     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+     if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+         return
+-    cfg = load_json(FP_CONFIG_FILE, {})
+-    cfg["allow_chat_trade_url"] = not (cfg.get("allow_chat_trade_url", True) is True)
+-    save_json(FP_CONFIG_FILE, cfg)
++    with SHARED_DATA_LOCK:
++        cfg = load_json(FP_CONFIG_FILE, {})
++        cfg["allow_chat_trade_url"] = not (cfg.get("allow_chat_trade_url", True) is True)
++        save_json(FP_CONFIG_FILE, cfg)
+     state = "╨Т╨Ъ╨Ы╨о╨з╨Б╨Э" if cfg["allow_chat_trade_url"] else "╨Т╨л╨Ъ╨Ы╨о╨з╨Х╨Э"
+     bot.send_message(message.chat.id, f"ЁЯУи ╨Я╤А╨╕╤С╨╝ ╤Б╤Б╤Л╨╗╨╛╨║ ╨╕╨╖ ╤З╨░╤В╨░ FunPay {state}.", reply_markup=build_admin_keyboard())
+ 
+@@ -3286,33 +4381,35 @@ def handle_show_cache(message):
+     "ЁЯФ╡ ╨Ъ╨╛╨┤╤Л Playerok (1 ╤Б╨╡╤В)", "ЁЯФ╡ ╨Ъ╨╛╨┤╤Л Playerok (5 ╤Б╨╡╤В╨╛╨▓)"
+ ])
+ def gen_codes_formatted(message):
+-    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+-    if message.chat.id != db["admin_id"]:
+-        return
+-
+     is_playerok = "Playerok" in message.text
+     platform_tag = "playerok" if is_playerok else "funpay"
+     sets_count = 1 if "1 ╤Б╨╡╤В" in message.text else 5
+     count_to_gen = 5 if is_playerok else 10
+ 
+     ready_lines = []
+-    for _ in range(count_to_gen):
+-        code = f"SET{sets_count}-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
+-        db["vouchers"][code] = {
+-            "sets": sets_count,
+-            "used": False,
+-            "platform": platform_tag,
+-            "sent_to_fp": False,
+-            "created_at": int(time.time())
+-        }
+-        if is_playerok:
+-            ready_lines.append(
+-                f"╨Т╨░╤И ╨┐╨╕╨╜-╨║╨╛╨┤ ({sets_count} ╨┐╨╛╨╗╨╜. ╤Б╨╡╤В): {code} | ╨Ф╨╗╤П ╨╝╨│╨╜╨╛╨▓╨╡╨╜╨╜╨╛╨│╨╛ ╨┐╨╛╨╗╤Г╤З╨╡╨╜╨╕╤П ╨║╨░╤А╤В╨╛╤З╨╡╨║ (24/7) ╨▓╨▓╨╡╨┤╨╕╤В╨╡ ╤Н╤В╨╛╤В ╨║╨╛╨┤ ╨╕ ╨▓╨░╤И╤Г ╤В╤А╨╡╨╣╨┤-╤Б╤Б╤Л╨╗╨║╤Г ╨▓ ╨╜╨░╤И╨╡╨╝ ╨▒╨╛╤В╨╡ ╨░╨▓╤В╨╛╨▓╤Л╨┤╨░╤З╨╕ (╨┐╨╛╨╕╤Б╨║ ╨▓ TG: @{BOT_USERNAME}), ╨╗╨╕╨▒╨╛ ╨┐╤А╨╛╤Б╤В╨╛ ╨╜╨░╨┐╨╕╤И╨╕╤В╨╡ ╨▓╨░╤И╤Г ╤В╤А╨╡╨╣╨┤-╤Б╤Б╤Л╨╗╨║╤Г ╤Б╤О╨┤╨░ ╨▓ ╤З╨░╤В ╨╖╨░╨║╨░╨╖╨░!"
+-            )
+-        else:
+-            ready_lines.append(f"{code}")
++    with delivery_lock:
++        db = load_voucher_database()
++        if message.chat.id != db.get("admin_id"):
++            return
++        for _ in range(count_to_gen):
++            code = f"SET{sets_count}-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
++            while code in db["vouchers"]:
++                code = f"SET{sets_count}-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
++            db["vouchers"][code] = {
++                "sets": sets_count,
++                "used": False,
++                "platform": platform_tag,
++                "sent_to_fp": False,
++                "created_at": int(time.time())
++            }
++            if is_playerok:
++                ready_lines.append(
++                    f"╨Т╨░╤И ╨┐╨╕╨╜-╨║╨╛╨┤ ({sets_count} ╨┐╨╛╨╗╨╜. ╤Б╨╡╤В): {code} | ╨Ф╨╗╤П ╨┐╨╛╨╗╤Г╤З╨╡╨╜╨╕╤П ╨║╨░╤А╤В╨╛╤З╨╡╨║ ╨╛╤В╨┐╤А╨░╨▓╤М╤В╨╡ ╤Н╤В╨╛╤В ╨║╨╛╨┤ ╨╕ ╨▓╨░╤И╤Г ╤В╤А╨╡╨╣╨┤-╤Б╤Б╤Л╨╗╨║╤Г ╨▒╨╛╤В╤Г ╨▓ Telegram: @{BOT_USERNAME}. ╨Ь╨╛╨╢╨╜╨╛ ╨╛╤В╨┐╤А╨░╨▓╨╕╤В╤М ╨╕╤Е ╨╛╨┤╨╜╨╕╨╝ ╤Б╨╛╨╛╨▒╤Й╨╡╨╜╨╕╨╡╨╝ ╨╕╨╗╨╕ ╤Б╨╜╨░╤З╨░╨╗╨░ ╨║╨╛╨┤, ╨╖╨░╤В╨╡╨╝ ╤Б╤Б╤Л╨╗╨║╤Г. ╨Э╨╡ ╨╛╤В╨┐╤А╨░╨▓╨╗╤П╨╣╤В╨╡ ╤В╤А╨╡╨╣╨┤-╤Б╤Б╤Л╨╗╨║╤Г ╨▓ ╤З╨░╤В ╤Б╨┤╨╡╨╗╨║╨╕ Playerok тАФ ╨▓╤Л╨┤╨░╤З╨░ ╨╛╤В╤В╤Г╨┤╨░ ╨╜╨╡ ╨▓╤Л╨┐╨╛╨╗╨╜╤П╨╡╤В╤Б╤П."
++                )
++            else:
++                ready_lines.append(f"{code}")
+ 
+-    save_json(DB_FILE, db)
++        save_json(DB_FILE, db)
+ 
+     if is_playerok:
+         out_block = "\n".join(ready_lines)
+@@ -3543,7 +4640,13 @@ def handle_all_messages(message):
+         if code not in db["vouchers"] or db["vouchers"][code]["used"]:
+             bot.send_message(message.chat.id, "тЭМ ╨н╤В╨╛╤В ╨┐╨╕╨╜-╨║╨╛╨┤ ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨╕╨╗╨╕ ╤Г╨╢╨╡ ╨▒╤Л╨╗ ╨░╨║╤В╨╕╨▓╨╕╤А╨╛╨▓╨░╨╜ ╤А╨░╨╜╨╡╨╡!")
+             return
+-        execute_delivery(message.chat.id, code, trade_url, db)
++        execute_delivery(
++            message.chat.id,
++            code,
++            trade_url,
++            db,
++            offer_transport=send_trade_offer,
++        )
+         return
+ 
+     # ╨б╨╗╤Г╤З╨░╨╣ ╨С: ╨Я╤А╨╕╤Б╨╗╨░╨╗╨╕ ╨┐╨╕╨╜-╨║╨╛╨┤ (╨╕╨╗╨╕ ╨┐╨╕╨╜-╨║╨╛╨┤ + ╨╛╤И╨╕╨▒╨╛╤З╨╜╤Г╤О ╤Б╤Б╤Л╨╗╨║╤Г ╨╜╨░ ╨┐╤А╨╛╤Д╨╕╨╗╤М)
+@@ -3573,15 +4676,21 @@ def handle_all_messages(message):
+ def acquire_python_instance_mutex():
+     # This guard also covers direct "py bot.py" launches, outside start.bat.
+     import ctypes
++    from ctypes import wintypes
+ 
+     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+     create_mutex = kernel32.CreateMutexW
+-    create_mutex.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+-    create_mutex.restype = ctypes.c_void_p
+-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+-    kernel32.CloseHandle.restype = ctypes.c_bool
++    create_mutex.argtypes = [
++        ctypes.c_void_p,
++        wintypes.BOOL,
++        wintypes.LPCWSTR,
++    ]
++    create_mutex.restype = wintypes.HANDLE
++    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
++    kernel32.CloseHandle.restype = wintypes.BOOL
+     ctypes.set_last_error(0)
+-    handle = create_mutex(None, True, "Local\\CardBotPythonTelegramPolling")
++    mutex_name = runtime_instance_mutex_name(DATA_DIR)
++    handle = create_mutex(None, True, mutex_name)
+     if not handle:
+         raise ctypes.WinError(ctypes.get_last_error())
+     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+@@ -3590,6 +4699,28 @@ def acquire_python_instance_mutex():
+     return handle
+ 
+ 
++def release_python_instance_mutex(handle):
++    import ctypes
++    from ctypes import wintypes
++
++    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
++    release_mutex = kernel32.ReleaseMutex
++    release_mutex.argtypes = [wintypes.HANDLE]
++    release_mutex.restype = wintypes.BOOL
++    close_handle = kernel32.CloseHandle
++    close_handle.argtypes = [wintypes.HANDLE]
++    close_handle.restype = wintypes.BOOL
++
++    released = release_mutex(handle)
++    release_error = None if released else ctypes.get_last_error()
++    closed = close_handle(handle)
++    close_error = None if closed else ctypes.get_last_error()
++    if release_error is not None:
++        raise ctypes.WinError(release_error)
++    if close_error is not None:
++        raise ctypes.WinError(close_error)
++
++
+ _instance_mutex = acquire_python_instance_mutex()
+ if _instance_mutex is None:
+     logging.error("╨Я╨╛╨▓╤В╨╛╤А╨╜╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜: ╤Г╨╢╨╡ ╤А╨░╨▒╨╛╤В╨░╨╡╤В ╨┤╤А╤Г╨│╨╛╨╣ ╤Н╨║╨╖╨╡╨╝╨┐╨╗╤П╤А Telegram-╨▒╨╛╤В╨░.")
+@@ -3605,8 +4736,9 @@ try:
+     if restart_requested:
+         raise SystemExit(43 if update_restart_requested else 42)
+ finally:
+-    import ctypes
+-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+-    kernel32.CloseHandle.restype = ctypes.c_bool
+-    kernel32.CloseHandle(_instance_mutex)
++    stop_accepting_delivery_transports()
++    wait_for_delivery_transports()
++    try:
++        release_python_instance_mutex(_instance_mutex)
++    except OSError:
++        logging.exception("Could not release the bot instance mutex cleanly.")
+diff --git a/tests/test_playerok_orders.py b/tests/test_playerok_orders.py
+index 3407225..b09a340 100644
+--- a/tests/test_playerok_orders.py
++++ b/tests/test_playerok_orders.py
+@@ -2,6 +2,15 @@
+ 
+ These tests intentionally use only synthetic deal data and never contact Playerok.
+ """
++import ast
++import random
++import string
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock
++
+ from playerok_orders import (
+     active_orders_for_chat,
+     map_item_to_sets,
+@@ -12,6 +21,47 @@ from playerok_orders import (
+ )
+ 
+ 
++def test_generated_playerok_code_routes_buyer_to_supported_telegram_flow():
++    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(
++        encoding="utf-8-sig"
++    )
++    module = ast.parse(source)
++    function = next(
++        node for node in module.body
++        if isinstance(node, ast.FunctionDef) and node.name == "gen_codes_formatted"
++    )
++    function.decorator_list = []
++    bot = SimpleNamespace(send_message=Mock())
++    namespace = {
++        "random": random,
++        "string": string,
++        "time": time,
++        "delivery_lock": threading.RLock(),
++        "load_voucher_database": lambda: {"admin_id": 42, "vouchers": {}},
++        "save_json": Mock(),
++        "DB_FILE": "unused-vouchers.json",
++        "BOT_USERNAME": "card_bot_test",
++        "bot": bot,
++    }
++    exec(
++        compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"),
++        namespace,
++    )
++
++    namespace["gen_codes_formatted"](
++        SimpleNamespace(
++            chat=SimpleNamespace(id=42),
++            text="ЁЯФ╡ ╨Ъ╨╛╨┤╤Л Playerok (1 ╤Б╨╡╤В)",
++        )
++    )
++
++    message = bot.send_message.call_args.args[1]
++    assert "@card_bot_test" in message
++    assert "╨║╨╛╨┤, ╨╖╨░╤В╨╡╨╝ ╤Б╤Б╤Л╨╗╨║╤Г" in message
++    assert "╨▓╤Л╨┤╨░╤З╨░ ╨╛╤В╤В╤Г╨┤╨░ ╨╜╨╡ ╨▓╤Л╨┐╨╛╨╗╨╜╤П╨╡╤В╤Б╤П" in message
++    assert "╨╗╨╕╨▒╨╛ ╨┐╤А╨╛╤Б╤В╨╛ ╨╜╨░╨┐╨╕╤И╨╕╤В╨╡ ╨▓╨░╤И╤Г ╤В╤А╨╡╨╣╨┤-╤Б╤Б╤Л╨╗╨║╤Г ╤Б╤О╨┤╨░ ╨▓ ╤З╨░╤В ╨╖╨░╨║╨░╨╖╨░" not in message
++
++
+ def test_item_mapping_requires_explicit_unique_listing_ids():
+     assert map_item_to_sets("item-one", "item-one", "item-five") == 1
+     assert map_item_to_sets("item-five", "item-one", "item-five") == 5

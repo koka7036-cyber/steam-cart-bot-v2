@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from playerok_orders import (
     active_orders_for_chat,
     map_item_to_sets,
@@ -21,7 +23,8 @@ from playerok_orders import (
 )
 
 
-def test_generated_playerok_code_routes_buyer_to_supported_telegram_flow():
+@pytest.mark.parametrize("username", ["card_bot_test", None])
+def test_generated_playerok_code_requires_confirmed_telegram_bot(username):
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(
         encoding="utf-8-sig"
     )
@@ -40,7 +43,7 @@ def test_generated_playerok_code_routes_buyer_to_supported_telegram_flow():
         "load_voucher_database": lambda: {"admin_id": 42, "vouchers": {}},
         "save_json": Mock(),
         "DB_FILE": "unused-vouchers.json",
-        "BOT_USERNAME": "card_bot_test",
+        "BOT_USERNAME": username,
         "bot": bot,
     }
     exec(
@@ -56,6 +59,11 @@ def test_generated_playerok_code_routes_buyer_to_supported_telegram_flow():
     )
 
     message = bot.send_message.call_args.args[1]
+    if username is None:
+        namespace["save_json"].assert_not_called()
+        assert "Коды Playerok не созданы" in message
+        return
+    namespace["save_json"].assert_called_once()
     assert "@card_bot_test" in message
     assert "код, затем ссылку" in message
     assert "выдача оттуда не выполняется" in message

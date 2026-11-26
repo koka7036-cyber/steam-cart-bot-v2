@@ -64,9 +64,12 @@ class InterProcessFileLock:
             lock_path = Path(self.path)
             if self.create:
                 lock_path.parent.mkdir(parents=True, exist_ok=True)
-                handle = open(lock_path, "a+b")
+                handle = open(lock_path, "a+b", buffering=0)
             else:
-                handle = open(lock_path, "r+b")
+                handle = open(lock_path, "r+b", buffering=0)
+            # Windows can lock a byte past EOF. Lock before writing the sentinel
+            # so concurrent first opens cannot write into another process's lock.
+            self._acquire_os_lock(handle, deadline)
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
                 if not self.create:
@@ -74,15 +77,15 @@ class InterProcessFileLock:
                         f"Read-only lock file is empty: {self.path}"
                     )
                 handle.write(b"\0")
-                handle.flush()
-            self._acquire_os_lock(handle, deadline)
             self._local.handle = handle
             self._local.depth = 1
             return self
         except Exception:
-            if handle is not None:
-                handle.close()
-            self._thread_lock.release()
+            try:
+                if handle is not None:
+                    handle.close()
+            finally:
+                self._thread_lock.release()
             raise
 
     def _acquire_os_lock(self, handle: IO[bytes], deadline: float) -> None:

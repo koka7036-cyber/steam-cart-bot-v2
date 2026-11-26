@@ -6,12 +6,16 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Mapping
 
+from delivery_reconciliation import RECONCILIATION_REQUIRED_STATUSES, requires_order_reconciliation
 from offline_recovery import diagnose_data_directory
 from shared_storage_lock import InterProcessFileLock, SharedDataLockError
+from steam_accounts import normalize_accounts_state, account_session_path, cookie_steam_id
 
 
 REQUIRED_RUNTIME_FILES = (
@@ -22,6 +26,8 @@ REQUIRED_RUNTIME_FILES = (
     "delivery_lifecycle.py",
     "delivery_reconciliation.py",
     "funpay_orders.py",
+    "gengine_supplier.py",
+    "littlefox_supplier.py",
     "offline_recovery.py",
     "operation_guard.py",
     "order_parser.py",
@@ -31,6 +37,7 @@ REQUIRED_RUNTIME_FILES = (
     "runtime_paths.py",
     "sales_analytics.py",
     "shared_storage_lock.py",
+    "steam_guard.py",
     "steam_accounts.py",
     "steam_inventory.py",
     "requirements.txt",
@@ -44,23 +51,16 @@ REQUIRED_PACKAGES = {
     "rsa": "rsa",
     "pyTelegramBotAPI": "telebot",
 }
-SECRET_ENV_VARS = ("TG_TOKEN", "STEAM_PASSWORD", "PLAYEROK_TOKEN")
+SECRET_ENV_VARS = (
+    "TG_TOKEN", "STEAM_PASSWORD", "PLAYEROK_TOKEN", "LITTLEFOX_API_KEY", "GENGINE_API_KEY"
+)
 PRODUCTION_ENV_VARS = (
     "TG_TOKEN",
     "TG_ADMIN_ID",
     "STEAM_ID",
     "STEAM_LOGIN",
-    "STEAM_PASSWORD",
 )
-UNRESOLVED_DELIVERY_STATES = {
-    "sending",
-    "uncertain",
-    "delivery_uncertain",
-    "review",
-    "delivery_failed_review",
-    "refund_review",
-    "identity_review",
-}
+UNRESOLVED_VOUCHER_STATES = RECONCILIATION_REQUIRED_STATUSES | {"sent", "unknown"}
 _STATUSES = ("PASS", "WARN", "FAIL")
 
 
@@ -117,13 +117,13 @@ def _pending_delivery_count(data_dir: Path) -> int | None:
         1
         for record in orders.values()
         if isinstance(record, dict)
-        and record.get("status") in UNRESOLVED_DELIVERY_STATES
+        and requires_order_reconciliation(record)
     )
     pending_vouchers = sum(
         1
         for voucher in vouchers.values()
         if isinstance(voucher, dict)
-        and voucher.get("delivery_state") in UNRESOLVED_DELIVERY_STATES
+        and str(voucher.get("delivery_state")).lower() in UNRESOLVED_VOUCHER_STATES
     )
     return pending_orders + pending_vouchers
 
@@ -337,6 +337,7 @@ def run_preflight(
         )
     )
 
+    config = None
     config_path = runtime / "funpay_config.json"
     if runtime_accessible and config_path.exists():
         config = _read_json_object(config_path)
@@ -372,6 +373,21 @@ def run_preflight(
             manual_intervention=config_status != "PASS",
         )
     )
+    if config is not None:
+        auto_raise = config.get("auto_raise_funpay") is True
+        legacy_delivery = config.get("auto_delivery_funpay") is True
+        checks.append(
+            _check(
+                "funpay_automation_flags",
+                "WARN" if auto_raise or legacy_delivery else "PASS",
+                ("Автоподнятие лотов разрешено в production." if auto_raise else "Автоподнятие лотов выключено.")
+                + (" В конфигурации включён старый флаг автовыдачи, реальная выдача приостановлена."
+                   if legacy_delivery else ""),
+                "Оператору нужно знать, какие фоновые действия разрешены после запуска.",
+                "Проверить флаги локально в funpay_config.json перед запуском.",
+                manual_intervention=auto_raise or legacy_delivery,
+            )
+        )
     playerok_token = str(env.get("PLAYEROK_TOKEN", "")).strip()
     one_mapping = str(env.get("PLAYEROK_ITEM_1_SET_ID", "")).strip()
     five_mapping = str(env.get("PLAYEROK_ITEM_5_SET_ID", "")).strip()
@@ -423,6 +439,29 @@ def run_preflight(
             manual_intervention=session_status != "PASS",
         )
     )
+    accounts_file = runtime / "steam_accounts.json"
+    if runtime_accessible and accounts_file.exists():
+        accounts = normalize_accounts_state(_read_json_object(accounts_file))
+        active = accounts["active"]
+        active_session_ok = False
+        if active:
+            selected = _read_json_object(Path(account_session_path(str(runtime / "steam_sessions"), active)))
+            selected = selected or {}
+            timestamp = selected.get("timestamp")
+            active_session_ok = bool(
+                accounts["accounts"][active]["steam_id"]
+                and cookie_steam_id(selected.get("steamLoginSecure")) == accounts["accounts"][active]["steam_id"]
+                and type(timestamp) in (int, float)
+                and 0 <= time.time() - timestamp < 43200
+            )
+        checks.append(_check(
+            "active_steam_session", "PASS" if active_session_ok else "WARN",
+            "Сессия выбранного аккаунта совпадает с его SteamID и не старше 12 часов."
+            if active_session_ok else "Нет выбранного аккаунта с подходящей свежей сессией.",
+            "Рабочие операции используют сессию выбранного аккаунта, а не общий steam_session.json.",
+            "Выбрать нужный Steam-аккаунт и авторизовать его; сетевую действительность проверить отдельно.",
+            manual_intervention=not active_session_ok,
+        ))
     playerok_orders = runtime / "playerok_orders.json"
     if runtime_accessible and playerok_orders.exists():
         playerok_ledger = _read_json_object(playerok_orders)
@@ -449,6 +488,26 @@ def run_preflight(
             manual_intervention=playerok_ledger_status != "PASS",
         )
     )
+    if runtime_accessible:
+        try:
+            free_bytes = shutil.disk_usage(runtime).free
+        except OSError:
+            disk_status = "WARN"
+            disk_observed = "Не удалось определить свободное место."
+        else:
+            disk_status = "FAIL" if free_bytes == 0 else "WARN" if free_bytes < 100 * 1024**2 else "PASS"
+            disk_observed = f"Свободно на томе runtime: {free_bytes // 1024**2} МиБ."
+        checks.append(
+            _check(
+                "runtime_disk_space",
+                disk_status,
+                disk_observed,
+                "Хранилищам заказов и WAL требуется место для атомарной записи.",
+                "Освободить место на томе или перенести runtime по инструкции восстановления.",
+                manual_intervention=disk_status != "PASS",
+            )
+        )
+
     log_path = runtime / "bot_errors.log"
     if runtime_accessible and log_path.exists():
         log_safe = log_path.is_file() and not log_path.is_symlink() and os.access(log_path, os.R_OK | os.W_OK)
@@ -503,7 +562,7 @@ def run_preflight(
             checks.append(
                 _check(
                     "runtime_storage_diagnosis",
-                    "WARN",
+                    "FAIL" if profile == "production" else "WARN",
                     "Глубокая проверка пропущена: существующий непустой lock-файл отсутствует или небезопасен.",
                     "Создание lock-файла изменило бы runtime-каталог, поэтому Preflight остаётся read-only.",
                     "Повторить диагностику после штатной инициализации каталога или проверить в копии данных.",
@@ -522,7 +581,7 @@ def run_preflight(
                 checks.append(
                     _check(
                         "runtime_storage_diagnosis",
-                        "WARN",
+                        "FAIL" if profile == "production" else "WARN",
                         "Диагностика хранилищ не завершена; runtime может быть занят.",
                         "Без эксклюзивной блокировки нельзя гарантировать согласованный снимок.",
                         "Повторить Preflight в безопасное окно; не запускать восстановление автоматически.",
@@ -532,6 +591,10 @@ def run_preflight(
             else:
                 wal_status = diagnosis["wal"].get("status")
                 highest_risk = diagnosis["summary"].get("highest_risk")
+                reservation_overlap = any(
+                    finding.get("code") == "reserved_assets_in_cache"
+                    for finding in diagnosis["findings"]
+                )
                 storage_status = (
                     "FAIL"
                     if highest_risk in {"CRITICAL", "HIGH"}
@@ -545,7 +608,8 @@ def run_preflight(
                     _check(
                         "runtime_storage_diagnosis",
                         storage_status,
-                        f"WAL: {wal_status}; уровень риска: {highest_risk}; файлов проверено: {diagnosis['summary'].get('checked_files', 0)}.",
+                        f"WAL: {wal_status}; уровень риска: {highest_risk}; файлов проверено: {diagnosis['summary'].get('checked_files', 0)}."
+                        + (" Зарезервированные активы числятся доступными в кэше Steam." if reservation_overlap else ""),
                         "Повреждённые JSON, WAL или резервы могут привести к потере активов либо повторной выдаче.",
                         "При FAIL остановить запуск и сохранить оригиналы; сверить backup и журналы вручную.",
                         manual_intervention=storage_status != "PASS",

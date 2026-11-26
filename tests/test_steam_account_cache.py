@@ -17,6 +17,7 @@ from asset_release_transactions import (
     AssetReleaseTransactionJournal,
 )
 from shared_storage_lock import InterProcessFileLock
+from steam_inventory import complete_inventory_catalog
 from funpay_orders import FunPayOrderLedgerError, _validate_funpay_order_ledger, restore_reserved_assets
 from offline_recovery import create_backup, verify_backup
 from steam_accounts import account_cache_name, bind_legacy_reservations, cache_binding_error, normalize_steam_id
@@ -45,7 +46,7 @@ def test_refresh_switching_a_b_a_persists_separate_caches(tmp_path):
     active = [a]
     pages = [[{"assetid": "1", "classid": "1", "instanceid": "0"}]]
     descriptions = {
-        "1_0": {"name": "card", "tags": [
+        "1_0": {"name": "card", "tradable": 1, "tags": [
             {"internal_name": "item_class_2"},
             {"internal_name": "cardborder_0"},
         ]}
@@ -73,6 +74,7 @@ def test_refresh_switching_a_b_a_persists_separate_caches(tmp_path):
         "load_json": load,
         "save_json": save,
         "collect_inventory_pages": lambda _fetch: (pages[0], descriptions),
+        "complete_inventory_catalog": complete_inventory_catalog,
         "SteamInventoryRateLimitError": type("RateLimit", (Exception,), {}),
         "SteamInventoryPaginationError": type("Pagination", (Exception,), {}),
         "funpay_orders_lock": lock,

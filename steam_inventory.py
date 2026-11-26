@@ -111,3 +111,123 @@ def collect_inventory_pages(
     raise SteamInventoryPaginationError(
         f"Превышен лимит страниц инвентаря Steam ({max_pages}); кэш не обновлён."
     )
+
+
+class SteamCardCatalogError(RuntimeError):
+    """The badge page does not establish an unambiguous complete card catalog."""
+
+
+def parse_badge_card_names(page: str) -> tuple[str, ...]:
+    """Read English badge titles, excluding owned quantities and unrelated text.
+
+    A title must belong to exactly one complete badge card slot. Never infer
+    completeness from inventory counts or accept a login/error/partial page.
+    """
+    from html.parser import HTMLParser
+
+    class Parser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.stack = []
+            self.slot = None
+            self.names = []
+            self.invalid = False
+            self.catalog_depth = None
+            self.catalog_complete = False
+
+        def handle_starttag(self, tag, attrs):
+            if tag != "div":
+                return
+            classes = set(dict(attrs).get("class", "").split())
+            self.stack.append(classes)
+            if "badge_card_set_cards" in classes:
+                if self.catalog_depth is not None or self.catalog_complete:
+                    self.invalid = True
+                self.catalog_depth = len(self.stack)
+            if "badge_card_set_card" in classes:
+                if self.slot is not None or self.catalog_depth is None:
+                    self.invalid = True
+                self.slot = {"depth": len(self.stack), "titles": 0, "text": []}
+            if self.slot is not None and "badge_card_set_title" in classes:
+                self.slot["titles"] += 1
+
+        def handle_data(self, data):
+            if self.slot is None:
+                return
+            inside = self.stack[self.slot["depth"]:]
+            if (any("badge_card_set_title" in c for c in inside)
+                    and not any("badge_card_set_text_qty" in c for c in inside)):
+                self.slot["text"].append(data)
+
+        def handle_endtag(self, tag):
+            if tag != "div":
+                return
+            if not self.stack:
+                self.invalid = True
+                return
+            if self.slot is not None and len(self.stack) == self.slot["depth"]:
+                name = " ".join("".join(self.slot["text"]).split())
+                if self.slot["titles"] != 1 or not name:
+                    self.invalid = True
+                self.names.append(name)
+                self.slot = None
+            if self.catalog_depth == len(self.stack):
+                self.catalog_complete = True
+                self.catalog_depth = None
+            self.stack.pop()
+
+    if not isinstance(page, str) or not page:
+        raise SteamCardCatalogError("Пустая страница каталога карточек.")
+    parser = Parser()
+    parser.feed(page)
+    parser.close()
+    if (parser.invalid or parser.slot is not None or not parser.catalog_complete
+            or parser.catalog_depth is not None
+            or not 5 <= len(parser.names) <= 15
+            or len(set(parser.names)) != len(parser.names)):
+        raise SteamCardCatalogError("Полный каталог карточек Steam не подтверждён.")
+    return tuple(parser.names)
+
+
+def complete_inventory_catalog(games, fetch_badge_page):
+    """Add missing types without inventing assets; retain unverified stock separately."""
+    import copy
+    import re
+    completed = copy.deepcopy(games)
+    catalog = {}
+    for game, cards in completed.items():
+        app_ids = {name.split("-", 1)[0] for name in cards}
+        if len(app_ids) != 1:
+            continue
+        app_id = next(iter(app_ids))
+        if not re.fullmatch(r"[1-9][0-9]*", app_id):
+            continue
+        try:
+            names = parse_badge_card_names(fetch_badge_page(app_id))
+        except SteamCardCatalogError:
+            continue
+        expected = [app_id + "-" + name for name in names]
+        if not set(cards).issubset(expected):
+            continue
+        for name in expected:
+            cards.setdefault(name, [])
+        catalog[game] = {"app_id": app_id, "card_names": expected}
+    return completed, catalog
+
+
+def game_catalog_verified(cache, game, cards):
+    """Legacy caches and malformed/mismatched catalogs never establish full sets."""
+    if not isinstance(cache, dict) or cache.get("card_catalog_version") != 1:
+        return False
+    catalogs = cache.get("card_catalog")
+    entry = catalogs.get(game) if isinstance(catalogs, dict) else None
+    if not isinstance(entry, dict):
+        return False
+    names = entry.get("card_names")
+    app_id = entry.get("app_id")
+    return bool(isinstance(app_id, str) and app_id.isascii() and app_id.isdigit()
+                and int(app_id) > 0 and isinstance(names, list)
+                and 5 <= len(names) <= 15
+                and all(isinstance(n, str) and n.startswith(app_id + "-") for n in names)
+                and len(set(names)) == len(names)
+                and isinstance(cards, dict) and set(cards) == set(names))

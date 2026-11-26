@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -19,11 +20,13 @@ from asset_release_transactions import (
 )
 from delivery_reconciliation import (
     DeliveryReconciliationError,
+    list_unresolved_deliveries,
     validate_admin_audit_log,
 )
 from funpay_orders import (
     FunPayOrderLedgerError,
     _validate_funpay_order_ledger,
+    load_funpay_order_ledger,
     reserved_asset_owners,
 )
 from shared_storage_lock import InterProcessFileLock
@@ -76,6 +79,7 @@ _LIFECYCLE_STATES = {
     "confirmed",
     "delivery_failed_review",
     "delivery_failed_assets_released",
+    "refund_assets_released",
     "refund_review",
     "identity_review",
     "cancelled",
@@ -227,7 +231,7 @@ def _analyze_relationships(
     diagnosis: dict,
     ledger: dict | None,
     vouchers: dict | None,
-    cache: dict | None,
+    cache_ids: set[str] | None,
     recovery_audit_ids: set[str],
     findings: list[dict[str, str]],
 ) -> None:
@@ -305,10 +309,9 @@ def _analyze_relationships(
             )
         )
 
-    if cache is not None and vouchers is not None:
+    if vouchers is not None:
         try:
             owners = reserved_asset_owners(ledger["orders"], vouchers)
-            cache_ids, _ = _validate_cache(cache)
         except FunPayOrderLedgerError as exc:
             findings.append(
                 _risk(
@@ -319,7 +322,7 @@ def _analyze_relationships(
                 )
             )
         else:
-            overlap = set(owners) & cache_ids
+            overlap = set(owners) & cache_ids if cache_ids is not None else set()
             if overlap:
                 findings.append(
                     _risk(
@@ -328,7 +331,7 @@ def _analyze_relationships(
                         "Зарезервированные активы одновременно доступны в кэше: "
                         + ", ".join(sorted(overlap)[:20]),
                         "Не выдавать эти активы; сверить ledger, кэш и Steam вручную.",
-                    )
+                    ) | {"code": "reserved_assets_in_cache"}
                 )
 
 
@@ -495,7 +498,7 @@ def diagnose_data_directory(data_dir: str | os.PathLike[str], *, lock) -> dict:
                             )
                         )
                     released = (
-                        status == "delivery_failed_assets_released"
+                        status in {"delivery_failed_assets_released", "refund_assets_released"}
                         or record.get("delivery_asset_release_operation_id")
                     )
                     if released and record.get("reservation") is not None:
@@ -551,8 +554,7 @@ def diagnose_data_directory(data_dir: str | os.PathLike[str], *, lock) -> dict:
                         )
 
         cache_raw = parsed.get("inventory_cache.json")
-        cache = cache_raw if isinstance(cache_raw, dict) else None
-        cache_ids = set()
+        cache_ids = None
         if cache_raw is not None:
             try:
                 cache_ids, cache_findings = _validate_cache(cache_raw)
@@ -586,7 +588,7 @@ def diagnose_data_directory(data_dir: str | os.PathLike[str], *, lock) -> dict:
                         findings.append(_risk(
                             "HIGH", name, "Зарезервированные активы доступны в кэше.",
                             "Остановить выдачи и проверить владельцев резервов.",
-                        ))
+                        ) | {"code": "reserved_assets_in_cache"})
             except (ValueError, OfflineRecoveryError, FunPayOrderLedgerError) as exc:
                 findings.append(_risk(
                     "HIGH", name, str(exc),
@@ -634,7 +636,7 @@ def diagnose_data_directory(data_dir: str | os.PathLike[str], *, lock) -> dict:
                 diagnosis=wal_diagnosis,
                 ledger=ledger,
                 vouchers=vouchers,
-                cache=cache,
+                cache_ids=cache_ids,
                 recovery_audit_ids=recovery_audit_ids,
                 findings=findings,
             )
@@ -642,11 +644,11 @@ def diagnose_data_directory(data_dir: str | os.PathLike[str], *, lock) -> dict:
                 str(asset_id)
                 for record in ledger.get("orders", {}).values()
                 if isinstance(record, dict)
-                and record.get("status") == "delivery_failed_assets_released"
+                and record.get("status") in {"delivery_failed_assets_released", "refund_assets_released"}
                 for asset_id in record.get("delivery_assets_released", [])
             }
-            missing_released = released_assets - cache_ids
-            if missing_released and cache is not None:
+            missing_released = released_assets - cache_ids if cache_ids is not None else set()
+            if missing_released:
                 findings.append(
                     _risk(
                         "MEDIUM",
@@ -1045,7 +1047,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="mode", required=True)
 
-    for mode in ("diagnose", "report"):
+    for mode in ("diagnose", "report", "reconciliation"):
         command = subparsers.add_parser(mode)
         command.add_argument("--data-dir", required=True, type=Path)
 
@@ -1056,6 +1058,38 @@ def _parser() -> argparse.ArgumentParser:
     verify = subparsers.add_parser("verify")
     verify.add_argument("--backup-dir", required=True, type=Path)
     return parser
+
+
+def _payment_reference(record: dict) -> dict[str, str]:
+    source_chat = "payment_chat_id" if "payment_chat_id" in record else "node_id"
+    fields = {source_chat: "chat_id", "payment_message_id": "message_id"}
+    reference = {}
+    for source, target in fields.items():
+        value = str(record.get(source, ""))
+        if re.fullmatch(r"[0-9]{1,30}", value) and int(value) > 0:
+            reference[target] = value
+    return reference
+
+
+def _reconciliation_timeline(record: dict, decisions: list[dict]) -> list[dict]:
+    events = []
+    for field, event in (
+        ("created_at", "recorded"),
+        ("delivery_attempt_started_at", "last_attempt_started"),
+        ("delivery_attempt_finished_at", "last_attempt_finished"),
+        ("refund_notification_at", "refund_received"),
+    ):
+        timestamp = record.get(field)
+        if type(timestamp) is int and timestamp > 0:
+            events.append({"event": event, "timestamp": timestamp})
+    for decision in decisions:
+        events.append({
+            "event": "operator_decision",
+            "timestamp": decision["timestamp"],
+            "from": decision["old_state"],
+            "to": decision["new_state"],
+        })
+    return sorted(events, key=lambda item: item["timestamp"])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1091,6 +1125,37 @@ def main(argv: list[str] | None = None) -> int:
                         _timestamped_backup_path(args.destination.expanduser().resolve()),
                         lock=lock,
                     )
+                elif args.mode == "reconciliation":
+                    diagnosis = diagnose_data_directory(data_dir, lock=lock)
+                    if diagnosis["wal"]["status"] not in {"idle", "completed"}:
+                        raise OfflineRecoveryError("Сначала проверьте состояние WAL командой diagnose.")
+                    ledger_path = data_dir / "funpay_orders.json"
+                    marker_path = data_dir / ".funpay_orders.json.initialized"
+                    if ledger_path.is_symlink() or marker_path.is_symlink():
+                        raise OfflineRecoveryError("Журнал или маркер являются символической ссылкой.")
+                    ledger = load_funpay_order_ledger(ledger_path, read_only=True)
+                    fields = (
+                        "order_id", "steam_recipient_id", "sender_account", "status",
+                        "created_at", "updated_at", "attempt_started_at", "offer_id", "asset_ids",
+                        "buyer_identity_conflict",
+                    )
+                    unresolved = list_unresolved_deliveries(ledger)
+                    decisions_by_order = {}
+                    for decision in ledger.get("delivery_admin_audit", []):
+                        decisions_by_order.setdefault(decision["order_id"], []).append(decision)
+                    result = {
+                        "mode": "read-only",
+                        "orders": [
+                            {field: item[field] for field in fields} | {
+                                "payment_reference": _payment_reference(ledger["orders"][item["order_key"]]),
+                                "timeline": _reconciliation_timeline(
+                                    ledger["orders"][item["order_key"]],
+                                    decisions_by_order.get(item["order_key"], []),
+                                ),
+                            }
+                            for item in unresolved
+                        ],
+                    }
                 else:
                     result = diagnose_data_directory(data_dir, lock=lock)
         if args.mode == "diagnose":
@@ -1110,6 +1175,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except (
         OfflineRecoveryError,
+        FunPayOrderLedgerError,
+        DeliveryReconciliationError,
         AssetReleaseTransactionError,
         SharedDataLockError,
         OSError,

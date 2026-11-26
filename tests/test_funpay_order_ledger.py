@@ -14,10 +14,11 @@ from funpay_orders import (
     FunPayOrderLedgerError,
     load_funpay_order_ledger,
     load_voucher_reservations,
+    load_voucher_database,
     filter_reserved_assets,
     _validate_funpay_order_ledger,
 )
-from asset_release_transactions import AssetReleaseTransactionJournal
+from asset_release_transactions import AssetReleaseTransactionError, AssetReleaseTransactionJournal
 from shared_storage_lock import InterProcessFileLock
 
 
@@ -841,3 +842,60 @@ def test_interrupted_two_file_reservation_recovers_and_updates_both_checkpoints(
         cache_name,
     }
     assert all(item["state"] == "verified" for item in diagnosis["files"])
+
+@pytest.mark.parametrize("marker_content", [None, b"invalid", b"funpay-order-ledger-v1\n"])
+def test_read_only_ledger_validates_marker_without_repair(tmp_path, marker_content):
+    ledger = tmp_path / "funpay_orders.json"
+    ledger.write_text('{"orders": {}}', encoding="utf-8")
+    marker = tmp_path / ".funpay_orders.json.initialized"
+    if marker_content is not None:
+        marker.write_bytes(marker_content)
+
+    if marker_content == b"funpay-order-ledger-v1\n":
+        assert load_funpay_order_ledger(ledger, read_only=True) == {"orders": {}}
+    else:
+        with pytest.raises(FunPayOrderLedgerError, match="Маркер инициализации"):
+            load_funpay_order_ledger(ledger, read_only=True)
+
+    assert (marker.read_bytes() if marker.exists() else None) == marker_content
+
+@pytest.mark.parametrize("loader,filename", [
+    (load_funpay_order_ledger, "funpay_orders.json"),
+    (load_voucher_database, "vouchers.json"),
+])
+def test_account_cache_prevents_initializing_a_missing_ledger(tmp_path, loader, filename):
+    from steam_accounts import account_cache_name
+
+    cache = tmp_path / account_cache_name("stock-a", "76561198000012345")
+    cache.write_text("{}", encoding="utf-8")
+    initializer = Mock()
+    ledger = tmp_path / filename
+
+    with pytest.raises(FunPayOrderLedgerError, match="уже настроенной"):
+        loader(ledger, initialize=initializer)
+
+    initializer.assert_not_called()
+    assert not ledger.exists()
+    assert not ledger.with_name(f".{filename}.initialized").exists()
+
+
+def test_wal_checkpoint_prevents_recreating_missing_ledger_without_marker(tmp_path):
+    filename = "funpay_orders.json"
+    path = tmp_path / filename
+    lock = InterProcessFileLock(tmp_path / ".test-lock", timeout=3)
+    journal = AssetReleaseTransactionJournal(
+        tmp_path, allowed_targets={filename}, lock=lock,
+    )
+    journal.commit(uuid.uuid4().hex, {filename: {"orders": {}}})
+    checkpoint = journal.path.read_bytes()
+    path.unlink()  # Simulate file loss in this isolated runtime.
+
+    with pytest.raises(AssetReleaseTransactionError, match="WAL"):
+        load_funpay_order_ledger(
+            path, initialize=lambda initial: journal.commit(uuid.uuid4().hex, {filename: initial}),
+        )
+
+    assert not path.exists()
+    assert not (tmp_path / ".funpay_orders.json.initialized").exists()
+    assert journal.path.read_bytes() == checkpoint
+    assert journal.diagnose()["status"] == "integrity_mismatch"

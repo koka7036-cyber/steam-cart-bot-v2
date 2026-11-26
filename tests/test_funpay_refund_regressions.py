@@ -76,6 +76,8 @@ def test_cancelled_order_reservation_is_not_kept_as_open_stock_reservation():
         ("uncertain", None),
         ("delivery_uncertain", None),
         ("sending", None),
+        ("identity_review", None),
+        ("refund_review", None),
         ("created_unconfirmed", None),
         ("created_unconfirmed", "98765"),
         ("offer_pending_confirmation", None),
@@ -201,3 +203,15 @@ def test_refund_preserves_existing_release_for_confirmed_pre_send_failure():
         "test.json": restored_cache,
     }
     save.assert_not_called()
+
+def test_refund_from_other_chat_leaves_order_and_reservation_unchanged():
+    record = {"node_id": "77", "status": "reserved", "reservation": {"asset_ids": ["501"]}}
+    ledger = {"orders": {"fp-order-ABC123": record}}
+    before = copy.deepcopy(ledger)
+    refund, restore, save, journal = _refund_handler(ledger, {})
+
+    assert refund("88", "Возврат заказа #ABC123") == ("chat_mismatch", record)
+    assert ledger == before
+    restore.assert_not_called()
+    save.assert_not_called()
+    journal.commit.assert_not_called()

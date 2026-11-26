@@ -1,7 +1,15 @@
+param([switch]$PreflightOnly)
+
 $ErrorActionPreference = 'Stop'
 $mutex = New-Object System.Threading.Mutex($false, 'Local\CardBotBotSingleInstance')
 $held = $false
 $exitCode = 23
+$pythonCommand = Join-Path $PSScriptRoot '.venv312\Scripts\python.exe'
+$pythonArguments = @()
+if (-not (Test-Path -LiteralPath $pythonCommand -PathType Leaf)) {
+    $pythonCommand = 'py'
+    $pythonArguments = @('-3')
+}
 
 try {
     try {
@@ -24,19 +32,27 @@ try {
             }
         }
 
-        if ($missing.Count -gt 0) {
+        if ($missing.Count -gt 0 -and -not $PreflightOnly) {
             Write-Host ('[ERROR] Missing required Windows environment variables: ' + ($missing -join ', ')) -ForegroundColor Red
             $exitCode = 2
-        } elseif (-not (Get-Command py -ErrorAction SilentlyContinue)) {
+        } elseif (-not (Get-Command $pythonCommand -ErrorAction SilentlyContinue)) {
             Write-Host '[ERROR] Python Launcher py.exe was not found.' -ForegroundColor Red
             $exitCode = 2
         } else {
             [Environment]::SetEnvironmentVariable('STEAM_PASSWORD', '', 'Process')
-            $optionalNames = @('PLAYEROK_TOKEN', 'PLAYEROK_USER_AGENT', 'PLAYEROK_ITEM_1_SET_ID', 'PLAYEROK_ITEM_5_SET_ID')
+            $optionalNames = @('PLAYEROK_TOKEN', 'PLAYEROK_USER_AGENT', 'PLAYEROK_ITEM_1_SET_ID', 'PLAYEROK_ITEM_5_SET_ID', 'LITTLEFOX_API_KEY', 'GENGINE_API_KEY', 'STEAM_MAFILE_PATH')
             foreach ($name in $optionalNames) {
                 $value = [Environment]::GetEnvironmentVariable($name, 'User')
                 if (-not [string]::IsNullOrWhiteSpace($value)) {
                     [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+                }
+            }
+
+            # Use the same owner setting in the diagnostic and normal launch.
+            if ([string]::IsNullOrWhiteSpace($env:TG_ADMIN_ID)) {
+                $adminId = [Environment]::GetEnvironmentVariable('TG_ADMIN_ID', 'User')
+                if (-not [string]::IsNullOrWhiteSpace($adminId)) {
+                    $env:TG_ADMIN_ID = $adminId
                 }
             }
 
@@ -45,8 +61,17 @@ try {
             [Environment]::SetEnvironmentVariable('CARD_BOT_NONINTERACTIVE', '1', 'Process')
             Set-Location -LiteralPath $PSScriptRoot
 
+            if ($PreflightOnly) {
+                $dataDir = $env:CARDBOT_DATA_DIR
+                if ([string]::IsNullOrEmpty($dataDir)) {
+                    $dataDir = $PSScriptRoot
+                }
+                & $pythonCommand @pythonArguments (Join-Path $PSScriptRoot 'production_preflight.py') --project-root $PSScriptRoot --data-dir $dataDir --profile production
+                exit $LASTEXITCODE
+            }
+
             do {
-                & py -3 (Join-Path $PSScriptRoot 'bot.py')
+                & $pythonCommand @pythonArguments (Join-Path $PSScriptRoot 'bot.py')
                 $exitCode = $LASTEXITCODE
 
                 if ($exitCode -eq 43) {

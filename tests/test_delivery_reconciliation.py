@@ -87,6 +87,10 @@ def test_unresolved_delivery_view_is_read_only_and_minimal():
             "buyer": "Buyer Name",
             "buyer_id": "12345",
             "steam_recipient_id": "76561198000000000",
+            "sender_account": None,
+            "buyer_identity_conflict": False,
+            "created_at": None,
+            "updated_at": None,
             "attempt_started_at": 1_700_000_000,
             "status": "delivery_uncertain",
             "asset_ids": ["1001", "1002"],
@@ -96,6 +100,30 @@ def test_unresolved_delivery_view_is_read_only_and_minimal():
     ]
     result[0]["asset_ids"].clear()
     assert ledger == before
+
+
+def test_reserved_order_with_identity_conflict_appears_in_operator_list():
+    ledger = _ledger("reserved")
+    record = ledger["orders"][ORDER_KEY]
+    assert list_unresolved_deliveries(ledger) == []
+
+    record["buyer_identity_conflict"] = True
+
+    summary = list_unresolved_deliveries(ledger)[0]
+    assert summary["status"] == "reserved"
+    assert summary["buyer_identity_conflict"] is True
+    assert summary["asset_ids"] == ["1001", "1002"]
+
+
+def test_unresolved_delivery_shows_only_masked_sender_account():
+    ledger = _ledger()
+    reservation = ledger["orders"][ORDER_KEY]["reservation"]
+    reservation.update(account_id="stock-a", steam_id="76561198000012345")
+
+    summary = list_unresolved_deliveries(ledger)[0]
+
+    assert summary["sender_account"] == "stock-a (SteamID " + "•" * 13 + "2345)"
+    assert "76561198000012345" not in repr(summary)
 
 
 @pytest.mark.parametrize(
@@ -638,3 +666,49 @@ def test_legacy_admin_commands_cannot_resolve_or_release_assets():
     refund_end = source.index("\ndef ", refund_start)
     refund_handler = source[refund_start:refund_end]
     assert '"delivery_failed_review"' in refund_handler
+
+
+def _refund_verification_case():
+    ledger = _ledger("refund_review")
+    record = ledger["orders"][ORDER_KEY]
+    for key in ("delivery_attempt_id", "delivery_attempt_started_at", "delivery_attempts"):
+        record.pop(key)
+    record["funpay_refunded"] = True
+    args = dict(order_key=ORDER_KEY, admin_id=42, verified_buyer_id="12345",
+                verified_recipient_id="76561198000000000", confirmed=True, timestamp=1700000100,
+                evidence={"checked_at":1700000100, **{k: "a"*64 for k in
+                    ("payment_sha256","refund_sha256","inventory_sha256","offers_sha256")}},
+                inventory_asset_ids=["1001","1002"], active_offer_asset_ids=[])
+    return ledger, args
+
+
+def test_refund_verification_audits_without_releasing_or_changing_state():
+    from delivery_reconciliation import record_refund_verification
+    ledger, args = _refund_verification_case()
+    before = copy.deepcopy(ledger["orders"][ORDER_KEY]["reservation"])
+    saved = []
+    event = record_refund_verification(ledger, saved.append, **args)
+    validate_admin_audit_log(ledger)
+    assert ledger["orders"][ORDER_KEY]["reservation"] == before
+    assert ledger["orders"][ORDER_KEY]["status"] == "refund_review"
+    assert event["offer_id"] is None and len(saved) == 1
+
+
+@pytest.mark.parametrize("failure", ["attempt", "offer", "buyer", "recipient", "missing_asset", "pending_offer", "stale", "unconfirmed"])
+def test_refund_verification_rejects_incomplete_or_unsafe_evidence(failure):
+    from delivery_reconciliation import record_refund_verification
+    ledger, args = _refund_verification_case()
+    record = ledger["orders"][ORDER_KEY]
+    if failure == "attempt": record["delivery_attempt_id"] = "old"
+    if failure == "offer": record["steam_trade_offer_id"] = "123"
+    if failure == "buyer": args["verified_buyer_id"] = "999"
+    if failure == "recipient": args["verified_recipient_id"] = "123"
+    if failure == "missing_asset": args["inventory_asset_ids"] = ["1001"]
+    if failure == "pending_offer": args["active_offer_asset_ids"] = ["1001"]
+    if failure == "stale": args["evidence"]["checked_at"] -= 301
+    if failure == "unconfirmed": args["confirmed"] = False
+    before = copy.deepcopy(ledger)
+    saved = []
+    with pytest.raises(DeliveryReconciliationError):
+        record_refund_verification(ledger, saved.append, **args)
+    assert saved == [] and ledger == before

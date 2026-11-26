@@ -63,7 +63,7 @@ def validate_asset_release_audit(ledger: object) -> None:
             isinstance(record, dict)
             and (
                 record.get("delivery_asset_release_operation_id")
-                or record.get("status") == "delivery_failed_assets_released"
+                or record.get("status") in {"delivery_failed_assets_released", "refund_assets_released"}
                 or record.get("delivery_assets_released") is not None
             )
             for record in orders.values()
@@ -106,8 +106,10 @@ def validate_asset_release_audit(ledger: object) -> None:
             or any(not isinstance(asset, str) or not asset.isdigit() for asset in assets)
             or len(assets) != len(set(assets))
             or assets != confirmed_assets
-            or entry.get("old_state") != "delivery_failed_review"
-            or entry.get("new_state") != "delivery_failed_assets_released"
+            or (entry.get("old_state"), entry.get("new_state")) not in {
+                ("delivery_failed_review", "delivery_failed_assets_released"),
+                ("refund_review", "refund_assets_released"),
+            }
             or not isinstance(entry.get("admin_telegram_id"), int)
             or isinstance(entry.get("admin_telegram_id"), bool)
             or entry["admin_telegram_id"] <= 0
@@ -143,7 +145,7 @@ def validate_asset_release_audit(ledger: object) -> None:
             not isinstance(record, dict)
             or record.get("delivery_asset_release_operation_id") != entry["transaction_id"]
             or record.get("status")
-            not in {"delivery_failed_assets_released", "refund_review"}
+            not in {entry["new_state"], "refund_review"}
             or record.get("reservation") is not None
             or record.get("delivery_assets_released") != entry["asset_ids"]
             or record.get("delivery_assets_released_at") != entry["timestamp"]
@@ -156,7 +158,7 @@ def validate_asset_release_audit(ledger: object) -> None:
             isinstance(record, dict)
             and (
                 record.get("delivery_asset_release_operation_id") is not None
-                or record.get("status") == "delivery_failed_assets_released"
+                or record.get("status") in {"delivery_failed_assets_released", "refund_assets_released"}
                 or record.get("delivery_assets_released") is not None
             )
             and (
@@ -195,6 +197,7 @@ def _validate_order_and_reservation(
     confirmed_inventory_asset_ids: list[str],
     inventory_cache: object,
     explicit_release: bool,
+    release_mode: str,
 ) -> tuple[dict, list[str]]:
     if explicit_release is not True:
         raise AssetReleaseError("Требуется явный выбор освобождения.")
@@ -213,14 +216,28 @@ def _validate_order_and_reservation(
         raise AssetReleaseError("Указанный ID заказа не найден.")
     if str(record.get("key") or "") != order_key:
         raise AssetReleaseError("Ключ записи не соответствует исходному заказу.")
-    if record.get("status") != "delivery_failed_review":
-        raise AssetReleaseError("Освобождать можно только заказ delivery_failed_review.")
-    if record.get("funpay_refunded") or record.get("buyer_identity_conflict"):
-        raise AssetReleaseError("Возврат или конфликт личности блокирует освобождение.")
+    if release_mode == "delivery_failed":
+        if record.get("status") != "delivery_failed_review":
+            raise AssetReleaseError("Освобождать можно только заказ delivery_failed_review.")
+        if record.get("funpay_refunded") or record.get("buyer_identity_conflict"):
+            raise AssetReleaseError("Возврат или конфликт личности блокирует освобождение.")
+    elif release_mode == "refund_review":
+        if (record.get("status") != "refund_review"
+                or record.get("funpay_refunded") is not True
+                or record.get("buyer_identity_conflict")):
+            raise AssetReleaseError("Освобождать можно только подтверждённый refund_review.")
+        if any(record.get(field) is not None for field in (
+            "delivery_attempt_id", "delivery_attempts", "delivery_attempt_started_at",
+            "delivery_outcome", "steam_trade_offer_id", "trade_offer_id",
+            "admin_verified_offer_id", "delivered_asset_ids",
+        )):
+            raise AssetReleaseError("Есть признаки попытки выдачи; активы не освобождены.")
+    else:
+        raise AssetReleaseError("Режим освобождения не поддерживается.")
     order_number = str(record.get("funpay_order_number") or "").strip()
     if not order_number or order_key != f"fp-order-{order_number.upper()}":
         raise AssetReleaseError("В записи отсутствует исходный ID заказа FunPay.")
-    if (
+    if release_mode == "delivery_failed" and (
         not str(record.get("delivery_attempt_id") or "").strip()
         or not isinstance(record.get("delivery_attempts"), int)
         or isinstance(record.get("delivery_attempts"), bool)
@@ -236,15 +253,27 @@ def _validate_order_and_reservation(
         item for item in audit
         if isinstance(item, dict) and item.get("order_id") == order_key
     ]
-    if (
+    if release_mode == "delivery_failed":
+        if (
+            not prior_resolution
+            or prior_resolution[-1].get("new_state") != "delivery_failed_review"
+            or prior_resolution[-1].get("verified_buyer_id") != str(record.get("buyer_id") or "")
+            or prior_resolution[-1].get("verified_steam_recipient_id")
+            != str(record.get("steam_partner_id") or "")
+        ):
+            raise AssetReleaseError("Нет проверенного административного решения о неуспехе.")
+    elif (
         not prior_resolution
-        or prior_resolution[-1].get("new_state") != "delivery_failed_review"
+        or prior_resolution[-1].get("old_state") != "refund_review"
+        or prior_resolution[-1].get("new_state") != "refund_review"
+        or prior_resolution[-1].get("offer_id") is not None
         or prior_resolution[-1].get("verified_buyer_id") != str(record.get("buyer_id") or "")
-        or prior_resolution[-1].get("verified_steam_recipient_id")
-        != str(record.get("steam_partner_id") or "")
-        or prior_resolution[-1].get("order_id") != order_key
+        or prior_resolution[-1].get("verified_steam_recipient_id") != str(record.get("steam_partner_id") or "")
+        or not prior_resolution[-1].get("reason", "").startswith(
+            "Refund evidence verified; reservation retained. Evidence SHA256: "
+        )
     ):
-        raise AssetReleaseError("Нет проверенного административного решения о неуспехе.")
+        raise AssetReleaseError("Нет аудированной сверки возврата без отправки.")
 
     reservation = record.get("reservation")
     if not isinstance(reservation, dict):
@@ -344,6 +373,7 @@ def preview_asset_release(
     asset_owners: Mapping[str, str],
     confirmed_inventory_asset_ids: list[str],
     inventory_cache: object,
+    release_mode: str = "delivery_failed",
 ) -> dict[str, Any]:
     if not is_reconciliation_admin(
         configured_admin_id, admin_id, chat_id, chat_type
@@ -357,6 +387,7 @@ def preview_asset_release(
         confirmed_inventory_asset_ids=confirmed_inventory_asset_ids,
         inventory_cache=inventory_cache,
         explicit_release=True,
+        release_mode=release_mode,
     )
     return {
         "order_key": order_key,
@@ -383,6 +414,7 @@ def build_asset_release_updates(
     restore_assets: Callable[[dict, dict], dict | None],
     transaction_id: str | None = None,
     timestamp: int | None = None,
+    release_mode: str = "delivery_failed",
 ) -> tuple[dict, dict, dict]:
     if not is_reconciliation_admin(
         configured_admin_id, admin_id, chat_id, chat_type
@@ -398,6 +430,7 @@ def build_asset_release_updates(
         confirmed_inventory_asset_ids=confirmed_inventory_asset_ids,
         inventory_cache=inventory_cache,
         explicit_release=explicit_release,
+        release_mode=release_mode,
     )
 
     staged_ledger = copy.deepcopy(ledger)
@@ -427,7 +460,7 @@ def build_asset_release_updates(
         "funpay_order_number": str(record["funpay_order_number"]),
         "asset_ids": list(asset_ids),
         "old_state": record["status"],
-        "new_state": "delivery_failed_assets_released",
+        "new_state": "refund_assets_released" if release_mode == "refund_review" else "delivery_failed_assets_released",
         "admin_telegram_id": admin_id,
         "timestamp": event_time,
         "reason": reason.strip(),
@@ -442,7 +475,7 @@ def build_asset_release_updates(
     staged_ledger["delivery_asset_release_audit_head"] = event["entry_hash"]
     staged_ledger["delivery_asset_release_audit_version"] = _RELEASE_AUDIT_VERSION
     staged_record["reservation"] = None
-    staged_record["status"] = "delivery_failed_assets_released"
+    staged_record["status"] = event["new_state"]
     staged_record["delivery_assets_released_at"] = event_time
     staged_record["delivery_asset_release_operation_id"] = txid
     staged_record["delivery_assets_released"] = list(asset_ids)

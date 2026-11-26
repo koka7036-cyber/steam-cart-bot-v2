@@ -81,6 +81,23 @@ def test_diagnose_reports_without_changing_original_runtime_files(tmp_path, monk
     assert not (data_dir / "asset_release_recovery_audit.json").exists()
 
 
+def test_diagnose_reports_malformed_inventory_without_aborting(tmp_path, monkeypatch, capsys):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    cache = data_dir / "inventory_cache.json"
+    _write_json(cache, {"games": []})
+    before = cache.read_bytes()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+
+    assert offline_recovery.main(["diagnose", "--data-dir", str(data_dir)]) == 2
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["summary"]["highest_risk"] == "HIGH"
+    assert any(item["file"] == cache.name and item["risk"] == "HIGH"
+               for item in report["findings"])
+    assert cache.read_bytes() == before
+
+
 def test_diagnose_flags_corrupt_wal_and_missing_runtime_files(tmp_path):
     data_dir = tmp_path / "runtime"
     _sample_runtime(data_dir)
@@ -407,7 +424,7 @@ def test_voucher_wal_checkpoint_is_not_mistaken_for_release_audit(tmp_path):
             ],
         },
         vouchers=None,
-        cache=None,
+        cache_ids=None,
         recovery_audit_ids=set(),
         findings=findings,
     )
@@ -575,7 +592,7 @@ def test_pending_non_release_ledger_wal_does_not_require_release_audit(tmp_path)
         diagnosis={"status": "recoverable", "transaction_id": transaction_id},
         ledger={"orders": {}, "delivery_asset_release_audit": []},
         vouchers=None,
-        cache=None,
+        cache_ids=None,
         recovery_audit_ids=set(),
         findings=findings,
     )
@@ -620,7 +637,7 @@ def test_pending_release_operation_without_hash_chain_entry_is_flagged(tmp_path)
         diagnosis={"status": "recoverable", "transaction_id": transaction_id},
         ledger={"orders": {}, "delivery_asset_release_audit": []},
         vouchers=None,
-        cache=None,
+        cache_ids=None,
         recovery_audit_ids=set(),
         findings=findings,
     )
@@ -630,3 +647,52 @@ def test_pending_release_operation_without_hash_chain_entry_is_flagged(tmp_path)
         and finding.get("risk") == "HIGH"
         for finding in findings
     )
+
+def test_offline_reconciliation_lists_match_fields_without_buyer_name(tmp_path, monkeypatch, capsys):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    ledger = data_dir / "funpay_orders.json"
+    _write_json(ledger, {"orders": {"internal-key": {
+        "status": "identity_review",
+        "funpay_order_number": "ORDER123",
+        "buyer": "private buyer name",
+        "node_id": "88",
+        "payment_chat_id": "77",
+        "payment_message_id": 10,
+        "refund_notification_at": 100,
+        "created_at": 50,
+        "reservation": {"asset_ids": ["501"], "account_id": "stock-a",
+                        "steam_id": "76561198000012345"},
+    }}})
+    before = ledger.read_bytes()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+
+    assert offline_recovery.main(["reconciliation", "--data-dir", str(data_dir)]) == 0
+    output = capsys.readouterr().out
+    order = json.loads(output)["orders"][0]
+    assert order["order_id"] == "ORDER123"
+    assert order["status"] == "identity_review"
+    assert order["asset_ids"] == ["501"]
+    assert order["timeline"] == [
+        {"event": "recorded", "timestamp": 50},
+        {"event": "refund_received", "timestamp": 100},
+    ]
+    assert order["payment_reference"] == {"chat_id": "77", "message_id": "10"}
+    assert "stock-a" in order["sender_account"]
+    assert "private buyer name" not in output
+    assert "76561198000012345" not in output
+    assert ledger.read_bytes() == before
+
+def test_reconciliation_timeline_omits_operator_identity_and_free_text():
+    audit = [{
+        "timestamp": 150, "old_state": "delivery_uncertain", "new_state": "delivery_failed_review",
+        "admin_telegram_id": 12345, "reason": "private note",
+    }]
+    timeline = offline_recovery._reconciliation_timeline(
+        {"created_at": 10, "delivery_attempt_started_at": 100}, audit,
+    )
+    assert [event["timestamp"] for event in timeline] == [10, 100, 150]
+    assert timeline[-1] == {
+        "event": "operator_decision", "timestamp": 150,
+        "from": "delivery_uncertain", "to": "delivery_failed_review",
+    }

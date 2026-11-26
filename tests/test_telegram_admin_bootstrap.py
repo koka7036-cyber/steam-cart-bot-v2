@@ -36,6 +36,7 @@ def _isolated_start_handler(database, configured_admin_id):
         "logging": logging,
         "re": re,
         "bot": bot,
+        "build_admin_start_text": lambda: "admin-start",
         "build_admin_keyboard": lambda: "admin-keyboard",
         "build_customer_keyboard": lambda: "customer-keyboard",
     }

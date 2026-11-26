@@ -27,12 +27,23 @@ def test_telegram_update_handoff_is_written_before_bot_exits():
 
 def test_windows_controller_updates_only_after_python_exits_and_restarts():
     runner = read_project_file("run_bot.ps1")
-    python_launch = runner.index("& py -3 (Join-Path $PSScriptRoot 'bot.py')")
+    python_launch = runner.index("& $pythonCommand @pythonArguments (Join-Path $PSScriptRoot 'bot.py')")
     update_branch = runner.index("if ($exitCode -eq 43)")
     updater_call = runner.index("-File $updateScript -WaitForBot -ExpectedSha $expectedSha")
     assert python_launch < update_branch < updater_call
     assert "while ($exitCode -eq 42)" in runner
     assert "Remove-Item -LiteralPath $requestFile" in runner
+
+
+def test_windows_preflight_only_exits_before_bot_launch():
+    runner = read_project_file("run_bot.ps1")
+    assert "if ($missing.Count -gt 0 -and -not $PreflightOnly)" in runner
+    start = runner.index("if ($PreflightOnly)")
+    launch = runner.index("& $pythonCommand @pythonArguments (Join-Path $PSScriptRoot 'bot.py')")
+    preflight = runner[start:launch]
+    assert "$env:CARDBOT_DATA_DIR" in preflight
+    assert "'production_preflight.py'" in preflight
+    assert "exit $LASTEXITCODE" in preflight
 
 
 def test_updater_revalidates_expected_sha_and_has_a_check_only_mode():
@@ -46,7 +57,7 @@ def test_updater_revalidates_expected_sha_and_has_a_check_only_mode():
 
 def test_updater_checks_candidate_files_before_copy_and_preserves_rollback():
     updater = read_project_file("update_bot.ps1")
-    assert "py -3 -m compileall -q $source.FullName" in updater
+    assert "$pythonCommand @pythonArguments -m compileall -q $source.FullName" in updater
     assert "[System.Management.Automation.Language.Parser]::ParseFile" in updater
     assert "Copy failed; rolling back from" in updater
     assert "WriteAllText($markerTemp" in updater
@@ -165,9 +176,9 @@ def test_dependency_installers_remain_manual_and_are_not_called_by_runtime_entry
     setup = read_project_file("setup_windows.ps1")
     playerok_setup = read_project_file("configure_playerok.ps1")
     playerok_wrapper = read_project_file("configure_playerok.bat")
-    assert "py -3 -m pip install" in setup
+    assert "$pythonCommand @pythonArguments -m pip install" in setup
     assert playerok_setup.index("if ($consent -cne 'YES')") < playerok_setup.index(
-        "py -3 -m pip install"
+        "$pythonCommand @pythonArguments -m pip install"
     )
     assert "configure_playerok.ps1" in playerok_wrapper
 
@@ -396,4 +407,4 @@ def test_funpay_chat_diagnostic_is_admin_only_and_read_only():
 def test_funpay_dashboard_explains_text_attachment_input_mode():
     source = read_project_file("bot.py")
     assert '"chat_only": "💬 Чат + 📎 текстовый файл"' in source
-    assert "небольшим текстовым файлом" in source
+    assert "текстовый файл с одной Steam trade-ссылкой" in source

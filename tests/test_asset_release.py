@@ -18,7 +18,7 @@ from asset_release_transactions import (
     AssetReleaseTransactionJournal,
 )
 from delivery_lifecycle import begin_delivery_attempt
-from delivery_reconciliation import reconcile_delivery
+from delivery_reconciliation import record_refund_verification, reconcile_delivery
 from funpay_orders import (
     FunPayOrderLedgerError,
     _validate_funpay_order_ledger,
@@ -98,6 +98,7 @@ def _build(
     explicit_release=True,
     reason="Проверено в доступном Steam-инвентаре.",
     transaction_id="2" * 32,
+    release_mode="delivery_failed",
 ):
     ledger = copy.deepcopy(_failed_ledger() if ledger is None else ledger)
     cache = copy.deepcopy(_inventory_cache() if cache is None else cache)
@@ -123,6 +124,7 @@ def _build(
         restore_assets=restore_reserved_assets,
         transaction_id=transaction_id,
         timestamp=1_700_000_200,
+        release_mode=release_mode,
     )
 
 
@@ -309,6 +311,102 @@ def test_release_audit_remains_valid_when_refund_moves_order_to_review():
     without_audit.pop("delivery_asset_release_audit_version")
     with pytest.raises(AssetReleaseError, match="аудитом"):
         validate_asset_release_audit(without_audit)
+
+
+def _refund_release_ledger():
+    ledger = _failed_ledger()
+    record = ledger["orders"][ORDER_KEY]
+    record["status"] = "refund_review"
+    record["funpay_refunded"] = True
+    for key in ("delivery_attempt_id", "delivery_attempt_started_at", "delivery_attempts"):
+        record.pop(key)
+    record_refund_verification(
+        ledger,
+        lambda _updated: None,
+        order_key=ORDER_KEY,
+        admin_id=ADMIN_ID,
+        verified_buyer_id="12345",
+        verified_recipient_id="76561198000000000",
+        evidence={"checked_at": 1_700_000_150, **{
+            key: "a" * 64 for key in (
+                "payment_sha256", "refund_sha256", "inventory_sha256", "offers_sha256"
+            )
+        }},
+        inventory_asset_ids=list(ASSET_IDS),
+        active_offer_asset_ids=[],
+        confirmed=True,
+        timestamp=1_700_000_150,
+    )
+    return ledger
+
+
+def test_refund_review_release_restores_assets_atomically_after_audit():
+    ledger = _refund_release_ledger()
+    updated, cache, event = _build(ledger, release_mode="refund_review")
+
+    assert event["old_state"] == "refund_review"
+    assert event["new_state"] == "refund_assets_released"
+    assert updated["orders"][ORDER_KEY]["status"] == "refund_assets_released"
+    assert updated["orders"][ORDER_KEY]["reservation"] is None
+    assert set(event["asset_ids"]) == set(ASSET_IDS)
+    validate_asset_release_audit(updated)
+    assert {asset for cards in cache["games"].values() for assets in cards.values() for asset in assets} == set(ASSET_IDS)
+
+
+def test_refund_review_release_requires_the_latest_refund_audit():
+    ledger = _failed_ledger()
+    record = ledger["orders"][ORDER_KEY]
+    record["status"] = "refund_review"
+    record["funpay_refunded"] = True
+    for key in ("delivery_attempt_id", "delivery_attempt_started_at", "delivery_attempts"):
+        record.pop(key)
+
+    with pytest.raises(AssetReleaseError, match="аудированной сверки"):
+        _build(ledger, release_mode="refund_review")
+
+
+@pytest.mark.parametrize("mutation", [
+    ("attempt", lambda record: record.update(delivery_attempt_id="attempt-9")),
+    ("offer", lambda record: record.update(steam_trade_offer_id="123")),
+    ("owner", lambda record: record.update(buyer_id="999")),
+])
+def test_refund_release_rejects_send_evidence_or_identity_conflict(mutation):
+    name, mutate = mutation
+    ledger = _refund_release_ledger()
+    mutate(ledger["orders"][ORDER_KEY])
+    with pytest.raises(AssetReleaseError):
+        _build(ledger, release_mode="refund_review")
+
+
+def test_refund_release_rejects_delivery_failed_order():
+    ledger = _failed_ledger()
+    with pytest.raises(AssetReleaseError, match="подтверждённый refund_review"):
+        _build(ledger, release_mode="refund_review")
+
+
+def test_refund_release_recovery_is_complete_and_idempotent(tmp_path, monkeypatch):
+    lock = InterProcessFileLock(tmp_path / LOCK_NAME, timeout=2)
+    journal = AssetReleaseTransactionJournal(
+        tmp_path, allowed_targets={LEDGER_NAME, CACHE_NAME}, lock=lock
+    )
+    old_ledger = _refund_release_ledger()
+    old_cache = _inventory_cache()
+    _write_json(tmp_path / LEDGER_NAME, old_ledger)
+    _write_json(tmp_path / CACHE_NAME, old_cache)
+    updated_ledger, updated_cache, event = _build(old_ledger, old_cache, release_mode="refund_review")
+    original_apply = journal._apply_pending
+    with monkeypatch.context() as patch:
+        patch.setattr(journal, "_apply_pending", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("simulated crash")))
+        with pytest.raises(OSError):
+            journal.commit(event["transaction_id"], {LEDGER_NAME: updated_ledger, CACHE_NAME: updated_cache})
+    assert journal.has_pending()
+    monkeypatch.setattr(journal, "_apply_pending", original_apply)
+    assert journal.recover_pending()
+    assert not journal.recover_pending()
+    recovered = _read_json(tmp_path / LEDGER_NAME)
+    assert recovered["orders"][ORDER_KEY]["status"] == "refund_assets_released"
+    validate_asset_release_audit(recovered)
+    assert _read_json(tmp_path / CACHE_NAME) == updated_cache
 
 
 def test_repeated_release_is_rejected_and_released_state_cannot_retry():

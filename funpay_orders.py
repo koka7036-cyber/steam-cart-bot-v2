@@ -24,6 +24,7 @@ from delivery_reconciliation import (
 )
 from asset_release import AssetReleaseError, validate_asset_release_audit
 from operation_guard import require_production_operation
+from steam_accounts import is_account_cache_name
 
 
 OPEN_STATUSES = {"awaiting_input", "input_received", "reserved", "review", "retry_required", "sending", "delivery_uncertain", "refund_review"}
@@ -150,7 +151,9 @@ def _unique_ledger_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def _ensure_initialized_marker(marker_path: Path, content: str, subject: str) -> None:
+def _ensure_initialized_marker(
+    marker_path: Path, content: str, subject: str, *, create: bool = True
+) -> None:
     try:
         marker_content = marker_path.read_text(encoding="ascii")
         if marker_content != content:
@@ -158,8 +161,11 @@ def _ensure_initialized_marker(marker_path: Path, content: str, subject: str) ->
                 f"Маркер инициализации {subject} повреждён."
             )
         return
-    except FileNotFoundError:
-        pass
+    except FileNotFoundError as exc:
+        if not create:
+            raise FunPayOrderLedgerError(
+                f"Маркер инициализации {subject} отсутствует."
+            ) from exc
     except (OSError, UnicodeError) as exc:
         raise FunPayOrderLedgerError(
             f"Не удалось проверить маркер {subject} ({type(exc).__name__})."
@@ -178,10 +184,20 @@ def _ensure_initialized_marker(marker_path: Path, content: str, subject: str) ->
         ) from exc
 
 
+def _has_existing_runtime_data(directory: Path, legacy_paths: tuple[str | Path, ...]) -> bool:
+    if any(os.path.lexists(path) for path in legacy_paths):
+        return True
+    try:
+        return any(is_account_cache_name(entry.name) for entry in directory.iterdir())
+    except FileNotFoundError:
+        return False
+
+
 def load_funpay_order_ledger(
     path: str | Path,
     legacy_state_paths: tuple[str | Path, ...] = (),
     *,
+    read_only: bool = False,
     initialize: Callable[[dict], None] | None = None,
 ) -> dict:
     """Load the ledger; first-run creation requires a WAL-backed initializer."""
@@ -206,7 +222,7 @@ def load_funpay_order_ledger(
             )
         try:
             marker_exists = marker_path.exists()
-            legacy_state_exists = any(Path(state_path).exists() for state_path in legacy_state_paths)
+            legacy_state_exists = _has_existing_runtime_data(ledger_path.parent, legacy_state_paths)
         except OSError as exc:
             raise FunPayOrderLedgerError(
                 f"Не удалось проверить состояние журнала FunPay ({type(exc).__name__})."
@@ -220,7 +236,7 @@ def load_funpay_order_ledger(
                 "Журнал заказов FunPay отсутствует в уже настроенной установке."
             )
         initial_ledger = {"orders": {}}
-        if initialize is not None:
+        if initialize is not None and not read_only:
             initialize(initial_ledger)
             if not ledger_path.is_file():
                 raise FunPayOrderLedgerError(
@@ -241,7 +257,8 @@ def load_funpay_order_ledger(
 
     _validate_funpay_order_ledger(data)
     _ensure_initialized_marker(
-        marker_path, FUNPAY_LEDGER_INIT_CONTENT, "журнала заказов FunPay"
+        marker_path, FUNPAY_LEDGER_INIT_CONTENT, "журнала заказов FunPay",
+        create=not read_only,
     )
     return data
 
@@ -262,9 +279,7 @@ def load_voucher_database(
     except FileNotFoundError:
         try:
             marker_exists = marker_path.exists()
-            legacy_state_exists = any(
-                Path(state_path).exists() for state_path in legacy_state_paths
-            )
+            legacy_state_exists = _has_existing_runtime_data(data_path.parent, legacy_state_paths)
         except OSError as exc:
             raise FunPayOrderLedgerError(
                 f"Не удалось проверить состояние базы кодов ({type(exc).__name__})."
@@ -1129,7 +1144,7 @@ def funpay_cold_start_blockers(orders: dict) -> list[tuple[str, str]]:
             continue
         status = str(record.get("status", "unknown"))
         if (
-            status not in {"completed", "cancelled", "refunded"}
+            status not in {"completed", "cancelled", "refunded", "refund_assets_released", "delivery_failed_assets_released"}
             or record.get("reservation")
             or "delivered_asset_ids" in record
         ):
@@ -1270,10 +1285,28 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
             and not existing.get("steam_trade_offer_id")
             and str(existing.get("node_id")) != str(node_id)
         ):
+            # The order number alone does not establish who owns the new chat.
+            if (
+                not normalized_buyer_id
+                or not normalized_buyer_id.isascii()
+                or not normalized_buyer_id.isdigit()
+                or not normalized_buyer_id.strip("0")
+                or str(existing_buyer_id) != normalized_buyer_id
+            ):
+                return existing, False
+            if existing.get("payment_message_id") and existing.get("node_id"):
+                existing.setdefault("payment_chat_id", str(existing["node_id"]))
             existing["node_id"] = str(node_id)
             existing["buyer"] = buyer
             existing["updated_at"] = int(time.time())
         if existing_buyer_id is None and normalized_buyer_id:
+            if not re.fullmatch(r"[0-9]{1,30}", normalized_buyer_id) or int(normalized_buyer_id) <= 0:
+                return existing, False
+            previous_name = " ".join(str(existing.get("buyer") or "").casefold().split())
+            event_name = " ".join(str(buyer or "").casefold().split())
+            if not previous_name or previous_name != event_name:
+                existing["buyer_identity_conflict"] = True
+                return existing, False
             existing["buyer_id"] = normalized_buyer_id
             existing["updated_at"] = int(time.time())
         return existing, False
@@ -1296,7 +1329,10 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
         "notes": [],
     }
     if buyer_id is not None and str(buyer_id).strip():
-        record["buyer_id"] = str(buyer_id).strip()
+        normalized_buyer_id = str(buyer_id).strip()
+        if not re.fullmatch(r"[0-9]{1,30}", normalized_buyer_id) or int(normalized_buyer_id) <= 0:
+            raise FunPayOrderLedgerError("Invalid buyer identity in payment event.")
+        record["buyer_id"] = normalized_buyer_id
     orders[key] = record
     return record, True
 
@@ -1437,3 +1473,43 @@ def mark_input_received(record: dict, input_kind: str) -> None:
     record["input_received_at"] = int(time.time())
     record["updated_at"] = int(time.time())
     record["status"] = "input_received"
+
+
+def prepare_seller_identity_correction(record: dict, history: dict, seller_id: str) -> dict:
+    """Return a corrected copy; callers must persist under the ledger transaction lock.
+
+    History must come from an authenticated FunPay request for this seller.
+    Keep identity_review and the exact reservation until delivery reconciliation.
+    """
+    seller = str(seller_id)
+    if not re.fullmatch(r"[0-9]{1,30}", seller) or int(seller) <= 0:
+        raise FunPayOrderLedgerError("Invalid authenticated seller identity.")
+    if record.get("status") != "identity_review" or str(record.get("buyer_id")) != seller:
+        raise FunPayOrderLedgerError("Order is not a legacy seller identity conflict.")
+    timeline = parse_funpay_history_payload(history, expected_chat_id=str(record["node_id"]), seller_id=seller)
+    buyer = timeline["buyer_id"]
+    if buyer is None or str(buyer) == seller:
+        raise FunPayOrderLedgerError("Buyer identity is ambiguous.")
+    events = [m for m in timeline["system_events"] if str(m["id"]) == str(record.get("payment_message_id"))]
+    if len(events) != 1 or not record.get("funpay_order_number"):
+        raise FunPayOrderLedgerError("Original payment evidence is missing.")
+    event = events[0]
+    if extract_order_number(event["text"]) != record["funpay_order_number"]:
+        raise FunPayOrderLedgerError("Payment order number does not match.")
+    profile_ids = set(re.findall(r'/users/([0-9]+)(?:/|[?\"\'])', html.unescape(event["html"])))
+    if str(buyer) not in profile_ids or seller in profile_ids:
+        raise FunPayOrderLedgerError("Payment buyer profile is not unambiguous.")
+    corrected = copy.deepcopy(record)
+    corrected["buyer_id"] = str(buyer)
+    corrected["buyer_identity_conflict"] = False
+    corrected["identity_correction"] = {
+        "kind": "seller_id_saved_as_buyer",
+        "previous_buyer_id": seller,
+        "verified_buyer_id": str(buyer),
+        "payment_message_id": str(event["id"]),
+        "chat_id": str(record["node_id"]),
+        "evidence_sha256": hashlib.sha256(event["html"].encode("utf-8")).hexdigest(),
+        "corrected_at": int(time.time()),
+        "delivery_reconciliation_required": True,
+    }
+    return corrected

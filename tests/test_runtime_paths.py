@@ -111,11 +111,15 @@ def test_runtime_instance_mutex_is_machine_wide_and_scoped_to_data_directory(tmp
     handle = object()
     acquire_mutex = Mock(side_effect=lambda: events.append("acquire") or handle)
     namespace = {
+        "SHARED_DATA_LOCK": __import__("contextlib").nullcontext(),
+        "os": SimpleNamespace(path=SimpleNamespace(lexists=lambda path: True)),
+        "DB_FILE": "vouchers.json",
+        "FP_ORDERS_FILE": "funpay_orders.json",
         "acquire_python_instance_mutex": acquire_mutex,
         "threading": SimpleNamespace(Event=Mock(), Thread=thread_factory),
         "funpay_background_worker": Mock(),
         "start_playerok_monitor": Mock(),
-        "bot": SimpleNamespace(infinity_polling=Mock()),
+        "bot": SimpleNamespace(infinity_polling=Mock(), get_me=lambda: SimpleNamespace(username="mock")),
         "restart_requested": False,
         "stop_accepting_delivery_transports": Mock(),
         "wait_for_delivery_transports": Mock(),

@@ -1,4 +1,10 @@
 ﻿$ErrorActionPreference = 'Stop'
+$pythonCommand = Join-Path $PSScriptRoot '.venv312\Scripts\python.exe'
+$pythonArguments = @()
+if (-not (Test-Path -LiteralPath $pythonCommand -PathType Leaf)) {
+    $pythonCommand = 'py'
+    $pythonArguments = @('-3')
+}
 Write-Host ''
 Write-Host 'Playerok monitoring setup' -ForegroundColor Cyan
 Write-Host 'This uses an UNOFFICIAL third-party API client, not an official Playerok SDK.' -ForegroundColor Yellow
@@ -13,7 +19,7 @@ if ($consent -cne 'YES') {
     exit 0
 }
 
-$versionText = & py -3 -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+$versionText = & $pythonCommand @pythonArguments -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
 if ($LASTEXITCODE -ne 0 -or -not $versionText) {
     throw 'Python was not found. The base bot was not changed.'
 }
@@ -29,7 +35,7 @@ if (-not (Test-Path -LiteralPath $requirements -PathType Leaf)) {
     throw 'requirements-playerok.txt is missing. Update the bot first.'
 }
 Write-Host 'Installing the pinned optional SDK. The existing requirements.txt is unchanged.'
-& py -3 -m pip install --disable-pip-version-check --requirement $requirements
+& $pythonCommand @pythonArguments -m pip install --disable-pip-version-check --requirement $requirements
 if ($LASTEXITCODE -ne 0) {
     throw 'Optional SDK installation failed. No Playerok token was saved.'
 }

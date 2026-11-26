@@ -220,3 +220,51 @@ def test_collect_inventory_pages_rejects_assets_without_class_or_instance_id():
                 "more_items": 0,
             }
         )
+
+
+def _badge_page(names):
+    return '<div class="badge_card_set_cards">' + ''.join(
+        '<div class="badge_card_set_card owned"><div class="badge_card_set_text badge_card_set_title ellipsis">'
+        '<div class="badge_card_set_text_qty">(37)</div>' + name + '</div></div>'
+        for name in names) + '</div>'
+
+
+def test_badge_catalog_reads_names_without_quantities():
+    from steam_inventory import parse_badge_card_names
+    names = ["Alpha", "B &amp; C", "Delta", "Echo", "Foxtrot"]
+    assert parse_badge_card_names(_badge_page(names)) == ("Alpha", "B & C", "Delta", "Echo", "Foxtrot")
+
+
+@pytest.mark.parametrize("page", [
+    "<html>Sign in</html>", "", _badge_page(["A"] * 5),
+    _badge_page(["A", "B", "C", "D"]),
+    _badge_page(["A", "B", "C", "D", "E"])[:-6],
+    _badge_page(["A", "B", "C", "D", ""]),
+])
+def test_badge_catalog_rejects_unproven_completeness(page):
+    from steam_inventory import parse_badge_card_names, SteamCardCatalogError
+    with pytest.raises(SteamCardCatalogError):
+        parse_badge_card_names(page)
+
+
+def test_catalog_adds_missing_type_and_rejects_unknown_game():
+    from steam_inventory import complete_inventory_catalog, game_catalog_verified
+    games = {"Game": {"730-" + n: [str(i)] for i, n in enumerate("ABCDE")},
+             "Unknown": {"bad-name": ["9"]}}
+    complete, catalog = complete_inventory_catalog(games, lambda app: _badge_page(list("ABCDEF")))
+    assert complete["Game"]["730-F"] == []
+    assert "730-F" not in games["Game"]
+    cache = {"card_catalog_version": 1, "card_catalog": catalog}
+    assert game_catalog_verified(cache, "Game", complete["Game"])
+    assert not game_catalog_verified(cache, "Game", games["Game"])
+    assert not game_catalog_verified(cache, "Unknown", complete["Unknown"])
+    assert not game_catalog_verified({}, "Game", complete["Game"])
+
+
+def test_unavailable_catalog_does_not_claim_verified_sets():
+    from steam_inventory import complete_inventory_catalog, SteamCardCatalogError
+    games = {"Game": {"730-" + n: [str(i)] for i, n in enumerate("ABCDE")}}
+    def unavailable(app):
+        raise SteamCardCatalogError("offline")
+    complete, catalog = complete_inventory_catalog(games, unavailable)
+    assert complete == games and catalog == {}

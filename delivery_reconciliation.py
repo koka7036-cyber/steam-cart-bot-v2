@@ -10,6 +10,8 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from steam_accounts import is_valid_account_id, mask_steam_id, normalize_steam_id
+
 
 _AUDIT_VERSION = 1
 _AUDIT_GENESIS = "0" * 64
@@ -165,6 +167,21 @@ def validate_admin_audit_log(ledger: object) -> None:
             raise DeliveryReconciliationError("У заказа отсутствует запись аудита.")
 
 
+def requires_order_reconciliation(record: dict) -> bool:
+    status = record.get("status")
+    if not isinstance(status, str):
+        return False
+    return status in RECONCILIATION_REQUIRED_STATUSES or (
+        bool(record.get("buyer_identity_conflict"))
+        and status in {"awaiting_input", "input_received", "reserved", "retry_required"}
+    )
+
+
+def _reconciliation_timestamp(value: object) -> int | None:
+    # Limit to a range supported by the Windows time conversion routines.
+    return value if type(value) is int and 0 < value < 4_102_444_800 else None
+
+
 def list_unresolved_deliveries(ledger: object) -> list[dict[str, Any]]:
     """Return read-only, minimal reconciliation summaries for pending deliveries."""
     if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
@@ -175,7 +192,7 @@ def list_unresolved_deliveries(ledger: object) -> list[dict[str, Any]]:
     for key, record in ledger["orders"].items():
         if not isinstance(record, dict):
             raise DeliveryReconciliationError("В журнале есть некорректная запись заказа.")
-        if record.get("status") not in RECONCILIATION_REQUIRED_STATUSES:
+        if not requires_order_reconciliation(record):
             continue
         reservation = record.get("reservation")
         asset_ids = reservation.get("asset_ids", []) if isinstance(reservation, dict) else []
@@ -184,27 +201,36 @@ def list_unresolved_deliveries(ledger: object) -> list[dict[str, Any]]:
             or not str(asset_id).isdigit() for asset_id in asset_ids
         ):
             raise DeliveryReconciliationError("У заказа некорректен список зарезервированных активов.")
-        started_at = record.get("delivery_attempt_started_at")
         outcome = record.get("delivery_outcome")
         if not isinstance(outcome, str) or outcome not in {"sent", "created_unconfirmed", "failed", "unknown"}:
             outcome = "не зафиксирован"
         offer_id = record.get("steam_trade_offer_id")
         if offer_id is not None and not str(offer_id).isdigit():
             raise DeliveryReconciliationError("Offer ID заказа повреждён.")
+        account_id = reservation.get("account_id") if isinstance(reservation, dict) else None
+        sender_id = normalize_steam_id(reservation.get("steam_id")) if isinstance(reservation, dict) else ""
+        sender_account = (
+            f"{account_id} (SteamID {mask_steam_id(sender_id)})"
+            if is_valid_account_id(account_id) and sender_id else None
+        )
         summaries.append({
             "order_key": str(key),
             "order_id": str(record.get("funpay_order_number") or key),
             "buyer": str(record.get("buyer") or "не указан"),
             "buyer_id": str(record.get("buyer_id") or "не указан"),
             "steam_recipient_id": str(record.get("steam_partner_id") or "не указан"),
-            "attempt_started_at": started_at if isinstance(started_at, int) else None,
+            "sender_account": sender_account,
+            "buyer_identity_conflict": bool(record.get("buyer_identity_conflict")),
+            "created_at": _reconciliation_timestamp(record.get("created_at")),
+            "updated_at": _reconciliation_timestamp(record.get("updated_at")),
+            "attempt_started_at": _reconciliation_timestamp(record.get("delivery_attempt_started_at")),
             "status": str(record.get("status") or "не указан"),
             "asset_ids": [str(asset_id) for asset_id in asset_ids],
             "offer_id": str(offer_id) if offer_id is not None else None,
             "delivery_outcome": outcome,
         })
     summaries.sort(
-        key=lambda item: item["attempt_started_at"] or 0,
+        key=lambda item: item["attempt_started_at"] or item["updated_at"] or item["created_at"] or 0,
         reverse=True,
     )
     return copy.deepcopy(summaries)
@@ -509,6 +535,82 @@ def reconcile_delivery(
         record["admin_verified_offer_id"] = offer_id
     record["delivery_admin_audit_operation_id"] = operation
 
+    persist(staged)
+    ledger.clear()
+    ledger.update(staged)
+    return copy.deepcopy(event)
+
+
+def record_refund_verification(ledger, persist, *, order_key, admin_id,
+                               verified_buyer_id, verified_recipient_id,
+                               evidence, inventory_asset_ids, active_offer_asset_ids,
+                               confirmed=False, timestamp=None):
+    """Audit a manual refund/no-send review without releasing or retrying assets.
+
+    Caller must obtain complete authenticated Steam/FunPay evidence and hold
+    the shared storage lock. Hashes identify those sources, not their truth.
+    """
+    now = int(time.time()) if timestamp is None else timestamp
+    if (confirmed is not True or type(admin_id) is not int or admin_id <= 0
+            or type(now) is not int or not callable(persist)):
+        raise DeliveryReconciliationError("Требуется подтверждённая сверка администратора.")
+    staged = copy.deepcopy(ledger)
+    validate_admin_audit_log(staged)
+    record = staged.get("orders", {}).get(order_key)
+    if (not isinstance(record, dict) or record.get("status") != "refund_review"
+            or record.get("funpay_refunded") is not True
+            or record.get("buyer_identity_conflict")
+            or record.get("key") != order_key):
+        raise DeliveryReconciliationError("Заказ не подходит для сверки возврата.")
+    attempt_fields = ("delivery_attempt_id", "delivery_attempts", "delivery_attempt_started_at",
+                      "delivery_outcome", "steam_trade_offer_id", "trade_offer_id",
+                      "admin_verified_offer_id", "delivered_asset_ids")
+    if any(record.get(field) is not None for field in attempt_fields):
+        raise DeliveryReconciliationError("Есть признаки попытки выдачи; требуется сверка предложения.")
+    if (not isinstance(verified_buyer_id, str)
+            or not re.fullmatch(r"[1-9][0-9]*", verified_buyer_id)
+            or verified_buyer_id != str(record.get("buyer_id"))
+            or not isinstance(verified_recipient_id, str)
+            or not re.fullmatch(r"[1-9][0-9]*", verified_recipient_id)
+            or verified_recipient_id != str(record.get("steam_partner_id"))):
+        raise DeliveryReconciliationError("Не подтверждён покупатель или получатель.")
+    if (not isinstance(evidence, dict)
+            or set(evidence) != {"checked_at", "payment_sha256", "refund_sha256", "inventory_sha256", "offers_sha256"}
+            or type(evidence.get("checked_at")) is not int
+            or not 0 <= now - evidence["checked_at"] <= 300
+            or any(not isinstance(evidence[k], str) or not re.fullmatch(r"[0-9a-f]{64}", evidence[k])
+                   for k in evidence if k != "checked_at")):
+        raise DeliveryReconciliationError("Доказательства неполны или устарели.")
+    def checked_ids(values):
+        if not isinstance(values, (list, set, tuple)) or any(
+            not isinstance(v, str) or not re.fullmatch(r"[1-9][0-9]*", v) for v in values
+        ) or len(set(values)) != len(values):
+            raise DeliveryReconciliationError("Некорректный список активов доказательства.")
+        return set(values)
+    inventory = checked_ids(inventory_asset_ids)
+    active = checked_ids(active_offer_asset_ids)
+    reservation = record.get("reservation")
+    if not isinstance(reservation, dict):
+        raise DeliveryReconciliationError("Резерв отсутствует.")
+    reserved = checked_ids(reservation.get("asset_ids"))
+    if not reserved or not reserved <= inventory or reserved & active:
+        raise DeliveryReconciliationError("Карточки отсутствуют или участвуют в активном предложении.")
+    digest = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+    audit = staged.setdefault("delivery_admin_audit", [])
+    event = {"operation_id": uuid.uuid4().hex, "order_id": order_key,
+             "old_state": "refund_review", "new_state": "refund_review",
+             "admin_telegram_id": admin_id, "verified_buyer_id": verified_buyer_id,
+             "verified_steam_recipient_id": verified_recipient_id,
+             "timestamp": now, "offer_id": None,
+             "reason": "Refund evidence verified; reservation retained. Evidence SHA256: " + digest,
+             "sequence": len(audit) + 1,
+             "previous_hash": staged.get("delivery_admin_audit_head", _AUDIT_GENESIS)}
+    event["entry_hash"] = _entry_digest(event)
+    audit.append(event)
+    staged["delivery_admin_audit_head"] = event["entry_hash"]
+    staged["delivery_admin_audit_version"] = _AUDIT_VERSION
+    record["delivery_admin_audit_operation_id"] = event["operation_id"]
+    validate_admin_audit_log(staged)
     persist(staged)
     ledger.clear()
     ledger.update(staged)

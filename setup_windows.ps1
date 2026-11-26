@@ -1,6 +1,12 @@
 ﻿# One-time setup for Steam Card Bot on Windows 11.
 # Run from the extracted bot folder. This script does not start the bot or send trades.
 $ErrorActionPreference = 'Stop'
+$pythonCommand = Join-Path $PSScriptRoot '.venv312\Scripts\python.exe'
+$pythonArguments = @()
+if (-not (Test-Path -LiteralPath $pythonCommand -PathType Leaf)) {
+    $pythonCommand = 'py'
+    $pythonArguments = @('-3')
+}
 Set-Location -LiteralPath $PSScriptRoot
 
 Write-Host ''
@@ -8,14 +14,14 @@ Write-Host 'Steam Card Bot — первичная настройка' -Foregroun
 Write-Host 'Проверяю Python и устанавливаю зависимости. Торговые операции не запускаются.' -ForegroundColor Gray
 Write-Host ''
 
-$py = Get-Command py -ErrorAction SilentlyContinue
+$py = Get-Command $pythonCommand -ErrorAction SilentlyContinue
 if (-not $py) {
     Write-Host '[ОШИБКА] Не найден Python Launcher (py.exe).' -ForegroundColor Red
     Write-Host 'Установи Python 3.11 или новее с официального сайта python.org и отметь Python Launcher.'
     exit 2
 }
 
-$versionText = (& py -3 --version 2>&1 | Out-String).Trim()
+$versionText = (& $pythonCommand @pythonArguments --version 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) {
     Write-Host '[ОШИБКА] Python 3 не найден через команду py -3.' -ForegroundColor Red
     exit 2
@@ -33,9 +39,9 @@ if (($pythonMajor -lt 3) -or (($pythonMajor -eq 3) -and ($pythonMinor -lt 11))) 
 Write-Host "[OK] $versionText"
 
 Write-Host 'Устанавливаю библиотеки из requirements.txt...'
-& py -3 -m pip install --upgrade pip
+& $pythonCommand @pythonArguments -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось обновить pip.' }
-& py -3 -m pip install -r (Join-Path $PSScriptRoot 'requirements.txt')
+& $pythonCommand @pythonArguments -m pip install -r (Join-Path $PSScriptRoot 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости.' }
 
 function Read-RequiredValue([string]$Label, [string]$Name, [bool]$Secret = $false) {

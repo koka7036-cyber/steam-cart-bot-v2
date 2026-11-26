@@ -247,3 +247,11 @@ requirements.installed.txt
 .bot_update_commit.txt
 update_bot.log
 launcher_start.log
+
+# Local credentials
+*.[mM][aA][fF][iI][lL][eE]
+/для кодекса .txt
+/для кодекса/
+/.venv312/
+/g-engine v2.1 API.html
+/g-engine v2.1 API_files/

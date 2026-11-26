@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$Force,
     [switch]$CheckOnly,
     [switch]$WaitForBot,
@@ -20,6 +20,7 @@ $Marker = Join-Path $Root '.bot_update_commit.txt'
 $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $DeploymentFiles = @(
+    'gengine_supplier.py', 'littlefox_supplier.py', 'steam_guard.py',
     'admin_migration.py', 'bot.py', 'asset_release.py', 'asset_release_transactions.py',
     'delivery_lifecycle.py', 'delivery_reconciliation.py', 'funpay_orders.py',
     'offline_recovery.py', 'operation_guard.py', 'order_parser.py',
@@ -33,6 +34,7 @@ $DeploymentFiles = @(
 )
 
 $RequiredDeploymentFiles = @(
+    'gengine_supplier.py', 'littlefox_supplier.py', 'steam_guard.py',
     'admin_migration.py', 'bot.py', 'asset_release.py', 'asset_release_transactions.py',
     'delivery_lifecycle.py', 'delivery_reconciliation.py', 'funpay_orders.py',
     'offline_recovery.py', 'operation_guard.py', 'order_parser.py',
@@ -417,11 +419,17 @@ try {
             throw 'The downloaded archive is missing deployment files; installed files were not changed.'
         }
 
-        $py = Get-Command py -ErrorAction SilentlyContinue
+        $pythonCommand = Join-Path $PSScriptRoot '.venv312\Scripts\python.exe'
+        $pythonArguments = @()
+        if (-not (Test-Path -LiteralPath $pythonCommand -PathType Leaf)) {
+            $pythonCommand = 'py'
+            $pythonArguments = @('-3')
+        }
+        $py = Get-Command $pythonCommand -ErrorAction SilentlyContinue
         if (-not $py) {
             throw 'Python Launcher py.exe was not found. Installed files were not changed.'
         }
-        & py -3 -m compileall -q $source.FullName
+        & $pythonCommand @pythonArguments -m compileall -q $source.FullName
         if ($LASTEXITCODE -ne 0) {
             throw 'Python compile check failed. Installed files were not changed.'
         }
