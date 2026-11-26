@@ -17,6 +17,7 @@ import pytest
 from delivery_reconciliation import (
     DeliveryReconciliationError,
     RECONCILIATION_REQUIRED_STATUSES,
+    requires_order_reconciliation,
 )
 from funpay_orders import FunPayOrderLedgerError
 
@@ -48,6 +49,7 @@ def _function_from_bot(name, globals_override=None):
         "SteamCardCatalogError": SteamCardCatalogError,
         "require_production_operation": require_production_operation,
         "RECONCILIATION_REQUIRED_STATUSES": RECONCILIATION_REQUIRED_STATUSES,
+        "requires_order_reconciliation": requires_order_reconciliation,
     }
     if name == "record_funpay_buyer_input":
         namespace.update({
@@ -3720,18 +3722,18 @@ def test_funpay_dashboard_counts_refund_and_identity_reviews():
         "load_funpay_orders": lambda: {"orders": {
             "refund": {"status": "refund_review"},
             "identity": {"status": "identity_review"},
+            "conflict": {"status": "reserved", "buyer_identity_conflict": True},
         }},
         "load_verified_inventory_cache": lambda: (None, None, "unavailable"),
         "apply_reserved_assets_to_cache": lambda cache, orders: cache,
         "count_available_sets": lambda cache: (0, None),
         "AssetReleaseTransactionError": AssetReleaseTransactionError,
         "FunPayOrderLedgerError": FunPayOrderLedgerError,
-        "RECONCILIATION_REQUIRED_STATUSES": {"refund_review", "identity_review"},
         "fp_state": {},
         "html": __import__("html"),
     })
 
-    assert "🛡 Требуют проверки: <b>2</b>" in dashboard()
+    assert "🛡 Требуют проверки: <b>3</b>" in dashboard()
 
 
 def test_sales_dashboard_excludes_order_reserved_cards_from_available_sets():
