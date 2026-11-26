@@ -279,6 +279,29 @@ def test_unresolved_delivery_is_warned_and_invalid_mode_fails(tmp_path, order_st
     )["status"] == "FAIL"
 
 
+def test_preflight_warns_when_reserved_funpay_order_has_no_active_steam_session(tmp_path):
+    project = tmp_path / "project"
+    runtime = tmp_path / "runtime"
+    _project(project)
+    _ready_runtime(runtime)
+    (runtime / "steam_accounts.json").write_text(
+        json.dumps({"active": "selected", "accounts": {
+            "selected": {"steam_id": "76561198000000000", "asf_bot": "selected"}
+        }}), encoding="utf-8",
+    )
+    (runtime / "funpay_orders.json").write_text(json.dumps({"orders": {
+        "private-order-id": {"status": "reserved"}
+    }}), encoding="utf-8")
+    report = production_preflight.run_preflight(
+        project, runtime, profile="production", environ=_production_env(),
+        dependency_finder=_all_packages,
+    )
+    check = next(item for item in report["checks"] if item["check"] == "reserved_order_readiness")
+    assert check["status"] == "WARN"
+    assert "1" in check["observed"]
+    assert "private-order-id" not in json.dumps(report)
+
+
 def test_unsupported_python_version_fails(tmp_path):
     project = tmp_path / "project"
     runtime = tmp_path / "runtime"

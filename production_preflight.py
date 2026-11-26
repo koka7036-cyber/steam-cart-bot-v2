@@ -466,6 +466,28 @@ def run_preflight(
             "Выбрать нужный Steam-аккаунт и авторизовать его; сетевую действительность проверить отдельно.",
             manual_intervention=not active_session_ok,
         ))
+        reserved_count = 0
+        ledger = _read_json_object(runtime / "funpay_orders.json")
+        if ledger and isinstance(ledger.get("orders"), dict):
+            reserved_count = sum(
+                1 for record in ledger["orders"].values()
+                if isinstance(record, dict) and record.get("status") == "reserved"
+            )
+        reserved_status = "PASS" if reserved_count == 0 or active_session_ok else "WARN"
+        checks.append(_check(
+            "reserved_order_readiness",
+            reserved_status,
+            (
+                "Нет заказов в статусе reserved."
+                if reserved_count == 0
+                else f"Заказов reserved: {reserved_count}; выбранная Steam-сессия готова для следующей проверки."
+                if active_session_ok
+                else f"Заказов reserved: {reserved_count}; готовая свежая сессия выбранного Steam-аккаунта отсутствует."
+            ),
+            "Зарезервированный заказ нельзя безопасно продолжать без сессии именно выбранного аккаунта.",
+            "Авторизовать выбранный Steam-аккаунт в контролируемом режиме; выдача автоматически не запускается.",
+            manual_intervention=reserved_status != "PASS",
+        ))
     playerok_orders = runtime / "playerok_orders.json"
     if runtime_accessible and playerok_orders.exists():
         playerok_ledger = _read_json_object(playerok_orders)
