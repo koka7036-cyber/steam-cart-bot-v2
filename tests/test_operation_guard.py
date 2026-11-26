@@ -4091,7 +4091,6 @@ def test_steam_login_uses_matching_mafile_when_asf_cannot_provide_code(monkeypat
                     "url": "https://steamcommunity.com/login/settoken",
                     "params": {"nonce": "private-refresh-test"},
                 }]})
-            transfer_calls.append((url, kwargs))
             return FakeWebResponse()
 
         def get(self, url, **kwargs):
@@ -4155,7 +4154,7 @@ def test_steam_login_uses_matching_mafile_when_asf_cannot_provide_code(monkeypat
     assert "access-test" not in json.dumps(saved)
     assert len(transfer_calls) == 1
     assert transfer_calls[0][0] == "https://steamcommunity.com/login/settoken"
-    assert "data" in transfer_calls[0][1]
+    assert "params" in transfer_calls[0][1]
     guard.assert_called_once_with(
         "private-account.mafile",
         expected_steam_id="76561198000000001",
