@@ -1447,6 +1447,7 @@ def record_funpay_buyer_input(
             if record.get("status") not in {
                 "awaiting_input", "input_received", "reserved", "review",
                 "retry_required", "sending", "delivery_uncertain", "refund_review",
+                "identity_review",
             }:
                 return record, "duplicate", "Выбранный заказ уже закрыт."
         else:

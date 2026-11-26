@@ -1390,6 +1390,15 @@ def test_replayed_payment_conflict_preserves_ownership_and_blocks_delivery():
     assert record == {**before, "buyer_identity_conflict": True}
     transport.assert_not_called()
 
+    record["status"] = "identity_review"
+    _, result, _ = record_input(
+        "77", "https://steamcommunity.com/tradeoffer/new/?partner=222&token=Fake5678",
+        "chat_trade_url", selected_order_key=record["key"], buyer_name="Original",
+        buyer_id="555", offer_transport=transport,
+    )
+    assert result == "identity_review"
+    transport.assert_not_called()
+
 
 def test_funpay_unconfirmed_offer_remains_blocked_after_restart_and_replays():
     import contextlib
