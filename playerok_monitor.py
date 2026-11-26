@@ -418,9 +418,13 @@ class PlayerokMonitor:
                 "has_trade_url": has_trade_url,
                 "seen_at": int(time.time()),
             }
+            result = await asyncio.to_thread(self._on_event, payload)
+            if result is False:
+                # A failed ledger write must stop the listener rather than
+                # acknowledging an event that was not durably recorded.
+                raise RuntimeError("EventProcessingFailed")
             with self._lock:
                 self._state["last_event_at"] = payload["seen_at"]
-            await asyncio.to_thread(self._on_event, payload)
 
         event_routes = (
             ("on_item_paid", "ITEM_PAID"),
