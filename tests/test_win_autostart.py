@@ -91,3 +91,12 @@ def test_funpay_order_admin_commands_check_sender_identity():
         end = source.index("@bot.", start)
         handler = source[start:end]
         assert 'message.from_user.id != db.get("admin_id")' in handler
+
+
+def test_admin_navigation_requires_private_chat_and_sender_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index("# Admin navigation is handled here")
+    end = source.index("        if text ==", start)
+    block = source[start:end]
+    assert 'message.chat.type == "private"' in block
+    assert 'message.from_user.id == db.get("admin_id")' in block

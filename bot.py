@@ -3951,8 +3951,15 @@ def handle_all_messages(message):
             return
 
     # Admin navigation is handled here so all existing actions can reuse
-    # build_admin_keyboard() and return to the currently open submenu.
-    if message.chat.id == db.get("admin_id"):
+    # build_admin_keyboard() and return to the currently open submenu. Require
+    # both identities and a private chat before dispatching admin actions.
+    if (
+        message.chat
+        and message.chat.type == "private"
+        and message.chat.id == db.get("admin_id")
+        and message.from_user
+        and message.from_user.id == db.get("admin_id")
+    ):
         section_buttons = {
             "📦 Склад и коды": "stock",
             "📦 Склад": "stock",
