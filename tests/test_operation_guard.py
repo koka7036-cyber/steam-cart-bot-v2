@@ -1340,6 +1340,50 @@ def test_replayed_payment_with_different_buyer_preserves_delivery_state(status, 
         assert result == record["status"] == "delivery_uncertain"
 
 
+def test_replayed_payment_fills_missing_payment_evidence_without_overwriting_it():
+    import contextlib
+    import funpay_orders
+
+    record = {
+        "key": "fp-order-ABC123", "node_id": "77", "buyer": "Buyer",
+        "buyer_id": "555", "status": "awaiting_input", "reservation": None,
+    }
+    data = {"orders": {record["key"]: record}}
+    saved = []
+
+    def save(_path, value):
+        saved.append(value)
+
+    def reserve(order, _data):
+        order["status"] = "reserved"
+        return True, "ok"
+
+    register = _function_from_bot("register_funpay_payment", {
+        "funpay_orders_lock": contextlib.nullcontext(),
+        "load_funpay_orders": lambda: data,
+        "extract_order_number": funpay_orders.extract_order_number,
+        "register_payment": funpay_orders.register_payment,
+        "save_json": save, "FP_ORDERS_FILE": "unused",
+        "reserve_funpay_order": reserve, "logging": logging,
+    })
+
+    result, created = register(
+        "77", "Buyer", "Заказ #ABC123 оплачен", 1, 1,
+        buyer_id="555", payment_message_id=42,
+    )
+    assert result is record and not created
+    assert record["payment_chat_id"] == "77"
+    assert record["payment_message_id"] == 42
+
+    result, created = register(
+        "77", "Buyer", "Заказ #ABC123 оплачен повторно", 1, 1,
+        buyer_id="555", payment_message_id=43,
+    )
+    assert result is record and not created
+    assert record["payment_message_id"] == 42
+    assert saved
+
+
 def test_replayed_payment_conflict_preserves_ownership_and_blocks_delivery():
     import contextlib
     import copy

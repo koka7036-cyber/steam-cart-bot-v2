@@ -1248,9 +1248,12 @@ def register_funpay_payment(
         if (
             not record.get("buyer_identity_conflict")
             and str(record.get("node_id")) == str(node_id)
-            and (created or record.get("payment_chat_id") not in (None, str(node_id)))
+            and (created or record.get("payment_message_id") is None
+                 or record.get("payment_chat_id") not in (None, str(node_id)))
             and type(payment_message_id) is int
             and payment_message_id > 0
+            and (record.get("payment_message_id") is None
+                 or record.get("payment_message_id") == payment_message_id)
         ):
             record["payment_chat_id"] = str(node_id)
             record["payment_message_id"] = payment_message_id
