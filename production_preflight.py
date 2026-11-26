@@ -104,7 +104,7 @@ def _read_json_object(path: Path) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def _pending_delivery_count(data_dir: Path) -> int | None:
+def _pending_delivery_summary(data_dir: Path) -> tuple[int, dict[str, int]] | None:
     ledger = _read_json_object(data_dir / "funpay_orders.json")
     database = _read_json_object(data_dir / "vouchers.json")
     if ledger is None or database is None:
@@ -113,19 +113,23 @@ def _pending_delivery_count(data_dir: Path) -> int | None:
     vouchers = database.get("vouchers")
     if not isinstance(orders, dict) or not isinstance(vouchers, dict):
         return None
-    pending_orders = sum(
-        1
-        for record in orders.values()
-        if isinstance(record, dict)
-        and requires_order_reconciliation(record)
-    )
-    pending_vouchers = sum(
-        1
-        for voucher in vouchers.values()
-        if isinstance(voucher, dict)
-        and str(voucher.get("delivery_state")).lower() in UNRESOLVED_VOUCHER_STATES
-    )
-    return pending_orders + pending_vouchers
+    by_kind: dict[str, int] = {}
+    for record in orders.values():
+        if isinstance(record, dict) and requires_order_reconciliation(record):
+            status = str(record.get("status") or "unknown")
+            by_kind[status] = by_kind.get(status, 0) + 1
+    for voucher in vouchers.values():
+        if isinstance(voucher, dict):
+            state = str(voucher.get("delivery_state") or "unknown").lower()
+            if state in UNRESOLVED_VOUCHER_STATES:
+                key = f"voucher:{state}"
+                by_kind[key] = by_kind.get(key, 0) + 1
+    return sum(by_kind.values()), by_kind
+
+
+def _pending_delivery_count(data_dir: Path) -> int | None:
+    summary = _pending_delivery_summary(data_dir)
+    return None if summary is None else summary[0]
 
 
 def run_preflight(
@@ -576,7 +580,8 @@ def run_preflight(
             try:
                 with runtime_lock:
                     diagnosis = diagnose_data_directory(runtime, lock=runtime_lock)
-                    pending = _pending_delivery_count(runtime)
+                    pending_summary = _pending_delivery_summary(runtime)
+                    pending = None if pending_summary is None else pending_summary[0]
             except (OSError, SharedDataLockError, RuntimeError):
                 checks.append(
                     _check(
@@ -625,7 +630,16 @@ def run_preflight(
                         (
                             "Не удалось безопасно прочитать FunPay ledger."
                             if pending is None
-                            else f"Незавершённых или неоднозначных заказов: {pending}."
+                            else (
+                                f"Незавершённых или неоднозначных операций: {pending}."
+                                + (
+                                    " Категории: " + ", ".join(
+                                        f"{name}={count}"
+                                        for name, count in sorted(pending_summary[1].items())
+                                    ) + "."
+                                    if pending_summary and pending_summary[1] else ""
+                                )
+                            )
                         ),
                         "Неопределённые выдачи требуют сверки и не должны автоматически повторяться.",
                         "При наличии записей выполнить отдельную ручную сверку; не запускать retry автоматически.",
