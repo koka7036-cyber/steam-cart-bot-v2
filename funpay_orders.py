@@ -27,7 +27,7 @@ from operation_guard import require_production_operation
 from steam_accounts import is_account_cache_name
 
 
-OPEN_STATUSES = {"awaiting_input", "input_received", "reserved", "review", "retry_required", "sending", "delivery_uncertain", "refund_review"}
+OPEN_STATUSES = {"awaiting_input", "input_received", "reserved", "review", "retry_required", "sending", "delivery_uncertain", "refund_review", "identity_review"}
 FUNPAY_LEDGER_INIT_CONTENT = "funpay-order-ledger-v1\n"
 VOUCHER_RESERVATIONS_INIT_CONTENT = "voucher-reservations-v1\n"
 

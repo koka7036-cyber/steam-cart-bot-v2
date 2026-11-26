@@ -31,6 +31,12 @@ def test_multiple_open_orders_in_same_chat_are_ambiguous():
     assert result is None
 
 
+def test_identity_review_order_is_listed_for_explicit_manual_selection():
+    order = make_order("identity", status="identity_review")
+
+    assert find_open_order_for_chat({"identity": order}, "123") is order
+
+
 def test_closed_order_is_not_considered_open():
     order = make_order("done", status="delivered")
     assert find_open_order_for_chat({"done": order}, "123") is None
