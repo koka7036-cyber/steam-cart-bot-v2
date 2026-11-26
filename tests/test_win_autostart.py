@@ -82,3 +82,12 @@ def test_sensitive_admin_message_handlers_check_sender_identity():
         end = source.index("@bot.", start)
         handler = source[start:end]
         assert 'message.from_user.id != db.get("admin_id")' in handler
+
+
+def test_funpay_order_admin_commands_check_sender_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    for name in ("reset_voucher_cmd", "funpay_orders_cmd", "funpay_release_cmd"):
+        start = source.index(f"def {name}(")
+        end = source.index("@bot.", start)
+        handler = source[start:end]
+        assert 'message.from_user.id != db.get("admin_id")' in handler

@@ -2821,7 +2821,12 @@ def start_cmd(message):
 @bot.message_handler(commands=["reset"])
 def reset_voucher_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     parts = message.text.split()
     if len(parts) < 2:
@@ -3225,7 +3230,12 @@ def funpay_chat_diagnostic_cmd(message):
 @bot.message_handler(commands=["fporders"])
 def funpay_orders_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     with funpay_orders_lock:
         orders = list(load_funpay_orders()["orders"].values())
