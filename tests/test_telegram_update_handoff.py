@@ -338,3 +338,12 @@ def test_inventory_rate_limit_uses_persistent_cooldown_before_retry():
     assert "if remaining:" in source
     assert "_set_inventory_cooldown(retry_after)" in source
     assert "os.remove(INVENTORY_COOLDOWN_FILE)" in source
+
+
+def test_old_saved_steam_cookie_is_validated_before_forced_reauth():
+    source = read_project_file("bot.py")
+    assert "def _steam_session_cookie_is_valid(cookie_value):" in source
+    assert "g_rgProfileData" in source
+    assert 'sess["timestamp"] = time.time()' in source
+    assert "[Steam] [OK]" in source
+    assert "\u2713" not in source
