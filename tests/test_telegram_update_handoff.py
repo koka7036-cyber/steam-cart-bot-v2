@@ -316,3 +316,16 @@ def test_interrupted_funpay_delivery_recovery_preserves_reservation_and_persists
     assert data["orders"]["fp-order-2"]["status"] == "offer_sent"
     assert len(saved) == 1
     assert saved[0][0] == "funpay_orders.json"
+
+
+def test_bot_module_import_does_not_start_polling_or_telegram_network():
+    source = read_project_file("bot.py")
+    assert "BOT_USERNAME = os.getenv" in source
+    assert "bot.get_me()" not in source
+    assert "def run_bot():" in source
+    assert source.rstrip().endswith('if __name__ == "__main__":\n    run_bot()')
+    assert source.count("bot.infinity_polling(") == 1
+    run_at = source.index("def run_bot():")
+    polling_at = source.index("bot.infinity_polling(")
+    guard_at = source.index('if __name__ == "__main__":')
+    assert run_at < polling_at < guard_at
