@@ -3706,6 +3706,29 @@ def test_funpay_dashboard_excludes_voucher_reserved_cards_from_available_sets():
     assert cache["games"]["Game"]["730-1"] == ["1"]
 
 
+def test_funpay_dashboard_counts_refund_and_identity_reviews():
+    from contextlib import nullcontext
+    from asset_release_transactions import AssetReleaseTransactionError
+
+    dashboard = _function_from_bot("build_funpay_dashboard_text", {
+        "get_funpay_delivery_policy": lambda: {},
+        "funpay_orders_lock": nullcontext(),
+        "load_funpay_orders": lambda: {"orders": {
+            "refund": {"status": "refund_review"},
+            "identity": {"status": "identity_review"},
+        }},
+        "load_verified_inventory_cache": lambda: (None, None, "unavailable"),
+        "apply_reserved_assets_to_cache": lambda cache, orders: cache,
+        "count_available_sets": lambda cache: (0, None),
+        "AssetReleaseTransactionError": AssetReleaseTransactionError,
+        "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "fp_state": {},
+        "html": __import__("html"),
+    })
+
+    assert "🛡 Требуют проверки: <b>2</b>" in dashboard()
+
+
 def test_sales_dashboard_excludes_order_reserved_cards_from_available_sets():
     import time
     from asset_release_transactions import AssetReleaseTransactionError
