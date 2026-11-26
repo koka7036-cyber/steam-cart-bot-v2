@@ -3184,7 +3184,7 @@ def asf_bots_info():
         if isinstance(info, dict):
             bots[str(name)] = {
                 "steam_id": normalize_steam_id(info.get("SteamID")),
-                "online": bool(info.get("IsConnectedAndLoggedIn")),
+                "online": bool(info.get("IsConnectedAndLoggedOn", info.get("IsConnectedAndLoggedIn"))),
             }
     return bots, None
 
