@@ -29,6 +29,22 @@ def is_paid_order_notification(order_text):
     return any(re.search(pattern, text) for pattern in paid_markers)
 
 
+def is_funpay_completion_notification(order_text):
+    """Recognize FunPay's authenticated buyer-confirmation event."""
+    text = html.unescape(order_text or "").lower().replace("ё", "е")
+    markers = (
+        r"\bпокупатель\b[\s\S]{0,160}\bподтвердил(?:а)?\b[\s\S]{0,160}\bвыполнени",
+        r"\bзаказ\b[\s\S]{0,120}\bподтвержден\b[\s\S]{0,120}\bпокупател",
+        r"\bbuyer\b[\s\S]{0,160}\bconfirmed\b[\s\S]{0,160}\border",
+        r"\border\b[\s\S]{0,120}\bcompleted\b[\s\S]{0,120}\bby\s+buyer",
+    )
+    has_order_number = bool(re.search(
+        r"(?:заказ(?:у|а|ом)?|order)\s*[№#]?\s*[A-Z0-9]{4,24}\b",
+        text, re.IGNORECASE,
+    ))
+    return has_order_number and any(re.search(pattern, text) for pattern in markers)
+
+
 def is_funpay_refund_notification(order_text):
     """Recognize an explicit system refund/return notification for a numbered order."""
     text = html.unescape(order_text or "").lower().replace("ё", "е")

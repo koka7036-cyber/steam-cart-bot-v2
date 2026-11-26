@@ -26,7 +26,7 @@ def test_set_prefix_does_not_match_other_numbers():
     assert detect_order_sets_and_quantity("SET50") == (None, 1)
 
 
-from order_parser import is_paid_order_notification
+from order_parser import is_funpay_completion_notification, is_paid_order_notification
 
 
 def test_only_explicit_payment_confirmation_is_accepted():
@@ -38,3 +38,15 @@ def test_only_explicit_payment_confirmation_is_accepted():
 
 def test_quantity_is_capped_to_supported_limit():
     assert detect_order_sets_and_quantity("SET1 quantity: 999") == (1, 100)
+
+
+def test_funpay_completion_requires_authenticated_order_confirmation():
+    assert is_funpay_completion_notification(
+        "FunPay оповещение Покупатель Koka20111 подтвердил успешное выполнение заказа #GYUT3FDY"
+    )
+    assert not is_funpay_completion_notification(
+        "Покупатель Koka20111 подтвердил создание заказа #GYUT3FDY"
+    )
+    assert not is_funpay_completion_notification(
+        "Продавец вернул деньги покупателю по заказу #GYUT3FDY"
+    )
