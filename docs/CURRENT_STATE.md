@@ -455,3 +455,5 @@ ull, а tradeoffers/sent — HTTP 302. Значит проблема не тол
 2026-11-26: live read-only probe с RefreshToken из проверенного maFile: jwt/finalizelogin вернул 5 transfer_info, GET-переходы создали только steamRefresh_steam/sessionid/steamCountry, но не steamLoginSecure; inventory продолжил отвечать HTTP 429, tradeoffers — redirect на login. Сохранение непроверенной web-сессии запрещено.
 
 2026-11-26: пользователь предоставил локальную копию ASF-win-x64. ASF запущен в скрытом режиме из локальной папки; IPC подтверждает `cisternamnesty` как подключённый и залогиненный с ожидаемым SteamID. Конфиги, базы, логи и пароли ASF добавлены в .gitignore и не включаются в Git. ASF используется только как временный fallback; план выхода зафиксирован в ROADMAP.
+
+2026-11-26: повторно проверен запущенный локальный ASF: IPC доступен, оба аккаунта подключены, `cisternamnesty` подтверждён с ожидаемым SteamID и `RequiredInput=0`. Команда ASF `getinventory` принята, но ASF сообщает, что инвентарь ещё не загружен; автоматическое ожидание/повтор не выполнялся.
