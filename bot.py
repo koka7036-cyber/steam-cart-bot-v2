@@ -1900,11 +1900,36 @@ def funpay_background_worker():
 
 # --- МОДУЛЬ 3: STEAM & ASF ---
 
+def _steam_session_cookie_is_valid(cookie_value):
+    """Validate an old saved cookie against the authenticated Steam profile page."""
+    if not isinstance(cookie_value, str) or not cookie_value:
+        return False
+    web = requests.Session()
+    web.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36"})
+    web.cookies.set("steamLoginSecure", cookie_value, domain="steamcommunity.com")
+    try:
+        response = web.get("https://steamcommunity.com/my/profile", timeout=10, allow_redirects=True)
+        return (
+            response.status_code == 200
+            and response.url.startswith("https://steamcommunity.com/")
+            and "g_rgProfileData" in response.text
+        )
+    except requests.RequestException:
+        return False
+
+
 def get_steam_session(force_new=False, password_override=None):
     sess = load_json(SESSION_FILE, {})
-    if not force_new and sess.get("steamLoginSecure") and time.time() - sess.get("timestamp", 0) < 43200:
-        print("[Steam] [✓] Используем сохранённую сессию Steam.", flush=True)
-        return sess["steamLoginSecure"], None
+    saved_cookie = sess.get("steamLoginSecure")
+    session_age = time.time() - float(sess.get("timestamp", 0) or 0)
+    if not force_new and saved_cookie and session_age < 43200:
+        print("[Steam] [OK] Используем сохранённую сессию Steam.", flush=True)
+        return saved_cookie, None
+    if not force_new and saved_cookie and _steam_session_cookie_is_valid(saved_cookie):
+        sess["timestamp"] = time.time()
+        save_json(SESSION_FILE, sess)
+        print("[Steam] [OK] Сохранённая Steam-сессия подтверждена заново.", flush=True)
+        return saved_cookie, None
 
     password = password_override if password_override is not None else STEAM_PASSWORD
     if not STEAM_LOGIN or not password:
@@ -1944,7 +1969,7 @@ def get_steam_session(force_new=False, password_override=None):
         request_id = r2.get("request_id")
         steamid = r2.get("steamid", STEAM_ID)
         if not client_id:
-            print("[Steam] [✗] Steam не создал сессию авторизации; проверь пароль, логин и возможные ограничения входа.", flush=True)
+            print("[Steam] [ERR] Steam не создал сессию авторизации; проверь пароль, логин и возможные ограничения входа.", flush=True)
             return None, "Steam отклонил автологин."
 
         print("[Steam] [3/3] Запрос принят. Проверяю подтверждение Steam Guard через ASF...", flush=True)
@@ -1988,7 +2013,7 @@ def get_steam_session(force_new=False, password_override=None):
         if web_error or not cookie_val:
             return None, web_error or "Steam web-сессия недоступна."
         save_json(SESSION_FILE, {"steamLoginSecure": cookie_val, "timestamp": time.time()})
-        print("[Steam] [✓] Авторизация подтверждена Steam; сессия сохранена.", flush=True)
+        print("[Steam] [OK] Авторизация подтверждена Steam; сессия сохранена.", flush=True)
         return cookie_val, None
     except Exception as e:
         logging.warning("Steam authentication failed (%s)", type(e).__name__)
