@@ -778,7 +778,8 @@ def send_funpay_chat_message(node_id, text):
         logging.exception("Ошибка отправки сообщения в FunPay, node=%s", node_id)
         return False, f"Ошибка отправки: {e}"
 
-from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
+from order_parser import (detect_order_sets_and_quantity, is_funpay_completion_notification,
+                          is_funpay_refund_notification, is_paid_order_notification)
 from funpay_orders import (compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
@@ -993,6 +994,54 @@ def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
             reserve_funpay_order(record, data)
             save_json(FP_ORDERS_FILE, data)
         return record, created
+
+
+def register_funpay_completion(node_id, text):
+    """Reconcile an authenticated buyer confirmation without restoring sold stock."""
+    order_number = extract_order_number(text)
+    if not order_number:
+        return "unmatched", None
+    order_number = str(order_number).upper()
+    order_key = f"fp-order-{order_number}"
+    with funpay_orders_lock:
+        data = load_funpay_orders()
+        record = data["orders"].get(order_key)
+        if not isinstance(record, dict):
+            log_funpay_audit(order_key, "completion", None, "register_completion", "unmatched", "order_not_found")
+            return "unmatched", None
+        state_before = record.get("status")
+        if record.get("funpay_refunded") or state_before in {"refunded", "refund_review"}:
+            log_funpay_audit(order_key, "completion", state_before, "register_completion", "blocked", "refunded_order")
+            return "blocked", record
+        if state_before == "completed" and record.get("reservation") is None:
+            return "duplicate", record
+        # A buyer confirmation proves the FunPay side only. Do not silently
+        # release a reservation when this process has no evidence that Steam
+        # delivery was created; that case needs reconciliation.
+        delivery_states = {"offer_sent", "offer_pending_confirmation", "completed"}
+        if state_before not in delivery_states and not record.get("steam_trade_offer_id"):
+            record["status"] = "completion_review"
+            record["funpay_completed"] = True
+            record["completion_notification_at"] = int(time.time())
+            record["updated_at"] = int(time.time())
+            record.setdefault("notes", []).append(
+                "FunPay подтвердил выполнение, но журнал не содержит подтверждения Steam-выдачи; резерв сохранён для ручной сверки."
+            )
+            save_json(FP_ORDERS_FILE, data)
+            log_funpay_audit(order_key, "completion", state_before, "register_completion", "manual_review", "steam_delivery_unproven")
+            return "manual_review", record
+        record["status"] = "completed"
+        record["reservation"] = None
+        record["funpay_completed"] = True
+        record["completion_notification_at"] = int(time.time())
+        record["updated_at"] = int(time.time())
+        record.setdefault("notes", []).append(
+            "FunPay подтвердил выполнение заказа покупателем; резерв закрыт как проданный."
+        )
+        data.setdefault("terminal_order_keys", {})[order_key] = "completed"
+        save_json(FP_ORDERS_FILE, data)
+        log_funpay_audit(order_key, "completion", state_before, "register_completion", "completed")
+        return "completed", record
 
 
 def register_funpay_refund(node_id, text):
@@ -1541,6 +1590,16 @@ def funpay_check_unread_chats():
             # Buyer-written lookalike text never becomes payment evidence.
             for system_event in timeline["system_events"]:
                 payment_text = system_event["text"]
+                if is_funpay_completion_notification(payment_text):
+                    completion_state, completion_record = register_funpay_completion(node_id, payment_text)
+                    if completion_state == "completed":
+                        bot.send_message(
+                            admin_id,
+                            f"✅ FunPay подтвердил выполнение заказа #{extract_order_number(payment_text)}. "
+                            "Резерв закрыт как проданный; повторная выдача заблокирована."
+                        )
+                    continue
+
                 if is_funpay_refund_notification(payment_text):
                     refund_state, refund_record = register_funpay_refund(node_id, payment_text)
                     refund_order = extract_order_number(payment_text) or "без номера"
