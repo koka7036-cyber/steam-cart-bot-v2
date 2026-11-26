@@ -177,6 +177,23 @@ def test_late_transport_result_never_overwrites_manual_reconciliation(resolved_s
     assert "steam_trade_offer_id" not in record
 
 
+@pytest.mark.parametrize("state", ["identity_review", "refund_review"])
+def test_preserved_review_state_keeps_offer_id_from_late_result(state):
+    record = _record(state=state)
+    attempt_id = "attempt-1"
+    record["delivery_attempt_id"] = attempt_id
+
+    result = _complete(
+        record, attempt_id, "sent", offer_id="555",
+        preserve=lambda current: current.get("status") == state,
+    )
+
+    assert result == "offer_sent"
+    assert record["status"] == state
+    assert record["steam_trade_offer_id"] == "555"
+    assert record["delivery_outcome"] == "sent"
+
+
 def test_restart_recovery_quarantines_inflight_order_without_releasing_assets():
     record = _record(state="sending")
     record["delivery_attempt_id"] = "attempt-1"

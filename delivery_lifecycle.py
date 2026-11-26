@@ -122,13 +122,14 @@ def complete_delivery_attempt(
         return "stale"
 
     previous_state = record.get(state_field)
+    preserve_previous_state = (
+        preserve_state_if is not None and preserve_state_if(record)
+    )
     # Only an attempt still in flight may write its result. A manual reconciliation
     # or another operation that already moved the record must not be overwritten.
     # Records kept by preserve_state_if (refund/identity review) still receive the
     # offer id so a real Steam offer is never detached from its order.
-    if previous_state != "sending" and not (
-        preserve_state_if is not None and preserve_state_if(record)
-    ):
+    if previous_state != "sending" and not preserve_previous_state:
         return "stale"
     now = int(time.time())
     if outcome in {"sent", "created_unconfirmed"} and (
@@ -155,7 +156,7 @@ def complete_delivery_attempt(
     record["delivery_attempt_finished_at"] = now
     if offer_id is not None and str(offer_id).isdigit():
         record[offer_id_field] = str(offer_id)
-    if preserve_state_if is not None and preserve_state_if(record):
+    if preserve_previous_state:
         record[state_field] = str(previous_state or next_state)
     return next_state
 
