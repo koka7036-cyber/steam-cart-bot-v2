@@ -1132,6 +1132,7 @@ def load_send_trade_offer_function():
         "проверить_доступность_asf": lambda: (True, "ok"),
         "получить_код_2фа_asf": lambda имя: (True, "A1B2C"),
         "подтвердить_2фа_asf": lambda имя: (True, "ok"),
+        "_trade_offer_authorization_is_valid": lambda authorization, asset_ids: (True, ""),
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     return namespace["send_trade_offer"], namespace
