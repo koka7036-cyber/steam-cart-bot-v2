@@ -64,3 +64,12 @@ def test_funpay_status_handler_checks_chat_and_user_identity():
     handler = source[start:end]
     assert 'message.chat.id != db.get("admin_id")' in handler
     assert 'message.from_user.id != db.get("admin_id")' in handler
+
+
+def test_funpay_reply_callback_checks_sender_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index('def callback_fp_reply(call):')
+    end = source.index('@bot.', start)
+    handler = source[start:end]
+    assert 'call.message.chat.id != db.get("admin_id")' in handler
+    assert 'call.from_user.id != db.get("admin_id")' in handler

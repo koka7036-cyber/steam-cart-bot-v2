@@ -3753,6 +3753,15 @@ def check_fp_status(message):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("fpreply_"))
 def callback_fp_reply(call):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not call.message
+        or call.message.chat.id != db.get("admin_id")
+        or not call.from_user
+        or call.from_user.id != db.get("admin_id")
+    ):
+        bot.answer_callback_query(call.id, "Нет доступа.", show_alert=True)
+        return
     parts = call.data.split("_", 2)
     node_id = parts[1]
     buyer_name = parts[2] if len(parts) > 2 else node_id
