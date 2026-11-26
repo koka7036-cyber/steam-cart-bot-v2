@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$Force,
     [switch]$CheckOnly,
     [switch]$WaitForBot,
@@ -37,6 +37,7 @@ $DeploymentFiles = @(
     'demand_model.py',
     'analytics_report.py',
     'market_history.py',
+    'automatic_pause.py',
     'sales_analytics.py', 'shared_storage_lock.py', 'steam_accounts.py', 'steam_inventory.py',
     'run_bot.ps1', 'start.bat', 'update_bot.ps1',
     'requirements.txt', 'requirements-playerok.txt',
@@ -63,6 +64,7 @@ $RequiredDeploymentFiles = @(
     'demand_model.py',
     'analytics_report.py',
     'market_history.py',
+    'automatic_pause.py',
     'sales_analytics.py', 'shared_storage_lock.py', 'steam_accounts.py', 'steam_inventory.py',
     'run_bot.ps1', 'start.bat', 'update_bot.ps1', 'requirements.txt',
     'requirements-playerok.txt', 'configure_playerok.bat',
