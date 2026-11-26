@@ -5904,7 +5904,7 @@ def check_fp_status(message):
                     f"⚠️ **{unresolved_count}** — открой /fpuncertain"
                     if unresolved_count else "нет"
                 )
-    except (FunPayOrderLedgerError, DeliveryReconciliationError):
+    except (FunPayOrderLedgerError, DeliveryReconciliationError, AssetReleaseTransactionError):
         logging.warning("Could not read the delivery reconciliation view for status.")
         reconciliation_line = "⚠️ журнал не прочитан, проверь /fpuncertain"
     text = (

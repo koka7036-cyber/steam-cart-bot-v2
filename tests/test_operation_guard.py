@@ -2520,8 +2520,9 @@ def _bot_stub(send_message):
     )
 
 
-def _fp_status_text(unresolved, wal_status='idle', config=None):
+def _fp_status_text(unresolved, wal_status='idle', config=None, wal_error=None):
     import contextlib
+    from asset_release_transactions import AssetReleaseTransactionError
 
     sent = []
 
@@ -2546,12 +2547,13 @@ def _fp_status_text(unresolved, wal_status='idle', config=None):
             "fp_state": {"online": True, "user_id": 7, "last_ping": "-", "last_raise": "-", "error": None},
             "is_autostart_enabled": lambda: False,
             "funpay_orders_lock": contextlib.nullcontext(),
-            "ASSET_RELEASE_JOURNAL": SimpleNamespace(diagnose=lambda: {"status": wal_status}),
+            "ASSET_RELEASE_JOURNAL": SimpleNamespace(diagnose=lambda: (_ for _ in ()).throw(wal_error) if wal_error is not None else {"status": wal_status}),
             "FP_ORDERS_FILE": "ledger",
             "load_funpay_order_ledger": lambda path, *, read_only: {} if read_only else pytest.fail("must read only"),
             "list_unresolved_deliveries": list_unresolved,
             "FunPayOrderLedgerError": FunPayOrderLedgerError,
             "DeliveryReconciliationError": DeliveryReconciliationError,
+            "AssetReleaseTransactionError": AssetReleaseTransactionError,
             "logging": logging,
             "build_admin_keyboard": lambda: None,
             "bot": _bot_stub(lambda *a, **k: sent.append(a)),
@@ -2595,6 +2597,13 @@ def test_funpay_status_command_only_dispatches_status(command):
 @pytest.mark.parametrize("wal_status", ["recoverable", "ambiguous", "integrity_mismatch"])
 def test_fp_status_does_not_report_order_count_when_wal_needs_review(wal_status):
     assert "требует проверки: /fpwaldia" in _fp_status_text([], wal_status)
+
+
+def test_fp_status_reports_wal_diagnostic_failure_without_echoing_details():
+    from asset_release_transactions import AssetReleaseTransactionError
+    text = _fp_status_text([], wal_error=AssetReleaseTransactionError("private-wal-error"))
+    assert "журнал не прочитан" in text
+    assert "private-wal-error" not in text
 
 
 @pytest.mark.parametrize("config", [{}, {"auto_raise_funpay": False}, {"auto_raise_funpay": "true"}])
