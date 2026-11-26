@@ -5706,8 +5706,14 @@ def funpay_status_command(message):
 def build_funpay_dashboard_text():
     """Build the owner dashboard without triggering delivery or lot raising."""
     policy = get_funpay_delivery_policy()
+    orders_error = None
     with funpay_orders_lock:
-        order_records = load_funpay_orders()["orders"]
+        try:
+            order_records = load_funpay_orders()["orders"]
+        except (FunPayOrderLedgerError, AssetReleaseTransactionError):
+            logging.warning("Could not read the FunPay ledger for the dashboard.")
+            order_records = {}
+            orders_error = "Журнал заказов недоступен; проверь /fpwaldia"
         orders = list(order_records.values())
         cache, _cache_path, cache_error = load_verified_inventory_cache()
         available_sets = 0
@@ -5740,15 +5746,16 @@ def build_funpay_dashboard_text():
         f"🕒 Последний пинг: <code>{html.escape(str(fp_state.get('last_ping', 'Никогда')))}</code>\n"
         f"📦 Доступно полных сетов в кэше: <b>{available_sets if not cache_error else 'склад недоступен'}</b>\n"
         "━━━━━━━━━━━━━━━━━━\n"
-        f"🧾 Всего заказов в журнале: <b>{len(orders)}</b>\n"
-        f"⏳ Ожидают данные: <b>{pending}</b>\n"
+        f"🧾 Всего заказов в журнале: <b>{'недоступно' if orders_error else len(orders)}</b>\n"
+        f"⏳ Ожидают данные: <b>{'недоступно' if orders_error else pending}</b>\n"
         f"📌 Зарезервировано заказов: <b>{reserved}</b>\n"
         f"🛡 Требуют проверки: <b>{review}</b>\n"
         f"📤 Steam-предложений создано: <b>{offers_sent}</b>\n"
         f"🕒 Ожидают подтверждения ASF: <b>{offers_pending_confirmation}</b>\n"
         f"✅ Сделки вручную подтверждены: <b>{completed}</b>\n"
-        f"🚫 Отменены: <b>{cancelled}</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n"
+        f"🚫 Отменены: <b>{'недоступно' if orders_error else cancelled}</b>\n"
+        + (f"⚠️ {html.escape(orders_error)}\n" if orders_error else "")
+        + "━━━━━━━━━━━━━━━━━━\n"
         f"📨 Приём ссылки: <b>{html.escape(mode_label)}</b>\n"
         "🚦 Реальная автовыдача: <b>ПРИОСТАНОВЛЕНА</b>\n"
         "🔒 Проверка домена, формата файла, уникальности заказа и дублей: <b>АКТИВНА</b>\n"

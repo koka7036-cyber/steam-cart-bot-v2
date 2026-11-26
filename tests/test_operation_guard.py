@@ -3747,11 +3747,40 @@ def test_funpay_dashboard_counts_refund_and_identity_reviews():
         "count_available_sets": lambda cache: (0, None),
         "AssetReleaseTransactionError": AssetReleaseTransactionError,
         "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "logging": logging,
         "fp_state": {},
         "html": __import__("html"),
     })
 
     assert "🛡 Требуют проверки: <b>3</b>" in dashboard()
+
+
+@pytest.mark.parametrize("error", [
+    FunPayOrderLedgerError("private-ledger-error"),
+    __import__("asset_release_transactions").AssetReleaseTransactionError("private-wal-error"),
+])
+def test_funpay_dashboard_handles_unreadable_ledger_without_false_counts(error):
+    from contextlib import nullcontext
+    from asset_release_transactions import AssetReleaseTransactionError
+
+    dashboard = _function_from_bot("build_funpay_dashboard_text", {
+        "get_funpay_delivery_policy": lambda: {},
+        "funpay_orders_lock": nullcontext(),
+        "load_funpay_orders": lambda: (_ for _ in ()).throw(error),
+        "load_verified_inventory_cache": lambda: (None, None, "unavailable"),
+        "apply_reserved_assets_to_cache": lambda cache, orders: cache,
+        "count_available_sets": lambda cache: (0, None),
+        "AssetReleaseTransactionError": AssetReleaseTransactionError,
+        "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "logging": logging,
+        "fp_state": {},
+        "html": __import__("html"),
+    })
+    text = dashboard()
+    assert "Журнал заказов недоступен; проверь /fpwaldia" in text
+    assert "Всего заказов в журнале: <b>недоступно</b>" in text
+    assert "Ожидают данные: <b>недоступно</b>" in text
+    assert "private-ledger-error" not in text and "private-wal-error" not in text
 
 
 def test_sales_dashboard_excludes_order_reserved_cards_from_available_sets():
