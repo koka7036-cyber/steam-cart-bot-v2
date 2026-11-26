@@ -49,7 +49,6 @@ from delivery_lifecycle import (
 )
 from delivery_reconciliation import (
     DeliveryReconciliationError,
-    RECONCILIATION_REQUIRED_STATUSES,
     requires_order_reconciliation,
     is_reconciliation_admin,
     list_unresolved_deliveries,
