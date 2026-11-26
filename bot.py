@@ -2039,7 +2039,9 @@ def update_inventory_cache():
     remaining = _inventory_cooldown_remaining()
     if remaining:
         return None, f"Steam ограничил частоту запросов; повтори через {remaining} сек."
-    steam_login_secure, _ = get_steam_session()
+    steam_login_secure, session_error = get_steam_session()
+    if not steam_login_secure:
+        return None, "Steam-сессия не подтверждена: " + str(session_error or "обнови авторизацию Steam.")
     session_id = "".join(random.choices("0123456789abcdef", k=24))
     cookies = {"sessionid": session_id, "Steam_Language": "russian"}
     if steam_login_secure:
