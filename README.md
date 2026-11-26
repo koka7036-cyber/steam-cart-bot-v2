@@ -63,7 +63,7 @@ Voucher reservations хранятся в `vouchers.json`, который вхо�
 
 ```powershell
 Set-Location C:\CardBot
-$Python = ".\.venv\Scripts\python.exe"
+$Python = ".\.venv312\Scripts\python.exe"
 $Data = "C:\CardBot"
 $BackupRoot = Join-Path $env:USERPROFILE "Desktop\SteamBotRecovery"
 New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
