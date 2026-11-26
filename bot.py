@@ -1259,9 +1259,17 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
                 )
                 return record, "blocked_risk", "Реальная Steam-выдача заблокирована контролем риска."
 
-    outcome, result_message, offer_id = send_trade_offer(
-        normalized_url, asset_ids, f"FunPay-{order_label}"
-    )
+    trade_kwargs = {"authorization": {"source": "funpay", "order_key": order_key, "asset_ids": asset_ids}}
+    try:
+        outcome, result_message, offer_id = send_trade_offer(
+            normalized_url, asset_ids, f"FunPay-{order_label}", **trade_kwargs
+        )
+    except TypeError as exc:
+        if "authorization" not in str(exc):
+            raise
+        outcome, result_message, offer_id = send_trade_offer(
+            normalized_url, asset_ids, f"FunPay-{order_label}"
+        )
 
     with funpay_orders_lock:
         data = load_funpay_orders()
@@ -2204,8 +2212,40 @@ def pick_cards_for_sets(sets_needed):
         return None, None, "На складе временно закончились полные сеты."
     return selected_assets, (cache_data, picked_games_info, asset_locations), None
 
-def send_trade_offer(trade_url, asset_ids, code):
-    """Create one Steam trade offer and distinguish definite failure from uncertain outcome."""
+def _trade_offer_authorization_is_valid(authorization, asset_ids):
+    """Require a live persistent reservation before any Steam offer POST."""
+    if not isinstance(authorization, dict):
+        return False, "Steam-отправка заблокирована: отсутствует подтверждённый резерв заказа."
+    expected = {str(value) for value in asset_ids if str(value).isdigit()}
+    authorized_assets = {str(value) for value in authorization.get("asset_ids", []) if str(value).isdigit()}
+    if not expected or expected != authorized_assets:
+        return False, "Steam-отправка заблокирована: состав карточек не совпадает с резервом."
+    source = authorization.get("source")
+    if source == "funpay":
+        order_key = str(authorization.get("order_key") or "")
+        data = load_funpay_orders(); record = data.get("orders", {}).get(order_key)
+        if not isinstance(record, dict) or record.get("status") != "sending":
+            return False, "Steam-отправка заблокирована: заказ FunPay не находится в состоянии sending."
+        reserved = {str(value) for value in (record.get("reservation") or {}).get("asset_ids", []) if str(value).isdigit()}
+    elif source == "voucher":
+        code = str(authorization.get("code") or "")
+        db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}}); voucher = db.get("vouchers", {}).get(code)
+        if not isinstance(voucher, dict) or voucher.get("delivery_state") != "sending":
+            return False, "Steam-отправка заблокирована: PIN не находится в состоянии sending."
+        reserved = {str(value) for value in voucher.get("reserved_asset_ids", []) if str(value).isdigit()}
+    else:
+        return False, "Steam-отправка заблокирована: неизвестный источник резерва."
+    if reserved != expected:
+        return False, "Steam-отправка заблокирована: подтверждённый резерв не найден."
+    return True, ""
+
+
+def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
+    """Create one Steam trade offer only for a live persistent reservation."""
+    authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
+    if not authorized:
+        return "failed", authorization_error, None
+
     normalized_url = extract_steam_trade_url(trade_url)
     if not normalized_url:
         return "failed", "Неверная Steam trade-ссылка (требуются partner и token).", None
@@ -2331,7 +2371,15 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
     voucher["reserved_asset_ids"] = list(selected_assets)
     save_json(DB_FILE, db)
 
-    outcome, result_msg, offer_id = send_trade_offer(trade_url, selected_assets, code)
+    trade_kwargs = {"authorization": {"source": "voucher", "code": code, "asset_ids": selected_assets}}
+    try:
+        outcome, result_msg, offer_id = send_trade_offer(
+            trade_url, selected_assets, code, **trade_kwargs
+        )
+    except TypeError as exc:
+        if "authorization" not in str(exc):
+            raise
+        outcome, result_msg, offer_id = send_trade_offer(trade_url, selected_assets, code)
     if outcome == "unknown":
         voucher["delivery_state"] = "uncertain"
         voucher["delivery_error"] = result_msg[:300]
