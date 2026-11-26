@@ -4792,10 +4792,23 @@ def funpay_chat_diagnostic_cmd(message):
     if freshness_error:
         lines.append("  Причина: " + freshness_error)
 
-    steam_session = load_json(SESSION_FILE, {})
+    active_account = get_active_steam_account()
+    session_file = (
+        active_account.get("session_file")
+        if isinstance(active_account, dict) and active_account.get("session_file")
+        else SESSION_FILE
+    )
+    steam_session = load_json(session_file, {})
+    steam_cookie = steam_session.get("steamLoginSecure")
     steam_age = time.time() - float(steam_session.get("timestamp", 0) or 0)
-    steam_ok = bool(steam_session.get("steamLoginSecure")) and 0 <= steam_age < 43200
-    lines.append("Steam-сессия: " + ("актуальна по локальному сроку" if steam_ok else "отсутствует/устарела"))
+    steam_ok = bool(steam_cookie) and 0 <= steam_age < 43200
+    if steam_ok and isinstance(active_account, dict) and active_account.get("steam_id"):
+        steam_ok = cookie_steam_id(steam_cookie) == str(active_account["steam_id"])
+    session_label = "выбранного аккаунта" if isinstance(active_account, dict) else "Steam"
+    lines.append(
+        f"Steam-сессия {session_label}: "
+        + ("актуальна по локальному сроку" if steam_ok else "отсутствует/устарела/не совпадает")
+    )
     asf_ok, _asf_message = asf_command("status")
     lines.append("ASF: " + ("доступен" if asf_ok else "не отвечает/не запущен"))
     lines.append("Приём ссылок: " + ("ВКЛ" if policy["allow_chat_trade_url"] else "ВЫКЛ"))

@@ -394,6 +394,9 @@ def test_funpay_chat_diagnostic_is_admin_only_and_read_only():
     assert "message.from_user.id != db.get('admin_id')" in diagnostic or "message.from_user.id != db.get(" in diagnostic
     assert 'https://funpay.com/chat/history' in diagnostic
     assert "summarize_funpay_chat_diagnostics(" in diagnostic
+    assert "get_active_steam_account()" in diagnostic
+    assert "cookie_steam_id(steam_cookie)" in diagnostic
+    assert "Steam-сессия {session_label}" in diagnostic
     assert "send_trade_offer(" not in diagnostic
     assert "record_funpay_buyer_input(" not in diagnostic
     assert "register_funpay_payment(" not in diagnostic
