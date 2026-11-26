@@ -367,10 +367,18 @@ class PlayerokMonitor:
             sync_count, sync_error = await self._sync_open_deals(account, blocked_ids)
         except Exception as exc:
             sync_count, sync_error = 0, type(exc).__name__
+        sync_error_text = ", ".join(filter(None, (recovery_error, sync_error))) or None
         with self._lock:
             self._state["last_sync_at"] = int(time.time())
             self._state["last_sync_count"] = sync_count
-            self._state["last_sync_error"] = ", ".join(filter(None, (recovery_error, sync_error))) or None
+            self._state["last_sync_error"] = sync_error_text
+
+        # Do not accept live events while startup reconciliation is incomplete.
+        # The ledger may be missing an existing paid/pending deal, so continuing
+        # would weaken restart safety and could create an unsafe partial view.
+        if sync_error_text is not None:
+            self._set_status("error", error=sync_error_text)
+            return
 
         listener = PlayerokAccountListener(account)
         # SDK 1.1.5 exposes its router as _router (some releases/documentation
