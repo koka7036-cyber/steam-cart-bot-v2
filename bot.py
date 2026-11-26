@@ -1918,17 +1918,48 @@ def get_steam_session(force_new=False, password_override=None):
             time.sleep(2)
 
         access_token = r4.get("access_token")
-        if not access_token:
+        refresh_token = r4.get("refresh_token")
+        if not access_token or not refresh_token:
             print("[Steam] [!] Steam не подтвердил вход за отведённое время.", flush=True)
             return None, "Steam не подтвердил вход за 60 секунд. Проверь уведомления Steam Guard/мобильного приложения и повтори авторизацию."
 
-        cookie_val = f"{steamid}%7C%7C{access_token}"
+        cookie_val, web_error = _finalize_steam_web_session(steamid, refresh_token)
+        if web_error or not cookie_val:
+            return None, web_error or "Steam web-сессия недоступна."
         save_json(SESSION_FILE, {"steamLoginSecure": cookie_val, "timestamp": time.time()})
         print("[Steam] [✓] Авторизация подтверждена Steam; сессия сохранена.", flush=True)
         return cookie_val, None
     except Exception as e:
         logging.warning("Steam authentication failed (%s)", type(e).__name__)
         return None, f"Ошибка авторизации Steam: {type(e).__name__}. Проверь интернет, логин и пароль."
+
+def _finalize_steam_web_session(steam_id, refresh_token):
+    """Exchange a refresh token for a verified Community cookie; never persist tokens."""
+    if not isinstance(refresh_token, str) or not refresh_token:
+        return None, "Steam не вернул refresh token для web-сессии."
+    web = requests.Session()
+    web.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36"})
+    try:
+        response = web.post(
+            "https://login.steampowered.com/jwt/finalizelogin",
+            data={"nonce": refresh_token, "sessionid": "".join(random.choices("0123456789abcdef", k=24)),
+                  "redir": "https://steamcommunity.com/login/home/?goto=", "steamID": str(steam_id)},
+            timeout=15,
+        )
+        response.raise_for_status()
+        transfers = response.json().get("transfer_info")
+        if not isinstance(transfers, list):
+            return None, "Steam не подтвердил web-сессию (нет transfer_info)."
+        for transfer in transfers:
+            if isinstance(transfer, dict) and isinstance(transfer.get("url"), str) and isinstance(transfer.get("params"), dict):
+                web.get(transfer["url"], params=transfer["params"], timeout=15, allow_redirects=True).raise_for_status()
+        cookie = next((c.value for c in web.cookies if c.name == "steamLoginSecure"), None)
+        if not cookie or not cookie.startswith(str(steam_id) + "%7C%7C"):
+            return None, "Steam web-сессия не создала проверенный steamLoginSecure cookie."
+        return cookie, None
+    except (requests.RequestException, ValueError, TypeError):
+        logging.warning("Steam web session finalization failed")
+        return None, "Не удалось финализировать Steam web-сессию."
 
 def update_inventory_cache():
     steam_login_secure, _ = get_steam_session()
