@@ -4094,6 +4094,7 @@ def test_operator_reconciliation_view_reads_confirmed_ledger_without_recovery():
     read_ledger.assert_called_once_with("orders.json", read_only=True)
     page = bot_stub.send_message.call_args_list[0].args[1]
     assert "identity_review" in page and "stock-a" in page and "2345" in page
+    assert '"sending", "delivery_uncertain", "refund_review", "identity_review"' in (ROOT / "bot.py").read_text(encoding="utf-8-sig")
     assert "76561198000012345" not in page
     assert "2023-11-14 22:13:20 UTC" in page
     assert "Попытка:</b> не зафиксировано" in page

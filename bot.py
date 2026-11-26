@@ -1725,7 +1725,7 @@ def _queue_funpay_order_selection(
 
     blocking = [
         order for order in candidates
-        if order.get("status") in {"sending", "delivery_uncertain", "refund_review"}
+        if order.get("status") in {"sending", "delivery_uncertain", "refund_review", "identity_review"}
         or order.get("funpay_refunded")
     ]
     if blocking:
