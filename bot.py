@@ -3124,7 +3124,7 @@ def _finalize_steam_web_session(steam_id, refresh_token):
             params = transfer.get("params")
             if not isinstance(params, dict):
                 continue
-            web.get(transfer["url"], params=params, timeout=15, allow_redirects=True).raise_for_status()
+            web.post(transfer["url"], data=params, timeout=15, allow_redirects=True).raise_for_status()
         cookie = next((c.value for c in web.cookies if c.name == "steamLoginSecure"), None)
         if not cookie or cookie_steam_id(cookie) != str(steam_id):
             return None, "Steam web-сессия не создала проверенный steamLoginSecure cookie."
