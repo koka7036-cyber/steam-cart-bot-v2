@@ -447,3 +447,5 @@ P4-15 локально подтверждён: перед рекомендаци
 ull, а tradeoffers/sent — HTTP 302. Значит проблема не только в отсутствии sessionid; web-cookie/Community-сессия не подтверждена. Сессия не сохранена и операции не выполнялись.
 
 2026-11-26: проверен штатный login.steamcommunity jwt/finalizelogin после успешного API auth; HTTP 200, но ответ содержит error/message и не содержит transfer_info или steamid. Web-сессия не финализировалась; cookies/токены не сохранялись, торговые действия не выполнялись.
+
+2026-11-26: исправлен путь сохранения Steam web-сессии: access token больше не сохраняется как steamLoginSecure. После API auth код теперь требует refresh token, вызывает jwt/finalizelogin, применяет transfer_info через GET и сохраняет cookie только после проверки SteamID. Добавлены mocked-тесты finalize-flow; полный набор: 972 passed. Live Steam preflight повторно остановлен самим Steam на BeginAuth без выдачи client_id, поэтому рабочая web-сессия и inventory/tradeoffers пока не подтверждены.

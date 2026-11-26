@@ -4030,6 +4030,7 @@ def test_steam_login_uses_matching_mafile_when_asf_cannot_provide_code(monkeypat
     monkeypatch.setenv("STEAM_MAFILE_PATH", "private-account.mafile")
     saved = {}
     post_calls = []
+    transfer_calls = []
     clock = [0.0]
 
     def advance_clock(seconds):
@@ -4067,8 +4068,34 @@ def test_steam_login_uses_matching_mafile_when_asf_cannot_provide_code(monkeypat
                 if poll_expires:
                     advance_clock(kwargs["timeout"])
                     return FakeResponse({"response": {}})
-                return FakeResponse({"response": {"access_token": "access-test"}})
+                return FakeResponse({"response": {
+                    "access_token": "access-test", "refresh_token": "refresh-test",
+                }})
             return FakeResponse({"response": {}}, rejected=guard_rejected)
+
+    class FakeWebResponse:
+        def raise_for_status(self):
+            return None
+
+    class FakeWebSession:
+        def __init__(self):
+            self.headers = {}
+            self.cookies = [SimpleNamespace(
+                name="steamLoginSecure",
+                value="76561198000000001%7C%7Cweb-session-test",
+            )]
+
+        def post(self, _url, **_kwargs):
+            return FakeResponse({"transfer_info": [{
+                "url": "https://steamcommunity.com/login/settoken",
+                "params": {"nonce": "private-refresh-test"},
+            }]})
+
+        def get(self, url, **kwargs):
+            transfer_calls.append((url, kwargs))
+            return FakeWebResponse()
+
+    FakeRequests.Session = FakeWebSession
 
     class FakeRsa:
         @staticmethod
@@ -4080,6 +4107,10 @@ def test_steam_login_uses_matching_mafile_when_asf_cannot_provide_code(monkeypat
             return b"encrypted-test-password"
 
     guard = Mock(return_value="ABCDE")
+    finalize = _function_from_bot("_finalize_steam_web_session", {
+        "requests": FakeRequests, "random": random, "logging": logging,
+        "cookie_steam_id": lambda cookie: cookie.split("%7C%7C")[0],
+    })
     session, error = _function_from_bot("get_steam_session", {
         "os": os,
         "time": SimpleNamespace(time=lambda: 1000, monotonic=lambda: clock[0], sleep=advance_clock),
@@ -4098,6 +4129,7 @@ def test_steam_login_uses_matching_mafile_when_asf_cannot_provide_code(monkeypat
         "STEAM_ID": "76561198000000001",
         "STEAM_PASSWORD": "test-only-password",
         "SESSION_FILE": str(tmp_path / "steam_session.json"),
+        "_finalize_steam_web_session": finalize,
     })()
 
     if guard_rejected:
@@ -4115,8 +4147,12 @@ def test_steam_login_uses_matching_mafile_when_asf_cannot_provide_code(monkeypat
         assert len([url for url, _ in post_calls if "PollAuthSessionStatus" in url]) == 5
         return
     assert error is None
-    assert session == "76561198000000001%7C%7Caccess-test"
+    assert session == "76561198000000001%7C%7Cweb-session-test"
     assert saved[str(tmp_path / "steam_session.json")]["steamLoginSecure"] == session
+    assert "access-test" not in json.dumps(saved)
+    assert len(transfer_calls) == 1
+    assert transfer_calls[0][0] == "https://steamcommunity.com/login/settoken"
+    assert "params" in transfer_calls[0][1]
     guard.assert_called_once_with(
         "private-account.mafile",
         expected_steam_id="76561198000000001",
