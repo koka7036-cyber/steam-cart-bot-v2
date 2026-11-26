@@ -436,3 +436,5 @@ P4-15 локально подтверждён: перед рекомендаци
 2026-11-26 14:43 UTC: повторная offline recovery diagnose завершилась кодом 0; WAL completed, проверено 10 runtime-файлов, findings=0, highest_risk=NONE, восстановление не требуется.
 
 2026-11-26: повторная проверка запуска bot.py в safe и test подтвердила отказ до создания Telegram-клиента с OperationBlockedError; оба процесса завершились кодом 1, внешних соединений не было.
+
+2026-11-26: повторная PowerShell syntax/preflight-проверка: все шесть PS1-файлов parse PASS, updater integrity и credential tests PASS. Production preflight exit=0, но WARN расширился: active_steam_session и reserved_order_readiness требуют ручного входа/проверки; Playerok opt-in/ledger и refund_review остаются WARN. Секреты и runtime не изменялись.
