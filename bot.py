@@ -62,10 +62,10 @@ apihelper.SESSION_TIME_TO_LIVE = 5 * 60
 
 bot = telebot.TeleBot(TG_TOKEN)
 
-try:
-    BOT_USERNAME = bot.get_me().username
-except Exception:
-    BOT_USERNAME = "PeakSteamCards_bot"
+# Do not call Telegram during module import: a slow/unreachable Bot API must not
+# block diagnostics, tests, or one-shot inventory maintenance. The configured
+# bot username is only presentation data and is resolved lazily by operators.
+BOT_USERNAME = os.getenv("BOT_USERNAME", "PeakSteamCards_bot")
 
 def load_json(filename, default):
     if os.path.exists(filename):
@@ -4003,23 +4003,26 @@ def acquire_python_instance_mutex():
     return handle
 
 
-_instance_mutex = acquire_python_instance_mutex()
-if _instance_mutex is None:
-    logging.error("Повторный запуск пропущен: уже работает другой экземпляр Telegram-бота.")
-    raise SystemExit(23)
+def run_bot():
+    """Start the singleton polling process; importing bot.py remains side-effect free."""
+    global _instance_mutex
+    _instance_mutex = acquire_python_instance_mutex()
+    if _instance_mutex is None:
+        logging.error("Повторный запуск пропущен: уже работает другой экземпляр Telegram-бота.")
+        raise SystemExit(23)
+    try:
+        threading.Thread(target=funpay_background_worker, daemon=True).start()
+        start_playerok_monitor()
+        bot.infinity_polling(timeout=45, skip_pending=False)
+        if restart_requested:
+            raise SystemExit(43 if update_restart_requested else 42)
+    finally:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_bool
+        kernel32.CloseHandle(_instance_mutex)
 
-try:
-    threading.Thread(target=funpay_background_worker, daemon=True).start()
-    start_playerok_monitor()
-    # Long-poll timeout is shorter than the HTTP read timeout so transient socket resets
-    # are treated as retriable transport errors by pyTelegramBotAPI's infinity loop.
-    # `timeout` is the synchronous TeleBot connection timeout. Do not pass `request_timeout` here.
-    bot.infinity_polling(timeout=45, skip_pending=False)
-    if restart_requested:
-        raise SystemExit(43 if update_restart_requested else 42)
-finally:
-    import ctypes
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.CloseHandle.restype = ctypes.c_bool
-    kernel32.CloseHandle(_instance_mutex)
+
+if __name__ == "__main__":
+    run_bot()
