@@ -255,3 +255,6 @@ launcher_start.log
 /.venv312/
 /g-engine v2.1 API.html
 /g-engine v2.1 API_files/
+
+# Local ASF installation/configuration may contain Steam credentials and runtime databases
+ASF-win-x64 (1)/
