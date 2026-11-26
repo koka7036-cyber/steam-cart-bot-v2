@@ -15,6 +15,8 @@ import pytest
 from playerok_orders import (
     active_orders_for_chat,
     map_item_to_sets,
+    load_orders,
+    save_orders,
     mark_trade_url_received,
     normalize_platform_status,
     summarize_orders,
@@ -158,6 +160,37 @@ def test_summary_counts_orders_without_revenue_estimates():
     assert summary["confirmed"] == 1
     assert summary["needs_review"] == 1
     assert "revenue" not in summary
+
+
+def test_restart_recovery_preserves_order_state_and_blocks_regression(tmp_path):
+    target = tmp_path / "playerok_orders.json"
+    orders = {}
+    record, _, _ = upsert_deal(
+        orders, deal_id="restart-deal", status="PAID", item_id="item-one",
+        chat_id="chat-restart", sets=1, event_type="ITEM_PAID",
+    )
+    save_orders({"orders": orders}, target)
+
+    recovered = load_orders(target)["orders"]
+    assert recovered["restart-deal"]["platform_status"] == "paid"
+    assert recovered["restart-deal"]["fulfillment_status"] == "awaiting_trade_url"
+
+    record, _, changed = upsert_deal(
+        recovered, deal_id="restart-deal", status="SENT", item_id="item-one",
+        chat_id="chat-restart", sets=1, event_type="ITEM_SENT",
+    )
+    assert changed is True
+    assert record["platform_status"] == "sent"
+    save_orders({"orders": recovered}, target)
+
+    restarted_again = load_orders(target)["orders"]
+    record, _, changed = upsert_deal(
+        restarted_again, deal_id="restart-deal", status="PAID", item_id="item-one",
+        chat_id="chat-restart", sets=1, event_type="ITEM_PAID",
+    )
+    assert record["platform_status"] == "sent"
+    assert changed is False
+    assert restarted_again["restart-deal"]["fulfillment_status"] == "sent"
 
 
 def test_atomic_ledger_save_strips_unapproved_fields_and_trade_urls(tmp_path):
