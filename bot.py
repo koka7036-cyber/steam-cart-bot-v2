@@ -1727,11 +1727,16 @@ def _queue_funpay_order_selection(
         order for order in candidates
         if order.get("status") in {"sending", "delivery_uncertain", "refund_review", "identity_review"}
         or order.get("funpay_refunded")
+        or order.get("buyer_identity_conflict")
     ]
     if blocking:
         reason = (
             "конфликт личности покупателя"
-            if any(order.get("status") == "identity_review" for order in blocking)
+            if any(
+                order.get("status") == "identity_review"
+                or order.get("buyer_identity_conflict")
+                for order in blocking
+            )
             else "отправка с неопределённым результатом или возврат"
         )
         bot.send_message(

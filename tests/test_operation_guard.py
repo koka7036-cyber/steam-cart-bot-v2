@@ -3818,6 +3818,19 @@ def test_identity_review_blocks_order_selection_without_storing_input():
     assert "reply_markup" not in sent[0][1]
 
 
+    sent.clear()
+    queue(
+        1, "77", "Buyer", "555",
+        "https://steamcommunity.com/tradeoffer/new/?partner=222&token=def",
+        "chat_trade_url",
+        [{"key": "reserved-conflict", "status": "reserved", "buyer_identity_conflict": True}],
+    )
+    assert pending == {}
+    assert len(sent) == 1
+    assert "конфликт личности покупателя" in sent[0][0][1]
+    assert "reply_markup" not in sent[0][1]
+
+
 def test_supplier_dashboard_in_safe_mode_does_not_call_api(monkeypatch):
     import html
     import os
