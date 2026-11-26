@@ -58,6 +58,14 @@ def проверить_доступность_asf() -> tuple[bool, str]:
     return выполнить_команду_asf("status")
 
 
+def получить_статус_бота_asf(имя_бота: str) -> tuple[bool, str]:
+    """Read-only status for one ASF bot; reject command-injection characters."""
+    имя = str(имя_бота or "").strip()
+    if not имя or any(char.isspace() or char in "\r\n;|&<>" for char in имя):
+        return False, "Некорректное имя бота ASF."
+    return выполнить_команду_asf(f"status {имя}")
+
+
 def получить_код_2фа_asf(имя_бота: str) -> tuple[bool, str]:
     """Получить текущий код Steam Guard через ASF."""
     if not имя_бота.strip():

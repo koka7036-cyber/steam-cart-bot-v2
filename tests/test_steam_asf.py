@@ -71,4 +71,10 @@ def test_специализированные_команды_asf(monkeypatch):
     assert steam_asf.проверить_доступность_asf() == (True, "ok")
     assert steam_asf.получить_код_2фа_asf("SteamBot") == (True, "ok")
     assert steam_asf.подтвердить_2фа_asf("SteamBot") == (True, "ok")
-    assert команды == ["status", "2fa SteamBot", "2faok SteamBot"]
+    assert steam_asf.получить_статус_бота_asf("SteamBot") == (True, "ok")
+    assert команды == ["status", "2fa SteamBot", "2faok SteamBot", "status SteamBot"]
+
+
+def test_статус_бота_отбрасывает_опасные_имена(monkeypatch):
+    monkeypatch.setattr(steam_asf, "выполнить_команду_asf", lambda *_: (_ for _ in ()).throw(AssertionError("IPC не должен вызываться")))
+    assert steam_asf.получить_статус_бота_asf("SteamBot; 2fa") == (False, "Некорректное имя бота ASF.")
