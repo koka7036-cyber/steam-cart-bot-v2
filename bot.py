@@ -3637,7 +3637,12 @@ def toggle_funpay_link_input(message):
 @bot.message_handler(func=lambda m: m.text == "📋 Панель FunPay — сводка")
 def show_funpay_dashboard(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     bot.send_message(
         message.chat.id,
@@ -3775,6 +3780,14 @@ def callback_fp_reply(call):
 
 @bot.message_handler(func=lambda m: m.text == "🔄 Обновить кэш склада")
 def handle_refresh_cache(message):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
     bot.send_message(message.chat.id, "🔐 Авторизуюсь в Steam через ASF и скачиваю инвентарь...")
     cache_data, err = update_inventory_cache()
     if err:
@@ -3788,6 +3801,14 @@ def handle_refresh_cache(message):
 
 @bot.message_handler(func=lambda m: m.text == "📊 Остатки в кэше")
 def handle_show_cache(message):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
     cache_data = load_json(CACHE_FILE, {})
     if not cache_data:
         bot.send_message(message.chat.id, "⚠️ Кэш еще не создан.")
