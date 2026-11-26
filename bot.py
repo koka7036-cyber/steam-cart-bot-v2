@@ -3718,7 +3718,12 @@ def playerok_dashboard_callback(call):
 @bot.message_handler(func=lambda m: m.text == "🟢 Статус FunPay 24/7")
 def check_fp_status(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     # Read the last known state only. Connectivity checks and scheduled lot raises
     # are handled by the background worker, never by this read-only dashboard.

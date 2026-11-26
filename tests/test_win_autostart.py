@@ -55,3 +55,12 @@ def test_task_helper_turns_off_legacy_autostart_before_creating_new_task():
 
     assert "$legacyEnabled" in source
     assert "$null -eq $existing -and $legacyEnabled" in source
+
+
+def test_funpay_status_handler_checks_chat_and_user_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index('def check_fp_status(message):')
+    end = source.index('@bot.', start)
+    handler = source[start:end]
+    assert 'message.chat.id != db.get("admin_id")' in handler
+    assert 'message.from_user.id != db.get("admin_id")' in handler
