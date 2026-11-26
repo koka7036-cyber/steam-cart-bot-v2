@@ -3780,6 +3780,12 @@ def test_funpay_dashboard_handles_unreadable_ledger_without_false_counts(error):
     assert "Журнал заказов недоступен; проверь /fpwaldia" in text
     assert "Всего заказов в журнале: <b>недоступно</b>" in text
     assert "Ожидают данные: <b>недоступно</b>" in text
+    assert "Зарезервировано заказов: <b>недоступно</b>" in text
+    assert "Требуют проверки: <b>недоступно</b>" in text
+    assert "Steam-предложений создано: <b>недоступно</b>" in text
+    assert "Ожидают подтверждения ASF: <b>недоступно</b>" in text
+    assert "Сделки вручную подтверждены: <b>недоступно</b>" in text
+    assert "Отменены: <b>недоступно</b>" in text
     assert "private-ledger-error" not in text and "private-wal-error" not in text
 
 
