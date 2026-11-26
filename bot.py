@@ -49,6 +49,7 @@ from delivery_lifecycle import (
 )
 from delivery_reconciliation import (
     DeliveryReconciliationError,
+    RECONCILIATION_REQUIRED_STATUSES,
     is_reconciliation_admin,
     list_unresolved_deliveries,
     reconcile_delivery,
@@ -5713,9 +5714,7 @@ def build_funpay_dashboard_text():
 
     reserved = sum(1 for order in orders if order.get("reservation"))
     pending = sum(1 for order in orders if order.get("status") in {"awaiting_input", "input_received", "reserved", "retry_required"})
-    review = sum(counts.get(status, 0) for status in {
-        "review", "delivery_uncertain", "refund_review", "identity_review",
-    })
+    review = sum(counts.get(status, 0) for status in RECONCILIATION_REQUIRED_STATUSES)
     offers_sent = counts.get("offer_sent", 0)
     offers_pending_confirmation = counts.get("offer_pending_confirmation", 0)
     completed = counts.get("completed", 0)

@@ -14,7 +14,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from delivery_reconciliation import DeliveryReconciliationError
+from delivery_reconciliation import (
+    DeliveryReconciliationError,
+    RECONCILIATION_REQUIRED_STATUSES,
+)
 from funpay_orders import FunPayOrderLedgerError
 
 from operation_guard import (
@@ -44,6 +47,7 @@ def _function_from_bot(name, globals_override=None):
         "complete_inventory_catalog": complete_inventory_catalog,
         "SteamCardCatalogError": SteamCardCatalogError,
         "require_production_operation": require_production_operation,
+        "RECONCILIATION_REQUIRED_STATUSES": RECONCILIATION_REQUIRED_STATUSES,
     }
     if name == "record_funpay_buyer_input":
         namespace.update({
@@ -3722,6 +3726,7 @@ def test_funpay_dashboard_counts_refund_and_identity_reviews():
         "count_available_sets": lambda cache: (0, None),
         "AssetReleaseTransactionError": AssetReleaseTransactionError,
         "FunPayOrderLedgerError": FunPayOrderLedgerError,
+        "RECONCILIATION_REQUIRED_STATUSES": {"refund_review", "identity_review"},
         "fp_state": {},
         "html": __import__("html"),
     })
