@@ -440,3 +440,5 @@ P4-15 локально подтверждён: перед рекомендаци
 2026-11-26: повторная PowerShell syntax/preflight-проверка: все шесть PS1-файлов parse PASS, updater integrity и credential tests PASS. Production preflight exit=0, но WARN расширился: active_steam_session и reserved_order_readiness требуют ручного входа/проверки; Playerok opt-in/ledger и refund_review остаются WARN. Секреты и runtime не изменялись.
 
 2026-11-26: локальный maFile cisternamnesty проверен без вывода секрета: SteamID/логин совпадают, Steam Guard code генерируется (MAFILE_CHECK=PASS). Process environment не содержит STEAM_PASSWORD; пароль присутствует в локальном тексте-инструкции, поэтому автоматический live-вход без отдельного безопасного источника пароля не выполнялся и секрет не переносился в окружение/репозиторий.
+
+2026-11-26: самостоятельная read-only Steam авторизация через API + локальный maFile успешна: BeginAuth ID совпал, Steam Guard принят, Poll вернул временный access token. Сессия намеренно не сохранена. Последующий запрос inventory для резервного аккаунта вернул HTTP 400, поэтому наличие активов не подтверждено этим прогоном; никаких предложений/операций не выполнялось.
