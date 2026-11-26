@@ -23,6 +23,7 @@ from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
     collect_inventory_pages,
+    parse_retry_after_seconds,
 )
 
 # --- КОНФИГУРАЦИЯ ---
@@ -50,6 +51,7 @@ REG_APP_NAME = "CardBotFarmAutostart"
 DB_FILE = os.path.join(DATA_DIR, "vouchers.json")
 CACHE_FILE = os.path.join(DATA_DIR, "inventory_cache.json")
 SESSION_FILE = os.path.join(DATA_DIR, "steam_session.json")
+INVENTORY_COOLDOWN_FILE = os.path.join(DATA_DIR, "steam_inventory_cooldown.json")
 FP_CONFIG_FILE = os.path.join(DATA_DIR, "funpay_config.json")
 FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
@@ -2020,7 +2022,23 @@ def _finalize_steam_web_session(steam_id, refresh_token):
         logging.warning("Steam web session finalization failed")
         return None, "Не удалось финализировать Steam web-сессию."
 
+def _inventory_cooldown_remaining():
+    data = load_json(INVENTORY_COOLDOWN_FILE, {})
+    try:
+        until = float(data.get("until", 0) or 0)
+    except (TypeError, ValueError):
+        until = 0
+    return max(0, int(until - time.time()))
+
+
+def _set_inventory_cooldown(seconds):
+    save_json(INVENTORY_COOLDOWN_FILE, {"until": time.time() + int(seconds)})
+
+
 def update_inventory_cache():
+    remaining = _inventory_cooldown_remaining()
+    if remaining:
+        return None, f"Steam ограничил частоту запросов; повтори через {remaining} сек."
     steam_login_secure, _ = get_steam_session()
     session_id = "".join(random.choices("0123456789abcdef", k=24))
     cookies = {"sessionid": session_id, "Steam_Language": "russian"}
@@ -2048,14 +2066,20 @@ def update_inventory_cache():
             timeout=20,
         )
         if response.status_code == 429:
-            raise SteamInventoryRateLimitError("HTTP 429")
+            retry_after = parse_retry_after_seconds(response.headers.get("Retry-After"))
+            raise SteamInventoryRateLimitError(f"HTTP 429; retry after {retry_after}")
         response.raise_for_status()
         return response.json()
 
     try:
         assets, descriptions = collect_inventory_pages(fetch_inventory_page)
-    except SteamInventoryRateLimitError:
-        return None, "Steam вернул ошибку 429. Подожди 2 минуты."
+    except SteamInventoryRateLimitError as exc:
+        retry_after = 120
+        match = re.search(r"retry after (\d+)", str(exc))
+        if match:
+            retry_after = parse_retry_after_seconds(match.group(1))
+        _set_inventory_cooldown(retry_after)
+        return None, f"Steam вернул ограничение частоты. Повтори через {retry_after} сек."
     except SteamInventoryPaginationError as e:
         return None, str(e)
     except Exception as e:
@@ -2094,6 +2118,10 @@ def update_inventory_cache():
                 vouchers=db.get("vouchers", {}),
             )
             save_json(CACHE_FILE, cache_data)
+    try:
+        os.remove(INVENTORY_COOLDOWN_FILE)
+    except FileNotFoundError:
+        pass
     return cache_data, None
 
 def count_available_sets(cache_data):

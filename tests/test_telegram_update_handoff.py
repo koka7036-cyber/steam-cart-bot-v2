@@ -329,3 +329,12 @@ def test_bot_module_import_does_not_start_polling_or_telegram_network():
     polling_at = source.index("bot.infinity_polling(")
     guard_at = source.index('if __name__ == "__main__":')
     assert run_at < polling_at < guard_at
+
+
+def test_inventory_rate_limit_uses_persistent_cooldown_before_retry():
+    source = read_project_file("bot.py")
+    assert 'INVENTORY_COOLDOWN_FILE = os.path.join(DATA_DIR, "steam_inventory_cooldown.json")' in source
+    assert "def _inventory_cooldown_remaining():" in source
+    assert "if remaining:" in source
+    assert "_set_inventory_cooldown(retry_after)" in source
+    assert "os.remove(INVENTORY_COOLDOWN_FILE)" in source
