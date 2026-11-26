@@ -3334,7 +3334,12 @@ def funpay_offer_resolve_cmd(message):
 def funpay_release_cmd(message):
     """Release an undelivered reservation by its journal key, with an audit note."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
