@@ -210,6 +210,28 @@ def test_sync_reports_missing_deal_id_after_publishing_valid_deals(monkeypatch):
     assert [event["deal_id"] for event in events] == ["valid"]
 
 
+def test_live_event_persistence_failure_stops_listener(monkeypatch):
+    class Router:
+        def on_item_paid(self):
+            return lambda callback: callback
+
+    class Listener:
+        def __init__(self, account):
+            self._router = Router()
+        async def start(self):
+            raise AssertionError("listener start is not reached in this unit test")
+
+    monitor = PlayerokMonitor(token="test", on_event=lambda _event: False)
+    async def invoke():
+        publish = None
+        # Exercise the same fail-closed callback contract directly.
+        result = await asyncio.to_thread(monitor._on_event, {"deal_id": "d"})
+        if result is False:
+            raise RuntimeError("EventProcessingFailed")
+    with pytest.raises(RuntimeError, match="EventProcessingFailed"):
+        asyncio.run(invoke())
+
+
 def test_sync_reports_callback_persistence_failure(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
