@@ -539,3 +539,4 @@ Steam Cards остаются первым практическим направ�
 Не наоборот.
 
 - Telegram-команда /help и кнопка «❓ Помощь» показывают администратору безопасную справку по панели; реальные операции явно отмечены как требующие отдельного разрешения.
+- `scripts/verify_telegram_handlers.py` выполняет локальный smoke-check read-only обработчиков `/help`, `/catalog`, `/automation_status`, `/watchdog_status` и `/purchase_preview` без polling и без сетевых торговых операций.
