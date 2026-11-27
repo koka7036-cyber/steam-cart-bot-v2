@@ -27,7 +27,7 @@ def build_storefront_preview(products: Iterable[Product], *, limit: int = 30, qu
     lines = ["🛍 <b>Каталог магазина</b>", ""]
     shown = items[:limit]
     for item in shown:
-        availability = "доступен" if item.quantity > 0 else "временно нет"
+        availability = "по локальной записи доступен" if item.quantity > 0 else "по локальной записи временно нет"
         lines.append(
             f"• <b>{html.escape(item.name)}</b> — {item.sale_price} {html.escape(item.currency)}; "
             f"{availability}; способ выдачи: {html.escape(item.delivery_method)}"
@@ -35,5 +35,5 @@ def build_storefront_preview(products: Iterable[Product], *, limit: int = 30, qu
     if len(items) > limit:
         lines.append(f"… ещё {len(items) - limit}")
     lines.append("")
-    lines.append("ℹ️ Это информационная витрина. Покупка, оплата и выдача оформляются отдельно оператором.")
+    lines.append("ℹ️ Это информационная витрина по локальному каталогу; реальный склад отдельно не подтверждается. Покупка, оплата и выдача оформляются отдельно оператором.")
     return "\n".join(lines)
