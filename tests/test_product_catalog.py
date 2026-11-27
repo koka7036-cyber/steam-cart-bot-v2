@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from product_catalog import load_catalog, save_catalog
+from product_catalog import load_catalog, remove_product, save_catalog, upsert_product
 from product_model import Product
 
 
@@ -28,3 +28,13 @@ def test_corrupt_catalog_fails_closed(tmp_path):
 def test_duplicate_ids_are_rejected(tmp_path):
     with pytest.raises(ValueError):
         save_catalog(tmp_path / "catalog.json", [product(), product()])
+
+
+def test_add_and_remove_product_are_explicit():
+    products = upsert_product((), product())
+    assert len(products) == 1
+    with pytest.raises(ValueError):
+        upsert_product(products, product())
+    assert remove_product(products, "p1") == ()
+    with pytest.raises(ValueError):
+        remove_product(products, "missing")

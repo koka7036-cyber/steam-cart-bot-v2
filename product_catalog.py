@@ -70,3 +70,19 @@ def save_catalog(path: str | Path, products: tuple[Product, ...] | list[Product]
             os.unlink(temporary)
         except FileNotFoundError:
             pass
+
+
+def upsert_product(products: tuple[Product, ...] | list[Product], product: Product) -> tuple[Product, ...]:
+    """Добавить новый товар; существующий ID не перезаписывается молча."""
+    values = tuple(products)
+    if any(item.product_id == product.product_id for item in values):
+        raise ValueError("product ID already exists")
+    return values + (product,)
+
+
+def remove_product(products: tuple[Product, ...] | list[Product], product_id: str) -> tuple[Product, ...]:
+    values = tuple(products)
+    result = tuple(item for item in values if item.product_id != product_id)
+    if len(result) == len(values):
+        raise ValueError("product ID not found")
+    return result

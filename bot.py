@@ -57,6 +57,7 @@ FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
 HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
 PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
+catalog_lock = threading.Lock()
 STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
 
 if not TG_TOKEN:
@@ -801,7 +802,7 @@ from system_status import КомпонентСостояния, Состояни
 from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
 from supplier_http import безопасное_описание, настройки_из_окружения
-from product_catalog import load_catalog
+from product_catalog import load_catalog, remove_product, save_catalog, upsert_product
 from profit_model import РасходыТовара
 from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
 
@@ -2803,6 +2804,45 @@ def get_tradeurl_help_markup():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
+
+@bot.message_handler(commands=["catalog_add"])
+def catalog_add_cmd(message):
+    """Добавить метаданные товара в локальный каталог; без операций продажи."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    parts = message.text.partition(" ")[2].split("|") if message.text else []
+    if len(parts) != 11:
+        bot.send_message(message.chat.id, "Формат: /catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk", reply_markup=build_admin_keyboard())
+        return
+    try:
+        product = Product(parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip(), parts[4].strip(), Decimal(parts[5].strip()), Decimal(parts[6].strip()), parts[7].strip(), int(parts[8].strip()), parts[9].strip(), parts[10].strip())
+        with catalog_lock:
+            products = load_catalog(PRODUCTS_FILE)
+            save_catalog(PRODUCTS_FILE, upsert_product(products, product))
+        bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product.product_id)}</code> добавлен в локальный каталог.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except (ValueError, ArithmeticError):
+        bot.send_message(message.chat.id, "⚠️ Товар не добавлен: неверные данные или такой ID уже существует.", reply_markup=build_admin_keyboard())
+
+
+@bot.message_handler(commands=["catalog_remove"])
+def catalog_remove_cmd(message):
+    """Удалить метаданные товара из локального каталога, не меняя склад."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    product_id = message.text.partition(" ")[2].strip() if message.text else ""
+    if not product_id:
+        bot.send_message(message.chat.id, "Формат: /catalog_remove <product_id>", reply_markup=build_admin_keyboard())
+        return
+    try:
+        with catalog_lock:
+            products = load_catalog(PRODUCTS_FILE)
+            save_catalog(PRODUCTS_FILE, remove_product(products, product_id))
+        bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product_id)}</code> удалён из локального каталога.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except ValueError:
+        bot.send_message(message.chat.id, "⚠️ Товар не удалён: каталог повреждён или ID не найден.", reply_markup=build_admin_keyboard())
+
 
 @bot.message_handler(commands=["pricing_preview"])
 def pricing_preview_cmd(message):
