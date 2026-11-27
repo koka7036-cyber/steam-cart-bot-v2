@@ -52,6 +52,7 @@ def main() -> int:
     )
     checks = {
         "help": bot.admin_help_cmd,
+        "shop": bot.storefront_cmd,
         "catalog": bot.catalog_cmd,
         "automation_status": bot.automation_status_cmd,
         "watchdog_status": bot.watchdog_status_cmd,
