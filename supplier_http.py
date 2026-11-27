@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Callable
+import os
 
 import requests
 
@@ -59,3 +60,15 @@ class HTTPПоставщикТолькоЧтение:
             return РезультатКаталога(СостояниеКаталога.УСПЕХ, items)
         except Exception as exc:
             return РезультатКаталога(СостояниеКаталога.ОШИБКА, ошибка=f"{type(exc).__name__}: {exc}")
+
+
+def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTTPНастройкиПоставщика | None:
+    """Загрузить настройки без записи секрета и без сетевого запроса."""
+    name = os.getenv(f"{prefix}NAME", "").strip()
+    url = os.getenv(f"{prefix}CATALOG_URL", "").strip()
+    if not name and not url:
+        return None
+    if not name or not url:
+        raise ValueError("для поставщика нужны NAME и CATALOG_URL")
+    timeout = float(os.getenv(f"{prefix}TIMEOUT", "10"))
+    return HTTPНастройкиПоставщика(name, url, os.getenv(f"{prefix}TOKEN", ""), timeout)
