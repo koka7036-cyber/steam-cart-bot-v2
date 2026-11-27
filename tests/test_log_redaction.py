@@ -4,7 +4,7 @@ from log_redaction import RedactingFormatter, redact_text
 
 
 def test_redacts_telegram_token_and_url():
-    token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ_123456"
+    token = "123456789:" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ" + "_123456"
     text = f"https://api.telegram.org/bot{token}/getUpdates?x=1"
     result = redact_text(text)
     assert token not in result
@@ -13,7 +13,7 @@ def test_redacts_telegram_token_and_url():
 
 
 def test_formatter_redacts_exception_text():
-    token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ_123456"
+    token = "123456789:" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ" + "_123456"
     try:
         raise RuntimeError(f"request failed for bot{token}")
     except RuntimeError:

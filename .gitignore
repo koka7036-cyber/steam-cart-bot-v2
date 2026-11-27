@@ -151,6 +151,7 @@ activemq-data/
 
 # Environments
 .env
+.venv*/
 .envrc
 .venv
 env/
@@ -239,3 +240,20 @@ requirements.installed.txt
 .bot_update_commit.txt
 update_bot.log
 launcher_start.log
+# Local runtime, account sessions, and operator-provided materials
+steam_sessions/
+steam_accounts.json
+steam_buyer_tradeoffers.html
+inventory_cache_*.json
+asset_release_transactions.json
+.funpay_orders.json.initialized
+.vouchers.json.initialized
+.steam-cart-bot.lock
+bot_heartbeat.json
+backups/
+ASF-win-x64*/
+для кодекса/
+# Local diagnostics and operator imports
+github-main-*-snapshot/
+g-engine API*
+g-engine*API*
