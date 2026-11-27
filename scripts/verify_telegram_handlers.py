@@ -60,10 +60,14 @@ def main() -> int:
         "automation_status": bot.automation_status_cmd,
         "watchdog_status": bot.watchdog_status_cmd,
         "purchase_preview": bot.purchase_preview_cmd,
+        "supplier_catalog": bot.supplier_catalog_cmd,
     }
     results: dict[str, bool] = {}
     original_load_catalog = bot.load_catalog
+    original_supplier_settings = bot.настройки_из_окружения
     try:
+        # Keep this smoke check network-free even when supplier variables exist locally.
+        bot.настройки_из_окружения = lambda: None
         for name, handler in checks.items():
             before = len(outputs)
             message.text = f"/{name}"
@@ -98,6 +102,7 @@ def main() -> int:
         bot.bot.send_message = original_send
         bot.load_catalog = original_load_catalog
         bot.load_json = original_load_json
+        bot.настройки_из_окружения = original_supplier_settings
 
     ok = all(results.values())
     print(json.dumps({"ok": ok, "handlers": results}, ensure_ascii=False))
