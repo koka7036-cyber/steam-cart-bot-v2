@@ -2976,6 +2976,35 @@ def catalog_update_cmd(message):
     except (ValueError, ArithmeticError):
         bot.send_message(message.chat.id, "⚠️ Товар не обновлён: неверные данные или ID отсутствует в каталоге.", reply_markup=build_admin_keyboard())
 
+@bot.message_handler(commands=["catalog_quantity_set"])
+def catalog_quantity_set_cmd(message):
+    """Set only the catalog quantity metadata; does not alter a real warehouse."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    parts = message.text.partition(" ")[2].split("|") if message.text else []
+    if len(parts) != 2:
+        bot.send_message(message.chat.id, "Формат: /catalog_quantity_set product_id|quantity", reply_markup=build_admin_keyboard())
+        return
+    product_id, quantity_text = (part.strip() for part in parts)
+    try:
+        quantity = int(quantity_text)
+        if quantity < 0:
+            raise ValueError
+        with catalog_lock:
+            products = load_catalog(PRODUCTS_FILE)
+            existing = next((item for item in products if item.product_id == product_id), None)
+            if existing is None:
+                raise ValueError
+            updated = Product(existing.product_id, existing.category, existing.name, existing.source,
+                              existing.source_product_id, existing.purchase_price, existing.sale_price,
+                              existing.currency, quantity, existing.delivery_method, existing.risk_level)
+            save_catalog(PRODUCTS_FILE, update_product(products, updated))
+        bot.send_message(message.chat.id, f"✅ Локальное количество товара <code>{html.escape(product_id)}</code> установлено: {quantity}. Реальный склад и выдача не изменялись.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except (ValueError, ArithmeticError, TypeError):
+        bot.send_message(message.chat.id, "⚠️ Количество не изменено: проверь ID товара и неотрицательное целое число.", reply_markup=build_admin_keyboard())
+
+
 @bot.message_handler(commands=["catalog_remove"])
 def catalog_remove_cmd(message):
     """Удалить метаданные товара из локального каталога, не меняя склад."""

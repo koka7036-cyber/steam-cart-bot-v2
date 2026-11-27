@@ -29,6 +29,7 @@
 - `/catalog` — админский просмотр локального универсального каталога;
 - `/catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk` — добавить только локальные метаданные товара;
 - `/catalog_wizard` или кнопка **«📝 Добавить товар»** — пошагово добавить товар; `/cancel` отменяет ввод;
+- `/catalog_quantity_set id|quantity` — изменить только локальное количество в каталоге; реальный склад не меняется;
 - `/catalog_update ...` и `/catalog_remove id` — изменить или удалить локальную запись;
 - `/shop` или кнопка **«🛍 Каталог»** — публичная read-only витрина; `/shop запрос` ищет по названию, категории или ID.
 
