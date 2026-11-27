@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 
 from profit_model import РасходыТовара
 
@@ -145,6 +146,34 @@ class ПоставщикТолькоЧтение:
         if not товар:
             raise ValueError("Идентификатор товара не может быть пустым")
         return tuple(item for item in self.каталог() if item.идентификатор_товара == товар)
+
+
+class СостояниеКаталога(StrEnum):
+    УСПЕХ = "успех"
+    ОШИБКА = "ошибка"
+
+
+@dataclass(frozen=True)
+class РезультатКаталога:
+    """Нормализованный результат адаптера; ошибки не маскируются пустым каталогом."""
+
+    состояние: СостояниеКаталога
+    товары: tuple[ТоварПоставщика, ...] = ()
+    ошибка: str = ""
+
+    def __post_init__(self) -> None:
+        if self.состояние == СостояниеКаталога.УСПЕХ and self.ошибка:
+            raise ValueError("успешный результат не должен содержать ошибку")
+        if self.состояние == СостояниеКаталога.ОШИБКА and not self.ошибка.strip():
+            raise ValueError("ошибка каталога должна содержать причину")
+
+
+def получить_каталог_безопасно(поставщик: ПоставщикТолькоЧтение) -> РезультатКаталога:
+    """Вызвать read-only адаптер и вернуть явную ошибку без закупки или повтора."""
+    try:
+        return РезультатКаталога(СостояниеКаталога.УСПЕХ, tuple(поставщик.каталог()))
+    except Exception as exc:
+        return РезультатКаталога(СостояниеКаталога.ОШИБКА, ошибка=f"{type(exc).__name__}: {exc}")
 
 
 @dataclass(frozen=True)
