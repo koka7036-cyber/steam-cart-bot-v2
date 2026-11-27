@@ -215,7 +215,7 @@ Merge-коммит PR #88:
 - cold-start блокировку незавершённых заказов;
 - защиту от повторного payment event.
 
-При этом отдельного интеграционного теста именно для полной функции `reserve_funpay_order()` и полного happy-path `register_funpay_refund()` сейчас нет. Это **покрывающий тестовый пробел**, но не подтверждённый production-дефект.
+Интеграционный happy-path `reserve_funpay_order()` → `register_funpay_refund()` покрыт тестом `test_reserve_then_refund_restores_reserved_assets` в `tests/test_funpay_orders.py`: проверяются точный резерв, запись журнала, восстановление reservation и переход заказа в `refunded`.
 
 ## Что подтверждено по текущему FunPay lifecycle
 
