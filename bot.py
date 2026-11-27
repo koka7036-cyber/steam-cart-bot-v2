@@ -807,6 +807,7 @@ from product_model import Product
 from product_catalog import load_catalog, remove_product, save_catalog, upsert_product
 from profit_model import РасходыТовара
 from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
+from replenishment_preview import build_replenishment_preview
 
 
 def load_funpay_orders():
@@ -2792,7 +2793,7 @@ def build_admin_keyboard():
         markup.add("🔵 Playerok", "📈 Продажи и аналитика")
         markup.add("🧠 ИИ-консультант")
         markup.add("📚 Каталог")
-        markup.add("📏 Пороги склада")
+        markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
         markup.add("💰 Предпросмотр цен")
         markup.add("⚙️ Настройки")
     return markup
@@ -2928,6 +2929,20 @@ def stock_thresholds_cmd(message):
         lines = ["⚠️ Конфигурация порогов повреждена или неполна; автоматизация заблокирована."]
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
+
+@bot.message_handler(commands=["replenishment_preview"])
+def replenishment_preview_cmd(message):
+    """Показать dry-run пополнения по локальному каталогу; закупки не выполняются."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        products = load_catalog(PRODUCTS_FILE)
+        config = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
+        text = build_replenishment_preview(products, config)
+    except (TypeError, ValueError, ArithmeticError):
+        text = "⚠️ Предпросмотр заблокирован: каталог или пороги повреждены/неполны."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.message_handler(commands=["catalog"])
 def catalog_cmd(message):
@@ -4363,6 +4378,9 @@ def handle_all_messages(message):
             return
         if text == "📏 Пороги склада":
             stock_thresholds_cmd(message)
+            return
+        if text == "🔁 Предпросмотр пополнения":
+            replenishment_preview_cmd(message)
             return
         if text == "💰 Предпросмотр цен":
             pricing_preview_cmd(message)
