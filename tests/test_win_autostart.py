@@ -55,3 +55,58 @@ def test_task_helper_turns_off_legacy_autostart_before_creating_new_task():
 
     assert "$legacyEnabled" in source
     assert "$null -eq $existing -and $legacyEnabled" in source
+
+
+def test_funpay_status_handler_checks_chat_and_user_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index('def check_fp_status(message):')
+    end = source.index('@bot.', start)
+    handler = source[start:end]
+    assert 'message.chat.id != db.get("admin_id")' in handler
+    assert 'message.from_user.id != db.get("admin_id")' in handler
+
+
+def test_funpay_reply_callback_checks_sender_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index('def callback_fp_reply(call):')
+    end = source.index('@bot.', start)
+    handler = source[start:end]
+    assert 'call.message.chat.id != db.get("admin_id")' in handler
+    assert 'call.from_user.id != db.get("admin_id")' in handler
+
+
+def test_sensitive_admin_message_handlers_check_sender_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    for name in ("show_funpay_dashboard", "handle_refresh_cache", "handle_show_cache"):
+        start = source.index(f"def {name}(")
+        end = source.index("@bot.", start)
+        handler = source[start:end]
+        assert 'message.from_user.id != db.get("admin_id")' in handler
+
+
+def test_funpay_order_admin_commands_check_sender_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    for name in ("reset_voucher_cmd", "funpay_orders_cmd", "funpay_release_cmd"):
+        start = source.index(f"def {name}(")
+        end = source.index("@bot.", start)
+        handler = source[start:end]
+        assert 'message.from_user.id != db.get("admin_id")' in handler
+
+
+def test_admin_navigation_requires_private_chat_and_sender_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index("# Admin navigation is handled here")
+    end = source.index("        if text ==", start)
+    block = source[start:end]
+    assert 'message.chat.type == "private"' in block
+    assert 'message.from_user.id == db.get("admin_id")' in block
+
+
+def test_general_admin_routes_require_private_admin_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index("# Route admin actions only from the private chat")
+    end = source.index("    # 2. Поиск пин-кода", start)
+    block = source[start:end]
+    assert 'message.chat.type == "private"' in block
+    assert 'message.from_user.id == db.get("admin_id")' in block
+    assert 'and admin_private' in block

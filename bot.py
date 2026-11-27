@@ -2821,7 +2821,12 @@ def start_cmd(message):
 @bot.message_handler(commands=["reset"])
 def reset_voucher_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     parts = message.text.split()
     if len(parts) < 2:
@@ -3225,7 +3230,12 @@ def funpay_chat_diagnostic_cmd(message):
 @bot.message_handler(commands=["fporders"])
 def funpay_orders_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     with funpay_orders_lock:
         orders = list(load_funpay_orders()["orders"].values())
@@ -3324,7 +3334,12 @@ def funpay_offer_resolve_cmd(message):
 def funpay_release_cmd(message):
     """Release an undelivered reservation by its journal key, with an audit note."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
@@ -3637,7 +3652,12 @@ def toggle_funpay_link_input(message):
 @bot.message_handler(func=lambda m: m.text == "📋 Панель FunPay — сводка")
 def show_funpay_dashboard(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     bot.send_message(
         message.chat.id,
@@ -3718,7 +3738,12 @@ def playerok_dashboard_callback(call):
 @bot.message_handler(func=lambda m: m.text == "🟢 Статус FunPay 24/7")
 def check_fp_status(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     # Read the last known state only. Connectivity checks and scheduled lot raises
     # are handled by the background worker, never by this read-only dashboard.
@@ -3748,6 +3773,15 @@ def check_fp_status(message):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("fpreply_"))
 def callback_fp_reply(call):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not call.message
+        or call.message.chat.id != db.get("admin_id")
+        or not call.from_user
+        or call.from_user.id != db.get("admin_id")
+    ):
+        bot.answer_callback_query(call.id, "Нет доступа.", show_alert=True)
+        return
     parts = call.data.split("_", 2)
     node_id = parts[1]
     buyer_name = parts[2] if len(parts) > 2 else node_id
@@ -3761,6 +3795,14 @@ def callback_fp_reply(call):
 
 @bot.message_handler(func=lambda m: m.text == "🔄 Обновить кэш склада")
 def handle_refresh_cache(message):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
     bot.send_message(message.chat.id, "🔐 Авторизуюсь в Steam через ASF и скачиваю инвентарь...")
     cache_data, err = update_inventory_cache()
     if err:
@@ -3774,6 +3816,14 @@ def handle_refresh_cache(message):
 
 @bot.message_handler(func=lambda m: m.text == "📊 Остатки в кэше")
 def handle_show_cache(message):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
     cache_data = load_json(CACHE_FILE, {})
     if not cache_data:
         bot.send_message(message.chat.id, "⚠️ Кэш еще не создан.")
@@ -3901,8 +3951,15 @@ def handle_all_messages(message):
             return
 
     # Admin navigation is handled here so all existing actions can reuse
-    # build_admin_keyboard() and return to the currently open submenu.
-    if message.chat.id == db.get("admin_id"):
+    # build_admin_keyboard() and return to the currently open submenu. Require
+    # both identities and a private chat before dispatching admin actions.
+    if (
+        message.chat
+        and message.chat.type == "private"
+        and message.chat.id == db.get("admin_id")
+        and message.from_user
+        and message.from_user.id == db.get("admin_id")
+    ):
         section_buttons = {
             "📦 Склад и коды": "stock",
             "📦 Склад": "stock",
@@ -3973,12 +4030,21 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, diagnostics, reply_markup=build_admin_keyboard(), parse_mode="HTML")
             return
 
+    # Route admin actions only from the private chat of the configured admin.
+    admin_private = bool(
+        message.chat
+        and message.chat.type == "private"
+        and message.chat.id == db.get("admin_id")
+        and message.from_user
+        and message.from_user.id == db.get("admin_id")
+    )
+
     # Route the dashboard action explicitly before general customer processing.
-    if text == "📋 Панель FunPay — сводка" and message.chat.id == db.get("admin_id"):
+    if text == "📋 Панель FunPay — сводка" and admin_private:
         show_funpay_dashboard(message)
         return
 
-    if text in {"📈 Продажи и склад", "/sales"} and message.chat.id == db.get("admin_id"):
+    if text in {"📈 Продажи и склад", "/sales"} and admin_private:
         bot.send_message(
             message.chat.id,
             build_sales_analytics_text(),
@@ -3987,7 +4053,7 @@ def handle_all_messages(message):
         )
         return
 
-    if text in {"🔵 Playerok — панель", "/playerok_status"} and message.chat.id == db.get("admin_id"):
+    if text in {"🔵 Playerok — панель", "/playerok_status"} and admin_private:
         bot.send_message(
             message.chat.id,
             build_playerok_dashboard_text(),
@@ -3996,7 +4062,7 @@ def handle_all_messages(message):
         )
         return
 
-    if text == "/playerok_orders" and message.chat.id == db.get("admin_id"):
+    if text == "/playerok_orders" and admin_private:
         bot.send_message(
             message.chat.id,
             build_playerok_dashboard_text(show_orders=True),
@@ -4006,7 +4072,7 @@ def handle_all_messages(message):
         return
 
     # 1. Ответ админа в чат FunPay
-    if message.chat.id == db.get("admin_id"):
+    if admin_private:
         if text == "/cancel":
             active_reply_target.pop(message.chat.id, None)
             bot.send_message(message.chat.id, "❎ Режим ответа отменен.")
