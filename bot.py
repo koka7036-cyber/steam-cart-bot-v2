@@ -3113,7 +3113,7 @@ def pricing_preview_cmd(message):
             expenses = РасходыТовара(закупка=item.purchase_price)
             calculation = expenses.рассчитать(item.sale_price)
             margin = "—" if calculation.маржа is None else f"{calculation.маржа * 100:.2f}%"
-            lines.append(f"• <b>{html.escape(item.name)}</b>: себестоимость {expenses.себестоимость} {html.escape(item.currency)}, цена {item.sale_price}, прибыль {calculation.прибыль}, маржа {margin}")
+            lines.append(f"• <b>{html.escape(item.name)}</b> <code>{html.escape(item.product_id)}</code>: себестоимость {expenses.себестоимость} {html.escape(item.currency)}, цена {item.sale_price}, прибыль {calculation.прибыль}, маржа {margin}")
         if len(lines) == 1:
             lines.append("Каталог пуст; расчёт не выполнен.")
         lines.append("ℹ️ Read-only/dry-run: цены и лоты не изменялись.")
