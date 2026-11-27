@@ -816,6 +816,8 @@ from replenishment_preview import build_replenishment_preview
 from demand_preview import build_demand_preview
 from watchdog_status import build_watchdog_status
 from financial_preview import build_financial_preview, load_financial_records
+from automation_pause import КонтекстПаузы
+from automation_status import build_automation_status
 from market_preview import build_market_preview
 from plugin_preview import build_plugin_preview, load_plugin_manifests
 
@@ -2807,6 +2809,7 @@ def build_admin_keyboard():
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
         markup.add("📈 Анализ спроса", "💼 Финансы")
         markup.add("📊 Рынок", "🧩 Модули")
+        markup.add("🛑 Автоматизация")
         markup.add("💰 Предпросмотр цен")
         markup.add("⚙️ Настройки")
     return markup
@@ -3003,6 +3006,20 @@ def stock_threshold_remove_cmd(message):
         bot.send_message(message.chat.id, "Пороги для указанного товара не найдены.", reply_markup=build_admin_keyboard())
     except (TypeError, ValueError, OSError):
         bot.send_message(message.chat.id, "⚠️ Пороги не изменены: конфигурация повреждена или недоступна.", reply_markup=build_admin_keyboard())
+
+@bot.message_handler(commands=["automation_status"])
+def automation_status_cmd(message):
+    """Показать fail-closed решение автоматизации без выполнения действий."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        cache = load_json(CACHE_FILE, {})
+        available = None if not cache else count_available_sets(cache)[0]
+        text = build_automation_status(КонтекстПаузы(available, None, None, False, False))
+    except (TypeError, ValueError, ArithmeticError):
+        text = "🛑 <b>Предохранитель автоматизации</b>\nСтатус: <code>пауза</code>\nПричина: <code>критическая_ошибка</code>"
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.message_handler(commands=["plugins"])
 def plugins_cmd(message):
@@ -4554,6 +4571,9 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, "♻️ Перезапускаю Telegram-бота. Windows запустит его снова.")
             restart_requested = True
             threading.Thread(target=lambda: (time.sleep(1), bot.stop_polling()), daemon=True).start()
+            return
+        if text == "🛑 Автоматизация":
+            automation_status_cmd(message)
             return
         if text == "🧩 Модули":
             plugins_cmd(message)
