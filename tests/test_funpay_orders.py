@@ -1468,6 +1468,64 @@ def test_funpay_late_steam_result_preserves_refund_review(outcome, offer_id):
     )
 
 
+@pytest.mark.parametrize(
+    "status, expected_result",
+    [
+        ("sending", "in_progress"),
+        ("delivery_uncertain", "uncertain"),
+        ("offer_sent", "duplicate"),
+        ("offer_pending_confirmation", "duplicate"),
+        ("completed", "duplicate"),
+    ],
+)
+def test_replayed_trade_url_never_sends_second_offer(status, expected_result):
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    _, _, namespace = load_reserve_and_refund_functions()
+    key = "fp-order-ABC123"
+    record = {
+        "key": key,
+        "node_id": "node-1",
+        "status": status,
+        "reservation": {"asset_ids": ["asset-1"]},
+        "steam_trade_offer_id": "offer-1" if status in {"offer_sent", "offer_pending_confirmation", "completed"} else None,
+    }
+    ledger = {"orders": {key: record}, "refunds": {}}
+    saved = []
+    send = []
+    audits = []
+
+    namespace.update(
+        {
+            "funpay_orders_lock": __import__("contextlib").nullcontext(),
+            "load_funpay_orders": lambda: deepcopy(ledger),
+            "save_json": lambda path, data: saved.append((path, deepcopy(data))),
+            "extract_steam_trade_url": extract_steam_trade_url,
+            "get_funpay_delivery_policy": lambda: {"allow_chat_trade_url": True, "auto_delivery": True},
+            "send_trade_offer": lambda *args, **kwargs: send.append((args, kwargs)),
+            "log_funpay_audit": lambda *args, **kwargs: audits.append((args, kwargs)),
+            "оценить_реальную_выдачу": lambda *args, **kwargs: SimpleNamespace(
+                решение=SimpleNamespace(value="разрешить")
+            ),
+        }
+    )
+
+    result_record, result, _ = namespace["record_funpay_buyer_input"](
+        "node-1",
+        "https://steamcommunity.com/tradeoffer/new/?partner=123456&token=ABCDEFGH",
+        "chat_trade_url",
+        selected_order_key=key,
+    )
+
+    assert result_record == record
+    assert result == expected_result
+    assert send == []
+    assert saved == []
+    if status in {"sending", "delivery_uncertain"}:
+        assert audits
+
+
 def load_funpay_audit_function():
     import ast
     import json
