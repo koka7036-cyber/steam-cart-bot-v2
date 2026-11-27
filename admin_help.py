@@ -10,6 +10,7 @@ def build_admin_help_text() -> str:
         "/catalog — посмотреть каталог (админ)",
         "/shop [запрос] — публичная витрина и поиск товаров",
         "/catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk",
+        "/catalog_wizard — пошаговое добавление локальной записи",
         "/catalog_update ... — заменить существующую запись",
         "/catalog_remove id — удалить запись каталога",
         "/stock_thresholds — пороги склада",
