@@ -3993,7 +3993,7 @@ def handle_all_messages(message):
             return
         if text == "🔐 Авторизация Steam":
             sess = load_json(SESSION_FILE, {})
-            valid = bool(sess.get("steamLoginSecure") and time.time() - sess.get("timestamp", 0) < 43200)
+            valid = bool(sess.get("steamLoginSecure") and _steam_session_cookie_is_valid(sess.get("steamLoginSecure")))
             markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
             markup.add("🔑 Войти в Steam", "📡 Статус Steam")
             markup.add("⬅️ Назад")
@@ -4001,9 +4001,9 @@ def handle_all_messages(message):
             return
         if text == "📡 Статус Steam":
             sess = load_json(SESSION_FILE, {})
-            valid = bool(sess.get("steamLoginSecure") and time.time() - sess.get("timestamp", 0) < 43200)
+            valid = bool(sess.get("steamLoginSecure") and _steam_session_cookie_is_valid(sess.get("steamLoginSecure")))
             asf_ok, _ = asf_command("status")
-            bot.send_message(message.chat.id, "Steam-сессия: " + ("по таймеру активна" if valid else "отсутствует или устарела") + "\nЛогин задан: " + ("да" if STEAM_LOGIN else "нет") + "\nASF: " + ("доступен" if asf_ok else "не отвечает/не запущен"), reply_markup=build_admin_keyboard())
+            bot.send_message(message.chat.id, "Steam-сессия: " + ("подтверждена сервером" if valid else "отсутствует или устарела") + "\nЛогин задан: " + ("да" if STEAM_LOGIN else "нет") + "\nASF: " + ("доступен" if asf_ok else "не отвечает/не запущен"), reply_markup=build_admin_keyboard())
             return
         if text == "🔑 Войти в Steam":
             pending_steam_password_admin.add(message.chat.id)
@@ -4057,17 +4057,19 @@ def handle_all_messages(message):
             cfg = load_json(FP_CONFIG_FILE, {})
             playerok_configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
             steam_session = load_json(SESSION_FILE, {})
-            steam_session_age = time.time() - float(steam_session.get("timestamp", 0) or 0)
-            steam_session_valid = bool(steam_session.get("steamLoginSecure")) and 0 <= steam_session_age < 43200
+            steam_session_valid = bool(
+                steam_session.get("steamLoginSecure")
+                and _steam_session_cookie_is_valid(steam_session.get("steamLoginSecure"))
+            )
             try:
                 cache_age = time.time() - os.path.getmtime(CACHE_FILE)
                 cache_status = f"обновлён {int(cache_age // 60)} мин. назад"
             except OSError:
                 cache_status = "файл отсутствует"
             if steam_session_valid:
-                steam_status = "свежая по локальному таймеру; серверная проверка не выполнялась"
+                steam_status = "подтверждена сервером"
             elif steam_session.get("steamLoginSecure"):
-                steam_status = "устарела по локальному таймеру; нужна повторная авторизация"
+                steam_status = "отсутствует или отозвана; нужна повторная авторизация"
             else:
                 steam_status = "не найдена; нужна авторизация"
             installed_revision = get_installed_revision()
