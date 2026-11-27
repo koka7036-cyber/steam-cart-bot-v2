@@ -3394,6 +3394,54 @@ def ai_consultant_cmd(message):
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
+@bot.message_handler(commands=["status"])
+def status_cmd(message):
+    """Показать read-only диагностику основных компонентов магазина."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
+    cfg = load_json(FP_CONFIG_FILE, {})
+    playerok_configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
+    steam_session = load_json(SESSION_FILE, {})
+    steam_session_valid = bool(
+        steam_session.get("steamLoginSecure")
+        and _steam_session_cookie_is_valid(steam_session.get("steamLoginSecure"))
+    )
+    try:
+        cache_age = time.time() - os.path.getmtime(CACHE_FILE)
+        cache_status = f"обновлён {int(cache_age // 60)} мин. назад"
+    except OSError:
+        cache_status = "файл отсутствует"
+    steam_status = "подтверждена сервером" if steam_session_valid else "отсутствует или устарела"
+    installed_revision = get_installed_revision()
+    revision_text = installed_revision[:12] if installed_revision else "не определена"
+    status_snapshot = собрать_снимок([
+        КомпонентСостояния("FunPay", Состояние.ОК if fp_state.get("online") else Состояние.НЕИЗВЕСТНО),
+        КомпонентСостояния("Steam", Состояние.ОК if steam_session_valid else Состояние.ПРЕДУПРЕЖДЕНИЕ),
+        КомпонентСостояния("Telegram", Состояние.ОК),
+        КомпонентСостояния("склад", Состояние.ОК if os.path.exists(CACHE_FILE) else Состояние.НЕИЗВЕСТНО),
+        КомпонентСостояния("заказы", Состояние.ОК),
+        КомпонентСостояния("внешние API", Состояние.ОК if playerok_configured else Состояние.ПРЕДУПРЕЖДЕНИЕ),
+    ])
+    diagnostics = (
+        "🔎 <b>Диагностика магазина</b>\n"
+        f"Общий статус: <code>{html.escape(status_snapshot.состояние.value)}</code>\n"
+        f"Версия программы: <code>{html.escape(revision_text)}</code>\n"
+        f"Steam: {steam_status}; логин {'задан' if STEAM_LOGIN else 'не задан'}\n"
+        f"Кэш склада: {cache_status}\n"
+        f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; ключ {'настроен' if str(cfg.get('golden_key', '')).strip() else 'не задан'}\n"
+        f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}\n"
+        "ℹ️ Read-only: операции, изменения цен и выдача не выполнялись."
+    )
+    bot.send_message(message.chat.id, diagnostics, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
 @bot.message_handler(commands=["start"])
 def start_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})

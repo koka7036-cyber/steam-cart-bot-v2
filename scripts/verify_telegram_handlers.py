@@ -64,6 +64,7 @@ def main() -> int:
         "market_preview": bot.market_preview_cmd,
         "automation_status": bot.automation_status_cmd,
         "watchdog_status": bot.watchdog_status_cmd,
+        "status": bot.status_cmd,
         "purchase_preview": bot.purchase_preview_cmd,
         "supplier_compare": bot.supplier_compare_cmd,
         "plugins": bot.plugins_cmd,

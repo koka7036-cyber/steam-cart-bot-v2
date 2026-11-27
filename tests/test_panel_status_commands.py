@@ -70,12 +70,23 @@ def test_ai_command_renders_read_only_recommendations(monkeypatch):
     assert "не выполнялись" in outputs[-1]
 
 
+def test_status_command_renders_read_only_diagnostics(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda cookie: False)
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: "abc1234567890")
+    bot.status_cmd(_message("/status"))
+    assert outputs and "Диагностика магазина" in outputs[-1]
+    assert "Read-only" in outputs[-1]
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (
         ("/supplier_compare", bot.supplier_compare_cmd),
         ("/plugins", bot.plugins_cmd),
         ("/watchdog_status", bot.watchdog_status_cmd),
+        ("/status", bot.status_cmd),
         ("/ai", bot.ai_consultant_cmd),
     ):
         handler(_message(command, admin_id=99))

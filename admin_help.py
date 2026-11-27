@@ -37,6 +37,7 @@ def build_admin_help_text() -> str:
         "<b>Контроль и диагностика</b>",
         "/automation_status — предохранитель автоматизации",
         "/watchdog_status — heartbeat и watchdog",
+        "/status — сводная диагностика магазина",
         "/ai — read-only рекомендации",
         "/notify_test — проверить уведомление",
         "/fp — панель FunPay",
