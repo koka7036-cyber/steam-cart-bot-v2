@@ -2794,7 +2794,7 @@ def get_tradeurl_help_markup():
 @bot.message_handler(commands=["start"])
 def start_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if db["admin_id"] is None:
+    if db["admin_id"] is None and message.chat and message.chat.type == "private" and message.from_user:
         db["admin_id"] = message.chat.id
         save_json(DB_FILE, db)
 
@@ -2823,6 +2823,7 @@ def reset_voucher_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
         not message.chat
+        or message.chat.type != "private"
         or message.chat.id != db.get("admin_id")
         or not message.from_user
         or message.from_user.id != db.get("admin_id")
@@ -2862,7 +2863,13 @@ def reset_voucher_cmd(message):
 def funpay_cold_start_cmd(message):
     """Safely archive and clear only the FunPay order ledger after confirmation."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
 
     parts = (message.text or "").strip().split(maxsplit=1)
@@ -3232,6 +3239,7 @@ def funpay_orders_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
         not message.chat
+        or message.chat.type != "private"
         or message.chat.id != db.get("admin_id")
         or not message.from_user
         or message.from_user.id != db.get("admin_id")
@@ -3258,7 +3266,13 @@ def funpay_orders_cmd(message):
 def funpay_offer_resolve_cmd(message):
     """Manually reconcile an offer only after its real status was checked in Steam."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     parts = (message.text or "").strip().split()
     if len(parts) != 3 or parts[2].lower() not in {"accepted", "returned"}:
@@ -3336,6 +3350,7 @@ def funpay_release_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
         not message.chat
+        or message.chat.type != "private"
         or message.chat.id != db.get("admin_id")
         or not message.from_user
         or message.from_user.id != db.get("admin_id")
@@ -3435,7 +3450,13 @@ def customer_help_howto(message):
 @bot.message_handler(func=lambda m: m.text and m.text.startswith("⚙️ Автозапуск Windows:"))
 def handle_toggle_autostart(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     _, msg = toggle_autostart()
     bot.send_message(message.chat.id, msg, reply_markup=build_admin_keyboard())
@@ -3443,7 +3464,13 @@ def handle_toggle_autostart(message):
 @bot.message_handler(func=lambda m: m.text == "🔑 Ключ FunPay: задан 🟢" or m.text == "🔑 Ключ FunPay: НЕ задан 🔴")
 def show_funpay_key_status(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     config = load_json(FP_CONFIG_FILE, {})
     key = str(config.get("golden_key", "")).strip()
@@ -3462,7 +3489,13 @@ def show_funpay_key_status(message):
 def _send_funpay_readonly_status(message):
     """Show FunPay status without changing config or raising lots."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
 
     ok, check_message = funpay_ping_and_raise(raise_lots=False)
@@ -3516,7 +3549,13 @@ def funpay_status_alias_cmd(message):
 def статус_asf_cmd(message):
     """Read-only ASF status command; never changes ASF configuration."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
 
     доступен, результат = проверить_доступность_asf()
@@ -3536,7 +3575,13 @@ def статус_asf_cmd(message):
 def set_fp_key(message):
     """Explicit admin-only Golden Key configuration; never raises lots."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
@@ -3630,7 +3675,13 @@ def build_funpay_dashboard_markup():
 @bot.message_handler(func=lambda m: m.text in {"🚦 Автовыдача: ВКЛ 🟢", "🚦 Автовыдача: ВЫКЛ 🔴"})
 def toggle_funpay_auto_delivery(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     cfg = load_json(FP_CONFIG_FILE, {})
     cfg["auto_delivery_funpay"] = not (cfg.get("auto_delivery_funpay", False) is True)
@@ -3641,7 +3692,13 @@ def toggle_funpay_auto_delivery(message):
 @bot.message_handler(func=lambda m: m.text in {"📨 Приём ссылок: ВКЛ 🟢", "📨 Приём ссылок: ВЫКЛ 🔴"})
 def toggle_funpay_link_input(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if message.chat.id != db.get("admin_id") or message.from_user.id != db.get("admin_id"):
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
         return
     cfg = load_json(FP_CONFIG_FILE, {})
     cfg["allow_chat_trade_url"] = not (cfg.get("allow_chat_trade_url", True) is True)
@@ -3654,6 +3711,7 @@ def show_funpay_dashboard(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
         not message.chat
+        or message.chat.type != "private"
         or message.chat.id != db.get("admin_id")
         or not message.from_user
         or message.from_user.id != db.get("admin_id")
@@ -3740,6 +3798,7 @@ def check_fp_status(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
         not message.chat
+        or message.chat.type != "private"
         or message.chat.id != db.get("admin_id")
         or not message.from_user
         or message.from_user.id != db.get("admin_id")
@@ -3798,6 +3857,7 @@ def handle_refresh_cache(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
         not message.chat
+        or message.chat.type != "private"
         or message.chat.id != db.get("admin_id")
         or not message.from_user
         or message.from_user.id != db.get("admin_id")
@@ -3819,6 +3879,7 @@ def handle_show_cache(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
         not message.chat
+        or message.chat.type != "private"
         or message.chat.id != db.get("admin_id")
         or not message.from_user
         or message.from_user.id != db.get("admin_id")

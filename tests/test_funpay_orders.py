@@ -1513,7 +1513,7 @@ def make_admin_message(text):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        chat=SimpleNamespace(id=7),
+        chat=SimpleNamespace(id=7, type="private"),
         from_user=SimpleNamespace(id=7),
         text=text,
     )
