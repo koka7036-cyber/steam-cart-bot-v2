@@ -8,7 +8,6 @@ import base64
 import random
 import string
 import tempfile
-import winreg
 import threading
 import uuid
 import urllib.parse
@@ -46,8 +45,6 @@ def get_installed_revision():
     except OSError:
         return None
 BAT_PATH = os.path.join(BASE_DIR, "start.bat")
-REG_RUN_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-REG_APP_NAME = "CardBotFarmAutostart"
 
 DB_FILE = os.path.join(DATA_DIR, "vouchers.json")
 CACHE_FILE = os.path.join(DATA_DIR, "inventory_cache.json")
