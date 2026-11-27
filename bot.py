@@ -802,6 +802,7 @@ from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
 from supplier_http import безопасное_описание, настройки_из_окружения
 from product_catalog import load_catalog
+from profit_model import РасходыТовара
 from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
 
 
@@ -2789,6 +2790,7 @@ def build_admin_keyboard():
         markup.add("🧠 ИИ-консультант")
         markup.add("📚 Каталог")
         markup.add("📏 Пороги склада")
+        markup.add("💰 Предпросмотр цен")
         markup.add("⚙️ Настройки")
     return markup
 
@@ -2801,6 +2803,28 @@ def get_tradeurl_help_markup():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
+
+@bot.message_handler(commands=["pricing_preview"])
+def pricing_preview_cmd(message):
+    """Показать расчёт себестоимости и прибыли без изменения цен."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        products = load_catalog(PRODUCTS_FILE)
+        lines = ["💰 <b>Предпросмотр цены и прибыли</b>"]
+        for item in products[:20]:
+            expenses = РасходыТовара(закупка=item.purchase_price)
+            calculation = expenses.рассчитать(item.sale_price)
+            margin = "—" if calculation.маржа is None else f"{calculation.маржа * 100:.2f}%"
+            lines.append(f"• <b>{html.escape(item.name)}</b>: себестоимость {expenses.себестоимость} {html.escape(item.currency)}, цена {item.sale_price}, прибыль {calculation.прибыль}, маржа {margin}")
+        if len(lines) == 1:
+            lines.append("Каталог пуст; расчёт не выполнен.")
+        lines.append("ℹ️ Read-only/dry-run: цены и лоты не изменялись.")
+    except (TypeError, ValueError, ArithmeticError):
+        lines = ["⚠️ Расчёт заблокирован: каталог содержит неполные или некорректные данные."]
+    bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["stock_thresholds"])
 def stock_thresholds_cmd(message):
@@ -4258,6 +4282,9 @@ def handle_all_messages(message):
             return
         if text == "📏 Пороги склада":
             stock_thresholds_cmd(message)
+            return
+        if text == "💰 Предпросмотр цен":
+            pricing_preview_cmd(message)
             return
         section_buttons = {
             "📦 Склад и коды": "stock",
