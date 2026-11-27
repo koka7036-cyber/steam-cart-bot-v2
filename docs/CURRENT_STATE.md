@@ -95,7 +95,7 @@ P0 — надёжное торговое ядро.
 
 ### P1-01 — read-only универсальный каталог
 
-Добавлены `product_catalog.py`, `/catalog`, `/catalog_add`, `/catalog_update`, `/catalog_remove`, пошаговый `/catalog_wizard`, `/catalog_quantity_set` и `/catalog_audit`; повреждённый каталог блокируется, атомарное сохранение и lock защищают файл. Журнал локальных изменений ограничен и fail-closed при повреждении. Меняются только локальные метаданные, не внешний склад и не цены.
+Добавлены `product_catalog.py`, `/catalog`, `/catalog_add`, `/catalog_update`, `/catalog_remove`, пошаговый `/catalog_wizard`, `/catalog_quantity_set`, `/catalog_price_set` и `/catalog_audit`; повреждённый каталог блокируется, атомарное сохранение и lock защищают файл. Журнал локальных изменений ограничен и fail-closed при повреждении. Меняются только локальные метаданные, не внешний склад и не цены.
 
 ### P3-02 — read-only HTTP-поставщик
 
