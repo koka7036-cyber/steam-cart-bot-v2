@@ -802,6 +802,7 @@ from system_status import КомпонентСостояния, Состояни
 from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
 from supplier_http import безопасное_описание, настройки_из_окружения
+from notifications import отправить_телеграм
 from product_catalog import load_catalog, remove_product, save_catalog, upsert_product
 from profit_model import РасходыТовара
 from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
@@ -2864,6 +2865,19 @@ def pricing_preview_cmd(message):
     except (TypeError, ValueError, ArithmeticError):
         lines = ["⚠️ Расчёт заблокирован: каталог содержит неполные или некорректные данные."]
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["notify_test"])
+def notify_test_cmd(message):
+    """Проверить уведомления только в текущий личный чат администратора."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        ok = отправить_телеграм(TG_TOKEN, message.chat.id, "✅ Тестовое уведомление Steam Cart Bot доставлено.")
+        bot.send_message(message.chat.id, "Уведомление отправлено." if ok else "Уведомление не подтверждено.", reply_markup=build_admin_keyboard())
+    except Exception:
+        bot.send_message(message.chat.id, "⚠️ Уведомление не отправлено; проверь, что чат с ботом открыт.", reply_markup=build_admin_keyboard())
 
 
 @bot.message_handler(commands=["stock_thresholds"])
