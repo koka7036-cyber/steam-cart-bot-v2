@@ -2827,7 +2827,7 @@ def build_admin_keyboard():
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
         markup.add("📈 Анализ спроса", "💼 Финансы")
         markup.add("📊 Рынок", "🧩 Модули")
-        markup.add("📦 Сравнить поставщиков")
+        markup.add("📦 Сравнить поставщиков", "📦 Каталог поставщика")
         markup.add("🛒 Предпросмотр закупки")
         markup.add("❓ Помощь")
         markup.add("🛑 Автоматизация")
@@ -4843,6 +4843,9 @@ def handle_all_messages(message):
             return
         if text == "📦 Сравнить поставщиков":
             supplier_compare_cmd(message)
+            return
+        if text == "📦 Каталог поставщика":
+            supplier_catalog_cmd(message)
             return
         if text == "🛒 Предпросмотр закупки":
             purchase_preview_cmd(message)
