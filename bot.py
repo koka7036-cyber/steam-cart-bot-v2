@@ -2821,6 +2821,7 @@ def build_admin_keyboard():
         markup.add("🔵 Playerok", "📈 Продажи и аналитика")
         markup.add("🧠 ИИ-консультант")
         markup.add("📚 Каталог", "📝 Добавить товар")
+        markup.add("🧾 Журнал каталога")
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
         markup.add("📈 Анализ спроса", "💼 Финансы")
         markup.add("📊 Рынок", "🧩 Модули")
@@ -4743,6 +4744,9 @@ def handle_all_messages(message):
             return
         if text == "📝 Добавить товар":
             catalog_wizard_cmd(message)
+            return
+        if text == "🧾 Журнал каталога":
+            catalog_audit_cmd(message)
             return
         if text == "📏 Пороги склада":
             stock_thresholds_cmd(message)
