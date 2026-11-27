@@ -78,6 +78,21 @@ def main() -> int:
         results["shop_with_product"] = (
             len(outputs) > before and "Smoke Test Product" in outputs[-1] and "2 RUB" in outputs[-1]
         )
+        before = len(outputs)
+        callback = SimpleNamespace(
+            id="smoke-callback",
+            data="shop:smoke-1",
+            message=SimpleNamespace(chat=SimpleNamespace(id=admin_id, type="private")),
+        )
+        original_answer = bot.bot.answer_callback_query
+        bot.bot.answer_callback_query = lambda *args, **kwargs: None
+        try:
+            bot.storefront_product_callback(callback)
+        finally:
+            bot.bot.answer_callback_query = original_answer
+        results["shop_product_detail"] = (
+            len(outputs) > before and "Карточка товара" in outputs[-1] and "2 RUB" in outputs[-1]
+        )
     finally:
         bot.bot.send_message = original_send
         bot.load_catalog = original_load_catalog

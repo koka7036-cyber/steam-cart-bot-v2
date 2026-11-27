@@ -826,7 +826,11 @@ from plugin_preview import build_plugin_preview, load_plugin_manifests
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
-from storefront_preview import build_storefront_preview
+from storefront_preview import (
+    build_product_detail,
+    build_storefront_preview,
+    select_storefront_products,
+)
 
 
 def load_funpay_orders():
@@ -2835,6 +2839,17 @@ def get_tradeurl_help_markup():
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
 
+def _storefront_inline_markup(products, query=None):
+    markup = types.InlineKeyboardMarkup()
+    for product in select_storefront_products(products, query=query, limit=20):
+        callback_data = f"shop:{product.product_id}"
+        if len(callback_data.encode("utf-8")) > 64:
+            continue
+        label = product.name.strip()[:40]
+        markup.add(types.InlineKeyboardButton(f"🔎 {label}", callback_data=callback_data))
+    return markup if markup.keyboard else None
+
+
 @bot.message_handler(commands=["shop"])
 def storefront_cmd(message):
     """Show the public catalog without reserving or selling anything."""
@@ -2842,9 +2857,29 @@ def storefront_cmd(message):
         products = load_catalog(PRODUCTS_FILE)
         query = (message.text or "").partition(" ")[2].strip() or None
         text = build_storefront_preview(products, query=query)
+        reply_markup = _storefront_inline_markup(products, query) or build_customer_keyboard()
     except (OSError, TypeError, ValueError):
         text = "⚠️ Каталог временно недоступен; покупка и выдача не выполнялись."
-    bot.send_message(message.chat.id, text, reply_markup=build_customer_keyboard(), parse_mode="HTML")
+        reply_markup = build_customer_keyboard()
+    bot.send_message(message.chat.id, text, reply_markup=reply_markup, parse_mode="HTML")
+
+
+@bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("shop:"))
+def storefront_product_callback(call):
+    """Show a public product detail card; no reservation or purchase occurs."""
+    try:
+        bot.answer_callback_query(call.id)
+    except Exception:
+        pass
+    product_id = call.data.partition(":")[2].strip()
+    try:
+        product = next((item for item in load_catalog(PRODUCTS_FILE) if item.product_id == product_id), None)
+    except (OSError, TypeError, ValueError):
+        product = None
+    if product is None:
+        bot.send_message(call.message.chat.id, "⚠️ Товар не найден в локальном каталоге; операция не выполнялась.", reply_markup=build_customer_keyboard())
+        return
+    bot.send_message(call.message.chat.id, build_product_detail(product), reply_markup=build_customer_keyboard(), parse_mode="HTML")
 
 
 @bot.message_handler(commands=["help"])
