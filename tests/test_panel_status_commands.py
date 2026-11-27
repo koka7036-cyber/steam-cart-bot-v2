@@ -125,7 +125,8 @@ def test_stock_status_includes_universal_catalog_quantity_and_thresholds(monkeyp
     bot.stock_status_cmd(_message("/stock_status"))
     assert outputs
     assert "Card &lt;One&gt;" in outputs[-1]
-    assert "остаток 7" in outputs[-1]
+    assert "локальное количество 7" in outputs[-1]
+    assert "внешний склад" not in outputs[-1]
     assert "2/5/9" in outputs[-1]
 
 

@@ -4673,7 +4673,7 @@ def handle_show_cache(message):
             catalog_lines.append(
                 f"• Каталог <b>{html.escape(product.name)}</b> "
                 f"<code>{html.escape(product.product_id)}</code>: "
-                f"остаток {product.quantity}{threshold_text}"
+                f"локальное количество {product.quantity}{threshold_text}"
             )
         if len(products) > 20:
             catalog_lines.append(f"… и ещё {len(products) - 20} товаров каталога")
