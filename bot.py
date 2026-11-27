@@ -797,6 +797,7 @@ from playerok_orders import (
 from playerok_monitor import PlayerokMonitor
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
 from heartbeat import записать_heartbeat
+from ai_consultant import проанализировать
 
 
 def load_funpay_orders():
@@ -2792,6 +2793,36 @@ def get_tradeurl_help_markup():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
+
+@bot.message_handler(commands=["ai"])
+def ai_consultant_cmd(message):
+    """Read-only рекомендации для администратора; торговых действий не выполняет."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
+    cfg = load_json(FP_CONFIG_FILE, {})
+    steam_session = load_json(SESSION_FILE, {})
+    steam_ok = bool(steam_session.get("steamLoginSecure") and _steam_session_cookie_is_valid(steam_session.get("steamLoginSecure")))
+    components = [
+        КомпонентСостояния("FunPay", Состояние.ОК if fp_state.get("online") else Состояние.НЕИЗВЕСТНО),
+        КомпонентСостояния("Steam", Состояние.ОК if steam_ok else Состояние.ПРЕДУПРЕЖДЕНИЕ),
+        КомпонентСостояния("Telegram", Состояние.ОК),
+        КомпонентСостояния("склад", Состояние.ОК if os.path.exists(CACHE_FILE) else Состояние.НЕИЗВЕСТНО),
+        КомпонентСостояния("заказы", Состояние.ОК),
+        КомпонентСостояния("внешние API", Состояние.ОК if os.getenv("PLAYEROK_TOKEN", "").strip() else Состояние.ПРЕДУПРЕЖДЕНИЕ),
+    ]
+    answer = проанализировать(собрать_снимок(components))
+    lines = ["🧠 <b>Read-only рекомендации</b>", f"Общий статус: <code>{html.escape(собрать_снимок(components).состояние.value)}</code>"]
+    lines.extend(f"• {html.escape(item.текст)}" for item in answer.рекомендации)
+    lines.append("ℹ️ Изменения цен, закупки, выдача и финансовые операции не выполнялись.")
+    bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["start"])
 def start_cmd(message):
