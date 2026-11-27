@@ -808,6 +808,7 @@ from product_catalog import load_catalog, remove_product, save_catalog, upsert_p
 from profit_model import РасходыТовара
 from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
 from replenishment_preview import build_replenishment_preview
+from demand_preview import build_demand_preview
 
 
 def load_funpay_orders():
@@ -2794,6 +2795,7 @@ def build_admin_keyboard():
         markup.add("🧠 ИИ-консультант")
         markup.add("📚 Каталог")
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
+        markup.add("📈 Анализ спроса")
         markup.add("💰 Предпросмотр цен")
         markup.add("⚙️ Настройки")
     return markup
@@ -2929,6 +2931,18 @@ def stock_thresholds_cmd(message):
         lines = ["⚠️ Конфигурация порогов повреждена или неполна; автоматизация заблокирована."]
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
+
+@bot.message_handler(commands=["demand_preview"])
+def demand_preview_cmd(message):
+    """Показать read-only анализ спроса по журналу FunPay."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        text = build_demand_preview(load_funpay_orders(), now=time.time())
+    except (TypeError, ValueError, ArithmeticError):
+        text = "⚠️ Анализ спроса заблокирован: журнал заказов повреждён или содержит некорректные данные."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.message_handler(commands=["replenishment_preview"])
 def replenishment_preview_cmd(message):
@@ -4381,6 +4395,9 @@ def handle_all_messages(message):
             return
         if text == "🔁 Предпросмотр пополнения":
             replenishment_preview_cmd(message)
+            return
+        if text == "📈 Анализ спроса":
+            demand_preview_cmd(message)
             return
         if text == "💰 Предпросмотр цен":
             pricing_preview_cmd(message)
