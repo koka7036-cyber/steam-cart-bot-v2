@@ -57,6 +57,7 @@ FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
 HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
 PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
+STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
 
 if not TG_TOKEN:
     raise RuntimeError("Установи переменную окружения TG_TOKEN перед запуском бота.")
@@ -801,6 +802,7 @@ from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
 from supplier_http import безопасное_описание, настройки_из_окружения
 from product_catalog import load_catalog
+from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
 
 
 def load_funpay_orders():
@@ -2798,6 +2800,28 @@ def get_tradeurl_help_markup():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
+
+@bot.message_handler(commands=["stock_thresholds"])
+def stock_thresholds_cmd(message):
+    """Показать явно настроенные пороги; пополнение не выполняется."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        config = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
+        products = config.get("products", {})
+        lines = ["📏 <b>Пороги склада</b>"]
+        for product_id in products:
+            thresholds = stock_thresholds_from_config(config, product_id)
+            if thresholds is not None:
+                lines.append(f"• <code>{html.escape(str(product_id))}</code>: min={thresholds.minimum_quantity}, target={thresholds.target_quantity}, max={thresholds.maximum_quantity}")
+        if len(lines) == 1:
+            lines.append("Явные пороги не настроены.")
+        lines.append("ℹ️ Read-only: пополнение и изменение склада не выполнялись.")
+    except (TypeError, ValueError):
+        lines = ["⚠️ Конфигурация порогов повреждена или неполна; автоматизация заблокирована."]
+    bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["catalog"])
 def catalog_cmd(message):

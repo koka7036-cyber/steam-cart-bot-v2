@@ -6,6 +6,8 @@ purchases, replenishment, or any marketplace operation.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+from pathlib import Path
 from typing import Any, Mapping
 
 
@@ -84,3 +86,16 @@ def stock_thresholds_from_config(
         target_quantity=raw["target_quantity"],
         maximum_quantity=raw["maximum_quantity"],
     )
+
+
+def load_stock_threshold_config(path: str | Path) -> Mapping[str, Any]:
+    """Load explicit threshold config; missing/corrupt data fails closed."""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"products": {}}
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("stock threshold config is unavailable or corrupted") from exc
+    if not isinstance(raw, Mapping):
+        raise ValueError("stock threshold config must be a mapping")
+    return raw
