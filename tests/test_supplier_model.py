@@ -35,3 +35,9 @@ def test_кандидат_нормализует_числа_и_отклоняе�
     import pytest
     with pytest.raises(ValueError):
         КандидатПоставщика("seller", 10, True, 1, 1, 0, 0)
+
+
+def test_сравнение_запрещает_дублирование_закупочной_цены():
+    import pytest
+    with pytest.raises(ValueError):
+        сравнить_поставщиков([candidate("seller", "10")], РасходыТовара(1), Decimal(20), 1)
