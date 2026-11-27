@@ -12,7 +12,7 @@
 
 | Проверка | Результат | Доказательство |
 |---|---|---|
-| Регрессионные тесты | PASS | локально 339 тестов |
+| Регрессионные тесты | PASS | локально 343 теста |
 | CI PR #130 | PASS | tests, PowerShell syntax, Playerok SDK smoke |
 | FunPay read-only ping | PASS | подключение подтверждено, `raise_lots=False` |
 | Автовыдача FunPay | OFF | `funpay_config.json: auto_delivery_funpay=false` |
