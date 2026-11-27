@@ -801,7 +801,7 @@ from playerok_monitor import PlayerokMonitor
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
 from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
-from supplier_http import безопасное_описание, настройки_из_окружения
+from supplier_http import HTTPПоставщикТолькоЧтение, безопасное_описание, настройки_из_окружения
 from notifications import отправить_телеграм
 from product_catalog import load_catalog, remove_product, save_catalog, upsert_product
 from profit_model import РасходыТовара
@@ -2865,6 +2865,32 @@ def pricing_preview_cmd(message):
     except (TypeError, ValueError, ArithmeticError):
         lines = ["⚠️ Расчёт заблокирован: каталог содержит неполные или некорректные данные."]
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["supplier_catalog"])
+def supplier_catalog_cmd(message):
+    """Явный read-only GET каталога поставщика; без покупки и импорта склада."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        settings = настройки_из_окружения()
+        if settings is None:
+            bot.send_message(message.chat.id, "Внешний поставщик не настроен через переменные окружения.", reply_markup=build_admin_keyboard())
+            return
+        result = HTTPПоставщикТолькоЧтение(settings).каталог_результат()
+        if result.состояние != СостояниеКаталога.УСПЕХ:
+            bot.send_message(message.chat.id, "⚠️ Каталог поставщика недоступен; закупки и импорт не выполнялись.", reply_markup=build_admin_keyboard())
+            return
+        lines = [f"📦 <b>{html.escape(settings.имя)}</b> — read-only каталог"]
+        for item in result.товары[:20]:
+            lines.append(f"• {html.escape(item.название)} — {item.цена_единицы} {html.escape(item.валюта)}, доступно {item.доступно}")
+        if not result.товары:
+            lines.append("Каталог пуст.")
+        lines.append("ℹ️ Данные не импортированы; закупка не выполнялась.")
+        bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except Exception:
+        bot.send_message(message.chat.id, "⚠️ Конфигурация поставщика некорректна; запрос не выполнен.", reply_markup=build_admin_keyboard())
 
 
 @bot.message_handler(commands=["notify_test"])
