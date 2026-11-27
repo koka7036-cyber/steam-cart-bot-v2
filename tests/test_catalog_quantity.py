@@ -63,3 +63,16 @@ def test_quantity_command_rejects_foreign_admin(monkeypatch, tmp_path):
     bot.catalog_quantity_set_cmd(message)
     assert load_catalog(products_file)[0].quantity == 1
     assert outputs == []
+
+
+def test_quantity_is_saved_when_audit_is_unavailable(monkeypatch, tmp_path):
+    products_file, outputs = _prepare(monkeypatch, tmp_path)
+    def broken_audit(*args, **kwargs):
+        raise OSError("audit unavailable")
+    monkeypatch.setattr(bot, "append_catalog_event", broken_audit)
+    message = _message()
+    message.text = "/catalog_quantity_set p1|4"
+    bot.catalog_quantity_set_cmd(message)
+    assert load_catalog(products_file)[0].quantity == 4
+    assert "установлено: 4" in outputs[-1]
+    assert "Журнал каталога недоступен" in outputs[-1]
