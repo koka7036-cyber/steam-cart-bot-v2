@@ -80,6 +80,27 @@ def test_status_command_renders_read_only_diagnostics(monkeypatch):
     assert "Read-only" in outputs[-1]
 
 
+def test_status_command_redacts_credentials(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    secrets = ("golden-key-secret", "steam-cookie-secret", "playerok-token-secret")
+
+    def load(filename, default):
+        if filename == bot.DB_FILE:
+            return {"admin_id": 42, "vouchers": {}}
+        if filename == bot.FP_CONFIG_FILE:
+            return {"golden_key": secrets[0]}
+        if filename == bot.SESSION_FILE:
+            return {"steamLoginSecure": secrets[1]}
+        return default
+
+    monkeypatch.setattr(bot, "load_json", load)
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda cookie: False)
+    monkeypatch.setenv("PLAYEROK_TOKEN", secrets[2])
+    bot.status_cmd(_message("/status"))
+    assert outputs
+    assert all(secret not in outputs[-1] for secret in secrets)
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (
