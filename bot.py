@@ -19,6 +19,7 @@ from funpay_risk import оценить_выдачу_в_пробном_режим
 from runtime_paths import resolve_runtime_paths
 from steam_asf import выполнить_команду_asf, получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf
 from log_redaction import RedactingFormatter
+from telegram_handler_checks import validate_required_handlers
 from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -4866,6 +4867,7 @@ def run_bot():
         logging.error("Повторный запуск пропущен: уже работает другой экземпляр Telegram-бота.")
         raise SystemExit(23)
     try:
+        validate_required_handlers(bot.message_handlers)
         threading.Thread(target=_heartbeat_worker, name="BotHeartbeat", daemon=True).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
         start_playerok_monitor()

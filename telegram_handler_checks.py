@@ -1,0 +1,34 @@
+"""Fail-closed validation of critical Telegram command registration."""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+REQUIRED_COMMANDS = frozenset({
+    "help", "catalog", "catalog_add", "catalog_update", "catalog_remove",
+    "pricing_preview", "stock_thresholds", "stock_threshold_set", "stock_threshold_remove",
+    "replenishment_preview", "demand_preview", "financial_preview", "market_preview",
+    "suppliers", "supplier_catalog", "supplier_compare", "purchase_preview", "plugins",
+    "automation_status", "watchdog_status", "ai", "notify_test", "fp", "fp_status",
+    "fporders", "asf_status",
+})
+
+
+def registered_commands(handlers: Iterable[Mapping[str, Any]]) -> frozenset[str]:
+    commands: set[str] = set()
+    for handler in handlers:
+        filters = handler.get("filters", {}) if isinstance(handler, Mapping) else {}
+        values = filters.get("commands", ()) if isinstance(filters, Mapping) else ()
+        if isinstance(values, str):
+            commands.add(values)
+        elif isinstance(values, Iterable):
+            commands.update(str(value) for value in values)
+    return frozenset(commands)
+
+
+def validate_required_handlers(handlers: Iterable[Mapping[str, Any]]) -> frozenset[str]:
+    found = registered_commands(handlers)
+    missing = sorted(REQUIRED_COMMANDS - found)
+    if missing:
+        raise RuntimeError("Не зарегистрированы критические Telegram-команды: " + ", ".join(missing))
+    return found
