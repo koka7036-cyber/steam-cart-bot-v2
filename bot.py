@@ -56,6 +56,7 @@ FP_CONFIG_FILE = os.path.join(DATA_DIR, "funpay_config.json")
 FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
 HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
+WATCHDOG_HISTORY_FILE = os.path.join(DATA_DIR, "watchdog_restarts.json")
 PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
 catalog_lock = threading.Lock()
 STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
@@ -809,6 +810,7 @@ from profit_model import РасходыТовара
 from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
 from replenishment_preview import build_replenishment_preview
 from demand_preview import build_demand_preview
+from watchdog_status import build_watchdog_status
 
 
 def load_funpay_orders():
@@ -2787,6 +2789,7 @@ def build_admin_keyboard():
         auto_label = "⚙️ Автозапуск Windows: ВКЛ 🟢" if is_autostart_enabled() else "⚙️ Автозапуск Windows: ВЫКЛ 🔴"
         markup.add(auto_label)
         markup.add("🔐 Авторизация Steam", "🔄 Проверить состояние бота")
+        markup.add("🛡 Статус watchdog")
         markup.add("🔎 Проверить обновления")
         markup.add("🔁 Перезапустить бота", ADMIN_BACK_MENU)
     else:
@@ -2931,6 +2934,18 @@ def stock_thresholds_cmd(message):
         lines = ["⚠️ Конфигурация порогов повреждена или неполна; автоматизация заблокирована."]
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
+
+@bot.message_handler(commands=["watchdog_status"])
+def watchdog_status_cmd(message):
+    """Показать локальный read-only статус heartbeat и watchdog."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        text = build_watchdog_status(HEARTBEAT_FILE, WATCHDOG_HISTORY_FILE)
+    except (OSError, TypeError, ValueError):
+        text = "⚠️ Статус watchdog заблокирован: heartbeat или история перезапусков повреждены."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.message_handler(commands=["demand_preview"])
 def demand_preview_cmd(message):
@@ -4434,6 +4449,9 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, "♻️ Перезапускаю Telegram-бота. Windows запустит его снова.")
             restart_requested = True
             threading.Thread(target=lambda: (time.sleep(1), bot.stop_polling()), daemon=True).start()
+            return
+        if text == "🛡 Статус watchdog":
+            watchdog_status_cmd(message)
             return
         if text == "🔄 Проверить состояние бота":
             cfg = load_json(FP_CONFIG_FILE, {})
