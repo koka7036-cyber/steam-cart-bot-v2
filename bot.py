@@ -815,6 +815,7 @@ from system_status import КомпонентСостояния, Состояни
 from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
 from supplier_http import HTTPПоставщикТолькоЧтение, безопасное_описание, настройки_из_окружения
+from supplier_model import СостояниеКаталога
 from notifications import отправить_телеграм
 from product_model import Product
 from product_catalog import load_catalog, remove_product, save_catalog, update_product, upsert_product
