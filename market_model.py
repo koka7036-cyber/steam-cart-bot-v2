@@ -5,7 +5,7 @@
 """
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
 
@@ -19,6 +19,8 @@ class РыночноеПредложение:
     цена: Decimal
     валюта: str
     количество: int = 1
+    продавец: str = ""
+    рейтинг: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not self.источник.strip():
@@ -27,12 +29,30 @@ class РыночноеПредложение:
             raise ValueError("Идентификатор предложения не может быть пустым.")
         if not self.идентификатор_товара.strip():
             raise ValueError("Идентификатор товара не может быть пустым.")
-        if self.цена < 0:
-            raise ValueError("Цена предложения не может быть отрицательной.")
-        if self.количество < 1:
-            raise ValueError("Количество товара должно быть положительным.")
-        if not self.валюта.strip():
+        try:
+            цена = Decimal(str(self.цена))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("Цена предложения должна быть числом.") from None
+        if not цена.is_finite() or цена < 0:
+            raise ValueError("Цена предложения не может быть отрицательной или нечисловой.")
+        if not isinstance(self.количество, int) or isinstance(self.количество, bool) or self.количество < 1:
+            raise ValueError("Количество товара должно быть положительным целым числом.")
+        валюта = self.валюта.strip().upper()
+        if not валюта:
             raise ValueError("Валюта предложения не может быть пустой.")
+        if self.продавец and not self.продавец.strip():
+            raise ValueError("Идентификатор продавца не может быть пустым.")
+        рейтинг = self.рейтинг
+        if рейтинг is not None:
+            try:
+                рейтинг = Decimal(str(рейтинг))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("Рейтинг продавца должен быть числом.") from None
+            if not рейтинг.is_finite() or рейтинг < 0:
+                raise ValueError("Рейтинг продавца не может быть отрицательным или нечисловым.")
+        object.__setattr__(self, "цена", цена)
+        object.__setattr__(self, "валюта", валюта)
+        object.__setattr__(self, "рейтинг", рейтинг)
 
 
 @dataclass(frozen=True)

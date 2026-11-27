@@ -34,3 +34,16 @@ def test_предложение_отбрасывает_некорректную_
         РыночноеПредложение(
             "FunPay", "lot-1", "steam-card-1", Decimal("-1"), "RUB"
         )
+
+
+def test_предложение_нормализует_цену_и_валюту():
+    предложение = РыночноеПредложение("FunPay", "lot", "item", "10.50", "rub")
+    assert предложение.цена == Decimal("10.50")
+    assert предложение.валюта == "RUB"
+
+
+def test_предложение_отбрасывает_некорректное_количество_и_рейтинг():
+    with pytest.raises(ValueError):
+        РыночноеПредложение("FunPay", "lot", "item", 1, "RUB", True)
+    with pytest.raises(ValueError):
+        РыночноеПредложение("FunPay", "lot", "item", 1, "RUB", 1, "seller", "not-a-rating")
