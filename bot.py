@@ -3265,10 +3265,11 @@ def catalog_cmd(message):
         return
     lines = ["📚 <b>Универсальный каталог</b>"]
     for item in products[:20]:
-        lines.append(f"• <b>{html.escape(item.name)}</b> [{html.escape(item.category)}] — {item.sale_price} {html.escape(item.currency)}, остаток {item.quantity}")
+        lines.append(f"• <b>{html.escape(item.name)}</b> <code>{html.escape(item.product_id)}</code> [{html.escape(item.category)}] — {item.sale_price} {html.escape(item.currency)}, остаток {item.quantity}")
     if len(products) > 20:
         lines.append(f"… и ещё {len(products) - 20}")
-    lines.append("ℹ️ Read-only: склад и цены не изменялись.")
+    lines.append("Изменить локальное количество: /catalog_quantity_set id|quantity")
+    lines.append("ℹ️ Read-only: реальный склад и цены не изменялись.")
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
