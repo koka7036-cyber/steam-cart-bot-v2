@@ -67,6 +67,13 @@ def test_supplier_catalog_renders_success_without_mutating_catalog(monkeypatch):
             каталог_результат=lambda: SimpleNamespace(состояние=СостояниеКаталога.УСПЕХ, товары=(item,), ошибка="")
         ),
     )
+    monkeypatch.setattr(
+        bot,
+        "save_catalog",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("supplier catalog must not import")
+        ),
+    )
     bot.supplier_catalog_cmd(_message())
     assert outputs and "Card" in outputs[-1] and "p1" in outputs[-1]
     assert "Данные не импортированы" in outputs[-1]
