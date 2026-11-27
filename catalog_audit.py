@@ -23,19 +23,19 @@ def append_catalog_event(path: str | Path, event: str, product_id: str, actor_id
     }
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    existing_lines = target.read_text(encoding="utf-8").splitlines() if target.exists() else []
+    if any(not line.strip() for line in existing_lines):
+        raise ValueError("catalog audit contains an empty line")
+    for line in existing_lines:
+        parsed = json.loads(line)
+        if not isinstance(parsed, dict) or not parsed.get("event") or not parsed.get("product_id"):
+            raise ValueError("catalog audit contains an invalid event")
+    retained = existing_lines[-(AUDIT_RETENTION_LIMIT - 1):]
+    serialized = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized) > 2000:
+        raise ValueError("catalog audit details are too large")
     fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
     try:
-        existing_lines = target.read_text(encoding="utf-8").splitlines() if target.exists() else []
-        if any(not line.strip() for line in existing_lines):
-            raise ValueError("catalog audit contains an empty line")
-        for line in existing_lines:
-            parsed = json.loads(line)
-            if not isinstance(parsed, dict) or not parsed.get("event") or not parsed.get("product_id"):
-                raise ValueError("catalog audit contains an invalid event")
-        retained = existing_lines[-(AUDIT_RETENTION_LIMIT - 1):]
-        serialized = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-        if len(serialized) > 2000:
-            raise ValueError("catalog audit details are too large")
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             if retained:
                 stream.write("\n".join(retained) + "\n")
