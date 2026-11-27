@@ -4598,7 +4598,7 @@ def handle_refresh_cache(message):
         bot.send_message(message.chat.id, f"⚠️ {err}")
         return
     total_sets, details = count_available_sets(cache_data)
-    lines = [f"✅ **Кэш успешно обновлен!**", f"Всего карточек: **{cache_data['total_cards']} шт.**", f"Готовых полных сетов: **{total_sets} шт.**\n"]
+    lines = ["✅ **Кэш успешно обновлен!**", f"Всего карточек: **{cache_data['total_cards']} шт.**", f"Готовых полных сетов: **{total_sets} шт.**\n"]
     for g_name, u_cnt, s_cnt in details:
         lines.append(f"• **{g_name}** ({u_cnt} карт): `{s_cnt} сет.`")
     bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown")
@@ -4628,7 +4628,7 @@ def handle_show_cache(message):
     pl_5 = sum(1 for v in vouchers.values() if v.get("platform") == "playerok" and v.get("sets") == 5 and not v.get("used"))
 
     lines = [
-        f"📊 **Сводка склада и пулов кодов:**",
+        "📊 **Сводка склада и пулов кодов:**",
         f"📦 Полных сетов в кэше Steam: **{total_sets} шт.**",
         f"🟢 Свободных кодов **FunPay**: `{fp_1} шт.` (по 1 сету) | `{fp_5} шт.` (по 5 сетов)",
         f"🔵 Свободных кодов **Playerok**: `{pl_1} шт.` (по 1 сету) | `{pl_5} шт.` (по 5 сетов)\n"
