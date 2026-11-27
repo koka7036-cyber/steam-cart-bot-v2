@@ -52,3 +52,13 @@ def test_dry_run_does_not_mix_currencies():
         РасходыТовара(1), Decimal(20),
     )
     assert [p.идентификатор_предложения for p in preview.выбранные_предложения] == ["rub"]
+
+
+def test_dry_run_stops_when_budget_is_exceeded():
+    preview = построить_dry_run_закупки(
+        "item", offers(), ОграниченияЗакупки(12, 3, максимальный_бюджет=Decimal("31")),
+        РасходыТовара(1), Decimal(20),
+    )
+    assert preview.статус == "остановить"
+    assert preview.причина == "превышен_бюджет_закупки"
+    assert preview.общая_стоимость == Decimal(32)
