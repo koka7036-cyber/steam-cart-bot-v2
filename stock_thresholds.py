@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import tempfile
 from typing import Any, Mapping
 
 
@@ -99,3 +101,72 @@ def load_stock_threshold_config(path: str | Path) -> Mapping[str, Any]:
     if not isinstance(raw, Mapping):
         raise ValueError("stock threshold config must be a mapping")
     return raw
+
+
+def set_stock_thresholds(
+    config: Mapping[str, Any],
+    product_id: str,
+    minimum_quantity: int,
+    target_quantity: int,
+    maximum_quantity: int,
+) -> dict[str, Any]:
+    """Return a validated copy with explicit thresholds for one product."""
+    if not isinstance(config, Mapping):
+        raise ValueError("stock threshold config must be a mapping")
+    if not isinstance(product_id, str) or not product_id.strip():
+        raise ValueError("product_id must be a non-empty string")
+    thresholds = StockThresholds(minimum_quantity, target_quantity, maximum_quantity)
+    products = config.get("products", {})
+    if not isinstance(products, Mapping):
+        raise ValueError("config.products must be a mapping")
+    result = dict(config)
+    result["products"] = dict(products)
+    result["products"][product_id.strip()] = {
+        "minimum_quantity": thresholds.minimum_quantity,
+        "target_quantity": thresholds.target_quantity,
+        "maximum_quantity": thresholds.maximum_quantity,
+    }
+    return result
+
+
+def remove_stock_thresholds(config: Mapping[str, Any], product_id: str) -> dict[str, Any]:
+    """Return a validated copy without one product's threshold entry."""
+    if not isinstance(config, Mapping):
+        raise ValueError("stock threshold config must be a mapping")
+    if not isinstance(product_id, str) or not product_id.strip():
+        raise ValueError("product_id must be a non-empty string")
+    products = config.get("products", {})
+    if not isinstance(products, Mapping):
+        raise ValueError("config.products must be a mapping")
+    if product_id.strip() not in products:
+        raise KeyError(product_id.strip())
+    result = dict(config)
+    result["products"] = dict(products)
+    del result["products"][product_id.strip()]
+    return result
+
+
+def save_stock_threshold_config(path: str | Path, config: Mapping[str, Any]) -> None:
+    """Atomically save validated threshold configuration."""
+    if not isinstance(config, Mapping):
+        raise ValueError("stock threshold config must be a mapping")
+    products = config.get("products", {})
+    if not isinstance(products, Mapping):
+        raise ValueError("config.products must be a mapping")
+    for product_id in products:
+        stock_thresholds_from_config(config, product_id)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(dict(config), stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass

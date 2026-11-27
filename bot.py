@@ -60,6 +60,7 @@ WATCHDOG_HISTORY_FILE = os.path.join(DATA_DIR, "watchdog_restarts.json")
 PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
 catalog_lock = threading.Lock()
 STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
+stock_thresholds_lock = threading.Lock()
 
 if not TG_TOKEN:
     raise RuntimeError("Установи переменную окружения TG_TOKEN перед запуском бота.")
@@ -807,7 +808,7 @@ from notifications import отправить_телеграм
 from product_model import Product
 from product_catalog import load_catalog, remove_product, save_catalog, upsert_product
 from profit_model import РасходыТовара
-from stock_thresholds import load_stock_threshold_config, stock_thresholds_from_config
+from stock_thresholds import (load_stock_threshold_config, remove_stock_thresholds, save_stock_threshold_config, set_stock_thresholds, stock_thresholds_from_config)
 from replenishment_preview import build_replenishment_preview
 from demand_preview import build_demand_preview
 from watchdog_status import build_watchdog_status
@@ -2929,11 +2930,53 @@ def stock_thresholds_cmd(message):
                 lines.append(f"• <code>{html.escape(str(product_id))}</code>: min={thresholds.minimum_quantity}, target={thresholds.target_quantity}, max={thresholds.maximum_quantity}")
         if len(lines) == 1:
             lines.append("Явные пороги не настроены.")
+        lines.append("Изменить: /stock_threshold_set id|min|target|max; удалить: /stock_threshold_remove id")
         lines.append("ℹ️ Read-only: пополнение и изменение склада не выполнялись.")
     except (TypeError, ValueError):
         lines = ["⚠️ Конфигурация порогов повреждена или неполна; автоматизация заблокирована."]
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
+
+@bot.message_handler(commands=["stock_threshold_set"])
+def stock_threshold_set_cmd(message):
+    """Задать явные пороги одного товара; склад и закупки не меняются."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    parts = message.text.partition(" ")[2].split("|") if message.text else []
+    if len(parts) != 4:
+        bot.send_message(message.chat.id, "Формат: /stock_threshold_set product_id|min|target|max", reply_markup=build_admin_keyboard())
+        return
+    try:
+        product_id = parts[0].strip()
+        minimum, target, maximum = (int(value.strip()) for value in parts[1:])
+        with stock_thresholds_lock:
+            config = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
+            save_stock_threshold_config(STOCK_THRESHOLDS_FILE, set_stock_thresholds(config, product_id, minimum, target, maximum))
+        bot.send_message(message.chat.id, f"✅ Пороги <code>{html.escape(product_id)}</code> сохранены: min={minimum}, target={target}, max={maximum}.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except (TypeError, ValueError, ArithmeticError, OSError):
+        bot.send_message(message.chat.id, "⚠️ Пороги не изменены: проверь формат и условие min ≤ target ≤ max.", reply_markup=build_admin_keyboard())
+
+
+@bot.message_handler(commands=["stock_threshold_remove"])
+def stock_threshold_remove_cmd(message):
+    """Удалить явные пороги одного товара без изменения склада."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    product_id = message.text.partition(" ")[2].strip() if message.text else ""
+    if not product_id:
+        bot.send_message(message.chat.id, "Формат: /stock_threshold_remove product_id", reply_markup=build_admin_keyboard())
+        return
+    try:
+        with stock_thresholds_lock:
+            config = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
+            save_stock_threshold_config(STOCK_THRESHOLDS_FILE, remove_stock_thresholds(config, product_id))
+        bot.send_message(message.chat.id, f"✅ Пороги <code>{html.escape(product_id)}</code> удалены.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except KeyError:
+        bot.send_message(message.chat.id, "Пороги для указанного товара не найдены.", reply_markup=build_admin_keyboard())
+    except (TypeError, ValueError, OSError):
+        bot.send_message(message.chat.id, "⚠️ Пороги не изменены: конфигурация повреждена или недоступна.", reply_markup=build_admin_keyboard())
 
 @bot.message_handler(commands=["watchdog_status"])
 def watchdog_status_cmd(message):

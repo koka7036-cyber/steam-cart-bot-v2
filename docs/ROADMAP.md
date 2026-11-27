@@ -223,7 +223,7 @@ HTTP 429 от Steam классифицируется как `unknown/uncertain`,
 - уровень риска.
 
 ### P1-02 — склад
-Статус: **ЗАВЕРШЕНО в безопасном read-only объёме.** `stock_thresholds.py` читает явные `minimum/target/maximum` из `stock_thresholds.json`, а `/stock_thresholds` и кнопка «📏 Пороги склада» показывают их без запуска пополнения.
+Статус: **ЗАВЕРШЕНО в безопасном read-only объёме.** `stock_thresholds.py` читает явные `minimum/target/maximum` из `stock_thresholds.json`, а `/stock_thresholds` и кнопка «📏 Пороги склада» показывают их без запуска пополнения. Команды `/stock_threshold_set` и `/stock_threshold_remove` позволяют администратору атомарно управлять явными порогами через Telegram; склад и закупки не изменяются.
 
 - доступный остаток;
 - зарезервированный остаток;
