@@ -56,17 +56,28 @@ def main() -> int:
         "shop": bot.storefront_cmd,
         "catalog": bot.catalog_cmd,
         "catalog_audit": bot.catalog_audit_cmd,
+        "pricing_preview": bot.pricing_preview_cmd,
+        "stock_thresholds": bot.stock_thresholds_cmd,
+        "replenishment_preview": bot.replenishment_preview_cmd,
+        "demand_preview": bot.demand_preview_cmd,
+        "financial_preview": bot.financial_preview_cmd,
+        "market_preview": bot.market_preview_cmd,
         "automation_status": bot.automation_status_cmd,
         "watchdog_status": bot.watchdog_status_cmd,
         "purchase_preview": bot.purchase_preview_cmd,
+        "supplier_compare": bot.supplier_compare_cmd,
+        "plugins": bot.plugins_cmd,
+        "ai": bot.ai_consultant_cmd,
         "supplier_catalog": bot.supplier_catalog_cmd,
     }
     results: dict[str, bool] = {}
     original_load_catalog = bot.load_catalog
     original_supplier_settings = bot.настройки_из_окружения
+    original_steam_cookie_check = bot._steam_session_cookie_is_valid
     try:
         # Keep this smoke check network-free even when supplier variables exist locally.
         bot.настройки_из_окружения = lambda: None
+        bot._steam_session_cookie_is_valid = lambda _cookie: False
         for name, handler in checks.items():
             before = len(outputs)
             message.text = f"/{name}"
@@ -102,6 +113,7 @@ def main() -> int:
         bot.load_catalog = original_load_catalog
         bot.load_json = original_load_json
         bot.настройки_из_окружения = original_supplier_settings
+        bot._steam_session_cookie_is_valid = original_steam_cookie_check
 
     ok = all(results.values())
     print(json.dumps({"ok": ok, "handlers": results}, ensure_ascii=False))
