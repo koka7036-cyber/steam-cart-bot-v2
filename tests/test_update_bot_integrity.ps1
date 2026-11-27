@@ -9,7 +9,7 @@ if ($errors.Count -gt 0) {
     exit 1
 }
 
-$functionNames = @('Get-CardBotGitBlobSha', 'Test-CardBotTreeIntegrity')
+$functionNames = @('Get-CardBotGitBlobShaFromBytes', 'Get-CardBotGitBlobSha', 'Test-CardBotTreeIntegrity')
 $definitions = $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
@@ -38,6 +38,12 @@ try {
     $valid = Test-CardBotTreeIntegrity -Root $tempRoot -Paths @('bot.py') -RequiredPaths @('bot.py') -RemoteTree $tree
     if (-not $valid.IsValid) {
         throw ('Identical local file was rejected: ' + $valid.Reason)
+    }
+
+    [IO.File]::WriteAllText($filePath, ("print('first')`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+    $crlf = Test-CardBotTreeIntegrity -Root $tempRoot -Paths @('bot.py') -RequiredPaths @('bot.py') -RemoteTree $tree
+    if (-not $crlf.IsValid) {
+        throw ('CRLF checkout was rejected for an LF GitHub blob: ' + $crlf.Reason)
     }
 
     [IO.File]::WriteAllText($filePath, ("print('changed')" + [Environment]::NewLine), (New-Object System.Text.UTF8Encoding($false)))
