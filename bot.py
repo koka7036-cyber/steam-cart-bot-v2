@@ -55,6 +55,7 @@ INVENTORY_COOLDOWN_FILE = os.path.join(DATA_DIR, "steam_inventory_cooldown.json"
 FP_CONFIG_FILE = os.path.join(DATA_DIR, "funpay_config.json")
 FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
+HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
 
 if not TG_TOKEN:
     raise RuntimeError("Установи переменную окружения TG_TOKEN перед запуском бота.")
@@ -795,6 +796,7 @@ from playerok_orders import (
 )
 from playerok_monitor import PlayerokMonitor
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
+from heartbeat import записать_heartbeat
 
 
 def load_funpay_orders():
@@ -4368,6 +4370,16 @@ def acquire_python_instance_mutex():
     return handle
 
 
+def _heartbeat_worker():
+    while True:
+        try:
+            revision = get_installed_revision() or "unknown"
+            записать_heartbeat(HEARTBEAT_FILE, revision=revision)
+        except Exception:
+            logging.exception("Не удалось записать heartbeat")
+        time.sleep(30)
+
+
 def run_bot():
     """Start the singleton polling process; importing bot.py remains side-effect free."""
     global _instance_mutex
@@ -4376,6 +4388,7 @@ def run_bot():
         logging.error("Повторный запуск пропущен: уже работает другой экземпляр Telegram-бота.")
         raise SystemExit(23)
     try:
+        threading.Thread(target=_heartbeat_worker, name="BotHeartbeat", daemon=True).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
         start_playerok_monitor()
         bot.infinity_polling(timeout=45, skip_pending=False)
