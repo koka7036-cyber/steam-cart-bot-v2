@@ -34,13 +34,21 @@ class HTTPНастройкиПоставщика:
 
 
 def _normalize_item(source: str, raw: dict[str, Any]) -> ТоварПоставщика:
+    if not isinstance(raw, dict):
+        raise ValueError("запись каталога должна быть объектом")
+    required = ("id", "name", "price", "currency", "available")
+    if any(key not in raw for key in required):
+        raise ValueError("запись каталога содержит неполные поля")
+    available = raw["available"]
+    if not isinstance(available, int) or isinstance(available, bool) or available < 0:
+        raise ValueError("поле available должно быть неотрицательным целым числом")
     return ТоварПоставщика(
         source,
-        str(raw["id"]),
-        str(raw["name"]),
+        str(raw["id"]).strip(),
+        str(raw["name"]).strip(),
         Decimal(str(raw["price"])),
-        str(raw["currency"]),
-        int(raw["available"]),
+        str(raw["currency"]).strip(),
+        available,
     )
 
 
@@ -61,6 +69,9 @@ class HTTPПоставщикТолькоЧтение:
             if not isinstance(rows, list):
                 raise ValueError("ответ каталога должен содержать список products")
             items = tuple(_normalize_item(self.настройки.имя, row) for row in rows)
+            identifiers = [item.идентификатор_товара for item in items]
+            if len(identifiers) != len(set(identifiers)):
+                raise ValueError("каталог поставщика содержит дублирующиеся ID")
             return РезультатКаталога(СостояниеКаталога.УСПЕХ, items)
         except Exception as exc:
             return РезультатКаталога(СостояниеКаталога.ОШИБКА, ошибка=f"{type(exc).__name__}: {exc}")

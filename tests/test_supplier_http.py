@@ -43,3 +43,30 @@ def test_http_supplier_errors_are_fail_closed():
 def test_supplier_rejects_non_https_url():
     with pytest.raises(ValueError):
         HTTPНастройкиПоставщика("api", "http://example.invalid/catalog")
+
+
+def test_http_supplier_rejects_duplicate_ids_fail_closed():
+    def get(*args, **kwargs):
+        return Response({"products": [
+            {"id": "p1", "name": "A", "price": "1", "currency": "rub", "available": 1},
+            {"id": "p1", "name": "B", "price": "2", "currency": "rub", "available": 1},
+        ]})
+
+    result = HTTPПоставщикТолькоЧтение(HTTPНастройкиПоставщика("api", "https://example.invalid"), get=get).каталог_результат()
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert "дублирующиеся" in result.ошибка
+
+
+def test_http_supplier_rejects_bool_available_and_incomplete_rows():
+    payloads = [
+        [{"id": "p1", "name": "A", "price": "1", "currency": "rub", "available": True}],
+        [{"id": "p1", "name": "A", "price": "1", "currency": "rub"}],
+    ]
+    for products in payloads:
+        def get(*args, **kwargs):
+            return Response({"products": products})
+
+        result = HTTPПоставщикТолькоЧтение(HTTPНастройкиПоставщика("api", "https://example.invalid"), get=get).каталог_результат()
+        assert result.состояние == СостояниеКаталога.ОШИБКА
+        assert result.товары == ()
