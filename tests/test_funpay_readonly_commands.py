@@ -151,7 +151,7 @@ def test_readonly_status_preserves_error_text_without_telegram_markup(handler):
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     namespace[handler](
-        SimpleNamespace(chat=SimpleNamespace(id=7), from_user=SimpleNamespace(id=7)),
+        SimpleNamespace(chat=SimpleNamespace(id=7, type="private"), from_user=SimpleNamespace(id=7)),
     )
 
     send.assert_called_once()
@@ -195,7 +195,7 @@ def test_missing_funpay_key_guidance_uses_explicit_setup_command(handler):
         assert result_session is config is None
     else:
         namespace[handler](
-            SimpleNamespace(chat=SimpleNamespace(id=7), from_user=SimpleNamespace(id=7)),
+            SimpleNamespace(chat=SimpleNamespace(id=7, type="private"), from_user=SimpleNamespace(id=7)),
         )
         send.assert_called_once()
         guidance = send.call_args.args[1]
@@ -204,3 +204,36 @@ def test_missing_funpay_key_guidance_uses_explicit_setup_command(handler):
     assert "/fp " not in guidance
     session.assert_not_called()
     save.assert_not_called()
+
+
+def test_readonly_status_rejects_admin_identity_from_group_chat():
+    from types import SimpleNamespace
+
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_send_funpay_readonly_status"
+    )
+    function.decorator_list = []
+    send = Mock()
+    ping = Mock()
+    namespace = {
+        "DB_FILE": "db.json", "FP_CONFIG_FILE": "config.json",
+        "load_json": lambda _path, _default: {"admin_id": 7},
+        "funpay_ping_and_raise": ping,
+        "fp_state": {},
+        "bot": SimpleNamespace(send_message=send),
+        "build_admin_keyboard": lambda: None,
+        "html": html,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["_send_funpay_readonly_status"](
+        SimpleNamespace(
+            chat=SimpleNamespace(id=7, type="group"),
+            from_user=SimpleNamespace(id=7),
+        )
+    )
+
+    ping.assert_not_called()
+    send.assert_not_called()

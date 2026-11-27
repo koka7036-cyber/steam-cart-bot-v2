@@ -110,3 +110,27 @@ def test_general_admin_routes_require_private_admin_identity():
     assert 'message.chat.type == "private"' in block
     assert 'message.from_user.id == db.get("admin_id")' in block
     assert 'and admin_private' in block
+
+
+def test_legacy_admin_handlers_require_private_chat_and_safe_sender_presence():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    for name in (
+        "funpay_cold_start_cmd", "funpay_orders_cmd", "funpay_offer_resolve_cmd",
+        "handle_toggle_autostart", "show_funpay_key_status",
+        "_send_funpay_readonly_status", "статус_asf_cmd", "set_fp_key",
+        "toggle_funpay_auto_delivery", "toggle_funpay_link_input",
+    ):
+        start = source.index(f"def {name}(")
+        end = source.find("@bot.", start)
+        handler = source[start:] if end < 0 else source[start:end]
+        assert 'message.chat.type != "private"' in handler
+        assert "not message.from_user" in handler
+
+
+def test_start_does_not_bootstrap_admin_from_group_chat():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index("def start_cmd(message):")
+    end = source.index("@bot.", start)
+    handler = source[start:end]
+    assert 'message.chat.type == "private"' in handler
+    assert "message.from_user" in handler
