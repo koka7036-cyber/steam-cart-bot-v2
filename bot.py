@@ -10,6 +10,7 @@ import string
 import tempfile
 import threading
 import uuid
+from decimal import Decimal
 import urllib.parse
 import requests
 import rsa
@@ -3043,6 +3044,38 @@ def catalog_remove_cmd(message):
         bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product_id)}</code> удалён из локального каталога.{warning}", reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except ValueError:
         bot.send_message(message.chat.id, "⚠️ Товар не удалён: каталог повреждён или ID не найден.", reply_markup=build_admin_keyboard())
+
+
+@bot.message_handler(commands=["catalog_price_set"])
+def catalog_price_set_cmd(message):
+    """Set only local catalog prices; marketplace prices are never changed."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    parts = message.text.partition(" ")[2].split("|") if message.text else []
+    if len(parts) != 3:
+        bot.send_message(message.chat.id, "Формат: /catalog_price_set product_id|purchase_price|sale_price", reply_markup=build_admin_keyboard())
+        return
+    product_id, purchase_text, sale_text = (part.strip() for part in parts)
+    try:
+        purchase_price = Decimal(purchase_text)
+        sale_price = Decimal(sale_text)
+        if not purchase_price.is_finite() or not sale_price.is_finite():
+            raise ValueError
+        with catalog_lock:
+            products = load_catalog(PRODUCTS_FILE)
+            existing = next((item for item in products if item.product_id == product_id), None)
+            if existing is None:
+                raise ValueError
+            updated = Product(existing.product_id, existing.category, existing.name, existing.source,
+                              existing.source_product_id, purchase_price, sale_price,
+                              existing.currency, existing.quantity, existing.delivery_method, existing.risk_level)
+            save_catalog(PRODUCTS_FILE, update_product(products, updated))
+        audit_ok = _append_catalog_audit("price_set", product_id, message.from_user.id, {"purchase_price": str(purchase_price), "sale_price": str(sale_price)})
+        warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
+        bot.send_message(message.chat.id, f"✅ Локальные цены <code>{html.escape(product_id)}</code>: закупка {purchase_price}, продажа {sale_price}. Цены на FunPay/Playerok не изменялись.{warning}", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except (ValueError, ArithmeticError, TypeError):
+        bot.send_message(message.chat.id, "⚠️ Цены не изменены: проверь ID товара и неотрицательные числа.", reply_markup=build_admin_keyboard())
 
 
 @bot.message_handler(commands=["catalog_audit"])

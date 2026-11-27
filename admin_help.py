@@ -12,6 +12,7 @@ def build_admin_help_text() -> str:
         "/catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk",
         "/catalog_wizard — пошаговое добавление локальной записи",
         "/catalog_quantity_set id|quantity — изменить локальное количество",
+        "/catalog_price_set id|purchase|sale — изменить локальные цены без площадок",
         "/catalog_audit — журнал локальных изменений каталога",
         "/catalog_update ... — заменить существующую запись",
         "/catalog_remove id — удалить запись каталога",
