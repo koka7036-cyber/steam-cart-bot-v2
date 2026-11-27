@@ -4761,7 +4761,7 @@ def handle_all_messages(message):
         if text == "📡 Статус Steam":
             sess = load_json(SESSION_FILE, {})
             valid = bool(sess.get("steamLoginSecure") and _steam_session_cookie_is_valid(sess.get("steamLoginSecure")))
-            asf_ok, _ = asf_command("status")
+            asf_ok, _ = проверить_доступность_asf()
             bot.send_message(message.chat.id, "Steam-сессия: " + ("подтверждена сервером" if valid else "отсутствует или устарела") + "\nЛогин задан: " + ("да" if STEAM_LOGIN else "нет") + "\nASF: " + ("доступен" if asf_ok else "не отвечает/не запущен"), reply_markup=build_admin_keyboard())
             return
         if text == "🔑 Войти в Steam":
