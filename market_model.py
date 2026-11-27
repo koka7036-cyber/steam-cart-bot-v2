@@ -19,6 +19,8 @@ class РыночноеПредложение:
     цена: Decimal
     валюта: str
     количество: int = 1
+    продавец: str = ""
+    рейтинг: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not self.источник.strip():
@@ -33,6 +35,10 @@ class РыночноеПредложение:
             raise ValueError("Количество товара должно быть положительным.")
         if not self.валюта.strip():
             raise ValueError("Валюта предложения не может быть пустой.")
+        if self.продавец and not self.продавец.strip():
+            raise ValueError("Идентификатор продавца не может быть пустым.")
+        if self.рейтинг is not None and self.рейтинг < 0:
+            raise ValueError("Рейтинг продавца не может быть отрицательным.")
 
 
 @dataclass(frozen=True)

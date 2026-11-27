@@ -27,3 +27,16 @@ def test_dry_run_stops_when_profit_is_not_positive():
     preview = построить_dry_run_закупки("item", offers(), ОграниченияЗакупки(12, 1), РасходыТовара(20), Decimal(20))
     assert preview.статус == "остановить"
     assert preview.причина == "защита_минимальной_прибыли"
+
+
+def test_dry_run_applies_seller_limit_and_minimum_rating():
+    offers = [
+        РыночноеПредложение("FunPay", "a", "item", Decimal("10"), "RUB", 2, "seller", Decimal("4.8")),
+        РыночноеПредложение("FunPay", "b", "item", Decimal("11"), "RUB", 2, "seller", Decimal("4.2")),
+        РыночноеПредложение("FunPay", "c", "item", Decimal("12"), "RUB", 2, "other", Decimal("4.9")),
+    ]
+    preview = построить_dry_run_закупки(
+        "item", offers, ОграниченияЗакупки(12, 2, максимум_у_продавца=1, минимальный_рейтинг=Decimal("4.5")),
+        РасходыТовара(1), Decimal(20),
+    )
+    assert [p.идентификатор_предложения for p in preview.выбранные_предложения] == ["a", "c"]
