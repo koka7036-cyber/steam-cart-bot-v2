@@ -21,6 +21,7 @@ from steam_asf import выполнить_команду_asf, получить_к
 from log_redaction import RedactingFormatter
 from telegram_handler_checks import validate_required_handlers
 from catalog_wizard import CatalogWizardDraft
+from catalog_audit import append_catalog_event, load_catalog_events
 from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -58,6 +59,7 @@ PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
 HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
 WATCHDOG_HISTORY_FILE = os.path.join(DATA_DIR, "watchdog_restarts.json")
 PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
+CATALOG_AUDIT_FILE = os.path.join(DATA_DIR, "catalog_audit.jsonl")
 catalog_lock = threading.Lock()
 STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
 FINANCIAL_RECORDS_FILE = os.path.join(DATA_DIR, "financial_records.json")
@@ -2952,6 +2954,7 @@ def catalog_add_cmd(message):
         with catalog_lock:
             products = load_catalog(PRODUCTS_FILE)
             save_catalog(PRODUCTS_FILE, upsert_product(products, product))
+            append_catalog_event(CATALOG_AUDIT_FILE, "add", product.product_id, message.from_user.id)
         bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product.product_id)}</code> добавлен в локальный каталог.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except (ValueError, ArithmeticError):
         bot.send_message(message.chat.id, "⚠️ Товар не добавлен: неверные данные или такой ID уже существует.", reply_markup=build_admin_keyboard())
@@ -2972,6 +2975,7 @@ def catalog_update_cmd(message):
         with catalog_lock:
             products = load_catalog(PRODUCTS_FILE)
             save_catalog(PRODUCTS_FILE, update_product(products, product))
+            append_catalog_event(CATALOG_AUDIT_FILE, "update", product.product_id, message.from_user.id)
         bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product.product_id)}</code> обновлён в локальном каталоге.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except (ValueError, ArithmeticError):
         bot.send_message(message.chat.id, "⚠️ Товар не обновлён: неверные данные или ID отсутствует в каталоге.", reply_markup=build_admin_keyboard())
@@ -3000,6 +3004,7 @@ def catalog_quantity_set_cmd(message):
                               existing.source_product_id, existing.purchase_price, existing.sale_price,
                               existing.currency, quantity, existing.delivery_method, existing.risk_level)
             save_catalog(PRODUCTS_FILE, update_product(products, updated))
+            append_catalog_event(CATALOG_AUDIT_FILE, "quantity_set", product_id, message.from_user.id, {"quantity": quantity})
         bot.send_message(message.chat.id, f"✅ Локальное количество товара <code>{html.escape(product_id)}</code> установлено: {quantity}. Реальный склад и выдача не изменялись.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except (ValueError, ArithmeticError, TypeError):
         bot.send_message(message.chat.id, "⚠️ Количество не изменено: проверь ID товара и неотрицательное целое число.", reply_markup=build_admin_keyboard())
@@ -3019,9 +3024,32 @@ def catalog_remove_cmd(message):
         with catalog_lock:
             products = load_catalog(PRODUCTS_FILE)
             save_catalog(PRODUCTS_FILE, remove_product(products, product_id))
+            append_catalog_event(CATALOG_AUDIT_FILE, "remove", product_id, message.from_user.id)
         bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product_id)}</code> удалён из локального каталога.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except ValueError:
         bot.send_message(message.chat.id, "⚠️ Товар не удалён: каталог повреждён или ID не найден.", reply_markup=build_admin_keyboard())
+
+
+@bot.message_handler(commands=["catalog_audit"])
+def catalog_audit_cmd(message):
+    """Show the local catalog change history; no external operation is performed."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        events = load_catalog_events(CATALOG_AUDIT_FILE, 20)
+    except ValueError:
+        bot.send_message(message.chat.id, "⚠️ Журнал каталога повреждён; просмотр заблокирован.", reply_markup=build_admin_keyboard())
+        return
+    lines = ["🧾 <b>Журнал каталога</b>"]
+    if not events:
+        lines.append("Журнал пуст.")
+    for event in reversed(events):
+        details = event.get("details") if isinstance(event.get("details"), dict) else {}
+        suffix = f" количество={details['quantity']}" if "quantity" in details else ""
+        lines.append(f"• {html.escape(str(event['event']))}: <code>{html.escape(str(event['product_id']))}</code>{suffix}")
+    lines.append("ℹ️ Журнал отражает только локальные изменения метаданных.")
+    bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
 @bot.message_handler(commands=["pricing_preview"])
@@ -4641,6 +4669,7 @@ def handle_all_messages(message):
                 with catalog_lock:
                     products = load_catalog(PRODUCTS_FILE)
                     save_catalog(PRODUCTS_FILE, upsert_product(products, product))
+                    append_catalog_event(CATALOG_AUDIT_FILE, "add", product.product_id, message.from_user.id, {"source": "wizard"})
                 catalog_wizard_drafts.pop(message.chat.id, None)
                 bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product.product_id)}</code> добавлен в локальный каталог. Покупка, импорт, оплата и выдача не выполнялись.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
         except (ValueError, ArithmeticError):
