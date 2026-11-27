@@ -7,6 +7,7 @@ from watchdog_model import (
     СостояниеHeartbeat,
     оценить_сторожа,
     прочитать_heartbeat,
+    оценить_выход_процесса,
 )
 
 
@@ -37,3 +38,10 @@ def test_corrupt_heartbeat_fails_closed(tmp_path: Path):
     with pytest.raises(ValueError):
         прочитать_heartbeat(path)
 
+
+
+def test_launcher_exit_codes_are_classified_without_restart():
+    assert оценить_выход_процесса(0, сейчас=100).действие == ДействиеСторожа.НЕТ
+    assert оценить_выход_процесса(42, сейчас=100).действие == ДействиеСторожа.НЕТ
+    assert оценить_выход_процесса(1, сейчас=100).действие == ДействиеСторожа.ПЕРЕЗАПУСК
+    assert оценить_выход_процесса(1, сейчас=100, история=(1, 2, 3)).действие == ДействиеСторожа.ПАУЗА
