@@ -34,3 +34,13 @@ def test_pricing_preview_is_admin_only(monkeypatch):
     monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))
     bot.pricing_preview_cmd(_message(admin_id=99))
     assert outputs == []
+
+
+def test_pricing_preview_fails_closed_on_invalid_catalog(monkeypatch):
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (_ for _ in ()).throw(ValueError("bad")))
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default)
+    outputs = []
+    monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))
+    bot.pricing_preview_cmd(_message())
+    assert outputs and "Расчёт заблокирован" in outputs[-1]
+    assert "цены и лоты" not in outputs[-1].lower()
