@@ -1,0 +1,29 @@
+from decimal import Decimal
+
+from market_model import РыночноеПредложение
+from profit_model import РасходыТовара
+from purchase_preview import ОграниченияЗакупки, построить_dry_run_закупки
+
+
+def offers():
+    return [
+        РыночноеПредложение("seller-a", "a", "item", Decimal("10"), "RUB", 2),
+        РыночноеПредложение("seller-b", "b", "item", Decimal("12"), "RUB", 2),
+    ]
+
+def test_dry_run_selects_cheapest_without_side_effects():
+    preview = построить_dry_run_закупки("item", offers(), ОграниченияЗакупки(12, 3), РасходыТовара(1), Decimal(20))
+    assert preview.статус == "dry_run"
+    assert preview.причина == "требуется_ручное_подтверждение"
+    assert preview.общая_стоимость == Decimal(32)
+    assert [p.идентификатор_предложения for p in preview.выбранные_предложения] == ["a", "a", "b"]
+
+def test_dry_run_stops_when_stock_is_insufficient():
+    preview = построить_dry_run_закупки("item", offers(), ОграниченияЗакупки(10, 5), РасходыТовара(1), Decimal(20))
+    assert preview.статус == "остановить"
+    assert preview.причина == "недостаточно_подходящих_предложений"
+
+def test_dry_run_stops_when_profit_is_not_positive():
+    preview = построить_dry_run_закупки("item", offers(), ОграниченияЗакупки(12, 1), РасходыТовара(20), Decimal(20))
+    assert preview.статус == "остановить"
+    assert preview.причина == "защита_минимальной_прибыли"
