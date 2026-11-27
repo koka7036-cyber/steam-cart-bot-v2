@@ -40,3 +40,15 @@ def test_dry_run_applies_seller_limit_and_minimum_rating():
         РасходыТовара(1), Decimal(20),
     )
     assert [p.идентификатор_предложения for p in preview.выбранные_предложения] == ["a", "c"]
+
+
+def test_dry_run_does_not_mix_currencies():
+    offers = [
+        РыночноеПредложение("seller-a", "rub", "item", Decimal("10"), "RUB", 1),
+        РыночноеПредложение("seller-b", "usd", "item", Decimal("1"), "USD", 1),
+    ]
+    preview = построить_dry_run_закупки(
+        "item", offers, ОграниченияЗакупки(10, 1, валюта="RUB"),
+        РасходыТовара(1), Decimal(20),
+    )
+    assert [p.идентификатор_предложения for p in preview.выбранные_предложения] == ["rub"]

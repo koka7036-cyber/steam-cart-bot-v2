@@ -14,6 +14,7 @@ class ОграниченияЗакупки:
     количество: int
     максимум_у_продавца: int = 0
     минимальный_рейтинг: Decimal | None = None
+    валюта: str | None = None
 
     def __post_init__(self) -> None:
         if self.максимальная_цена < 0 or self.количество < 1:
@@ -22,6 +23,8 @@ class ОграниченияЗакупки:
             raise ValueError("максимум_у_продавца не может быть отрицательным")
         if self.минимальный_рейтинг is not None and self.минимальный_рейтинг < 0:
             raise ValueError("минимальный_рейтинг не может быть отрицательным")
+        if self.валюта is not None and not self.валюта.strip():
+            raise ValueError("валюта не может быть пустой")
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,10 @@ def построить_dry_run_закупки(
             p for p in предложения
             if p.идентификатор_товара == товар
             and p.цена <= ограничения.максимальная_цена
+            and (
+                ограничения.валюта is None
+                or p.валюта.strip().upper() == ограничения.валюта.strip().upper()
+            )
             and (
                 ограничения.минимальный_рейтинг is None
                 or (p.рейтинг is not None and p.рейтинг >= ограничения.минимальный_рейтинг)
