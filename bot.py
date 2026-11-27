@@ -1929,10 +1929,9 @@ def _steam_session_cookie_is_valid(cookie_value):
 def get_steam_session(force_new=False, password_override=None):
     sess = load_json(SESSION_FILE, {})
     saved_cookie = sess.get("steamLoginSecure")
-    session_age = time.time() - float(sess.get("timestamp", 0) or 0)
-    if not force_new and saved_cookie and session_age < 43200:
-        print("[Steam] [OK] Используем сохранённую сессию Steam.", flush=True)
-        return saved_cookie, None
+    # Never trust a timestamp alone: Steam may revoke a web session before its
+    # nominal lifetime (password change, remote logout, or invalidated token).
+    # Validate every persisted cookie before using it for inventory/trade calls.
     if not force_new and saved_cookie and _steam_session_cookie_is_valid(saved_cookie):
         sess["timestamp"] = time.time()
         save_json(SESSION_FILE, sess)
