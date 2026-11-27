@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from supplier_http import HTTPНастройкиПоставщика, HTTPПоставщикТолькоЧтение
 from supplier_model import СостояниеКаталога
+import pytest
 
 
 class Response:
@@ -37,3 +38,8 @@ def test_http_supplier_errors_are_fail_closed():
 
     result = HTTPПоставщикТолькоЧтение(HTTPНастройкиПоставщика("api", "https://example.invalid"), get=get).каталог_результат()
     assert result.состояние == СостояниеКаталога.ОШИБКА
+
+
+def test_supplier_rejects_non_https_url():
+    with pytest.raises(ValueError):
+        HTTPНастройкиПоставщика("api", "http://example.invalid/catalog")

@@ -26,6 +26,9 @@ class HTTPНастройкиПоставщика:
     def __post_init__(self) -> None:
         if not self.имя.strip() or not self.url_каталога.strip():
             raise ValueError("имя и URL каталога обязательны")
+        parsed = urlparse(self.url_каталога)
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
+            raise ValueError("URL каталога должен быть HTTPS-адресом")
         if not (0 < self.таймаут_сек <= 60):
             raise ValueError("таймаут должен быть в диапазоне 0..60 секунд")
 
