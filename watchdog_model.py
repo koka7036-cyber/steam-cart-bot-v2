@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 import json
 from pathlib import Path
+import tempfile
 
 
 class ДействиеСторожа(StrEnum):
@@ -30,6 +31,56 @@ class СостояниеHeartbeat:
 class РешениеСторожа:
     действие: ДействиеСторожа
     причина: str
+
+
+def прочитать_историю_перезапусков(путь: str | Path) -> tuple[float, ...]:
+    """Прочитать timestamps перезапусков; повреждение блокирует автоматику."""
+    try:
+        data = json.loads(Path(путь).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ()
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("история перезапусков недоступна или повреждена") from exc
+    if not isinstance(data, list):
+        raise ValueError("история перезапусков имеет неверную структуру")
+    try:
+        values = tuple(float(item) for item in data)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("история перезапусков содержит неверные значения") from exc
+    if any(value < 0 for value in values):
+        raise ValueError("история перезапусков содержит отрицательное время")
+    return values
+
+
+def записать_историю_перезапусков(путь: str | Path, timestamps: tuple[float, ...] | list[float]) -> None:
+    """Атомарно сохранить историю без выполнения перезапуска."""
+    values = tuple(float(item) for item in timestamps)
+    if any(value < 0 for value in values):
+        raise ValueError("timestamp перезапуска не может быть отрицательным")
+    target = Path(путь)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        with open(fd, "w", encoding="utf-8", newline="\n", closefd=True) as stream:
+            json.dump(list(values), stream, separators=(",", ":"))
+            stream.flush()
+            import os
+            os.fsync(stream.fileno())
+        import os
+        os.replace(temporary, target)
+    finally:
+        try:
+            Path(temporary).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def актуальные_перезапуски(
+    timestamps: tuple[float, ...] | list[float], *, сейчас: float, окно_сек: float = 900
+) -> tuple[float, ...]:
+    if сейчас < 0 or окно_сек <= 0:
+        raise ValueError("некорректное окно истории перезапусков")
+    return tuple(float(item) for item in timestamps if сейчас - float(item) <= окно_сек and float(item) <= сейчас)
 
 
 def прочитать_heartbeat(путь: str | Path) -> СостояниеHeartbeat | None:
