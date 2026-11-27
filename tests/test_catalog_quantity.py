@@ -31,6 +31,7 @@ def _prepare(monkeypatch, tmp_path):
     products_file = tmp_path / "products.json"
     save_catalog(products_file, [_product()])
     monkeypatch.setattr(bot, "PRODUCTS_FILE", str(products_file))
+    monkeypatch.setattr(bot, "CATALOG_AUDIT_FILE", str(tmp_path / "catalog_audit.jsonl"))
     monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default)
     outputs = []
     monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))

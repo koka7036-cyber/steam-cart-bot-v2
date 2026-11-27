@@ -257,3 +257,6 @@ ASF-win-x64*/
 github-main-*-snapshot/
 g-engine API*
 g-engine*API*
+
+# local smoke-test runtime data
+tests/.runtime-test/
