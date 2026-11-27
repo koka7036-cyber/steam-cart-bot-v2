@@ -63,3 +63,18 @@ def test_dry_run_stops_when_budget_is_exceeded():
     assert preview.статус == "остановить"
     assert preview.причина == "превышен_бюджет_закупки"
     assert preview.общая_стоимость == Decimal(32)
+
+
+def test_dry_run_applies_seller_allow_and_deny_lists():
+    preview = построить_dry_run_закупки(
+        "item", offers(),
+        ОграниченияЗакупки(12, 1, разрешённые_продавцы=frozenset({"seller-b"})),
+        РасходыТовара(0), Decimal(20),
+    )
+    assert [p.идентификатор_предложения for p in preview.выбранные_предложения] == ["b"]
+
+
+def test_allow_and_deny_overlap_is_rejected():
+    import pytest
+    with pytest.raises(ValueError):
+        ОграниченияЗакупки(10, 1, разрешённые_продавцы=frozenset({"seller"}), запрещённые_продавцы=frozenset({"seller"}))
