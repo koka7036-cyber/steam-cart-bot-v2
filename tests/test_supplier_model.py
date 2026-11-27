@@ -1,7 +1,13 @@
 from decimal import Decimal
 
 from profit_model import РасходыТовара
-from supplier_model import КандидатПоставщика, сравнить_поставщиков
+from supplier_model import (
+    КаталогПоставщика,
+    КандидатПоставщика,
+    ТоварПоставщика,
+    объединить_каталоги,
+    сравнить_поставщиков,
+)
 
 
 def candidate(name, price, available=10, speed="1", success="1", returns="0", risk="0"):
@@ -41,3 +47,26 @@ def test_сравнение_запрещает_дублирование_заку
     import pytest
     with pytest.raises(ValueError):
         сравнить_поставщиков([candidate("seller", "10")], РасходыТовара(1), Decimal(20), 1)
+
+def test_read_only_каталог_нормализует_валюту_и_ищет_товар():
+    item = ТоварПоставщика("api-a", "product-1", "Card set", "10.50", "rub", 3)
+    catalog = КаталогПоставщика("api-a", (item,))
+    assert catalog.каталог()[0].валюта == "RUB"
+    assert catalog.найти("product-1") == (item,)
+    assert catalog.найти("missing") == ()
+
+
+def test_read_only_каталог_отклоняет_дубли():
+    import pytest
+    item = ТоварПоставщика("api-a", "product-1", "Card set", 10, "RUB", 1)
+    with pytest.raises(ValueError):
+        КаталогПоставщика("api-a", (item, item))
+
+
+def test_объединение_каталогов_не_скрывает_дубли():
+    import pytest
+    first = ТоварПоставщика("a", "same", "A", 10, "RUB", 1)
+    second = ТоварПоставщика("b", "same", "B", 11, "RUB", 1)
+    assert len(объединить_каталоги([КаталогПоставщика("a", (first,)), КаталогПоставщика("b", (second,))])) == 2
+    with pytest.raises(ValueError):
+        объединить_каталоги([КаталогПоставщика("a", (first,)), КаталогПоставщика("a", (first,))])

@@ -101,3 +101,80 @@ def _доминирует(left: ОценкаПоставщика, right: Оце�
         or a.риск < b.риск
     )
     return better_or_equal and strictly_better
+
+@dataclass(frozen=True)
+class ТоварПоставщика:
+    """Нормализованная запись каталога поставщика (только чтение)."""
+
+    поставщик: str
+    идентификатор_товара: str
+    название: str
+    цена_единицы: Decimal
+    валюта: str
+    доступно: int
+
+    def __post_init__(self) -> None:
+        if not self.поставщик.strip() or not self.идентификатор_товара.strip():
+            raise ValueError("Поставщик и идентификатор товара обязательны")
+        if not self.название.strip():
+            raise ValueError("Название товара не может быть пустым")
+        try:
+            price = Decimal(str(self.цена_единицы))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("Цена товара должна быть числом") from None
+        if not price.is_finite() or price < 0:
+            raise ValueError("Цена товара не может быть отрицательной или нечисловой")
+        if not self.валюта.strip():
+            raise ValueError("Валюта товара обязательна")
+        if not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0:
+            raise ValueError("Наличие товара должно быть неотрицательным целым числом")
+        object.__setattr__(self, "цена_единицы", price)
+        object.__setattr__(self, "валюта", self.валюта.strip().upper())
+
+
+class ПоставщикТолькоЧтение:
+    """Контракт адаптера внешнего поставщика без метода покупки."""
+
+    имя: str
+
+    def каталог(self) -> tuple[ТоварПоставщика, ...]:
+        raise NotImplementedError
+
+    def найти(self, идентификатор_товара: str) -> tuple[ТоварПоставщика, ...]:
+        товар = идентификатор_товара.strip()
+        if not товар:
+            raise ValueError("Идентификатор товара не может быть пустым")
+        return tuple(item for item in self.каталог() if item.идентификатор_товара == товар)
+
+
+@dataclass(frozen=True)
+class КаталогПоставщика(ПоставщикТолькоЧтение):
+    """Безсетевой адаптер для тестов и будущих API-коннекторов."""
+
+    имя: str
+    товары: tuple[ТоварПоставщика, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.имя.strip():
+            raise ValueError("Имя поставщика не может быть пустым")
+        товары = tuple(self.товары)
+        if any(item.поставщик != self.имя for item in товары):
+            raise ValueError("Товар каталога принадлежит другому поставщику")
+        ids = [item.идентификатор_товара for item in товары]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Каталог не может содержать дублирующиеся товары")
+        object.__setattr__(self, "товары", товары)
+
+    def каталог(self) -> tuple[ТоварПоставщика, ...]:
+        return self.товары
+
+
+def объединить_каталоги(
+    поставщики: tuple[ПоставщикТолькоЧтение, ...] | list[ПоставщикТолькоЧтение],
+) -> tuple[ТоварПоставщика, ...]:
+    """Собрать read-only каталог; дубли не скрываются, а отклоняются."""
+    result = tuple(item for supplier in поставщики for item in supplier.каталог())
+    keys = [(item.поставщик, item.идентификатор_товара) for item in result]
+    if len(keys) != len(set(keys)):
+        raise ValueError("Объединённый каталог содержит дублирующиеся записи")
+    return result
