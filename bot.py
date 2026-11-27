@@ -822,6 +822,7 @@ from automation_status import build_automation_status
 from market_preview import build_market_preview
 from plugin_preview import build_plugin_preview, load_plugin_manifests
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
+from admin_help import build_admin_help_text
 
 
 def load_funpay_orders():
@@ -2812,6 +2813,7 @@ def build_admin_keyboard():
         markup.add("📈 Анализ спроса", "💼 Финансы")
         markup.add("📊 Рынок", "🧩 Модули")
         markup.add("📦 Сравнить поставщиков")
+        markup.add("❓ Помощь")
         markup.add("🛑 Автоматизация")
         markup.add("💰 Предпросмотр цен")
         markup.add("⚙️ Настройки")
@@ -2827,7 +2829,26 @@ def get_tradeurl_help_markup():
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
 
-@bot.message_handler(commands=["catalog_add"])
+@bot.message_handler(commands=["help"])
+def admin_help_cmd(message):
+    """Show the safe, admin-only Telegram command reference."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
+    bot.send_message(
+        message.chat.id,
+        build_admin_help_text(),
+        reply_markup=build_admin_keyboard(),
+        parse_mode="HTML",
+    )
+
+
 def catalog_add_cmd(message):
     """Добавить метаданные товара в локальный каталог; без операций продажи."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4538,6 +4559,9 @@ def handle_all_messages(message):
     ):
         if text == "🧠 ИИ-консультант":
             ai_consultant_cmd(message)
+            return
+        if text == "❓ Помощь":
+            admin_help_cmd(message)
             return
         if text == "📚 Каталог":
             catalog_cmd(message)

@@ -1,0 +1,43 @@
+"""Read-only help text for the admin Telegram panel."""
+from __future__ import annotations
+
+
+def build_admin_help_text() -> str:
+    return "\n".join([
+        "🧭 <b>Steam Cart Bot — безопасные команды</b>",
+        "",
+        "<b>Каталог и склад</b>",
+        "/catalog — посмотреть каталог",
+        "/catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk",
+        "/catalog_update ... — заменить существующую запись",
+        "/catalog_remove id — удалить запись каталога",
+        "/stock_thresholds — пороги склада",
+        "/stock_threshold_set id|min|target|max — задать пороги",
+        "/stock_threshold_remove id — удалить пороги",
+        "/replenishment_preview — dry-run пополнения",
+        "",
+        "<b>Цены, продажи и рынок</b>",
+        "/pricing_preview — расчёт цены и маржи",
+        "/demand_preview — анализ подтверждённых продаж",
+        "/financial_preview — отчёт по явным финансовым записям",
+        "/market_preview — сохранённая история рынка",
+        "",
+        "<b>Поставщики и модули</b>",
+        "/suppliers — статус настроек поставщика",
+        "/supplier_catalog — read-only GET каталога",
+        "/supplier_compare — сравнение явных кандидатов",
+        "/plugins — статус манифестов модулей",
+        "",
+        "<b>Контроль и диагностика</b>",
+        "/automation_status — предохранитель автоматизации",
+        "/watchdog_status — heartbeat и watchdog",
+        "/ai — read-only рекомендации",
+        "/notify_test — проверить уведомление",
+        "/fp — панель FunPay",
+        "/fp_status — статус FunPay",
+        "/asf_status — статус ASF",
+        "/fporders — последние заказы FunPay",
+        "",
+        "ℹ️ Все перечисленные команды, кроме явно указанных изменений локальной конфигурации, работают только для чтения.",
+        "🚫 Реальные покупки, продажи, выдача, Steam Trade Offers и финансовые операции требуют отдельного разрешения.",
+    ])
