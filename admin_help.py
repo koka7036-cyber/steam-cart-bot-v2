@@ -14,6 +14,7 @@ def build_admin_help_text() -> str:
         "/catalog_quantity_set id|quantity — изменить локальное количество",
         "/catalog_price_set id|purchase|sale — изменить локальные цены без площадок",
         "/catalog_audit — журнал локальных изменений каталога",
+        "/stock_status — остатки склада и свободные коды",
         "/catalog_update ... — заменить существующую запись",
         "/catalog_remove id — удалить запись каталога",
         "/stock_thresholds — пороги склада",

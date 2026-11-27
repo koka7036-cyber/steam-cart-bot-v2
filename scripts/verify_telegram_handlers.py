@@ -55,6 +55,7 @@ def main() -> int:
         "help": bot.admin_help_cmd,
         "shop": bot.storefront_cmd,
         "catalog": bot.catalog_cmd,
+        "stock_status": bot.stock_status_cmd,
         "catalog_audit": bot.catalog_audit_cmd,
         "pricing_preview": bot.pricing_preview_cmd,
         "stock_thresholds": bot.stock_thresholds_cmd,

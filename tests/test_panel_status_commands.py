@@ -101,6 +101,13 @@ def test_status_command_redacts_credentials(monkeypatch):
     assert all(secret not in outputs[-1] for secret in secrets)
 
 
+def test_stock_status_command_uses_read_only_stock_summary(monkeypatch):
+    calls = []
+    monkeypatch.setattr(bot, "handle_show_cache", lambda message: calls.append(message.text))
+    bot.stock_status_cmd(_message("/stock_status"))
+    assert calls == ["/stock_status"]
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (

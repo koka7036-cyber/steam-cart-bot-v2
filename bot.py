@@ -4682,6 +4682,13 @@ def handle_show_cache(message):
         lines.append(f"• **{g_name}** ({u_cnt} карт): `{s_cnt} сет.`")
     bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown")
 
+
+@bot.message_handler(commands=["stock_status"])
+def stock_status_cmd(message):
+    """Показать read-only сводку склада и пулов кодов из локальных данных."""
+    handle_show_cache(message)
+
+
 @bot.message_handler(func=lambda m: m.text in [
     "🟢 Коды FunPay (1 сет)", "🟢 Коды FunPay (5 сетов)",
     "🔵 Коды Playerok (1 сет)", "🔵 Коды Playerok (5 сетов)"
