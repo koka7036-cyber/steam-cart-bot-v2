@@ -62,6 +62,7 @@ catalog_lock = threading.Lock()
 STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
 FINANCIAL_RECORDS_FILE = os.path.join(DATA_DIR, "financial_records.json")
 MARKET_HISTORY_FILE = os.path.join(DATA_DIR, "market_history.json")
+PLUGINS_FILE = os.path.join(DATA_DIR, "plugins.json")
 stock_thresholds_lock = threading.Lock()
 
 if not TG_TOKEN:
@@ -816,6 +817,7 @@ from demand_preview import build_demand_preview
 from watchdog_status import build_watchdog_status
 from financial_preview import build_financial_preview, load_financial_records
 from market_preview import build_market_preview
+from plugin_preview import build_plugin_preview, load_plugin_manifests
 
 
 def load_funpay_orders():
@@ -2804,7 +2806,7 @@ def build_admin_keyboard():
         markup.add("📚 Каталог")
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
         markup.add("📈 Анализ спроса", "💼 Финансы")
-        markup.add("📊 Рынок")
+        markup.add("📊 Рынок", "🧩 Модули")
         markup.add("💰 Предпросмотр цен")
         markup.add("⚙️ Настройки")
     return markup
@@ -3001,6 +3003,18 @@ def stock_threshold_remove_cmd(message):
         bot.send_message(message.chat.id, "Пороги для указанного товара не найдены.", reply_markup=build_admin_keyboard())
     except (TypeError, ValueError, OSError):
         bot.send_message(message.chat.id, "⚠️ Пороги не изменены: конфигурация повреждена или недоступна.", reply_markup=build_admin_keyboard())
+
+@bot.message_handler(commands=["plugins"])
+def plugins_cmd(message):
+    """Показать read-only статус манифестов модулей без их импорта."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        text = build_plugin_preview(load_plugin_manifests(PLUGINS_FILE))
+    except (OSError, TypeError, ValueError):
+        text = "⚠️ Реестр модулей заблокирован: файл манифестов повреждён или недоступен."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.message_handler(commands=["market_preview"])
 def market_preview_cmd(message):
@@ -4540,6 +4554,9 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, "♻️ Перезапускаю Telegram-бота. Windows запустит его снова.")
             restart_requested = True
             threading.Thread(target=lambda: (time.sleep(1), bot.stop_polling()), daemon=True).start()
+            return
+        if text == "🧩 Модули":
+            plugins_cmd(message)
             return
         if text == "📊 Рынок":
             market_preview_cmd(message)
