@@ -86,3 +86,11 @@ def remove_product(products: tuple[Product, ...] | list[Product], product_id: st
     if len(result) == len(values):
         raise ValueError("product ID not found")
     return result
+
+
+def update_product(products: tuple[Product, ...] | list[Product], product: Product) -> tuple[Product, ...]:
+    """Replace one existing product record; an unknown ID is rejected."""
+    values = tuple(products)
+    if not any(item.product_id == product.product_id for item in values):
+        raise ValueError("product ID not found")
+    return tuple(product if item.product_id == product.product_id else item for item in values)

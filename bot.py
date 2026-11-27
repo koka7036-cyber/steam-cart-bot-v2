@@ -806,7 +806,7 @@ from ai_consultant import проанализировать
 from supplier_http import HTTPПоставщикТолькоЧтение, безопасное_описание, настройки_из_окружения
 from notifications import отправить_телеграм
 from product_model import Product
-from product_catalog import load_catalog, remove_product, save_catalog, upsert_product
+from product_catalog import load_catalog, remove_product, save_catalog, update_product, upsert_product
 from profit_model import РасходыТовара
 from stock_thresholds import (load_stock_threshold_config, remove_stock_thresholds, save_stock_threshold_config, set_stock_thresholds, stock_thresholds_from_config)
 from replenishment_preview import build_replenishment_preview
@@ -2822,7 +2822,7 @@ def catalog_add_cmd(message):
         return
     parts = message.text.partition(" ")[2].split("|") if message.text else []
     if len(parts) != 11:
-        bot.send_message(message.chat.id, "Формат: /catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk", reply_markup=build_admin_keyboard())
+        bot.send_message(message.chat.id, "Формат: /catalog_add или /catalog_update id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk", reply_markup=build_admin_keyboard())
         return
     try:
         product = Product(parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip(), parts[4].strip(), Decimal(parts[5].strip()), Decimal(parts[6].strip()), parts[7].strip(), int(parts[8].strip()), parts[9].strip(), parts[10].strip())
@@ -2833,6 +2833,25 @@ def catalog_add_cmd(message):
     except (ValueError, ArithmeticError):
         bot.send_message(message.chat.id, "⚠️ Товар не добавлен: неверные данные или такой ID уже существует.", reply_markup=build_admin_keyboard())
 
+
+@bot.message_handler(commands=["catalog_update"])
+def catalog_update_cmd(message):
+    """Заменить существующую запись товара в локальном каталоге."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    parts = message.text.partition(" ")[2].split("|") if message.text else []
+    if len(parts) != 11:
+        bot.send_message(message.chat.id, "Формат: /catalog_update id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk", reply_markup=build_admin_keyboard())
+        return
+    try:
+        product = Product(parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip(), parts[4].strip(), Decimal(parts[5].strip()), Decimal(parts[6].strip()), parts[7].strip(), int(parts[8].strip()), parts[9].strip(), parts[10].strip())
+        with catalog_lock:
+            products = load_catalog(PRODUCTS_FILE)
+            save_catalog(PRODUCTS_FILE, update_product(products, product))
+        bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product.product_id)}</code> обновлён в локальном каталоге.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except (ValueError, ArithmeticError):
+        bot.send_message(message.chat.id, "⚠️ Товар не обновлён: неверные данные или ID отсутствует в каталоге.", reply_markup=build_admin_keyboard())
 
 @bot.message_handler(commands=["catalog_remove"])
 def catalog_remove_cmd(message):

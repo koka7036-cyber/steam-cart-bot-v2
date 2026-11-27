@@ -38,3 +38,17 @@ def test_add_and_remove_product_are_explicit():
     assert remove_product(products, "p1") == ()
     with pytest.raises(ValueError):
         remove_product(products, "missing")
+
+
+def test_update_product_replaces_only_matching_record():
+    from product_catalog import update_product
+    other = Product("p2", "cards", "Other", "local", "source-2", Decimal("1"), Decimal("2"), "rub", 1, "steam_trade", "low")
+    updated = update_product((product(), other), Product("p1", "cards", "Updated", "local", "source-1", Decimal("11"), Decimal("22"), "rub", 4, "steam_trade", "low"))
+    assert updated[0].name == "Updated"
+    assert updated[1] == other
+
+
+def test_update_missing_product_is_rejected():
+    from product_catalog import update_product
+    with pytest.raises(ValueError):
+        update_product((), product())
