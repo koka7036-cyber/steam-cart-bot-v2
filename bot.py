@@ -56,6 +56,7 @@ FP_CONFIG_FILE = os.path.join(DATA_DIR, "funpay_config.json")
 FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
 HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
+PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
 
 if not TG_TOKEN:
     raise RuntimeError("Установи переменную окружения TG_TOKEN перед запуском бота.")
@@ -799,6 +800,7 @@ from system_status import КомпонентСостояния, Состояни
 from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
 from supplier_http import безопасное_описание, настройки_из_окружения
+from product_catalog import load_catalog
 
 
 def load_funpay_orders():
@@ -2795,6 +2797,29 @@ def get_tradeurl_help_markup():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
+
+@bot.message_handler(commands=["catalog"])
+def catalog_cmd(message):
+    """Read-only просмотр универсального каталога без изменения склада."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        products = load_catalog(PRODUCTS_FILE)
+    except ValueError:
+        bot.send_message(message.chat.id, "⚠️ Каталог повреждён; обработка заблокирована. Изменения не выполнялись.", reply_markup=build_admin_keyboard())
+        return
+    if not products:
+        bot.send_message(message.chat.id, "📚 Каталог пуст. Закупки и изменение склада не выполнялись.", reply_markup=build_admin_keyboard())
+        return
+    lines = ["📚 <b>Универсальный каталог</b>"]
+    for item in products[:20]:
+        lines.append(f"• <b>{html.escape(item.name)}</b> [{html.escape(item.category)}] — {item.sale_price} {html.escape(item.currency)}, остаток {item.quantity}")
+    if len(products) > 20:
+        lines.append(f"… и ещё {len(products) - 20}")
+    lines.append("ℹ️ Read-only: склад и цены не изменялись.")
+    bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["suppliers"])
 def suppliers_status_cmd(message):

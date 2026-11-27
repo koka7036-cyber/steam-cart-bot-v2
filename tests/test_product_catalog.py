@@ -1,0 +1,30 @@
+from decimal import Decimal
+
+import pytest
+
+from product_catalog import load_catalog, save_catalog
+from product_model import Product
+
+
+def product(product_id="p1"):
+    return Product(product_id, "cards", "Card set", "local", "source-1", Decimal("10"), Decimal("20"), "rub", 3, "steam_trade", "low")
+
+
+def test_catalog_round_trip_is_atomic(tmp_path):
+    path = tmp_path / "catalog.json"
+    save_catalog(path, [product()])
+    loaded = load_catalog(path)
+    assert loaded[0].product_id == "p1"
+    assert loaded[0].purchase_price == Decimal("10")
+
+
+def test_corrupt_catalog_fails_closed(tmp_path):
+    path = tmp_path / "catalog.json"
+    path.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_catalog(path)
+
+
+def test_duplicate_ids_are_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        save_catalog(tmp_path / "catalog.json", [product(), product()])
