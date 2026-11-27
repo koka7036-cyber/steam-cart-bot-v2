@@ -4695,15 +4695,16 @@ def handle_show_cache(message):
     pl_5 = sum(1 for v in vouchers.values() if v.get("platform") == "playerok" and v.get("sets") == 5 and not v.get("used"))
 
     lines = [
-        "📊 **Сводка склада и пулов кодов:**",
-        f"📦 Полных сетов в кэше Steam: **{total_sets} шт.**",
-        f"🟢 Свободных кодов **FunPay**: `{fp_1} шт.` (по 1 сету) | `{fp_5} шт.` (по 5 сетов)",
-        f"🔵 Свободных кодов **Playerok**: `{pl_1} шт.` (по 1 сету) | `{pl_5} шт.` (по 5 сетов)\n"
+        "📊 <b>Сводка склада и пулов кодов</b>",
+        f"📦 Полных сетов в кэше Steam: <b>{total_sets} шт.</b>",
+        f"🟢 Свободных кодов <b>FunPay</b>: <code>{fp_1} шт.</code> (по 1 сету) | <code>{fp_5} шт.</code> (по 5 сетов)",
+        f"🔵 Свободных кодов <b>Playerok</b>: <code>{pl_1} шт.</code> (по 1 сету) | <code>{pl_5} шт.</code> (по 5 сетов)"
     ]
     for g_name, u_cnt, s_cnt in details:
-        lines.append(f"• **{g_name}** ({u_cnt} карт): `{s_cnt} сет.`")
+        lines.append(f"• <b>{html.escape(str(g_name))}</b> ({u_cnt} карт): <code>{s_cnt} сет.</code>")
     lines.extend(["", "📚 <b>Универсальный каталог</b>"])
     lines.extend(catalog_lines or ["Каталог пуст."])
+    lines.append("ℹ️ Read-only: склад, коды, цены и пороги не изменялись.")
     bot.send_message(message.chat.id, "\n".join(lines), parse_mode="HTML")
 
 

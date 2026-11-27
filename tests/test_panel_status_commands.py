@@ -129,6 +129,19 @@ def test_stock_status_includes_universal_catalog_quantity_and_thresholds(monkeyp
     assert "2/5/9" in outputs[-1]
 
 
+def test_stock_status_uses_html_for_steam_cache_summary(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"total_cards": 3})
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(bot, "count_available_sets", lambda cache: (1, (("Game <One>", 3, 1),)))
+    bot.stock_status_cmd(_message("/stock_status"))
+    assert outputs
+    assert "Game &lt;One&gt;" in outputs[-1]
+    assert "<b>Сводка склада и пулов кодов</b>" in outputs[-1]
+    assert "**" not in outputs[-1]
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (
