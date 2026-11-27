@@ -26,5 +26,10 @@ jobs:
         run: python -m compileall -q .
       - name: Check tracked files for secrets
         run: python scripts/verify_no_tracked_secrets.py
+      - name: Smoke-check read-only Telegram handlers
+        env:
+          TG_TOKEN: 1:ci
+          CARDBOT_SMOKE_ADMIN_ID: "1"
+        run: python scripts/verify_telegram_handlers.py
       - name: Run regression tests
         run: python -m pytest -q

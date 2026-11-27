@@ -7,6 +7,7 @@ No Telegram, FunPay, Steam, Playerok, or purchase operation is performed.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,14 +19,17 @@ import bot  # noqa: E402
 
 
 def main() -> int:
-    try:
-        admin_id = json.loads((ROOT / "vouchers.json").read_text(encoding="utf-8")).get("admin_id")
-    except (OSError, json.JSONDecodeError):
-        print(json.dumps({"ok": False, "error": "admin_id_unavailable"}, ensure_ascii=False))
-        return 1
+    admin_id = os.getenv("CARDBOT_SMOKE_ADMIN_ID", "").strip()
+    if not admin_id:
+        try:
+            admin_id = json.loads((ROOT / "vouchers.json").read_text(encoding="utf-8")).get("admin_id")
+        except (OSError, json.JSONDecodeError):
+            print(json.dumps({"ok": False, "error": "admin_id_unavailable"}, ensure_ascii=False))
+            return 1
     if not admin_id:
         print(json.dumps({"ok": False, "error": "admin_id_missing"}, ensure_ascii=False))
         return 1
+    admin_id = int(admin_id) if str(admin_id).isdigit() else admin_id
 
     outputs: list[str] = []
     original_send = bot.bot.send_message
@@ -35,6 +39,10 @@ def main() -> int:
         return SimpleNamespace(message_id=len(outputs))
 
     bot.bot.send_message = capture
+    original_load_json = bot.load_json
+    bot.load_json = lambda filename, default: (
+        {"admin_id": admin_id, "vouchers": {}} if filename == bot.DB_FILE else original_load_json(filename, default)
+    )
     message = SimpleNamespace(
         chat=SimpleNamespace(id=admin_id, type="private"),
         from_user=SimpleNamespace(id=admin_id),
@@ -57,6 +65,7 @@ def main() -> int:
             results[name] = len(outputs) > before and bool(outputs[-1].strip())
     finally:
         bot.bot.send_message = original_send
+        bot.load_json = original_load_json
 
     ok = all(results.values())
     print(json.dumps({"ok": ok, "handlers": results}, ensure_ascii=False))
