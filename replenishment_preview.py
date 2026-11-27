@@ -32,7 +32,8 @@ def build_replenishment_preview(products: Sequence[object], config: Mapping[str,
         )
         decision = рассчитать_пополнение(stock)
         lines.append(
-            f"• <b>{html.escape(str(getattr(item, 'name', product_id)))}</b>: "
+            f"• <b>{html.escape(str(getattr(item, 'name', product_id)))}</b> "
+            f"<code>{html.escape(str(product_id))}</code>: "
             f"{decision.статус} — {decision.причина}; количество: {decision.рекомендуемое_количество}"
         )
     if not configured:

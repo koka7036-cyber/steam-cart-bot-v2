@@ -16,6 +16,7 @@ def test_preview_reports_dry_run_replenishment():
         {"products": {"cards": {"minimum_quantity": 5, "target_quantity": 10, "maximum_quantity": 20}}},
     )
     assert "dry_run" in text
+    assert "<code>cards</code>" in text
     assert "количество: 8" in text
     assert "заказ, оплата" in text
 
