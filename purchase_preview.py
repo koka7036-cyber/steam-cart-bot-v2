@@ -2,10 +2,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from market_model import РыночноеПредложение
 from profit_model import РасходыТовара
+
+
+def _decimal(value: Decimal | int | str, field: str) -> Decimal:
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{field} должен быть числом") from None
+    if not result.is_finite() or result < 0:
+        raise ValueError(f"{field} не может быть отрицательным или нечисловым")
+    return result
 
 
 @dataclass(frozen=True)
@@ -16,20 +26,32 @@ class ОграниченияЗакупки:
     минимальный_рейтинг: Decimal | None = None
     валюта: str | None = None
     максимальный_бюджет: Decimal | None = None
+    минимальная_прибыль: Decimal = Decimal("0")
+    дневной_бюджет: Decimal | None = None
+    потрачено_сегодня: Decimal = Decimal("0")
     разрешённые_продавцы: frozenset[str] = frozenset()
     запрещённые_продавцы: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        if self.максимальная_цена < 0 or self.количество < 1:
+        object.__setattr__(self, "максимальная_цена", _decimal(self.максимальная_цена, "максимальная_цена"))
+        if self.количество < 1:
             raise ValueError("Ограничения закупки заданы некорректно")
         if self.максимум_у_продавца < 0:
             raise ValueError("максимум_у_продавца не может быть отрицательным")
-        if self.минимальный_рейтинг is not None and self.минимальный_рейтинг < 0:
-            raise ValueError("минимальный_рейтинг не может быть отрицательным")
-        if self.валюта is not None and not self.валюта.strip():
-            raise ValueError("валюта не может быть пустой")
-        if self.максимальный_бюджет is not None and self.максимальный_бюджет < 0:
-            raise ValueError("максимальный_бюджет не может быть отрицательным")
+        if self.минимальный_рейтинг is not None:
+            object.__setattr__(self, "минимальный_рейтинг", _decimal(self.минимальный_рейтинг, "минимальный_рейтинг"))
+        if self.валюта is not None:
+            if not self.валюта.strip():
+                raise ValueError("валюта не может быть пустой")
+            object.__setattr__(self, "валюта", self.валюта.strip().upper())
+        for name in ("максимальный_бюджет", "дневной_бюджет"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, _decimal(value, name))
+        object.__setattr__(self, "минимальная_прибыль", _decimal(self.минимальная_прибыль, "минимальная_прибыль"))
+        object.__setattr__(self, "потрачено_сегодня", _decimal(self.потрачено_сегодня, "потрачено_сегодня"))
+        if self.дневной_бюджет is not None and self.потрачено_сегодня > self.дневной_бюджет:
+            raise ValueError("потрачено_сегодня не может превышать дневной_бюджет")
         if self.разрешённые_продавцы & self.запрещённые_продавцы:
             raise ValueError("продавец не может одновременно быть в белом и чёрном списке")
 
@@ -97,11 +119,18 @@ def построить_dry_run_закупки(
         - общая_стоимость
     )
     прибыль_на_единицу = общая_прибыль / Decimal(ограничения.количество)
-    if общая_прибыль <= 0:
+    дневной_остаток = (
+        None if ограничения.дневной_бюджет is None
+        else ограничения.дневной_бюджет - ограничения.потрачено_сегодня
+    )
+    if общая_прибыль < ограничения.минимальная_прибыль:
         причина = "защита_минимальной_прибыли"
         статус = "остановить"
     elif ограничения.максимальный_бюджет is not None and общая_стоимость > ограничения.максимальный_бюджет:
         причина = "превышен_бюджет_закупки"
+        статус = "остановить"
+    elif дневной_остаток is not None and общая_стоимость > дневной_остаток:
+        причина = "превышен_дневной_бюджет"
         статус = "остановить"
     else:
         причина = "требуется_ручное_подтверждение"

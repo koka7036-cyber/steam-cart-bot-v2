@@ -78,3 +78,28 @@ def test_allow_and_deny_overlap_is_rejected():
     import pytest
     with pytest.raises(ValueError):
         ОграниченияЗакупки(10, 1, разрешённые_продавцы=frozenset({"seller"}), запрещённые_продавцы=frozenset({"seller"}))
+
+def test_dry_run_stops_below_explicit_minimum_profit():
+    preview = построить_dry_run_закупки(
+        "item", offers(),
+        ОграниченияЗакупки(12, 1, минимальная_прибыль=Decimal("20")),
+        РасходыТовара(0), Decimal(20),
+    )
+    assert preview.статус == "остановить"
+    assert preview.причина == "защита_минимальной_прибыли"
+
+
+def test_dry_run_stops_when_daily_budget_remaining_is_insufficient():
+    preview = построить_dry_run_закупки(
+        "item", offers(),
+        ОграниченияЗакупки(12, 3, дневной_бюджет=Decimal("40"), потрачено_сегодня=Decimal("10")),
+        РасходыТовара(0), Decimal(20),
+    )
+    assert preview.статус == "остановить"
+    assert preview.причина == "превышен_дневной_бюджет"
+
+
+def test_daily_budget_cannot_have_spending_above_limit():
+    import pytest
+    with pytest.raises(ValueError):
+        ОграниченияЗакупки(10, 1, дневной_бюджет=10, потрачено_сегодня=11)
