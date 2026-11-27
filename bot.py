@@ -798,6 +798,7 @@ from playerok_monitor import PlayerokMonitor
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
 from heartbeat import записать_heartbeat
 from ai_consultant import проанализировать
+from supplier_http import безопасное_описание, настройки_из_окружения
 
 
 def load_funpay_orders():
@@ -2794,6 +2795,25 @@ def get_tradeurl_help_markup():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
+
+@bot.message_handler(commands=["suppliers"])
+def suppliers_status_cmd(message):
+    """Показать безопасный статус настроек поставщика без сетевого запроса."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
+    try:
+        text = безопасное_описание(настройки_из_окружения())
+    except (TypeError, ValueError) as exc:
+        text = f"Конфигурация поставщика заблокирована: {type(exc).__name__}"
+    bot.send_message(message.chat.id, "📦 <b>Поставщик (read-only)</b>\n" + html.escape(text), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["ai"])
 def ai_consultant_cmd(message):

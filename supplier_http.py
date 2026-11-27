@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Callable
 import os
+from urllib.parse import urlparse
 
 import requests
 
@@ -72,3 +73,12 @@ def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTT
         raise ValueError("для поставщика нужны NAME и CATALOG_URL")
     timeout = float(os.getenv(f"{prefix}TIMEOUT", "10"))
     return HTTPНастройкиПоставщика(name, url, os.getenv(f"{prefix}TOKEN", ""), timeout)
+
+
+def безопасное_описание(настройки: HTTPНастройкиПоставщика | None) -> str:
+    """Сформировать описание без токена, заголовков и параметров URL."""
+    if настройки is None:
+        return "Внешний поставщик не настроен."
+    host = urlparse(настройки.url_каталога).hostname or "неизвестный домен"
+    token_state = "задан" if настройки.токен else "не задан"
+    return f"Поставщик: {настройки.имя}\nДомен: {host}\nТокен: {token_state}"
