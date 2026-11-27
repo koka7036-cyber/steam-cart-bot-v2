@@ -794,6 +794,7 @@ from playerok_orders import (
     upsert_deal,
 )
 from playerok_monitor import PlayerokMonitor
+from system_status import КомпонентСостояния, Состояние, собрать_снимок
 
 
 def load_funpay_orders():
@@ -4198,8 +4199,17 @@ def handle_all_messages(message):
                 steam_status = "не найдена; нужна авторизация"
             installed_revision = get_installed_revision()
             revision_text = installed_revision[:12] if installed_revision else "не определена"
+            status_snapshot = собрать_снимок([
+                КомпонентСостояния("FunPay", Состояние.ОК if fp_state.get("online") else Состояние.НЕИЗВЕСТНО),
+                КомпонентСостояния("Steam", Состояние.ОК if steam_session_valid else Состояние.ПРЕДУПРЕЖДЕНИЕ),
+                КомпонентСостояния("Telegram", Состояние.ОК),
+                КомпонентСостояния("склад", Состояние.ОК if os.path.exists(CACHE_FILE) else Состояние.НЕИЗВЕСТНО),
+                КомпонентСостояния("заказы", Состояние.ОК),
+                КомпонентСостояния("внешние API", Состояние.ОК if playerok_configured else Состояние.ПРЕДУПРЕЖДЕНИЕ),
+            ])
             diagnostics = (
                 "🔎 <b>Диагностика</b>\n"
+                f"Общий статус: <code>{html.escape(status_snapshot.состояние.value)}</code>\n"
                 f"Версия программы: <code>{html.escape(revision_text)}</code>\n"
                 f"Steam: {steam_status}; "
                 f"логин {'задан' if STEAM_LOGIN else 'не задан'}, ID {'задан' if STEAM_ID else 'не задан'}\n"
