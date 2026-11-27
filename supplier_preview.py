@@ -57,3 +57,29 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
         )
     lines.append("ℹ️ Read-only: выбор оставлен оператору; закупка, оплата и передача на склад не выполнялись.")
     return "\n".join(lines)
+
+
+def build_supplier_catalog_preview(name: str, items: tuple[object, ...] | list[object], limit: int = 20) -> str:
+    """Render normalized supplier items without importing or buying anything."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("limit must be a positive integer")
+    supplier_name = str(name).strip()
+    if not supplier_name:
+        raise ValueError("supplier name must not be empty")
+    lines = [f"📦 <b>{html.escape(supplier_name)}</b> — read-only каталог"]
+    values = tuple(items)
+    for item in values[:limit]:
+        identifier = str(getattr(item, "идентификатор_товара", "")).strip()
+        title = str(getattr(item, "название", "")).strip()
+        currency = str(getattr(item, "валюта", "")).strip().upper()
+        price = getattr(item, "цена_единицы", None)
+        available = getattr(item, "доступно", None)
+        if not identifier or not title or not currency or price is None or not isinstance(available, int) or isinstance(available, bool):
+            raise ValueError("supplier item is incomplete")
+        lines.append(f"• <b>{html.escape(title)}</b> <code>{html.escape(identifier)}</code> — {price} {html.escape(currency)}, доступно {available}")
+    if not values:
+        lines.append("Каталог пуст.")
+    elif len(values) > limit:
+        lines.append(f"… и ещё {len(values) - limit}.")
+    lines.append("ℹ️ Данные не импортированы; закупка не выполнялась.")
+    return "\n".join(lines)

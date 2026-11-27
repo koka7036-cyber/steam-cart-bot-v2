@@ -23,6 +23,7 @@ from log_redaction import RedactingFormatter
 from telegram_handler_checks import validate_required_handlers
 from catalog_wizard import CatalogWizardDraft
 from catalog_audit import append_catalog_event, load_catalog_events
+from supplier_preview import build_supplier_catalog_preview
 from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -3138,13 +3139,8 @@ def supplier_catalog_cmd(message):
         if result.состояние != СостояниеКаталога.УСПЕХ:
             bot.send_message(message.chat.id, "⚠️ Каталог поставщика недоступен; закупки и импорт не выполнялись.", reply_markup=build_admin_keyboard())
             return
-        lines = [f"📦 <b>{html.escape(settings.имя)}</b> — read-only каталог"]
-        for item in result.товары[:20]:
-            lines.append(f"• {html.escape(item.название)} — {item.цена_единицы} {html.escape(item.валюта)}, доступно {item.доступно}")
-        if not result.товары:
-            lines.append("Каталог пуст.")
-        lines.append("ℹ️ Данные не импортированы; закупка не выполнялась.")
-        bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+        text = build_supplier_catalog_preview(settings.имя, result.товары)
+        bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except Exception:
         bot.send_message(message.chat.id, "⚠️ Конфигурация поставщика некорректна; запрос не выполнен.", reply_markup=build_admin_keyboard())
 
