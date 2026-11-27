@@ -4699,7 +4699,17 @@ def handle_show_cache(message):
         return
 
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    vouchers = db.get("vouchers", {})
+    vouchers = db.get("vouchers") if isinstance(db, dict) else None
+    if not isinstance(vouchers, dict) or any(not isinstance(value, dict) for value in vouchers.values()):
+        lines = [
+            "⚠️ <b>Журнал кодов заблокирован</b>: структура повреждена или неполна.",
+            "Свободные коды не рассчитаны; изменения склада, кодов и выдача не выполнялись.",
+            "",
+            "📚 <b>Универсальный каталог</b>",
+        ]
+        lines.extend(catalog_lines or ["Каталог пуст."])
+        bot.send_message(message.chat.id, "\n".join(lines), parse_mode="HTML")
+        return
     fp_1 = sum(1 for v in vouchers.values() if v.get("platform", "funpay") == "funpay" and v.get("sets") == 1 and not v.get("used") and not v.get("sent_to_fp"))
     fp_5 = sum(1 for v in vouchers.values() if v.get("platform", "funpay") == "funpay" and v.get("sets") == 5 and not v.get("used") and not v.get("sent_to_fp"))
     pl_1 = sum(1 for v in vouchers.values() if v.get("platform") == "playerok" and v.get("sets") == 1 and not v.get("used"))

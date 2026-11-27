@@ -153,6 +153,18 @@ def test_stock_status_fails_closed_on_corrupt_steam_cache(monkeypatch):
     assert "Изменения склада" in outputs[-1]
 
 
+def test_stock_status_fails_closed_on_corrupt_code_ledger(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {"bad": "not-an-object"}} if filename == bot.DB_FILE else {"games": {"Game": {}}})
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(bot, "count_available_sets", lambda cache: (0, ()))
+    bot.stock_status_cmd(_message("/stock_status"))
+    assert outputs
+    assert "Журнал кодов заблокирован" in outputs[-1]
+    assert "Свободные коды не рассчитаны" in outputs[-1]
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (
