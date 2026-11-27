@@ -24,6 +24,22 @@
 
 Секреты (`TG_TOKEN`, Steam credentials, maFile и runtime-файлы) не добавляй в Git.
 
+### Безопасная проверка каталога
+
+- `/catalog` — админский просмотр локального универсального каталога;
+- `/catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk` — добавить только локальные метаданные товара;
+- `/catalog_update ...` и `/catalog_remove id` — изменить или удалить локальную запись;
+- `/shop` или кнопка **«🛍 Каталог»** — публичная read-only витрина; `/shop запрос` ищет по названию, категории или ID.
+
+Витрина читает только локальный `products.json`. При отсутствии записи она показывает, что товаров нет; она не подтверждает внешний склад и не выполняет оплату, резервирование, закупку или выдачу.
+
+Одноразовые проверки без запуска polling:
+
+```powershell
+.venv312\Scripts\python.exe scripts\verify_telegram_handlers.py
+.venv312\Scripts\python.exe scripts\verify_no_tracked_secrets.py
+```
+
 ## Обновление и тестирование
 
 `update_bot.ps1` получает код только из `main` и перед изменениями создаёт резервные копии. Runtime-файлы (`vouchers.json`, `inventory_cache.json`, `steam_session.json`, `funpay_config.json`, журнал заказов, логи и резервные копии) не должны попадать в GitHub. Сначала проверь обычный запуск и безопасный тестовый заказ; не запускай второй экземпляр вручную.
