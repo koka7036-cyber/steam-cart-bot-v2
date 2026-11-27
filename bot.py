@@ -3073,7 +3073,8 @@ def catalog_price_set_cmd(message):
             save_catalog(PRODUCTS_FILE, update_product(products, updated))
         audit_ok = _append_catalog_audit("price_set", product_id, message.from_user.id, {"purchase_price": str(purchase_price), "sale_price": str(sale_price)})
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
-        bot.send_message(message.chat.id, f"✅ Локальные цены <code>{html.escape(product_id)}</code>: закупка {purchase_price}, продажа {sale_price}. Цены на FunPay/Playerok не изменялись.{warning}", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+        margin_warning = " ⚠️ Продажная цена ниже закупочной: проверь экономику." if sale_price < purchase_price else ""
+        bot.send_message(message.chat.id, f"✅ Локальные цены <code>{html.escape(product_id)}</code>: закупка {purchase_price}, продажа {sale_price}. Цены на FunPay/Playerok не изменялись.{margin_warning}{warning}", reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except (ValueError, ArithmeticError, TypeError):
         bot.send_message(message.chat.id, "⚠️ Цены не изменены: проверь ID товара и неотрицательные числа.", reply_markup=build_admin_keyboard())
 
