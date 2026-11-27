@@ -26,6 +26,7 @@ def build_admin_help_text() -> str:
         "/suppliers — статус настроек поставщика",
         "/supplier_catalog — read-only GET каталога",
         "/supplier_compare — сравнение явных кандидатов",
+        "/purchase_preview — dry-run плана закупки",
         "/plugins — статус манифестов модулей",
         "",
         "<b>Контроль и диагностика</b>",

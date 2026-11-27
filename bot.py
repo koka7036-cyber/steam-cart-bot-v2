@@ -64,6 +64,7 @@ FINANCIAL_RECORDS_FILE = os.path.join(DATA_DIR, "financial_records.json")
 MARKET_HISTORY_FILE = os.path.join(DATA_DIR, "market_history.json")
 PLUGINS_FILE = os.path.join(DATA_DIR, "plugins.json")
 SUPPLIER_CANDIDATES_FILE = os.path.join(DATA_DIR, "supplier_candidates.json")
+PURCHASE_CANDIDATES_FILE = os.path.join(DATA_DIR, "purchase_candidates.json")
 stock_thresholds_lock = threading.Lock()
 
 if not TG_TOKEN:
@@ -823,6 +824,7 @@ from market_preview import build_market_preview
 from plugin_preview import build_plugin_preview, load_plugin_manifests
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from admin_help import build_admin_help_text
+from purchase_preview_text import build_purchase_preview, load_purchase_candidates
 
 
 def load_funpay_orders():
@@ -2813,6 +2815,7 @@ def build_admin_keyboard():
         markup.add("📈 Анализ спроса", "💼 Финансы")
         markup.add("📊 Рынок", "🧩 Модули")
         markup.add("📦 Сравнить поставщиков")
+        markup.add("🛒 Предпросмотр закупки")
         markup.add("❓ Помощь")
         markup.add("🛑 Автоматизация")
         markup.add("💰 Предпросмотр цен")
@@ -2849,6 +2852,29 @@ def admin_help_cmd(message):
     )
 
 
+@bot.message_handler(commands=["purchase_preview"])
+def purchase_preview_cmd(message):
+    """Show a dry-run purchase plan from explicit local candidates only."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
+    try:
+        text = build_purchase_preview(load_purchase_candidates(PURCHASE_CANDIDATES_FILE))
+    except ValueError:
+        text = (
+            "⚠️ Файл предложений закупки повреждён или содержит неполные данные. "
+            "План заблокирован; покупка и импорт не выполнялись."
+        )
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["catalog_add"])
 def catalog_add_cmd(message):
     """Добавить метаданные товара в локальный каталог; без операций продажи."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4616,6 +4642,9 @@ def handle_all_messages(message):
             return
         if text == "📦 Сравнить поставщиков":
             supplier_compare_cmd(message)
+            return
+        if text == "🛒 Предпросмотр закупки":
+            purchase_preview_cmd(message)
             return
         if text == "🧩 Модули":
             plugins_cmd(message)
