@@ -108,6 +108,12 @@ def test_stock_status_command_uses_read_only_stock_summary(monkeypatch):
     assert calls == ["/stock_status"]
 
 
+def test_stock_status_command_is_admin_only(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    bot.stock_status_cmd(_message("/stock_status", admin_id=99))
+    assert outputs == []
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (
