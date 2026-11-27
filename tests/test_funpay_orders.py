@@ -1465,6 +1465,7 @@ def load_funpay_admin_commands():
     names = {
         "funpay_cold_start_cmd",
         "funpay_offer_resolve_cmd",
+        "funpay_refund_resolve_cmd",
         "funpay_release_cmd",
     }
     functions = [
@@ -1497,6 +1498,8 @@ def make_funpay_admin_command_namespace():
             "FP_ORDERS_FILE": "orders.json",
             "bot": SimpleNamespace(send_message=lambda *args, **kwargs: None),
             "funpay_orders_lock": contextlib.nullcontext(),
+            "_reservation_assets_present_on_steam": lambda reservation: (True, "all assets found"),
+            "restore_reservation_to_cache": lambda reservation: True,
             "html": html,
             "load_json": lambda *args, **kwargs: {"admin_id": 7},
             "load_funpay_orders": lambda: {"orders": {}},
@@ -2158,3 +2161,61 @@ def test_count_sold_sets_accepts_full_funpay_ledger():
     assert count_sold_sets(ledger) == 3
 
 
+
+
+def test_fprefundresolve_restores_only_after_live_asset_proof():
+    import json
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    key = "fp-order-refund"
+    record = {
+        "key": key,
+        "status": "refund_review",
+        "reservation": {
+            "asset_ids": ["123"],
+            "asset_locations": [{"asset_id": "123", "game": "g", "card": "c"}],
+            "steam_id": "76561198000000000",
+        },
+    }
+    ledger = {"orders": {key: record}}
+    saved = []
+    restored = []
+    namespace.update({
+        "load_funpay_orders": lambda: ledger,
+        "save_json": lambda path, data: saved.append((path, data)),
+        "_reservation_assets_present_on_steam": lambda reservation: (True, "all assets found"),
+        "restore_reservation_to_cache": lambda reservation: restored.append(reservation) or True,
+    })
+
+    namespace["funpay_refund_resolve_cmd"](make_admin_message(f"/fprefundresolve {key} confirm"))
+
+    assert record["status"] == "refunded"
+    assert record["reservation"] is None
+    assert restored
+    assert saved
+    assert json.loads(audit_logging.messages[0].split("FUNPAY_AUDIT ", 1)[1])["action"] == "fprefundresolve"
+
+
+def test_fprefundresolve_keeps_review_when_asset_proof_fails():
+    namespace, audit_logging = make_funpay_admin_command_namespace()
+    key = "fp-order-refund"
+    reservation = {
+        "asset_ids": ["123"],
+        "asset_locations": [{"asset_id": "123", "game": "g", "card": "c"}],
+        "steam_id": "76561198000000000",
+    }
+    record = {"key": key, "status": "refund_review", "reservation": reservation}
+    ledger = {"orders": {key: record}}
+    saved = []
+    namespace.update({
+        "load_funpay_orders": lambda: ledger,
+        "save_json": lambda path, data: saved.append((path, data)),
+        "_reservation_assets_present_on_steam": lambda value: (False, "missing asset"),
+        "restore_reservation_to_cache": lambda value: (_ for _ in ()).throw(AssertionError("must not restore")),
+    })
+
+    namespace["funpay_refund_resolve_cmd"](make_admin_message(f"/fprefundresolve {key} confirm"))
+
+    assert record["status"] == "refund_review"
+    assert record["reservation"] == reservation
+    assert not saved
+    assert not audit_logging.messages

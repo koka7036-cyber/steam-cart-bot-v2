@@ -3343,6 +3343,130 @@ def funpay_offer_resolve_cmd(message):
     bot.send_message(message.chat.id, result_text)
 
 
+def _reservation_assets_present_on_steam(reservation):
+    """Prove exact reserved assets are still on the seller before a refund restore."""
+    if not isinstance(reservation, dict):
+        return False, "Резерв отсутствует."
+    raw_ids = reservation.get("asset_ids")
+    steam_id = str(reservation.get("steam_id") or STEAM_ID or "").strip()
+    if not isinstance(raw_ids, list) or not raw_ids or not steam_id.isdigit():
+        return False, "В резерве нет проверяемых asset_id/steam_id."
+    expected = {str(value) for value in raw_ids if str(value).isdigit()}
+    if len(expected) != len(raw_ids):
+        return False, "Резерв содержит некорректные asset_id."
+
+    cookie, error = get_steam_session()
+    if not cookie:
+        return False, "Steam-сессия не подтверждена: " + str(error or "нужна авторизация.")
+
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+    })
+    cookies = {
+        "steamLoginSecure": cookie,
+        "Steam_Language": "english",
+        "sessionid": "".join(random.choices("0123456789abcdef", k=24)),
+    }
+    seen = set()
+    cursor = None
+    try:
+        for _page in range(20):
+            params = {"l": "english", "count": 2000}
+            if cursor is not None:
+                params["start_assetid"] = cursor
+            response = session.get(
+                f"https://steamcommunity.com/inventory/{steam_id}/753/6",
+                params=params,
+                cookies=cookies,
+                timeout=20,
+            )
+            if response.status_code == 429:
+                return False, "Steam ограничил частоту запросов; повтори позже."
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not payload.get("success"):
+                return False, "Steam не подтвердил чтение инвентаря."
+            for asset in payload.get("assets") or []:
+                if isinstance(asset, dict) and str(asset.get("assetid") or "").isdigit():
+                    seen.add(str(asset["assetid"]))
+            if not payload.get("more_items"):
+                break
+            next_cursor = str(payload.get("last_assetid") or "").strip()
+            if not next_cursor.isdigit() or next_cursor == cursor:
+                return False, "Steam вернул некорректную пагинацию инвентаря."
+            cursor = next_cursor
+        else:
+            return False, "Инвентарь Steam слишком большой для безопасной проверки."
+    except (requests.RequestException, ValueError, TypeError):
+        return False, "Не удалось безопасно прочитать инвентарь Steam."
+
+    missing = expected - seen
+    if missing:
+        return False, f"В инвентаре Steam отсутствуют {len(missing)} из {len(expected)} зарезервированных предметов."
+    return True, f"Все {len(expected)} зарезервированных предметов найдены в инвентаре Steam."
+
+
+@bot.message_handler(commands=["fprefundresolve"])
+def funpay_refund_resolve_cmd(message):
+    """Restore a refund reservation only after exact assets are proven on Steam."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat
+        or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user
+        or message.from_user.id != db.get("admin_id")
+    ):
+        return
+    parts = (message.text or "").strip().split()
+    if len(parts) != 3 or parts[2].lower() != "confirm":
+        bot.send_message(
+            message.chat.id,
+            "Использование: /fprefundresolve КЛЮЧ confirm\n"
+            "Команда вернёт резерв в склад только если все asset_id найдены в Steam. "
+            "Без confirm ничего не меняется.",
+        )
+        return
+    key = parts[1]
+    with funpay_orders_lock:
+        data = load_funpay_orders()
+        record = data["orders"].get(key)
+        if not isinstance(record, dict):
+            bot.send_message(message.chat.id, "❌ Заказ не найден.")
+            return
+        state_before = record.get("status")
+        if state_before != "refund_review":
+            bot.send_message(message.chat.id, "❌ Команда доступна только для статуса refund_review.")
+            return
+        reservation = record.get("reservation")
+        proven, proof_message = _reservation_assets_present_on_steam(reservation)
+        if not proven:
+            bot.send_message(message.chat.id, "❌ Резерв не снят: " + proof_message)
+            return
+        if not restore_reservation_to_cache(reservation):
+            bot.send_message(message.chat.id, "❌ Резерв не снят: склад не удалось восстановить; заказ сохранён.")
+            return
+        record["reservation"] = None
+        record["status"] = "refunded"
+        record["resolved_at"] = int(time.time())
+        record.setdefault("notes", []).append(
+            "Администратор подтвердил возврат после проверки точных asset_id в Steam; резерв восстановлен в склад."
+        )
+        record["updated_at"] = int(time.time())
+        save_json(FP_ORDERS_FILE, data)
+        log_funpay_audit(
+            record.get("key") or key,
+            "manual_state_change",
+            state_before,
+            "fprefundresolve",
+            "reservation_restored",
+            source="funpay_admin",
+        )
+    bot.send_message(message.chat.id, "✅ " + proof_message + " Резерв возвращён в склад, заказ отмечен refunded.")
+
+
 @bot.message_handler(commands=["fprelease"])
 def funpay_release_cmd(message):
     """Release an undelivered reservation by its journal key, with an audit note."""
