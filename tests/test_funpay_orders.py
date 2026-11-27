@@ -1327,6 +1327,82 @@ def test_reserve_then_refund_restores_reserved_assets():
     assert any(path == "orders.json" for path, _data in saved)
 
 
+def test_replayed_payment_reuses_order_and_reserves_once():
+    from copy import deepcopy
+
+    _, _, namespace = load_reserve_and_refund_functions()
+    persisted = {"orders": {}, "refunds": {}}
+    reserve_calls = []
+    pick_calls = []
+    cache_writes = []
+    writes = []
+    original_reserve = namespace["reserve_funpay_order"]
+
+    def fake_register_payment(orders, **kwargs):
+        if "fp-order-ABC123" not in orders:
+            orders["fp-order-ABC123"] = {
+                "key": "fp-order-ABC123",
+                "funpay_order_number": "ABC123",
+                "status": "awaiting_input",
+                "sets_total": 1,
+            }
+            return orders["fp-order-ABC123"], True
+        return orders["fp-order-ABC123"], False
+
+    def fake_pick_cards_for_sets(_sets_total):
+        pick_calls.append(True)
+        return (
+            ["asset-1"],
+            ({"cached": True}, [{"game": "Game A"}], {"asset-1": "cache"}),
+            None,
+        )
+
+    def fake_reserve(order, data):
+        reserve_calls.append(order["key"])
+        return original_reserve(order, data)
+
+    def save_json(path, data):
+        nonlocal persisted
+        writes.append(path)
+        if path == "orders.json":
+            persisted = deepcopy(data)
+        else:
+            assert path == "cache.json"
+            cache_writes.append(deepcopy(data))
+
+    namespace.update(
+        {
+            "load_funpay_orders": lambda: deepcopy(persisted),
+            "save_json": save_json,
+            "register_payment": fake_register_payment,
+            "payment_key": lambda _node_id, _text: "fp-order-ABC123",
+            "extract_order_number": lambda _text: "ABC123",
+            "reserve_funpay_order": fake_reserve,
+            "pick_cards_for_sets": fake_pick_cards_for_sets,
+            "log_funpay_audit": lambda *args, **kwargs: None,
+            "FP_ORDERS_FILE": "orders.json",
+            "CACHE_FILE": "cache.json",
+        }
+    )
+
+    first, first_created = namespace["register_funpay_payment"](
+        "node-1", "buyer", "Оплата заказа #ABC123.", 1, 1
+    )
+    second, second_created = namespace["register_funpay_payment"](
+        "node-1", "buyer", "Оплата заказа #ABC123.", 1, 1
+    )
+
+    assert first_created is True
+    assert second_created is False
+    assert first["status"] == second["status"] == "reserved"
+    assert second["reservation"]["asset_ids"] == ["asset-1"]
+    assert reserve_calls == ["fp-order-ABC123"]
+    assert len(pick_calls) == 1
+    assert len(cache_writes) == 1
+    assert writes.index("orders.json") < writes.index("cache.json")
+    assert persisted["orders"] == {"fp-order-ABC123": second}
+
+
 @pytest.mark.parametrize("outcome, offer_id", [("sent", "12345"), ("unknown", None)])
 def test_funpay_late_steam_result_preserves_refund_review(outcome, offer_id):
     from copy import deepcopy
