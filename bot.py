@@ -20,6 +20,7 @@ from runtime_paths import resolve_runtime_paths
 from steam_asf import выполнить_команду_asf, получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf
 from log_redaction import RedactingFormatter
 from telegram_handler_checks import validate_required_handlers
+from catalog_wizard import CatalogWizardDraft
 from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -2773,6 +2774,7 @@ ADMIN_MAIN_MENU = "🏠 Главное меню"
 ADMIN_BACK_MENU = "⬅️ Назад"
 admin_menu_state = {}
 pending_steam_password_admin = set()
+catalog_wizard_drafts = {}
 restart_requested = False
 update_restart_requested = False
 
@@ -2816,7 +2818,7 @@ def build_admin_keyboard():
         markup.add("📦 Склад", "🟢 FunPay")
         markup.add("🔵 Playerok", "📈 Продажи и аналитика")
         markup.add("🧠 ИИ-консультант")
-        markup.add("📚 Каталог")
+        markup.add("📚 Каталог", "📝 Добавить товар")
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
         markup.add("📈 Анализ спроса", "💼 Финансы")
         markup.add("📊 Рынок", "🧩 Модули")
@@ -2922,6 +2924,17 @@ def purchase_preview_cmd(message):
             "План заблокирован; покупка и импорт не выполнялись."
         )
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["catalog_wizard"])
+def catalog_wizard_cmd(message):
+    """Start a local-only step-by-step catalog entry wizard."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id")
+            or not message.from_user or message.from_user.id != db.get("admin_id")):
+        return
+    catalog_wizard_drafts[message.chat.id] = CatalogWizardDraft()
+    bot.send_message(message.chat.id, catalog_wizard_drafts[message.chat.id].prompt(), reply_markup=build_admin_keyboard())
 
 
 @bot.message_handler(commands=["catalog_add"])
@@ -4577,6 +4590,33 @@ def handle_all_messages(message):
     text = (message.text or "").strip()
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
 
+    # Catalog wizard is local-only: it never calls suppliers, payment, Steam, or delivery.
+    is_admin_private = (message.chat and message.chat.type == "private"
+        and message.chat.id == db.get("admin_id") and message.from_user
+        and message.from_user.id == db.get("admin_id"))
+    if is_admin_private and message.chat.id in catalog_wizard_drafts:
+        if text == "/cancel":
+            catalog_wizard_drafts.pop(message.chat.id, None)
+            bot.send_message(message.chat.id, "Добавление товара отменено.", reply_markup=build_admin_keyboard())
+            return
+        if text.startswith("/"):
+            bot.send_message(message.chat.id, "Сейчас ожидается значение поля или /cancel.")
+            return
+        draft = catalog_wizard_drafts[message.chat.id]
+        try:
+            prompt, product = draft.advance(text)
+            if product is None:
+                bot.send_message(message.chat.id, prompt)
+            else:
+                with catalog_lock:
+                    products = load_catalog(PRODUCTS_FILE)
+                    save_catalog(PRODUCTS_FILE, upsert_product(products, product))
+                catalog_wizard_drafts.pop(message.chat.id, None)
+                bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product.product_id)}</code> добавлен в локальный каталог. Покупка, импорт, оплата и выдача не выполнялись.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+        except (ValueError, ArithmeticError):
+            bot.send_message(message.chat.id, "⚠️ Значение не принято. Исправь его и отправь снова; этап не изменён.")
+        return
+
     # Admin-only Steam login flow. Passwords are never intentionally persisted or logged.
     if message.chat.id == db.get("admin_id") and message.from_user and message.from_user.id == db.get("admin_id") and message.chat.type == "private":
         if message.chat.id in pending_steam_password_admin:
@@ -4641,6 +4681,9 @@ def handle_all_messages(message):
             return
         if text == "📚 Каталог":
             catalog_cmd(message)
+            return
+        if text == "📝 Добавить товар":
+            catalog_wizard_cmd(message)
             return
         if text == "📏 Пороги склада":
             stock_thresholds_cmd(message)
