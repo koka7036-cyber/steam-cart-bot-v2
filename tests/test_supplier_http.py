@@ -55,7 +55,7 @@ def test_http_supplier_rejects_duplicate_ids_fail_closed():
     result = HTTPПоставщикТолькоЧтение(HTTPНастройкиПоставщика("api", "https://example.invalid"), get=get).каталог_результат()
     assert result.состояние == СостояниеКаталога.ОШИБКА
     assert result.товары == ()
-    assert "дублирующиеся" in result.ошибка
+    assert result.ошибка == "ValueError"
 
 
 def test_http_supplier_rejects_bool_available_and_incomplete_rows():
@@ -70,3 +70,13 @@ def test_http_supplier_rejects_bool_available_and_incomplete_rows():
         result = HTTPПоставщикТолькоЧтение(HTTPНастройкиПоставщика("api", "https://example.invalid"), get=get).каталог_результат()
         assert result.состояние == СостояниеКаталога.ОШИБКА
         assert result.товары == ()
+
+
+def test_http_supplier_error_does_not_expose_exception_details():
+    def get(*args, **kwargs):
+        raise RuntimeError("token=PRIVATE_SECRET https://example.invalid/?secret=PRIVATE_SECRET")
+
+    result = HTTPПоставщикТолькоЧтение(HTTPНастройкиПоставщика("api", "https://example.invalid"), get=get).каталог_результат()
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.ошибка == "RuntimeError"
+    assert "PRIVATE_SECRET" not in result.ошибка
