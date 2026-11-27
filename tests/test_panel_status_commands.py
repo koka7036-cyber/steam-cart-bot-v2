@@ -114,6 +114,21 @@ def test_stock_status_command_is_admin_only(monkeypatch):
     assert outputs == []
 
 
+def test_stock_status_includes_universal_catalog_quantity_and_thresholds(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    product = SimpleNamespace(product_id="p-1", name="Card <One>", quantity=7)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"total_cards": 0})
+    monkeypatch.setattr(bot, "load_catalog", lambda path: (product,))
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {"p-1": {"minimum_quantity": 2, "target_quantity": 5, "maximum_quantity": 9}}})
+    monkeypatch.setattr(bot, "stock_thresholds_from_config", lambda config, product_id: SimpleNamespace(minimum_quantity=2, target_quantity=5, maximum_quantity=9))
+    monkeypatch.setattr(bot, "count_available_sets", lambda cache: (0, ()))
+    bot.stock_status_cmd(_message("/stock_status"))
+    assert outputs
+    assert "Card &lt;One&gt;" in outputs[-1]
+    assert "остаток 7" in outputs[-1]
+    assert "2/5/9" in outputs[-1]
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (

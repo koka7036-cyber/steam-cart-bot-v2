@@ -4660,8 +4660,30 @@ def handle_show_cache(message):
     ):
         return
     cache_data = load_json(CACHE_FILE, {})
+    catalog_lines = []
+    try:
+        products = load_catalog(PRODUCTS_FILE)
+        thresholds_config = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
+        for product in products[:20]:
+            thresholds = stock_thresholds_from_config(thresholds_config, product.product_id)
+            threshold_text = (
+                f"; min/target/max {thresholds.minimum_quantity}/{thresholds.target_quantity}/{thresholds.maximum_quantity}"
+                if thresholds is not None else "; пороги не настроены"
+            )
+            catalog_lines.append(
+                f"• Каталог <b>{html.escape(product.name)}</b> "
+                f"<code>{html.escape(product.product_id)}</code>: "
+                f"остаток {product.quantity}{threshold_text}"
+            )
+        if len(products) > 20:
+            catalog_lines.append(f"… и ещё {len(products) - 20} товаров каталога")
+    except (OSError, TypeError, ValueError):
+        catalog_lines = ["⚠️ Универсальный каталог заблокирован: файл или пороги повреждены."]
+
     if not cache_data:
-        bot.send_message(message.chat.id, "⚠️ Кэш еще не создан.")
+        lines = ["⚠️ Кэш Steam еще не создан.", "", "📚 <b>Универсальный каталог</b>"]
+        lines.extend(catalog_lines or ["Каталог пуст."])
+        bot.send_message(message.chat.id, "\n".join(lines), parse_mode="HTML")
         return
     total_sets, details = count_available_sets(cache_data)
 
@@ -4680,7 +4702,9 @@ def handle_show_cache(message):
     ]
     for g_name, u_cnt, s_cnt in details:
         lines.append(f"• **{g_name}** ({u_cnt} карт): `{s_cnt} сет.`")
-    bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown")
+    lines.extend(["", "📚 <b>Универсальный каталог</b>"])
+    lines.extend(catalog_lines or ["Каталог пуст."])
+    bot.send_message(message.chat.id, "\n".join(lines), parse_mode="HTML")
 
 
 @bot.message_handler(commands=["stock_status"])
