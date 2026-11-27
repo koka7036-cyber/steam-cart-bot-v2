@@ -2785,6 +2785,7 @@ def build_admin_keyboard():
         markup.add("📦 Склад", "🟢 FunPay")
         markup.add("🔵 Playerok", "📈 Продажи и аналитика")
         markup.add("🧠 ИИ-консультант")
+        markup.add("📚 Каталог")
         markup.add("⚙️ Настройки")
     return markup
 
@@ -4226,6 +4227,9 @@ def handle_all_messages(message):
     ):
         if text == "🧠 ИИ-консультант":
             ai_consultant_cmd(message)
+            return
+        if text == "📚 Каталог":
+            catalog_cmd(message)
             return
         section_buttons = {
             "📦 Склад и коды": "stock",
