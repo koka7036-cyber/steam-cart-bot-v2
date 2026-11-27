@@ -4685,7 +4685,18 @@ def handle_show_cache(message):
         lines.extend(catalog_lines or ["Каталог пуст."])
         bot.send_message(message.chat.id, "\n".join(lines), parse_mode="HTML")
         return
-    total_sets, details = count_available_sets(cache_data)
+    try:
+        total_sets, details = count_available_sets(cache_data)
+    except (AttributeError, TypeError, ValueError):
+        lines = [
+            "⚠️ <b>Кэш Steam заблокирован</b>: структура повреждена или неполна.",
+            "Изменения склада, кодов и выдача не выполнялись.",
+            "",
+            "📚 <b>Универсальный каталог</b>",
+        ]
+        lines.extend(catalog_lines or ["Каталог пуст."])
+        bot.send_message(message.chat.id, "\n".join(lines), parse_mode="HTML")
+        return
 
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     vouchers = db.get("vouchers", {})

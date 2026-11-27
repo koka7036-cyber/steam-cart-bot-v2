@@ -142,6 +142,17 @@ def test_stock_status_uses_html_for_steam_cache_summary(monkeypatch):
     assert "**" not in outputs[-1]
 
 
+def test_stock_status_fails_closed_on_corrupt_steam_cache(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"games": []})
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    bot.stock_status_cmd(_message("/stock_status"))
+    assert outputs
+    assert "Кэш Steam заблокирован" in outputs[-1]
+    assert "Изменения склада" in outputs[-1]
+
+
 def test_panel_commands_are_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     for command, handler in (
