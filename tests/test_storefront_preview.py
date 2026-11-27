@@ -24,3 +24,8 @@ def test_storefront_shows_public_fields_only():
 
 def test_out_of_stock_is_explicit():
     assert "временно нет" in build_storefront_preview([product(0)])
+
+
+def test_search_filters_by_name_or_category():
+    assert "Test &lt;item&gt;" in build_storefront_preview([product()], query="test")
+    assert "ничего не найдено" in build_storefront_preview([product()], query="missing")

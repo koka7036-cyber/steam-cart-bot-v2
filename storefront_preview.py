@@ -7,11 +7,21 @@ from collections.abc import Iterable
 from product_model import Product
 
 
-def build_storefront_preview(products: Iterable[Product], *, limit: int = 30) -> str:
+def build_storefront_preview(products: Iterable[Product], *, limit: int = 30, query: str | None = None) -> str:
     if limit < 1:
         raise ValueError("limit must be positive")
     items = tuple(products)
+    needle = (query or "").strip().casefold()
+    if needle:
+        items = tuple(
+            item for item in items
+            if needle in item.name.casefold()
+            or needle in item.category.casefold()
+            or needle in item.product_id.casefold()
+        )
     if not items:
+        if needle:
+            return f"🛍 <b>Каталог магазина</b>\nПо запросу «{html.escape(needle)}» ничего не найдено."
         return ("🛍 <b>Каталог магазина</b>\n"
                 "Сейчас доступных товаров нет.")
     lines = ["🛍 <b>Каталог магазина</b>", ""]

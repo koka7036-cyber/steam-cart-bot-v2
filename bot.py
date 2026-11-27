@@ -2840,7 +2840,8 @@ def storefront_cmd(message):
     """Show the public catalog without reserving or selling anything."""
     try:
         products = load_catalog(PRODUCTS_FILE)
-        text = build_storefront_preview(products)
+        query = (message.text or "").partition(" ")[2].strip() or None
+        text = build_storefront_preview(products, query=query)
     except (OSError, TypeError, ValueError):
         text = "⚠️ Каталог временно недоступен; покупка и выдача не выполнялись."
     bot.send_message(message.chat.id, text, reply_markup=build_customer_keyboard(), parse_mode="HTML")

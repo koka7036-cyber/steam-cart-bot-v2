@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 REQUIRED_COMMANDS = frozenset({
-    "help", "catalog", "catalog_add", "catalog_update", "catalog_remove",
+    "help", "shop", "catalog", "catalog_add", "catalog_update", "catalog_remove",
     "pricing_preview", "stock_thresholds", "stock_threshold_set", "stock_threshold_remove",
     "replenishment_preview", "demand_preview", "financial_preview", "market_preview",
     "suppliers", "supplier_catalog", "supplier_compare", "purchase_preview", "plugins",
