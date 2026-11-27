@@ -18,7 +18,7 @@ import telebot
 from telebot import types, apihelper
 from funpay_risk import оценить_выдачу_в_пробном_режиме, оценить_реальную_выдачу
 from runtime_paths import resolve_runtime_paths
-from steam_asf import выполнить_команду_asf, получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf
+from steam_asf import получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf
 from log_redaction import RedactingFormatter
 from telegram_handler_checks import validate_required_handlers
 from catalog_wizard import CatalogWizardDraft
@@ -799,11 +799,10 @@ def send_funpay_chat_message(node_id, text):
 
 from order_parser import (detect_order_sets_and_quantity, is_funpay_completion_notification,
                           is_funpay_refund_notification, is_paid_order_notification)
-from funpay_orders import (compact_funpay_text, decode_text_attachment, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, mark_input_received, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+from funpay_orders import (compact_funpay_text, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
-    active_orders_for_chat,
     load_orders as load_playerok_orders,
     mark_trade_url_received,
     save_orders as save_playerok_orders,
@@ -3378,7 +3377,6 @@ def ai_consultant_cmd(message):
         or message.from_user.id != db.get("admin_id")
     ):
         return
-    cfg = load_json(FP_CONFIG_FILE, {})
     steam_session = load_json(SESSION_FILE, {})
     steam_ok = bool(steam_session.get("steamLoginSecure") and _steam_session_cookie_is_valid(steam_session.get("steamLoginSecure")))
     components = [
@@ -4572,7 +4570,6 @@ def callback_fp_reply(call):
         return
     parts = call.data.split("_", 2)
     node_id = parts[1]
-    buyer_name = parts[2] if len(parts) > 2 else node_id
     active_reply_target[call.message.chat.id] = node_id
     bot.answer_callback_query(call.id)
     bot.send_message(

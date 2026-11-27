@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT))
 
 import bot  # noqa: E402
 from product_model import Product  # noqa: E402
-from telegram_handler_checks import validate_required_handlers  # noqa: E402
 
 
 def main() -> int:
