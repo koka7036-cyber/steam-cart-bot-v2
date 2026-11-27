@@ -100,3 +100,13 @@ def test_admin_navigation_requires_private_chat_and_sender_identity():
     block = source[start:end]
     assert 'message.chat.type == "private"' in block
     assert 'message.from_user.id == db.get("admin_id")' in block
+
+
+def test_general_admin_routes_require_private_admin_identity():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index("# Route admin actions only from the private chat")
+    end = source.index("    # 2. Поиск пин-кода", start)
+    block = source[start:end]
+    assert 'message.chat.type == "private"' in block
+    assert 'message.from_user.id == db.get("admin_id")' in block
+    assert 'and admin_private' in block

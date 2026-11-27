@@ -4030,12 +4030,21 @@ def handle_all_messages(message):
             bot.send_message(message.chat.id, diagnostics, reply_markup=build_admin_keyboard(), parse_mode="HTML")
             return
 
+    # Route admin actions only from the private chat of the configured admin.
+    admin_private = bool(
+        message.chat
+        and message.chat.type == "private"
+        and message.chat.id == db.get("admin_id")
+        and message.from_user
+        and message.from_user.id == db.get("admin_id")
+    )
+
     # Route the dashboard action explicitly before general customer processing.
-    if text == "📋 Панель FunPay — сводка" and message.chat.id == db.get("admin_id"):
+    if text == "📋 Панель FunPay — сводка" and admin_private:
         show_funpay_dashboard(message)
         return
 
-    if text in {"📈 Продажи и склад", "/sales"} and message.chat.id == db.get("admin_id"):
+    if text in {"📈 Продажи и склад", "/sales"} and admin_private:
         bot.send_message(
             message.chat.id,
             build_sales_analytics_text(),
@@ -4044,7 +4053,7 @@ def handle_all_messages(message):
         )
         return
 
-    if text in {"🔵 Playerok — панель", "/playerok_status"} and message.chat.id == db.get("admin_id"):
+    if text in {"🔵 Playerok — панель", "/playerok_status"} and admin_private:
         bot.send_message(
             message.chat.id,
             build_playerok_dashboard_text(),
@@ -4053,7 +4062,7 @@ def handle_all_messages(message):
         )
         return
 
-    if text == "/playerok_orders" and message.chat.id == db.get("admin_id"):
+    if text == "/playerok_orders" and admin_private:
         bot.send_message(
             message.chat.id,
             build_playerok_dashboard_text(show_orders=True),
@@ -4063,7 +4072,7 @@ def handle_all_messages(message):
         return
 
     # 1. Ответ админа в чат FunPay
-    if message.chat.id == db.get("admin_id"):
+    if admin_private:
         if text == "/cancel":
             active_reply_target.pop(message.chat.id, None)
             bot.send_message(message.chat.id, "❎ Режим ответа отменен.")
