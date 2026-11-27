@@ -22,9 +22,22 @@ jobs:
       - name: Install test runner
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest
+          python -m pip install -r requirements.txt pytest pyflakes
       - name: Compile Python files
         run: python -m compileall -q bot.py funpay_orders.py order_parser.py sales_analytics.py playerok_orders.py playerok_monitor.py
+      - name: Check tracked Python files for undefined names
+        shell: bash
+        run: |
+          set +e
+          python -m pyflakes $(git ls-files "*.py") 2>&1 | tee pyflakes.log
+          status=${PIPESTATUS[0]}
+          if grep -q "undefined name" pyflakes.log; then
+            echo "Undefined Python name detected" >&2
+            exit 1
+          fi
+          # Existing unused-import warnings are informational for this legacy codebase.
+          exit 0
+
       - name: Check tracked files for secrets
         run: python scripts/verify_no_tracked_secrets.py
       - name: Smoke-check read-only Telegram handlers
