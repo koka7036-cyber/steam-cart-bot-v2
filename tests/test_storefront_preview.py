@@ -1,0 +1,26 @@
+from decimal import Decimal
+
+from product_model import Product
+from storefront_preview import build_storefront_preview
+
+
+def product(quantity=2):
+    return Product("id-1", "digital", "Test <item>", "local", "source-1", Decimal("5"), Decimal("9"), "RUB", quantity, "manual", "low")
+
+
+def test_empty_storefront_is_safe():
+    text = build_storefront_preview([])
+    assert "доступных товаров нет" in text
+    assert "оплата и выдача" not in text
+
+
+def test_storefront_shows_public_fields_only():
+    text = build_storefront_preview([product()])
+    assert "Test &lt;item&gt;" in text
+    assert "9 RUB" in text
+    assert "5" not in text
+    assert "оплата и выдача оформляются отдельно оператором" in text
+
+
+def test_out_of_stock_is_explicit():
+    assert "временно нет" in build_storefront_preview([product(0)])

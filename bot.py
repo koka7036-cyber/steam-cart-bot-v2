@@ -826,6 +826,7 @@ from plugin_preview import build_plugin_preview, load_plugin_manifests
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
+from storefront_preview import build_storefront_preview
 
 
 def load_funpay_orders():
@@ -2825,6 +2826,7 @@ def build_admin_keyboard():
 
 def build_customer_keyboard():
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    markup.add("🛍 Каталог")
     markup.add("🔗 Где взять трейд-ссылку?", "❓ Как отправить трейд-ссылку?")
     return markup
 
@@ -2832,6 +2834,17 @@ def get_tradeurl_help_markup():
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("🌐 Открыть мою трейд-ссылку в Steam", url="https://steamcommunity.com/id/me/tradeoffers/privacy#trade_offer_access_url"))
     return markup
+
+@bot.message_handler(commands=["shop"])
+def storefront_cmd(message):
+    """Show the public catalog without reserving or selling anything."""
+    try:
+        products = load_catalog(PRODUCTS_FILE)
+        text = build_storefront_preview(products)
+    except (OSError, TypeError, ValueError):
+        text = "⚠️ Каталог временно недоступен; покупка и выдача не выполнялись."
+    bot.send_message(message.chat.id, text, reply_markup=build_customer_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["help"])
 def admin_help_cmd(message):
@@ -4717,6 +4730,10 @@ def handle_all_messages(message):
     )
 
     # Route the dashboard action explicitly before general customer processing.
+    if text == "🛍 Каталог":
+        storefront_cmd(message)
+        return
+
     if text == "📋 Панель FunPay — сводка" and admin_private:
         show_funpay_dashboard(message)
         return
