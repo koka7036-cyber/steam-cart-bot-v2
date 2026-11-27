@@ -26,3 +26,12 @@ def test_сравнение_считает_прибыль_по_фактичес�
     result = сравнить_поставщиков([candidate("seller", "10")], РасходыТовара(0), Decimal(20), 2)
     assert result[0].себестоимость == Decimal(20)
     assert result[0].прибыль == Decimal(20)
+
+
+def test_кандидат_нормализует_числа_и_отклоняет_bool_количество():
+    item = КандидатПоставщика("seller", "10.5", 2, "1.0", "0.9", "0.1", "0.2")
+    assert item.цена_единицы == Decimal("10.5")
+    assert item.успешность == Decimal("0.9")
+    import pytest
+    with pytest.raises(ValueError):
+        КандидатПоставщика("seller", 10, True, 1, 1, 0, 0)

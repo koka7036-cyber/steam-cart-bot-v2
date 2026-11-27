@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from profit_model import РасходыТовара
 
@@ -20,14 +20,28 @@ class КандидатПоставщика:
     def __post_init__(self) -> None:
         if not self.имя.strip():
             raise ValueError("Имя поставщика не может быть пустым")
-        if self.цена_единицы < 0 or self.доступно < 0:
-            raise ValueError("Цена и доступное количество не могут быть отрицательными")
-        if self.срок_часов < 0:
-            raise ValueError("Срок не может быть отрицательным")
-        for name in ("успешность", "возвраты", "риск"):
-            value = getattr(self, name)
-            if not (Decimal("0") <= value <= Decimal("1")):
+        try:
+            цена = Decimal(str(self.цена_единицы))
+            срок = Decimal(str(self.срок_часов))
+            success = Decimal(str(self.успешность))
+            returns = Decimal(str(self.возвраты))
+            risk = Decimal(str(self.риск))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("Числовые поля поставщика должны быть корректными") from None
+        if not цена.is_finite() or цена < 0:
+            raise ValueError("Цена не может быть отрицательной или нечисловой")
+        if not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0:
+            raise ValueError("Доступное количество должно быть неотрицательным целым числом")
+        if not срок.is_finite() or срок < 0:
+            raise ValueError("Срок не может быть отрицательным или нечисловым")
+        for name, value in (("успешность", success), ("возвраты", returns), ("риск", risk)):
+            if not value.is_finite() or not (Decimal("0") <= value <= Decimal("1")):
                 raise ValueError(f"{name} должен быть в диапазоне 0..1")
+        object.__setattr__(self, "цена_единицы", цена)
+        object.__setattr__(self, "срок_часов", срок)
+        object.__setattr__(self, "успешность", success)
+        object.__setattr__(self, "возвраты", returns)
+        object.__setattr__(self, "риск", risk)
 
 
 @dataclass(frozen=True)
