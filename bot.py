@@ -63,6 +63,7 @@ STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
 FINANCIAL_RECORDS_FILE = os.path.join(DATA_DIR, "financial_records.json")
 MARKET_HISTORY_FILE = os.path.join(DATA_DIR, "market_history.json")
 PLUGINS_FILE = os.path.join(DATA_DIR, "plugins.json")
+SUPPLIER_CANDIDATES_FILE = os.path.join(DATA_DIR, "supplier_candidates.json")
 stock_thresholds_lock = threading.Lock()
 
 if not TG_TOKEN:
@@ -820,6 +821,7 @@ from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
 from market_preview import build_market_preview
 from plugin_preview import build_plugin_preview, load_plugin_manifests
+from supplier_preview import build_supplier_comparison, load_supplier_candidates
 
 
 def load_funpay_orders():
@@ -2809,6 +2811,7 @@ def build_admin_keyboard():
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
         markup.add("📈 Анализ спроса", "💼 Финансы")
         markup.add("📊 Рынок", "🧩 Модули")
+        markup.add("📦 Сравнить поставщиков")
         markup.add("🛑 Автоматизация")
         markup.add("💰 Предпросмотр цен")
         markup.add("⚙️ Настройки")
@@ -3019,6 +3022,18 @@ def automation_status_cmd(message):
         text = build_automation_status(КонтекстПаузы(available, None, None, False, False))
     except (TypeError, ValueError, ArithmeticError):
         text = "🛑 <b>Предохранитель автоматизации</b>\nСтатус: <code>пауза</code>\nПричина: <code>критическая_ошибка</code>"
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+@bot.message_handler(commands=["supplier_compare"])
+def supplier_compare_cmd(message):
+    """Показать read-only сравнение явно сохранённых кандидатов поставщиков."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    try:
+        text = build_supplier_comparison(load_supplier_candidates(SUPPLIER_CANDIDATES_FILE))
+    except (OSError, TypeError, ValueError, ArithmeticError):
+        text = "⚠️ Сравнение поставщиков заблокировано: файл кандидатов повреждён или неполон."
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 @bot.message_handler(commands=["plugins"])
@@ -4574,6 +4589,9 @@ def handle_all_messages(message):
             return
         if text == "🛑 Автоматизация":
             automation_status_cmd(message)
+            return
+        if text == "📦 Сравнить поставщиков":
+            supplier_compare_cmd(message)
             return
         if text == "🧩 Модули":
             plugins_cmd(message)
