@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import bot  # noqa: E402
+from product_model import Product  # noqa: E402
 from telegram_handler_checks import validate_required_handlers  # noqa: E402
 
 
@@ -59,14 +61,26 @@ def main() -> int:
         "purchase_preview": bot.purchase_preview_cmd,
     }
     results: dict[str, bool] = {}
+    original_load_catalog = bot.load_catalog
     try:
         for name, handler in checks.items():
             before = len(outputs)
             message.text = f"/{name}"
             handler(message)
             results[name] = len(outputs) > before and bool(outputs[-1].strip())
+        before = len(outputs)
+        bot.load_catalog = lambda _path: (
+            Product("smoke-1", "test", "Smoke Test Product", "local", "source-1",
+                    Decimal("1"), Decimal("2"), "RUB", 1, "manual", "low"),
+        )
+        message.text = "/shop smoke"
+        bot.storefront_cmd(message)
+        results["shop_with_product"] = (
+            len(outputs) > before and "Smoke Test Product" in outputs[-1] and "2 RUB" in outputs[-1]
+        )
     finally:
         bot.bot.send_message = original_send
+        bot.load_catalog = original_load_catalog
         bot.load_json = original_load_json
 
     ok = all(results.values())
