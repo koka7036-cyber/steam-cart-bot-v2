@@ -1,0 +1,66 @@
+"""Behavioral tests for the admin-only supplier settings status command."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("TG_TOKEN", "123456:TEST")
+os.environ.setdefault("CARDBOT_DATA_DIR", str(Path(__file__).resolve().parent / ".runtime-test"))
+
+import bot  # noqa: E402
+from supplier_http import HTTPНастройкиПоставщика  # noqa: E402
+
+
+def _message(admin_id=42):
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=admin_id, type="private"),
+        from_user=SimpleNamespace(id=admin_id),
+        text="/suppliers",
+        message_id=1,
+    )
+
+
+def _prepare(monkeypatch):
+    outputs = []
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default,
+    )
+    monkeypatch.setattr(bot, "build_admin_keyboard", lambda: None)
+    monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))
+    return outputs
+
+
+def test_supplier_status_reports_unconfigured_without_network(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: None)
+    bot.suppliers_status_cmd(_message())
+    assert outputs and "не настроен" in outputs[-1]
+    assert "Токен: задан" not in outputs[-1]
+
+
+def test_supplier_status_redacts_token_in_configured_settings(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    settings = HTTPНастройкиПоставщика("api", "https://example.invalid/catalog?key=private", "private-token")
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: settings)
+    bot.suppliers_status_cmd(_message())
+    assert outputs and "Токен: задан" in outputs[-1]
+    assert "private-token" not in outputs[-1]
+    assert "key=private" not in outputs[-1]
+
+
+def test_supplier_status_reports_invalid_configuration_without_network(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: (_ for _ in ()).throw(ValueError("private-token")))
+    bot.suppliers_status_cmd(_message())
+    assert outputs and "Конфигурация поставщика заблокирована: ValueError" in outputs[-1]
+    assert "private-token" not in outputs[-1]
+
+
+def test_supplier_status_is_admin_only(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: (_ for _ in ()).throw(AssertionError("must not load")))
+    bot.suppliers_status_cmd(_message(admin_id=99))
+    assert outputs == []
