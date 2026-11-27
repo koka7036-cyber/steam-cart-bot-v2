@@ -19,6 +19,7 @@ from telebot import types, apihelper
 from funpay_risk import оценить_выдачу_в_пробном_режиме, оценить_реальную_выдачу
 from runtime_paths import resolve_runtime_paths
 from steam_asf import выполнить_команду_asf, получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf
+from log_redaction import RedactingFormatter
 from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -112,6 +113,8 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     encoding="utf-8"
 )
+for _handler in logging.getLogger().handlers:
+    _handler.setFormatter(RedactingFormatter("%(asctime)s [%(levelname)s] %(message)s"))
 
 
 def log_funpay_audit(order_id, event, state_before, action, result, error=None, source="funpay"):
