@@ -76,3 +76,13 @@ def test_quantity_is_saved_when_audit_is_unavailable(monkeypatch, tmp_path):
     assert load_catalog(products_file)[0].quantity == 4
     assert "установлено: 4" in outputs[-1]
     assert "Журнал каталога недоступен" in outputs[-1]
+
+
+def test_quantity_reports_save_failure_without_raising(monkeypatch, tmp_path):
+    products_file, outputs = _prepare(monkeypatch, tmp_path)
+    monkeypatch.setattr(bot, "save_catalog", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disk full")))
+    message = _message()
+    message.text = "/catalog_quantity_set p1|4"
+    bot.catalog_quantity_set_cmd(message)
+    assert load_catalog(products_file)[0].quantity == 1
+    assert "не изменено" in outputs[-1]

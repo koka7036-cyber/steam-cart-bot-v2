@@ -79,3 +79,15 @@ def test_price_command_warns_when_sale_is_below_purchase(monkeypatch, tmp_path):
     bot.catalog_price_set_cmd(message)
     assert load_catalog(products_file)[0].sale_price == Decimal("8")
     assert "Продажная цена ниже закупочной" in outputs[-1]
+
+
+def test_price_command_reports_save_failure_without_raising(monkeypatch, tmp_path):
+    products_file, audit_file, outputs = _prepare(monkeypatch, tmp_path)
+    monkeypatch.setattr(bot, "save_catalog", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disk full")))
+    message = _message(); message.text = "/catalog_price_set p1|4.50|12.00"
+    bot.catalog_price_set_cmd(message)
+    saved = load_catalog(products_file)[0]
+    assert saved.purchase_price == Decimal("5")
+    assert saved.sale_price == Decimal("9")
+    assert "не изменены" in outputs[-1]
+    assert load_catalog_events(audit_file) == ()

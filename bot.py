@@ -3022,7 +3022,7 @@ def catalog_quantity_set_cmd(message):
         audit_ok = _append_catalog_audit("quantity_set", product_id, message.from_user.id, {"quantity": quantity})
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
         bot.send_message(message.chat.id, f"✅ Локальное количество товара <code>{html.escape(product_id)}</code> установлено: {quantity}. Реальный склад и выдача не изменялись.{warning}", reply_markup=build_admin_keyboard(), parse_mode="HTML")
-    except (ValueError, ArithmeticError, TypeError):
+    except (OSError, ValueError, ArithmeticError, TypeError):
         bot.send_message(message.chat.id, "⚠️ Количество не изменено: проверь ID товара и неотрицательное целое число.", reply_markup=build_admin_keyboard())
 
 
@@ -3043,7 +3043,7 @@ def catalog_remove_cmd(message):
         audit_ok = _append_catalog_audit("remove", product_id, message.from_user.id)
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
         bot.send_message(message.chat.id, f"✅ Товар <code>{html.escape(product_id)}</code> удалён из локального каталога.{warning}", reply_markup=build_admin_keyboard(), parse_mode="HTML")
-    except ValueError:
+    except (OSError, ValueError):
         bot.send_message(message.chat.id, "⚠️ Товар не удалён: каталог повреждён или ID не найден.", reply_markup=build_admin_keyboard())
 
 
@@ -3076,7 +3076,7 @@ def catalog_price_set_cmd(message):
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
         margin_warning = " ⚠️ Продажная цена ниже закупочной: проверь экономику." if sale_price < purchase_price else ""
         bot.send_message(message.chat.id, f"✅ Локальные цены <code>{html.escape(product_id)}</code>: закупка {purchase_price}, продажа {sale_price}. Цены на FunPay/Playerok не изменялись.{margin_warning}{warning}", reply_markup=build_admin_keyboard(), parse_mode="HTML")
-    except (ValueError, ArithmeticError, TypeError):
+    except (OSError, ValueError, ArithmeticError, TypeError):
         bot.send_message(message.chat.id, "⚠️ Цены не изменены: проверь ID товара и неотрицательные числа.", reply_markup=build_admin_keyboard())
 
 
