@@ -1403,6 +1403,56 @@ def test_replayed_payment_reuses_order_and_reserves_once():
     assert persisted["orders"] == {"fp-order-ABC123": second}
 
 
+def test_refund_save_failure_keeps_persistent_reservation():
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    _, register_funpay_refund, namespace = load_reserve_and_refund_functions()
+    key = "fp-order-ABC123"
+    reservation = {
+        "asset_ids": ["123"],
+        "asset_locations": [{"game": "Game A", "card": "Card A", "asset_id": "123"}],
+    }
+    persistent = {
+        "orders": {key: {"status": "reserved", "reservation": reservation}},
+        "refunds": {},
+    }
+    cache = {"games": {"Game A": {"Card A": []}}, "total_cards": 0}
+    restored_cache = restore_reserved_assets(cache, reservation)
+    assert restored_cache is not None
+    restore = Mock(return_value=True)
+    saves = []
+
+    def save_json(path, data):
+        saves.append((path, deepcopy(data)))
+        if path == "orders.json":
+            raise OSError("ledger disk full")
+
+    namespace.update(
+        {
+            "load_funpay_orders": lambda: deepcopy(persistent),
+            "save_json": save_json,
+            "restore_reservation_to_cache": restore,
+            "extract_order_number": lambda _text: "ABC123",
+            "FP_ORDERS_FILE": "orders.json",
+        }
+    )
+
+    try:
+        register_funpay_refund("node-1", "Возврат по заказу #ABC123.")
+    except OSError as error:
+        assert str(error) == "ledger disk full"
+    else:
+        raise AssertionError("ledger save failure must be surfaced")
+
+    assert persistent["orders"][key]["status"] == "reserved"
+    assert persistent["orders"][key]["reservation"] == reservation
+    assert persistent["refunds"] == {}
+    restore.assert_called_once_with(reservation)
+    assert saves and saves[-1][0] == "orders.json"
+
+
+
 @pytest.mark.parametrize("outcome, offer_id", [("sent", "12345"), ("unknown", None)])
 def test_funpay_late_steam_result_preserves_refund_review(outcome, offer_id):
     from copy import deepcopy

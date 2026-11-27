@@ -13,7 +13,7 @@
 
 ## Последние безопасные изменения
 
-- Интеграционные тесты `test_replayed_payment_reuses_order_and_reserves_once` и `test_replayed_trade_url_never_sends_second_offer` подтверждают идемпотентность оплаты и запрет повторной Steam-выдачи для `sending`, `delivery_uncertain`, `offer_sent`, `offer_pending_confirmation` и `completed`. Локальный набор: 582 теста; реальные операции не выполнялись.
+- Интеграционные тесты `test_replayed_payment_reuses_order_and_reserves_once`, `test_replayed_trade_url_never_sends_second_offer` и `test_refund_save_failure_keeps_persistent_reservation` подтверждают идемпотентность оплаты, запрет повторной Steam-выдачи и fail-closed возврат при ошибке сохранения журнала. Локальный набор: 583 теста; реальные операции не выполнялись.
 - Коммит `efd711d` исправил маршрут «📡 Статус Steam»: вместо отсутствующего `asf_command` используется импортированный read-only адаптер `проверить_доступность_asf()`. Добавлен регрессионный тест; локальный набор: 526 тестов; GitHub Actions: 2/2 успешно; runtime обновлён.
 - Коммит `bbc38fd` исправил отсутствующий импорт `СостояниеКаталога` в read-only обработчике `/supplier_catalog` и добавил тесты успешного ответа, ошибки поставщика и проверки прав администратора. Локальный набор: 525 тестов; GitHub Actions: 2/2 успешно; runtime обновлён.
 - Коммит `3c321c0` добавил кнопку `📦 Каталог поставщика` в Telegram-админку, связал её с read-only `/supplier_catalog` и добавил регрессионный тест маршрута. GitHub Actions: оба запуска успешны.
