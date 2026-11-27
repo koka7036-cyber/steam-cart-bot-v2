@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$Force,
     [switch]$CheckOnly,
     [switch]$WaitForBot,
@@ -41,26 +41,50 @@ function Get-BotProcesses {
     })
 }
 
+function Get-CardBotGitBlobShaFromBytes {
+    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
+
+    $header = [Text.Encoding]::UTF8.GetBytes(('blob {0}' -f $Bytes.Length) + [char]0)
+    $payload = New-Object byte[] ($header.Length + $Bytes.Length)
+    try {
+        [Buffer]::BlockCopy($header, 0, $payload, 0, $header.Length)
+        [Buffer]::BlockCopy($Bytes, 0, $payload, $header.Length, $Bytes.Length)
+        $sha1 = [Security.Cryptography.SHA1]::Create()
+        try {
+            return ([BitConverter]::ToString($sha1.ComputeHash($payload))).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $sha1.Dispose()
+        }
+    } finally {
+        [Array]::Clear($payload, 0, $payload.Length)
+    }
+}
+
 function Get-CardBotGitBlobSha {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$NormalizeLineEndings
+    )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         return $null
     }
 
     $bytes = [IO.File]::ReadAllBytes($Path)
-    $header = [Text.Encoding]::UTF8.GetBytes(('blob {0}' -f $bytes.Length) + [char]0)
-    $payload = New-Object byte[] ($header.Length + $bytes.Length)
-    [Buffer]::BlockCopy($header, 0, $payload, 0, $header.Length)
-    [Buffer]::BlockCopy($bytes, 0, $payload, $header.Length, $bytes.Length)
-
-    $sha1 = [Security.Cryptography.SHA1]::Create()
     try {
-        return ([BitConverter]::ToString($sha1.ComputeHash($payload))).Replace('-', '').ToLowerInvariant()
+        if ($NormalizeLineEndings) {
+            $normalized = New-Object System.Collections.Generic.List[byte]
+            for ($index = 0; $index -lt $bytes.Length; $index++) {
+                if ($bytes[$index] -eq 13 -and $index + 1 -lt $bytes.Length -and $bytes[$index + 1] -eq 10) {
+                    continue
+                }
+                $normalized.Add($bytes[$index])
+            }
+            $bytes = $normalized.ToArray()
+        }
+        return Get-CardBotGitBlobShaFromBytes -Bytes $bytes
     } finally {
-        $sha1.Dispose()
         [Array]::Clear($bytes, 0, $bytes.Length)
-        [Array]::Clear($payload, 0, $payload.Length)
     }
 }
 
@@ -96,6 +120,12 @@ function Test-CardBotTreeIntegrity {
         }
 
         $localSha = Get-CardBotGitBlobSha -Path $localPath
+        if ($localSha -ne $expectedSha) {
+            $normalizedSha = Get-CardBotGitBlobSha -Path $localPath -NormalizeLineEndings
+            if ($normalizedSha -eq $expectedSha) {
+                $localSha = $normalizedSha
+            }
+        }
         if ($localSha -ne $expectedSha) {
             return [pscustomobject]@{
                 IsValid = $false
