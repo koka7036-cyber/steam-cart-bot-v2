@@ -134,3 +134,12 @@ def test_start_does_not_bootstrap_admin_from_group_chat():
     handler = source[start:end]
     assert 'message.chat.type == "private"' in handler
     assert "message.from_user" in handler
+
+
+def test_start_prefers_project_local_asf_before_cached_path():
+    launcher = Path(__file__).resolve().parents[1] / "start.bat"
+    source = launcher.read_text(encoding="utf-8")
+    local_copy = source.index(r'ASF-win-x64 (1)\ArchiSteamFarm.exe')
+    cached_copy = source.index(r'set /p ASF_EXE=<"%CACHE%"')
+    assert local_copy < cached_copy
+    assert r'if not defined ASF_EXE if exist "%CACHE%"' in source

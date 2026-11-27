@@ -27,7 +27,9 @@ echo.
 REM Delayed expansion prevents parentheses in paths such as "ASF-win-x64 (1)" breaking CMD blocks.
 set "ASF_EXE="
 set "CACHE=%~dp0.asf_path.txt"
-if defined CARD_BOT_ASF_DIR if exist "%CARD_BOT_ASF_DIR%\ArchiSteamFarm.exe" set "ASF_EXE=%CARD_BOT_ASF_DIR%\ArchiSteamFarm.exe"
+REM Prefer the project-local copy so restarts cannot silently switch to a stale Desktop/OneDrive ASF.
+if exist "%~dp0ASF-win-x64 (1)\ArchiSteamFarm.exe" set "ASF_EXE=%~dp0ASF-win-x64 (1)\ArchiSteamFarm.exe"
+if not defined ASF_EXE if defined CARD_BOT_ASF_DIR if exist "%CARD_BOT_ASF_DIR%\ArchiSteamFarm.exe" set "ASF_EXE=%CARD_BOT_ASF_DIR%\ArchiSteamFarm.exe"
 if not defined ASF_EXE if exist "%CACHE%" set /p ASF_EXE=<"%CACHE%"
 if defined ASF_EXE if not exist "!ASF_EXE!" set "ASF_EXE="
 
