@@ -13,12 +13,12 @@
 | Проверка | Результат | Доказательство |
 |---|---|---|
 | Регрессионные тесты | PASS | локально 587 тестов |
-| CI/локальные проверки текущего `main` (`6551997`) | PASS | 587 тестов, secret/runtime scan, Telegram handlers, PowerShell updater tests |
+| CI/локальные проверки текущего `main` (`c3411a6`) | PASS | 587 тестов, secret/runtime scan, Telegram handlers, PowerShell updater tests |
 | FunPay read-only ping | PASS | подключение подтверждено, `raise_lots=False` |
 | Автовыдача FunPay | НЕ ПОДТВЕРЖДЕНА В ТЕКУЩЕЙ ПРОВЕРКЕ | Локальный флаг сам по себе не является доказательством live-готовности; требуется отдельная проверка |
 | Дубли активов в резервах | 0 | проверка журнала: 10 активов, дубликатов нет |
 | ASF | проектная копия используется первой | лаунчер выбирает `ASF-win-x64 (1)` внутри проекта; IPC/подтверждение проверяются отдельно |
-| Updater | PASS WITH NETWORK NOTE | backup создан, runtime перезапущен на `6551997`; marker и heartbeat совпадают с `main`; последний `-CheckOnly` прерван тайм-аутом GitHub API |
+| Updater | PASS | backup создан, runtime перезапущен на `c3411a6`; marker и heartbeat совпадают с `main`; повторный `-CheckOnly` вернул `CURRENT:c3411a6` |
 
 ## Обязательные ручные блокеры
 
