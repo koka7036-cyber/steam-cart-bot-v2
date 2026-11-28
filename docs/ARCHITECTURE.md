@@ -7,6 +7,9 @@
 - `watchdog_runner.py` — одноразовая проверка heartbeat и ограниченный restart.
 - `update_bot.ps1` — проверка GitHub SHA, backup, integrity-check, установка и restart.
 - `runtime/health_service.py` — периодическая запись heartbeat; сервис получает revision через callback и не содержит бизнес-логики.
+- `services/steam_account_service.py` — валидация и выбор профиля Steam/ASF без секретов.
+- `services/steam_offer_service.py` — чистые правила строгой сверки accepted offer.
+- `services/funpay_order_service.py` — безопасное форматирование карточки заказа для Telegram.
 
 ## Доменные контуры
 
@@ -27,4 +30,4 @@
 
 `bot.py` остаётся крупным orchestration-модулем. Разделение Telegram handlers, доменных сервисов и runtime-контроля следует выполнять постепенно, начиная с новых изменений и сохраняя существующие публичные маршруты.
 
-Первый runtime-срез уже вынесен: `HeartbeatService` заменяет локальный worker в `bot.py`, сохраняя прежний интервал, формат heartbeat и fail-safe логирование.
+Первые безопасные срезы уже вынесены: `HeartbeatService` заменяет локальный worker в `bot.py`, а Steam account, Steam offer и FunPay order services содержат чистую логику без сетевых торговых действий. Совместимые фасады и существующие callbacks сохранены.
