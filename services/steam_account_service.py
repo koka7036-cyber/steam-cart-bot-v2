@@ -1,0 +1,31 @@
+"""Валидация и выбор профиля Steam/ASF без секретов и торговых действий."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+
+def загрузить_аккаунты(path: str | Path) -> dict[str, Any]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"active": None, "accounts": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("accounts", {}), dict):
+        raise ValueError("конфигурация Steam-аккаунтов повреждена")
+    accounts = {}
+    for name, raw in data["accounts"].items():
+        if not isinstance(name, str) or not name or not isinstance(raw, dict):
+            continue
+        steam_id, asf_bot = str(raw.get("steam_id", "")).strip(), str(raw.get("asf_bot", "")).strip()
+        if steam_id.isdigit() and len(steam_id) == 17 and asf_bot and all(c.isalnum() or c in "_-" for c in asf_bot):
+            accounts[name] = {"display_name": str(raw.get("display_name", name))[:80], "steam_id": steam_id, "asf_bot": asf_bot}
+    active = data.get("active") if data.get("active") in accounts else next(iter(accounts), None)
+    return {"active": active, "accounts": accounts}
+
+
+def выбрать_аккаунт(config: dict[str, Any], name: str) -> dict[str, str]:
+    account = config.get("accounts", {}).get(name)
+    if not isinstance(account, dict):
+        raise ValueError("Steam-аккаунт не найден")
+    return {"name": name, "display_name": str(account["display_name"]), "steam_id": str(account["steam_id"]), "asf_bot": str(account["asf_bot"])}
