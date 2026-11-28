@@ -5,12 +5,12 @@
 
 ## Актуальный live-срез
 
-- Репозиторий `main`: `dbecc5925714772d3ea71cb726dc535afb016e11`.
-- Windows runtime marker и heartbeat: тот же SHA `dbecc5925714772d3ea71cb726dc535afb016e11`.
-- Runtime PID после updater restart: `29240` на момент проверки.
+- Репозиторий `main`: `8624ee54ec474d370dd65e0626b8ff590ef2f73d`.
+- Windows runtime marker и heartbeat: тот же SHA `8624ee54ec474d370dd65e0626b8ff590ef2f73d`.
+- Runtime PID после штатного запуска: `21676` на момент проверки.
 - `CardBot - AutoStart` и `CardBot - Watchdog`: `Ready`; последний watchdog: `0`.
 - `update_bot.ps1 -CheckOnly`: после установки возвращает `CURRENT:<SHA>`.
-- Локальная проверка: `595 passed`; `git diff --check` без ошибок; рабочее дерево чистое до текущего изменения.
+- Локальная проверка: `598 passed`; `git diff --check` без ошибок; рабочее дерево чистое до текущего изменения.
 - Secret scan и Telegram-handler smoke-check: успешно; tracked runtime/secret files не обнаружены.
 
 ### Acceptance-тест FunPay/Steam
@@ -29,6 +29,7 @@
 - `dbecc59` добавил русскую карточку заказа FunPay с read-only проверкой Steam.
 - Текущий follow-up добавляет безопасный валидатор каталога Steam-аккаунтов без секретов и опциональное уведомление watchdog только через `WATCHDOG_NOTIFY_CHAT_ID`.
 - GitHub Actions для `dbecc59`: успешно; реальные торговые операции не запускались.
+- GitHub Actions для `8624ee5`: все 4 job успешно; runtime после остановки старого PID и штатного `start.bat` подтверждён на новом SHA.
 
 ## Дата обновления
 
