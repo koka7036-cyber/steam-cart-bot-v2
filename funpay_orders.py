@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import html
+import logging
 import re
 import time
 from html.parser import HTMLParser
@@ -305,7 +306,8 @@ def extract_funpay_system_alert_fragments(html_document: str) -> list[str]:
     try:
         parser.feed(html_document or "")
         parser.close()
-    except Exception:
+    except Exception as exc:
+        logging.debug("FunPay system-alert HTML parse failed: %s", type(exc).__name__)
         return []
     return list(parser.fragments)
 
@@ -397,7 +399,8 @@ def extract_chat_message_fragments(html_document: str) -> list[str]:
     try:
         parser.feed(html_document or "")
         parser.close()
-    except Exception:
+    except Exception as exc:
+        logging.debug("FunPay chat HTML parse failed: %s", type(exc).__name__)
         return []
     return list(parser.messages)
 
@@ -557,7 +560,8 @@ def extract_last_chat_message_fragment(html_document: str) -> str | None:
     try:
         parser.feed(html_document or "")
         parser.close()
-    except Exception:
+    except Exception as exc:
+        logging.debug("FunPay latest-message HTML parse failed: %s", type(exc).__name__)
         return None
     return parser.messages[-1] if parser.messages else None
 
@@ -595,7 +599,8 @@ def extract_text_attachment_href(html_fragment: str, base_url: str) -> str | Non
     try:
         parser.feed(html_fragment or "")
         parser.close()
-    except Exception:
+    except Exception as exc:
+        logging.debug("FunPay attachment HTML parse failed: %s", type(exc).__name__)
         return None
     candidates = []
     for href, _label in parser.links:
