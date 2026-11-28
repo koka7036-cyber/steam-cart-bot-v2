@@ -1201,6 +1201,13 @@ def record_funpay_buyer_input(
     normalized_url = extract_steam_trade_url(trade_url)
     if not normalized_url:
         return None, "invalid_url", "Не удалось выделить ровно одну корректную Steam trade-ссылку."
+    partner_marker = "partner="
+    partner_start = normalized_url.find(partner_marker)
+    trade_partner_id = ""
+    if partner_start >= 0:
+        trade_partner_id = normalized_url[partner_start + len(partner_marker):].split("&", 1)[0]
+    if not trade_partner_id.isdigit():
+        return None, "invalid_url", "Steam trade-ссылка не содержит корректный ID покупателя."
 
     policy = get_funpay_delivery_policy()
     if not policy["allow_chat_trade_url"] or not policy["auto_delivery"]:
@@ -1282,6 +1289,7 @@ def record_funpay_buyer_input(
         state_before_delivery = record.get("status")
         record["status"] = "sending"
         record["input_kind"] = input_kind
+        record["steam_trade_partner_id"] = trade_partner_id
         record["input_received_at"] = int(time.time())
         record["delivery_attempt_started_at"] = int(time.time())
         record["delivery_attempts"] = int(record.get("delivery_attempts", 0)) + 1
@@ -2282,8 +2290,63 @@ def get_sent_steam_offer_statuses():
             state = "closed"
         else:
             state = "pending"
-        statuses.append({"offer_id": match.group(1), "status": state})
+        partner_match = re.search(r'data-miniprofile="(\d+)"', block)
+        asset_count = len(re.findall(r'data-economy-item="', block))
+        statuses.append({
+            "offer_id": match.group(1),
+            "status": state,
+            "partner_id": partner_match.group(1) if partner_match else None,
+            "asset_count": asset_count,
+        })
     return statuses, None
+
+
+def _strictly_reconcile_accepted_offers(statuses):
+    """Complete accepted offers only after buyer and reserved asset-count checks."""
+    changed = []
+    with funpay_orders_lock:
+        data = load_funpay_orders()
+        terminal = data.setdefault("terminal_order_keys", {})
+        by_offer = {
+            str(order.get("steam_trade_offer_id")): (key, order)
+            for key, order in data["orders"].items()
+            if isinstance(order, dict) and order.get("steam_trade_offer_id")
+        }
+        for item in statuses or []:
+            if item.get("status") != "accepted":
+                continue
+            match = by_offer.get(str(item.get("offer_id")))
+            if not match:
+                continue
+            key, order = match
+            if order.get("status") not in {"offer_sent", "offer_pending_confirmation"}:
+                continue
+            reservation = order.get("reservation")
+            asset_ids = reservation.get("asset_ids") if isinstance(reservation, dict) else None
+            expected_partner = str(order.get("steam_trade_partner_id") or "")
+            actual_partner = str(item.get("partner_id") or "")
+            expected_assets = len(asset_ids) if isinstance(asset_ids, list) else 0
+            if not expected_partner or expected_partner != actual_partner:
+                logging.warning("Steam offer %s accepted but buyer ID did not match order %s", item.get("offer_id"), key)
+                continue
+            if expected_assets <= 0 or int(item.get("asset_count") or 0) != expected_assets:
+                logging.warning("Steam offer %s accepted but asset count did not match order %s", item.get("offer_id"), key)
+                continue
+            before = order.get("status")
+            order["status"] = "completed"
+            order["reservation"] = None
+            order["steam_offer_status"] = "accepted"
+            order["steam_offer_checked_at"] = int(time.time())
+            order["resolved_at"] = int(time.time())
+            order.setdefault("notes", []).append("Steam offer автоматически подтверждён после строгой сверки buyer ID и asset count.")
+            order["updated_at"] = int(time.time())
+            terminal[key] = "completed"
+            changed.append((key, before, str(item.get("offer_id"))))
+        if changed:
+            save_json(FP_ORDERS_FILE, data)
+            for key, before, offer_id in changed:
+                log_funpay_audit(key, "completion", before, "strict_steam_offer_reconcile", "completed", source="steam_readonly")
+    return changed
 
 
 def steam_offers_status_cmd(message):
@@ -2295,6 +2358,7 @@ def steam_offers_status_cmd(message):
     if error:
         text = "⚠️ " + error
     else:
+        reconciled = _strictly_reconcile_accepted_offers(statuses)
         with funpay_orders_lock:
             orders = list(load_funpay_orders()["orders"].values())
         known = {
@@ -2312,6 +2376,8 @@ def steam_offers_status_cmd(message):
             lines.append(f"• Заказ <b>{label}</b> · offer <code>{item['offer_id']}</code> · {state}")
         if len(lines) == 1:
             lines.append("Нет предложений, связанных с текущим журналом заказов.")
+        if reconciled:
+            lines.append(f"\n✅ Автоматически завершено после строгой сверки: {len(reconciled)}")
         text = "\n".join(lines)
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
