@@ -25,7 +25,7 @@ from telegram_handler_checks import validate_required_handlers
 from catalog_wizard import CatalogWizardDraft
 from catalog_audit import append_catalog_event, load_catalog_events
 from supplier_preview import build_supplier_catalog_preview
-from steam_inventory import (
+from services.steam_service import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
     collect_inventory_pages,
@@ -814,7 +814,7 @@ def send_funpay_chat_message(node_id, text):
 
 from order_parser import (detect_order_sets_and_quantity, is_funpay_completion_notification,
                           is_funpay_refund_notification, is_paid_order_notification)
-from funpay_orders import (compact_funpay_text, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+from services.funpay_service import (compact_funpay_text, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
