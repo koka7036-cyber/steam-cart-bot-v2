@@ -4,7 +4,7 @@
 
 ## Статус готовности
 
-Проверки репозитория и CI не заменяют проверку работающего Windows runtime. Перед ограниченным production-запуском необходимо подтвердить, что heartbeat сообщает тот же commit, что и `main`, а затем отдельно выполнить разрешённый acceptance-тест выдачи. Текущие доказательства и блокеры собраны в `docs/CURRENT_STATE.md`, `docs/READINESS_CHECKLIST.md`, `docs/ACCEPTANCE_RUNBOOK.md` и `docs/LAUNCH_READINESS_CHECKLIST.md`. Воспроизводимый core/test-набор закреплён в `requirements-lock.txt`; необязательный Playerok SDK устанавливается отдельно из `requirements-playerok.txt`.
+Проверки репозитория и CI не заменяют проверку работающего Windows runtime. Перед ограниченным production-запуском необходимо подтвердить, что heartbeat сообщает тот же commit, что и `main`, а затем отдельно выполнить разрешённый acceptance-тест выдачи. Текущие доказательства и блокеры собраны в `docs/CURRENT_STATE.md`, `docs/READINESS_CHECKLIST.md`, `docs/ACCEPTANCE_RUNBOOK.md`, `docs/LAUNCH_READINESS_CHECKLIST.md` и `docs/EVIDENCE/`. История изменений ведётся в `CHANGELOG.md`. Воспроизводимый core/test-набор закреплён в `requirements-lock.txt`; необязательный Playerok SDK устанавливается отдельно из `requirements-playerok.txt`.
 
 ## Автозапуск Windows 11 через Telegram
 

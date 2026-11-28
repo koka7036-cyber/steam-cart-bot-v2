@@ -3,6 +3,7 @@ import re
 import html
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import time
 import base64
 import random
@@ -89,8 +90,10 @@ def load_json(filename, default):
         try:
             with open(filename, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
-            pass
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError) as exc:
+            # Runtime state is intentionally fail-closed, but the failure must be
+            # observable so a corrupted ledger/config cannot look like an empty one.
+            logging.warning("Could not load JSON state %s: %s", filename, type(exc).__name__)
     return default
 
 def save_json(filename, data):
@@ -110,14 +113,20 @@ def save_json(filename, data):
             pass
         raise
 
+_LOG_FORMAT = "%(asctime)s [%(levelname)s] %(message)s"
 logging.basicConfig(
-    filename=os.path.join(DATA_DIR, "bot_errors.log"),
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    encoding="utf-8"
+    handlers=[
+        RotatingFileHandler(
+            os.path.join(DATA_DIR, "bot_errors.log"),
+            maxBytes=5 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+    ],
 )
 for _handler in logging.getLogger().handlers:
-    _handler.setFormatter(RedactingFormatter("%(asctime)s [%(levelname)s] %(message)s"))
+    _handler.setFormatter(RedactingFormatter(_LOG_FORMAT))
 
 
 def log_funpay_audit(order_id, event, state_before, action, result, error=None, source="funpay"):

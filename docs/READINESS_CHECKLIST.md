@@ -9,8 +9,10 @@
 - [x] `main` и `origin/main` указывают на `9fc7c99`.
 - [x] Regression-набор: `585 passed`.
 - [x] Secret scan и Telegram-handler verification — успешно.
+- [x] CI проверяет, что runtime state и credentials не tracked.
 - [x] Updater integrity и credential tests — успешно.
 - [x] Windows CI запускает оба updater smoke/regression теста.
+- [x] CI matrix и dependency audit настроены для Python 3.11/3.12.
 - [x] `git diff --check` — без ошибок.
 - [x] Core/test зависимости закреплены в `requirements-lock.txt`; Playerok остаётся optional.
 - [ ] Изменения текущей рабочей копии закоммичены и опубликованы.
