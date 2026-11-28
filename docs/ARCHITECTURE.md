@@ -11,6 +11,8 @@
 - `services/steam_account_service.py` — валидация и выбор профиля Steam/ASF без секретов.
 - `services/steam_offer_service.py` — чистые правила строгой сверки accepted offer.
 - `services/funpay_order_service.py` — безопасное форматирование карточки заказа для Telegram.
+- `services/funpay_service.py` — совместимая доменная граница парсеров, ledger helpers и read-only диагностики FunPay.
+- `services/steam_service.py` — совместимая доменная граница inventory helpers и строгой read-only сверки Steam offers.
 
 Watchdog при `--notify` отправляет сообщение только при stale/pause/restart-состоянии
 в `admin_id` из локального ledger; актуальный heartbeat не создаёт уведомлений.
