@@ -1189,7 +1189,14 @@ def register_funpay_refund(node_id, text):
         return "refunded", record
 
 
-def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key=None):
+def record_funpay_buyer_input(
+    node_id,
+    trade_url,
+    input_kind,
+    selected_order_key=None,
+    *,
+    explicit_test_authorization=False,
+):
     """Safely bind a validated Steam URL to exactly one paid FunPay order and send once."""
     normalized_url = extract_steam_trade_url(trade_url)
     if not normalized_url:
@@ -1287,7 +1294,8 @@ def record_funpay_buyer_input(node_id, trade_url, input_kind, selected_order_key
     результат_риска, _просмотр = оценить_реальную_выдачу(
         {**record, "status": state_before_delivery},
         ссылка_проверена=True,
-        авторизован=bool(policy["auto_delivery"]),
+        авторизован=bool(policy["auto_delivery"] or explicit_test_authorization),
+        разрешение_оператора=bool(explicit_test_authorization),
     )
     if результат_риска.решение.value != "разрешить":
         with funpay_orders_lock:
