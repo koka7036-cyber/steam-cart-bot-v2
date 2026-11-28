@@ -253,6 +253,7 @@ bot_heartbeat.json
 backups/
 ASF-win-x64*/
 для кодекса/
+.codex-attachments/
 # Local diagnostics and operator imports
 github-main-*-snapshot/
 g-engine API*

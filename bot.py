@@ -2097,7 +2097,18 @@ def _finalize_steam_web_session(steam_id, refresh_token):
             return None, "Steam не подтвердил web-сессию (нет transfer_info)."
         for transfer in transfers:
             if isinstance(transfer, dict) and isinstance(transfer.get("url"), str) and isinstance(transfer.get("params"), dict):
-                web.get(transfer["url"], params=transfer["params"], timeout=15, allow_redirects=True).raise_for_status()
+                # Steam's current finalization flow expects each transfer to receive
+                # the authenticated SteamID and to be submitted as a form POST.
+                # A GET without steamID may return HTTP 200 while only setting the
+                # refresh cookie, leaving Community without steamLoginSecure.
+                transfer_params = dict(transfer["params"])
+                transfer_params.setdefault("steamID", str(steam_id))
+                web.post(
+                    transfer["url"],
+                    data=transfer_params,
+                    timeout=15,
+                    allow_redirects=True,
+                ).raise_for_status()
         cookie = next((c.value for c in web.cookies if c.name == "steamLoginSecure"), None)
         if not cookie or not cookie.startswith(str(steam_id) + "%7C%7C"):
             return None, "Steam web-сессия не создала проверенный steamLoginSecure cookie."
