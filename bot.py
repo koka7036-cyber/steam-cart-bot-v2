@@ -4088,6 +4088,7 @@ def funpay_orders_cmd(message):
         return
     orders.sort(key=lambda item: item.get("updated_at", 0), reverse=True)
     lines = ["📋 **Последние заказы FunPay**"]
+    markup = types.InlineKeyboardMarkup(row_width=1)
     for item in orders[:10]:
         number = item.get("funpay_order_number") or item.get("key")
         lines.append(
@@ -4095,7 +4096,91 @@ def funpay_orders_cmd(message):
             f"{item.get('status')}, данные: {item.get('input_kind') or 'нет'}\n"
             f"  ключ: `{item.get('key')}`"
         )
-    bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown")
+        key = str(item.get("key") or "")
+        if key and len(key) <= 48:
+            markup.add(types.InlineKeyboardButton(f"🔎 Открыть {number}", callback_data=f"fporder:{key}"))
+    bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown", reply_markup=markup)
+
+
+def _funpay_order_card_text(order):
+    """Build a secret-free Telegram card for one FunPay order."""
+    if not isinstance(order, dict):
+        return "❌ Заказ не найден."
+    reservation = order.get("reservation") if isinstance(order.get("reservation"), dict) else {}
+    asset_ids = reservation.get("asset_ids") if isinstance(reservation.get("asset_ids"), list) else []
+    notes = order.get("notes") if isinstance(order.get("notes"), list) else []
+    number = html.escape(str(order.get("funpay_order_number") or order.get("key") or "—"))
+    status = html.escape(str(order.get("status") or "unknown"))
+    buyer = html.escape(str(order.get("buyer") or "—"))
+    offer = html.escape(str(order.get("steam_trade_offer_id") or "не создан"))
+    partner = html.escape(str(order.get("steam_trade_partner_id") or "не зафиксирован"))
+    last_note = html.escape(str(notes[-1])[:300]) if notes else "нет"
+    return (
+        "🧾 <b>КАРТОЧКА ЗАКАЗА</b>\n"
+        f"Номер: <b>{number}</b>\n"
+        f"Покупатель: <b>{buyer}</b>\n"
+        f"Наборов: <b>{int(order.get('sets_total', 0) or 0)}</b>\n"
+        f"Статус журнала: <b>{status}</b>\n"
+        f"Резерв: <b>{len(asset_ids)} карточек</b>\n"
+        f"Steam offer: <b>{offer}</b>\n"
+        f"ID покупателя Steam: <b>{partner}</b>\n"
+        f"Последняя запись: <i>{last_note}</i>"
+    )
+
+
+def _funpay_order_card_markup(order_key):
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        types.InlineKeyboardButton("🔎 Проверить Steam", callback_data=f"fporder_steam:{order_key}"),
+        types.InlineKeyboardButton("🔄 Обновить карточку", callback_data=f"fporder:{order_key}"),
+    )
+    return markup
+
+
+@bot.message_handler(commands=["fporder"])
+def funpay_order_card_cmd(message):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user or message.from_user.id != db.get("admin_id")
+    ):
+        return
+    key = (message.text or "").strip().partition(" ")[2].strip()
+    with funpay_orders_lock:
+        order = load_funpay_orders()["orders"].get(key)
+    bot.send_message(
+        message.chat.id,
+        _funpay_order_card_text(order),
+        reply_markup=_funpay_order_card_markup(key) if order else build_admin_keyboard(),
+        parse_mode="HTML",
+    )
+
+
+@bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("fporder:"))
+def funpay_order_card_callback(call):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not call.message or call.message.chat.id != db.get("admin_id") or call.from_user.id != db.get("admin_id"):
+        bot.answer_callback_query(call.id, "Нет доступа.", show_alert=True)
+        return
+    key = call.data.partition(":")[2]
+    with funpay_orders_lock:
+        order = load_funpay_orders()["orders"].get(key)
+    bot.edit_message_text(
+        _funpay_order_card_text(order), call.message.chat.id, call.message.message_id,
+        reply_markup=_funpay_order_card_markup(key) if order else build_admin_keyboard(), parse_mode="HTML",
+    )
+    bot.answer_callback_query(call.id, "Карточка обновлена.")
+
+
+@bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("fporder_steam:"))
+def funpay_order_steam_callback(call):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not call.message or call.message.chat.id != db.get("admin_id") or call.from_user.id != db.get("admin_id"):
+        bot.answer_callback_query(call.id, "Нет доступа.", show_alert=True)
+        return
+    bot.answer_callback_query(call.id, "Проверяю Steam в режиме только чтения.")
+    steam_offers_status_cmd(call.message)
 
 
 @bot.message_handler(commands=["fpofferresolve"])
