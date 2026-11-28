@@ -821,6 +821,7 @@ from playerok_orders import (
 from playerok_monitor import PlayerokMonitor
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
 from heartbeat import записать_heartbeat
+from runtime.health_service import HeartbeatService
 from ai_consultant import проанализировать
 from supplier_http import HTTPПоставщикТолькоЧтение, безопасное_описание, настройки_из_окружения
 from supplier_model import СостояниеКаталога
@@ -5164,16 +5165,6 @@ def acquire_python_instance_mutex():
     return handle
 
 
-def _heartbeat_worker():
-    while True:
-        try:
-            revision = get_installed_revision() or "unknown"
-            записать_heartbeat(HEARTBEAT_FILE, revision=revision)
-        except Exception:
-            logging.exception("Не удалось записать heartbeat")
-        time.sleep(30)
-
-
 def run_bot():
     """Start the singleton polling process; importing bot.py remains side-effect free."""
     global _instance_mutex
@@ -5183,7 +5174,11 @@ def run_bot():
         raise SystemExit(23)
     try:
         validate_required_handlers(bot.message_handlers)
-        threading.Thread(target=_heartbeat_worker, name="BotHeartbeat", daemon=True).start()
+        HeartbeatService(
+            HEARTBEAT_FILE,
+            get_installed_revision,
+            logger=logging.getLogger(__name__),
+        ).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
         start_playerok_monitor()
         bot.infinity_polling(timeout=45, skip_pending=False)
