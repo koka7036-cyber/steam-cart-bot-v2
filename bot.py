@@ -493,7 +493,7 @@ def _run_update_check(chat_id, status_message_id):
                 status_message_id,
             )
         except Exception:
-            pass
+            logging.exception("Could not report update check failure in Telegram.")
     finally:
         release_once()
 
@@ -527,7 +527,7 @@ def begin_bot_update_check(chat_id):
         try:
             bot.send_message(chat_id, "❌ Не удалось запустить проверку обновлений. Повтори попытку.")
         except Exception:
-            pass
+            logging.exception("Could not report update-check start failure in Telegram.")
 
 
 @bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("bot_update_"))
@@ -556,7 +556,7 @@ def bot_update_callback(call):
                 call.message.message_id,
             )
         except Exception:
-            pass
+            logging.exception("Could not edit cancelled update message in Telegram.")
         return
 
     match = re.fullmatch(r"bot_update_confirm:([0-9a-f]{40})", call.data)
@@ -587,7 +587,7 @@ def bot_update_callback(call):
             if os.path.exists(temp_request):
                 os.remove(temp_request)
         except OSError:
-            pass
+            logging.exception("Could not remove temporary update request file.")
         bot.answer_callback_query(call.id, "Не удалось подготовить обновление.")
         bot.send_message(chat_id, "❌ Не удалось передать команду Windows. Текущая версия продолжает работать.")
         return
@@ -3089,7 +3089,7 @@ def storefront_product_callback(call):
     try:
         bot.answer_callback_query(call.id)
     except Exception:
-        pass
+        logging.exception("Could not acknowledge storefront callback.")
     product_id = call.data.partition(":")[2].strip()
     try:
         product = next((item for item in load_catalog(PRODUCTS_FILE) if item.product_id == product_id), None)
