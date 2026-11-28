@@ -1,1 +1,1 @@
-"""Runtime services for process health and controlled lifecycle operations."""
+"""Runtime-сервисы бота без торговых побочных эффектов."""
