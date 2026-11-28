@@ -52,6 +52,8 @@ jobs:
           TG_TOKEN: 1:ci
           CARDBOT_SMOKE_ADMIN_ID: "1"
         run: python scripts/verify_telegram_handlers.py
+      - name: Verify Cloud Codex workflow safety contract
+        run: python scripts/verify_cloud_codex_workflow.py
       - name: Run regression tests
         run: python -m pytest -q
       - name: Audit locked dependencies
