@@ -3,6 +3,21 @@ from __future__ import annotations
 
 from typing import Any
 
+STEAM_ID64_BASE = 76561197960265728
+
+
+def normalize_steam_account_id(value: Any) -> str:
+    """Normalize accountid3, SteamID64, and ``[U:1:...]`` identifiers."""
+    raw = str(value or "").strip()
+    if raw.startswith("[U:1:") and raw.endswith("]"):
+        raw = raw[5:-1]
+    if not raw.isdigit():
+        return ""
+    number = int(raw)
+    if STEAM_ID64_BASE <= number < STEAM_ID64_BASE + (1 << 32):
+        number -= STEAM_ID64_BASE
+    return str(number)
+
 
 def найти_строгие_подтверждения(orders: dict[str, Any], statuses: list[dict[str, Any]] | None) -> list[tuple[str, str, str]]:
     """Вернуть (ключ, прежний статус, offer_id) только для безопасного completion."""
@@ -23,8 +38,8 @@ def найти_строгие_подтверждения(orders: dict[str, Any],
             continue
         reservation = order.get("reservation")
         asset_ids = reservation.get("asset_ids") if isinstance(reservation, dict) else None
-        expected_partner = str(order.get("steam_trade_partner_id") or "")
-        actual_partner = str(item.get("partner_id") or "")
+        expected_partner = normalize_steam_account_id(order.get("steam_trade_partner_id"))
+        actual_partner = normalize_steam_account_id(item.get("partner_id"))
         expected_assets = len(asset_ids) if isinstance(asset_ids, list) else 0
         if not expected_partner or expected_partner != actual_partner:
             continue

@@ -1,4 +1,11 @@
-from services.steam_offer_service import найти_строгие_подтверждения
+from services.steam_offer_service import найти_строгие_подтверждения, normalize_steam_account_id
+
+
+def test_normalize_steam_account_id_accepts_common_representations():
+    assert normalize_steam_account_id("716429282") == "716429282"
+    assert normalize_steam_account_id("[U:1:716429282]") == "716429282"
+    assert normalize_steam_account_id(str(76561197960265728 + 716429282)) == "716429282"
+    assert normalize_steam_account_id("not-an-id") == ""
 
 
 def test_strict_offer_service_requires_partner_and_exact_assets():

@@ -1,5 +1,5 @@
 """Steam domain facade for read-only reconciliation and inventory helpers."""
-from services.steam_offer_service import найти_строгие_подтверждения
+from services.steam_offer_service import найти_строгие_подтверждения, normalize_steam_account_id
 from steam_inventory import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -9,6 +9,7 @@ from steam_inventory import (
 
 __all__ = [
     "найти_строгие_подтверждения",
+    "normalize_steam_account_id",
     "SteamInventoryPaginationError",
     "SteamInventoryRateLimitError",
     "collect_inventory_pages",

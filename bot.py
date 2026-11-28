@@ -32,7 +32,7 @@ from services.steam_service import (
     parse_retry_after_seconds,
 )
 from steam_accounts import загрузить_аккаунты, выбрать_аккаунт
-from services.steam_offer_service import найти_строгие_подтверждения
+from services.steam_offer_service import найти_строгие_подтверждения, normalize_steam_account_id
 from services.funpay_order_service import карточка_заказа
 
 # --- КОНФИГУРАЦИЯ ---
@@ -1212,8 +1212,10 @@ def record_funpay_buyer_input(
     partner_start = normalized_url.find(partner_marker)
     trade_partner_id = ""
     if partner_start >= 0:
-        trade_partner_id = normalized_url[partner_start + len(partner_marker):].split("&", 1)[0]
-    if not trade_partner_id.isdigit():
+        trade_partner_id = normalize_steam_account_id(
+            normalized_url[partner_start + len(partner_marker):].split("&", 1)[0]
+        )
+    if not trade_partner_id:
         return None, "invalid_url", "Steam trade-ссылка не содержит корректный ID покупателя."
 
     policy = get_funpay_delivery_policy()
@@ -2308,7 +2310,7 @@ def get_sent_steam_offer_statuses():
         statuses.append({
             "offer_id": match.group(1),
             "status": state,
-            "partner_id": partner_match.group(1) if partner_match else None,
+            "partner_id": normalize_steam_account_id(partner_match.group(1)) if partner_match else None,
             "asset_count": asset_count,
         })
     return statuses, None
