@@ -9,6 +9,7 @@ The manual workflow `.github/workflows/cloud-codex.yml` runs one bounded Codex C
 - The agent receives no GitHub write token and cannot push, commit, or open PRs.
 - The output is a short-lived patch artifact for human review; it is not applied automatically.
 - Never use this workflow for real sales, Steam offers, FunPay writes, Playerok mutations, runtime data, secrets, inventory, order ledgers, deployment, or startup behavior.
+- Keep the workflow manual-only and limited to trusted maintainers. Treat the AnyModel endpoint as an external processor: send only the bounded task text, never runtime files, credentials, cookies, ledgers, inventory, or session data. Review the uploaded patch artifact before applying any change.
 - Keep tasks small, specific, and limited to ordinary source/tests/docs outside protected paths.
 - Review the patch before applying it in a separate branch and running the full CI suite.
 
