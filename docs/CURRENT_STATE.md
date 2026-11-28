@@ -1,5 +1,28 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+> Актуальный live-срез: 2026-11-28. Этот блок имеет приоритет над историческими
+> записями ниже; старые записи сохранены как changelog/evidence history.
+
+## Актуальный live-срез
+
+- Репозиторий `main`: `994198c660b6ec6d115b3aeaa9bbfee890e33af1`.
+- Windows runtime marker и heartbeat: тот же SHA `994198c660b6ec6d115b3aeaa9bbfee890e33af1`.
+- Runtime PID после updater restart: `10176` на момент проверки.
+- `CardBot - AutoStart` и `CardBot - Watchdog`: `Ready`; последний watchdog: `0`.
+- `update_bot.ps1 -CheckOnly`: после установки возвращает `CURRENT:<SHA>`.
+- Локальная проверка: `592 passed`; `git diff --check` без ошибок; рабочее дерево чистое.
+- Secret scan и Telegram-handler smoke-check: успешно; tracked runtime/secret files не обнаружены.
+
+### Acceptance-тест FunPay/Steam
+
+- Тестовый заказ: `K4L4EEPP`, один набор карточек.
+- Steam offer: `9513468937`; read-only проверка Steam history подтвердила `accepted`.
+- Ledger: `completed`; резерв снят и добавлен в terminal-order index.
+- Повторная отправка той же trade-ссылки: `duplicate`, второй offer не создаётся.
+- Уведомление о завершении отправлено в Telegram admin chat.
+- Ограничение: это единственный контролируемый acceptance-тест; массовые покупки,
+  оплаты, пополнение и изменение цен не выполнялись.
+
 ## Дата обновления
 
 2026-11-28
