@@ -83,4 +83,5 @@ def test_accepted_offer_with_mismatch_stays_pending(monkeypatch):
     }])
 
     assert changed == []
-    assert data["orders"][key]["status"] == "offer_sent"
+    assert data["orders"][key]["status"] == "delivery_uncertain"
+    assert data["orders"][key]["manual_review_reason"] == "wrong_recipient"

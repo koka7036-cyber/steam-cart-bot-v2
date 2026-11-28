@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29 — recipient mismatch fail-closed
+
+- Добавлена нормализация Steam ID и классификация `same_profile`, `wrong_recipient`, `unknown_recipient`.
+- Принятый offer с несовпадающим получателем переводится в `delivery_uncertain` с причиной `wrong_recipient`; резерв сохраняется, повторная отправка запрещена.
+- В карточке заказа отображается причина ручной проверки.
+- Заказ `AL2A2JLW` оставлен в ручной проверке; runtime не перезапускался до разрешения резерва.
+
 ## 2026-11-28 — runtime readiness baseline
 
 - Heartbeat worker вынесен в `runtime/health_service.py`; добавлены регрессионные тесты, поведение polling не изменено.

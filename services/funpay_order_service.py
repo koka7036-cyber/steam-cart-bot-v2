@@ -15,6 +15,7 @@ def карточка_заказа(order: object) -> str:
     buyer = html.escape(str(order.get("buyer") or "—"))
     offer = html.escape(str(order.get("steam_trade_offer_id") or "не создан"))
     partner = html.escape(str(order.get("steam_trade_partner_id") or "не зафиксирован"))
+    review_reason = html.escape(str(order.get("manual_review_reason") or "нет"))
     last_note = html.escape(str(notes[-1])[:300]) if notes else "нет"
     return (
         "🧾 <b>КАРТОЧКА ЗАКАЗА</b>\n"
@@ -25,5 +26,6 @@ def карточка_заказа(order: object) -> str:
         f"Резерв: <b>{len(asset_ids)} карточек</b>\n"
         f"Steam offer: <b>{offer}</b>\n"
         f"ID покупателя Steam: <b>{partner}</b>\n"
+        f"Причина ручной проверки: <b>{review_reason}</b>\n"
         f"Последняя запись: <i>{last_note}</i>"
     )

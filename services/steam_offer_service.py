@@ -19,6 +19,17 @@ def normalize_steam_account_id(value: Any) -> str:
     return str(number)
 
 
+def classify_recipient_match(expected: Any, actual: Any) -> str:
+    """Classify recipient evidence without treating missing IDs as a match."""
+    expected_id = normalize_steam_account_id(expected)
+    actual_id = normalize_steam_account_id(actual)
+    if expected_id and actual_id and expected_id == actual_id:
+        return "same_profile"
+    if expected_id and actual_id:
+        return "wrong_recipient"
+    return "unknown_recipient"
+
+
 def найти_строгие_подтверждения(orders: dict[str, Any], statuses: list[dict[str, Any]] | None) -> list[tuple[str, str, str]]:
     """Вернуть (ключ, прежний статус, offer_id) только для безопасного completion."""
     by_offer = {

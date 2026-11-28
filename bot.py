@@ -32,7 +32,11 @@ from services.steam_service import (
     parse_retry_after_seconds,
 )
 from steam_accounts import загрузить_аккаунты, выбрать_аккаунт
-from services.steam_offer_service import найти_строгие_подтверждения, normalize_steam_account_id
+from services.steam_offer_service import (
+    classify_recipient_match,
+    найти_строгие_подтверждения,
+    normalize_steam_account_id,
+)
 from services.funpay_order_service import карточка_заказа
 
 # --- КОНФИГУРАЦИЯ ---
@@ -2319,9 +2323,44 @@ def get_sent_steam_offer_statuses():
 def _strictly_reconcile_accepted_offers(statuses):
     """Complete accepted offers only after buyer and reserved asset-count checks."""
     changed = []
+    review_changed = False
     with funpay_orders_lock:
         data = load_funpay_orders()
         terminal = data.setdefault("terminal_order_keys", {})
+        by_offer = {
+            str(order.get("steam_trade_offer_id")): (key, order)
+            for key, order in data["orders"].items()
+            if isinstance(order, dict) and order.get("steam_trade_offer_id")
+        }
+        for item in statuses or []:
+            if item.get("status") != "accepted":
+                continue
+            match = by_offer.get(str(item.get("offer_id")))
+            if not match:
+                continue
+            key, order = match
+            if order.get("status") not in {"offer_sent", "offer_pending_confirmation"}:
+                continue
+            recipient_state = classify_recipient_match(
+                order.get("steam_trade_partner_id"), item.get("partner_id")
+            )
+            if recipient_state == "wrong_recipient":
+                state_before = order.get("status")
+                order["status"] = "delivery_uncertain"
+                order["steam_offer_status"] = "accepted"
+                order["steam_offer_checked_at"] = int(time.time())
+                order["manual_review_reason"] = "wrong_recipient"
+                order["updated_at"] = int(time.time())
+                order.setdefault("notes", []).append(
+                    "Steam offer принят, но получатель не совпал с trade-ссылкой; "
+                    "резерв сохранён, повторная отправка запрещена."
+                )
+                review_changed = True
+                log_funpay_audit(
+                    key, "completion", state_before,
+                    "strict_steam_offer_reconcile", "manual_review", "wrong_recipient",
+                    source="steam_readonly",
+                )
         for key, before, offer_id in найти_строгие_подтверждения(data["orders"], statuses):
             order = data["orders"][key]
             reservation = order.get("reservation")
@@ -2336,7 +2375,7 @@ def _strictly_reconcile_accepted_offers(statuses):
             order["updated_at"] = int(time.time())
             terminal[key] = "completed"
             changed.append((key, before, offer_id))
-        if changed:
+        if changed or review_changed:
             save_json(FP_ORDERS_FILE, data)
             for key, before, offer_id in changed:
                 log_funpay_audit(key, "completion", before, "strict_steam_offer_reconcile", "completed", source="steam_readonly")
