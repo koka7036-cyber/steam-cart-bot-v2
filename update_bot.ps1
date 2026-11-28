@@ -12,6 +12,7 @@ $Branch = 'main'
 $Root = [IO.Path]::GetFullPath($PSScriptRoot)
 $Log = Join-Path $Root 'update_bot.log'
 $Marker = Join-Path $Root '.bot_update_commit.txt'
+$Heartbeat = Join-Path $Root 'bot_heartbeat.json'
 $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $DeploymentFiles = @(
@@ -36,9 +37,26 @@ function Write-UpdateLog([string]$Message) {
 }
 
 function Get-BotProcesses {
-    return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $_.Name -match '^python(w)?\.exe$' -and $_.CommandLine -and $_.CommandLine -match 'bot\.py'
     })
+    # CIM command lines can be unavailable without elevation. A fresh heartbeat
+    # is an independent, fail-safe identity of the running bot process.
+    if (Test-Path -LiteralPath $Heartbeat -PathType Leaf) {
+        try {
+            $heartbeat = Get-Content -LiteralPath $Heartbeat -Raw -ErrorAction Stop | ConvertFrom-Json
+            $heartbeatPid = [int]$heartbeat.pid
+            if ($heartbeatPid -gt 0 -and (Get-Process -Id $heartbeatPid -ErrorAction SilentlyContinue)) {
+                if (-not @($processes | Where-Object { [int]$_.ProcessId -eq $heartbeatPid })) {
+                    $processes += [pscustomobject]@{ ProcessId = $heartbeatPid; Name = 'heartbeat-bot.exe'; CommandLine = 'heartbeat identity' }
+                }
+            }
+        } catch {
+            # A missing or malformed heartbeat is handled by the existing
+            # updater integrity/runtime checks; it must not crash detection.
+        }
+    }
+    return @($processes)
 }
 
 function Get-CardBotGitBlobShaFromBytes {
