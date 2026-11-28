@@ -5,9 +5,9 @@
 
 ## Актуальный live-срез
 
-- Репозиторий `main`: `828701e3dd66ac241cae5fbd293ef86c7a313d00`.
-- Windows runtime marker и heartbeat: тот же SHA `828701e3dd66ac241cae5fbd293ef86c7a313d00`.
-- Runtime PID после штатного запуска: `16764` на момент проверки.
+- Репозиторий `main`: `ab84e9e85bfba882d50d9325590c3334394addf1`.
+- Windows runtime marker и heartbeat: тот же SHA `ab84e9e85bfba882d50d9325590c3334394addf1`.
+- Runtime PID после штатного запуска: `2072` на момент проверки.
 - `CardBot - AutoStart` и `CardBot - Watchdog`: `Ready`; последний watchdog: `0`.
 - `update_bot.ps1 -CheckOnly`: после установки возвращает `CURRENT:<SHA>`.
 - Локальная проверка: `604 passed`; coverage `78%` при пороге CI `75%`; `git diff --check` без ошибок; рабочее дерево чистое до текущего изменения.
@@ -33,7 +33,9 @@
 - `2252809` добавил coverage-порог `75%` в CI; GitHub Actions run `46153957505` успешно завершил все проверки.
 - `5a77e03` вынес read-only health/watchdog presentation в `runtime/health_service.py`, сохранив `HeartbeatService` и совместимый фасад `watchdog_status.py`; GitHub Actions run `46157280525` успешно завершён.
 - `828701e` вынес разбор статуса updater и русское подтверждение обновления в `runtime/update_service.py`; добавлены регрессионные тесты; GitHub Actions run `46158376620` успешно завершён.
-- Последний runtime-срез: heartbeat свежий, PID `16764`, watchdog завершился с кодом `0`, marker совпадает с `main`.
+- `ab84e9e` добавил `correlation_id` в секрет-free FunPay/Steam audit-события; GitHub Actions run `46165306523` успешно завершён.
+- Read-only smoke-check: FunPay подключение подтверждено с `raise_lots=False`, ASF `status` успешен, Playerok monitor не запускался, Steam trade не выполнялся.
+- Последний runtime-срез: heartbeat свежий, PID `2072`, watchdog завершился с кодом `0`, marker совпадает с `main`.
 
 ## Дата обновления
 
