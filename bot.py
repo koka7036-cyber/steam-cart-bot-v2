@@ -2847,8 +2847,10 @@ def build_admin_keyboard():
 
     if section == "stock":
         markup.add("🔄 Обновить кэш склада", "📊 Остатки в кэше")
-        markup.add("📋 Панель FunPay — сводка", "📋 Последние заказы FunPay")
-        markup.add("🔵 Playerok — панель", "📋 Последние сделки Playerok")
+        markup.add(ADMIN_BACK_MENU)
+    elif section == "orders":
+        markup.add("🟢 FunPay — сводка", "📋 Заказы FunPay")
+        markup.add("🔵 Playerok — панель", "📋 Сделки Playerok")
         markup.add(ADMIN_BACK_MENU)
     elif section == "funpay":
         fp_cfg = load_json(FP_CONFIG_FILE, {})
@@ -2868,6 +2870,17 @@ def build_admin_keyboard():
     elif section == "sales":
         markup.add("📈 Продажи и склад", "📊 Остатки в кэше")
         markup.add("🔄 Обновить кэш склада", ADMIN_BACK_MENU)
+    elif section == "tools":
+        markup.add("📚 Каталог", "📝 Добавить товар")
+        markup.add("🧾 Журнал каталога")
+        markup.add("📦 Сравнить поставщиков", "📦 Каталог поставщика")
+        markup.add("🛒 Предпросмотр закупки")
+        markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
+        markup.add("💰 Предпросмотр цен", "📈 Анализ спроса")
+        markup.add("📊 Рынок", "💼 Финансы")
+        markup.add("🧩 Модули", "🧠 ИИ-консультант")
+        markup.add("🛑 Автоматизация")
+        markup.add("❓ Помощь", ADMIN_BACK_MENU)
     elif section == "settings":
         auto_label = "⚙️ Автозапуск Windows: ВКЛ 🟢" if is_autostart_enabled() else "⚙️ Автозапуск Windows: ВЫКЛ 🔴"
         markup.add(auto_label)
@@ -2876,20 +2889,10 @@ def build_admin_keyboard():
         markup.add("🔎 Проверить обновления")
         markup.add("🔁 Перезапустить бота", ADMIN_BACK_MENU)
     else:
-        markup.add("📦 Склад", "🟢 FunPay")
-        markup.add("🔵 Playerok", "📈 Продажи и аналитика")
-        markup.add("🧠 ИИ-консультант")
-        markup.add("📚 Каталог", "📝 Добавить товар")
-        markup.add("🧾 Журнал каталога")
-        markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
-        markup.add("📈 Анализ спроса", "💼 Финансы")
-        markup.add("📊 Рынок", "🧩 Модули")
-        markup.add("📦 Сравнить поставщиков", "📦 Каталог поставщика")
-        markup.add("🛒 Предпросмотр закупки")
-        markup.add("❓ Помощь")
-        markup.add("🛑 Автоматизация")
-        markup.add("💰 Предпросмотр цен")
-        markup.add("⚙️ Настройки")
+        markup.add("📦 Склад", "🛒 Заказы")
+        markup.add("📊 Аналитика", "🧰 Инструменты")
+        markup.add("🔄 Состояние системы")
+        markup.add("⚙️ Настройки", "❓ Помощь")
     return markup
 
 def build_customer_keyboard():
@@ -4964,18 +4967,23 @@ def handle_all_messages(message):
         section_buttons = {
             "📦 Склад и коды": "stock",
             "📦 Склад": "stock",
+            "🛒 Заказы": "orders",
             "🟢 FunPay": "funpay",
             "🔵 Playerok": "playerok",
             "📈 Продажи и аналитика": "sales",
+            "📊 Аналитика": "sales",
+            "🧰 Инструменты": "tools",
             "⚙️ Настройки": "settings",
         }
         if text in section_buttons:
             admin_menu_state[message.chat.id] = section_buttons[text]
             section_titles = {
                 "stock": "📦 <b>СКЛАД И ЗАКАЗЫ</b>\nПроверка кэша, остатков и заказов без лишних действий.",
+                "orders": "🛒 <b>ЗАКАЗЫ</b>\nВыбери площадку для просмотра заказов и состояния выдачи.",
                 "funpay": "🟢 <b>FUNPAY</b>\nСводка заказов, диагностика и безопасное управление выдачей.",
                 "playerok": "🔵 <b>PLAYEROK</b>\nМониторинг сделок и состояние интеграции.",
                 "sales": "📈 <b>ПРОДАЖИ И АНАЛИТИКА</b>\nПродажи, склад, рынок и финансовые предпросмотры.",
+                "tools": "🧰 <b>ИНСТРУМЕНТЫ</b>\nКаталог, поставщики, прогнозы и безопасные предпросмотры.",
                 "settings": "⚙️ <b>НАСТРОЙКИ И СИСТЕМА</b>\nSteam, ASF, автозапуск, watchdog и обновления.",
             }
             bot.send_message(
@@ -4989,10 +4997,10 @@ def handle_all_messages(message):
             admin_menu_state[message.chat.id] = "main"
             bot.send_message(message.chat.id, "Главное меню:", reply_markup=build_admin_keyboard())
             return
-        if text == "📋 Последние заказы FunPay":
+        if text in {"📋 Последние заказы FunPay", "📋 Заказы FunPay"}:
             funpay_orders_cmd(message)
             return
-        if text == "📋 Последние сделки Playerok":
+        if text in {"📋 Последние сделки Playerok", "📋 Сделки Playerok"}:
             bot.send_message(message.chat.id, build_playerok_dashboard_text(show_orders=True), reply_markup=build_playerok_dashboard_markup(), parse_mode="HTML")
             return
         if text == "🔄 Проверить соединение FunPay":
@@ -5029,6 +5037,9 @@ def handle_all_messages(message):
             return
         if text == "🛡 Статус watchdog":
             watchdog_status_cmd(message)
+            return
+        if text == "🔄 Состояние системы":
+            status_cmd(message)
             return
         if text == "🔄 Проверить состояние бота":
             cfg = load_json(FP_CONFIG_FILE, {})
