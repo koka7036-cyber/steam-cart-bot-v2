@@ -2257,6 +2257,64 @@ def update_inventory_cache():
         pass
     return cache_data, None
 
+
+def get_sent_steam_offer_statuses():
+    """Read sent Steam offers without changing offers or the order ledger."""
+    steam_login_secure, session_error = get_steam_session()
+    if not steam_login_secure:
+        return None, "Steam-сессия не подтверждена: " + str(session_error or "авторизуй Steam.")
+    response = requests.get(
+        "https://steamcommunity.com/my/tradeoffers/sent/",
+        cookies={"steamLoginSecure": steam_login_secure},
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=20,
+    )
+    response.raise_for_status()
+    statuses = []
+    blocks = re.split(r'(?=<div class="tradeoffer" id="tradeofferid_)', response.text)
+    for block in blocks:
+        match = re.search(r'id="tradeofferid_(\d+)"', block)
+        if not match:
+            continue
+        if re.search(r"tradeoffer_items_banner\s+accepted|Обмен принят", block, re.IGNORECASE):
+            state = "accepted"
+        elif re.search(r"tradeoffer_items_banner\s+(?:canceled|declined|expired)|Отменено|Отклонено|Истёк", block, re.IGNORECASE):
+            state = "closed"
+        else:
+            state = "pending"
+        statuses.append({"offer_id": match.group(1), "status": state})
+    return statuses, None
+
+
+def steam_offers_status_cmd(message):
+    """Show a read-only summary of offers linked to open ledger orders."""
+    try:
+        statuses, error = get_sent_steam_offer_statuses()
+    except (OSError, requests.RequestException) as exc:
+        statuses, error = None, f"Ошибка чтения Steam: {type(exc).__name__}"
+    if error:
+        text = "⚠️ " + error
+    else:
+        with funpay_orders_lock:
+            orders = list(load_funpay_orders()["orders"].values())
+        known = {
+            str(order.get("steam_trade_offer_id")): order
+            for order in orders
+            if order.get("steam_trade_offer_id")
+        }
+        lines = ["🔎 <b>ОТПРАВЛЕННЫЕ STEAM-ПРЕДЛОЖЕНИЯ</b>"]
+        for item in statuses or []:
+            if item["offer_id"] not in known:
+                continue
+            order = known[item["offer_id"]]
+            label = html.escape(str(order.get("funpay_order_number") or order.get("key")))
+            state = {"accepted": "✅ принято", "closed": "⚠️ закрыто", "pending": "⏳ ожидает принятия"}[item["status"]]
+            lines.append(f"• Заказ <b>{label}</b> · offer <code>{item['offer_id']}</code> · {state}")
+        if len(lines) == 1:
+            lines.append("Нет предложений, связанных с текущим журналом заказов.")
+        text = "\n".join(lines)
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 def count_available_sets(cache_data):
     games = cache_data.get("games", {})
     total_sets = 0
@@ -2885,6 +2943,7 @@ def build_admin_keyboard():
         auto_label = "⚙️ Автозапуск Windows: ВКЛ 🟢" if is_autostart_enabled() else "⚙️ Автозапуск Windows: ВЫКЛ 🔴"
         markup.add(auto_label)
         markup.add("🔐 Авторизация Steam", "🔄 Проверить состояние бота")
+        markup.add("🔎 Проверить Steam-предложения")
         markup.add("🛡 Статус watchdog")
         markup.add("🔎 Проверить обновления")
         markup.add("🔁 Перезапустить бота", ADMIN_BACK_MENU)
@@ -5037,6 +5096,9 @@ def handle_all_messages(message):
             return
         if text == "🛡 Статус watchdog":
             watchdog_status_cmd(message)
+            return
+        if text == "🔎 Проверить Steam-предложения":
+            steam_offers_status_cmd(message)
             return
         if text == "🔄 Состояние системы":
             status_cmd(message)
