@@ -5,12 +5,12 @@
 
 ## Актуальный live-срез
 
-- Репозиторий `main`: `8624ee54ec474d370dd65e0626b8ff590ef2f73d`.
-- Windows runtime marker и heartbeat: тот же SHA `8624ee54ec474d370dd65e0626b8ff590ef2f73d`.
-- Runtime PID после штатного запуска: `21676` на момент проверки.
+- Репозиторий `main`: `dd1ba73ec1d8b5c816d82f4f26d6d8f6e2434af1`.
+- Windows runtime marker и heartbeat: тот же SHA `dd1ba73ec1d8b5c816d82f4f26d6d8f6e2434af1`.
+- Runtime PID после штатного запуска: `13144` на момент проверки.
 - `CardBot - AutoStart` и `CardBot - Watchdog`: `Ready`; последний watchdog: `0`.
 - `update_bot.ps1 -CheckOnly`: после установки возвращает `CURRENT:<SHA>`.
-- Локальная проверка: `598 passed`; `git diff --check` без ошибок; рабочее дерево чистое до текущего изменения.
+- Локальная проверка: `600 passed`; `git diff --check` без ошибок; рабочее дерево чистое до текущего изменения.
 - Secret scan и Telegram-handler smoke-check: успешно; tracked runtime/secret files не обнаружены.
 
 ### Acceptance-тест FunPay/Steam
@@ -30,6 +30,7 @@
 - Текущий follow-up добавляет безопасный валидатор каталога Steam-аккаунтов без секретов и опциональное уведомление watchdog только через `WATCHDOG_NOTIFY_CHAT_ID`.
 - GitHub Actions для `dbecc59`: успешно; реальные торговые операции не запускались.
 - GitHub Actions для `8624ee5`: все 4 job успешно; runtime после остановки старого PID и штатного `start.bat` подтверждён на новом SHA.
+- `c94a462` добавил CI-контракт безопасности Cloud Codex; `dd1ba73` добавил русские GitHub labels и обновил Project setup.
 
 ## Дата обновления
 
