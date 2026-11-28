@@ -31,6 +31,7 @@ from steam_inventory import (
     collect_inventory_pages,
     parse_retry_after_seconds,
 )
+from steam_accounts import загрузить_аккаунты, выбрать_аккаунт
 
 # --- КОНФИГУРАЦИЯ ---
 TG_TOKEN = os.getenv("TG_TOKEN", "")
@@ -61,6 +62,8 @@ FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
 HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
 WATCHDOG_HISTORY_FILE = os.path.join(DATA_DIR, "watchdog_restarts.json")
+STEAM_ACCOUNTS_FILE = os.path.join(DATA_DIR, "steam_accounts.json")
+STEAM_SELECTION_FILE = os.path.join(DATA_DIR, "steam_account_selection.json")
 PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
 CATALOG_AUDIT_FILE = os.path.join(DATA_DIR, "catalog_audit.jsonl")
 catalog_lock = threading.Lock()
@@ -2834,6 +2837,48 @@ def build_playerok_dashboard_markup():
     return markup
 
 
+def steam_accounts_cmd(message):
+    """Показать аккаунты и выбрать безопасный runtime-профиль ASF."""
+    try:
+        config = загрузить_аккаунты(STEAM_ACCOUNTS_FILE)
+    except ValueError:
+        bot.send_message(message.chat.id, "⚠️ Конфигурация Steam-аккаунтов повреждена; выбор заблокирован.", reply_markup=build_admin_keyboard())
+        return
+    selection = load_json(STEAM_SELECTION_FILE, {})
+    selected = selection.get("name") or config.get("active")
+    markup = types.InlineKeyboardMarkup()
+    lines = ["👤 <b>Steam-аккаунты</b>", "Выбор меняет только профиль управления ASF. Торговая web-сессия не переключается автоматически.", ""]
+    for name in config.get("accounts", {}):
+        try:
+            account = выбрать_аккаунт(config, name)
+            asf_ok, _ = получить_статус_бота_asf(account["asf_bot"])
+            state = "🟢 доступен" if asf_ok else "🟡 проверь ASF"
+            marker = " ✅ выбран" if name == selected else ""
+            lines.append(f"{html.escape(account['display_name'])} — Steam ID <code>{account['steam_id']}</code> — {state}{marker}")
+            markup.add(types.InlineKeyboardButton(f"Выбрать: {account['display_name'][:24]}", callback_data=f"steamaccount:{name}"))
+        except (ValueError, TypeError):
+            continue
+    if len(lines) == 3:
+        lines.append("Нет валидных аккаунтов. Секреты и maFile в интерфейсе не показываются.")
+    bot.send_message(message.chat.id, "\n".join(lines), reply_markup=markup, parse_mode="HTML")
+
+
+@bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("steamaccount:"))
+def steam_account_callback(call):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not call.message or call.message.chat.type != "private" or call.message.chat.id != db.get("admin_id") or not call.from_user or call.from_user.id != db.get("admin_id"):
+        return
+    name = call.data.split(":", 1)[1]
+    try:
+        config = загрузить_аккаунты(STEAM_ACCOUNTS_FILE)
+        account = выбрать_аккаунт(config, name)
+        save_json(STEAM_SELECTION_FILE, {"name": name, "steam_id": account["steam_id"], "selected_at": time.time()})
+        bot.answer_callback_query(call.id, "Профиль выбран")
+        bot.send_message(call.message.chat.id, f"✅ Выбран профиль ASF: <b>{html.escape(account['display_name'])}</b>.\nТорговая web-сессия не изменена; выдача при несовпадении Steam ID остаётся заблокированной.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except (ValueError, OSError, TypeError):
+        bot.answer_callback_query(call.id, "Выбор заблокирован", show_alert=True)
+
+
 def handle_playerok_event(event):
     """Persist a redacted Playerok event and notify only the configured admin."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -3008,7 +3053,8 @@ def build_admin_keyboard():
     elif section == "settings":
         auto_label = "⚙️ Автозапуск Windows: ВКЛ 🟢" if is_autostart_enabled() else "⚙️ Автозапуск Windows: ВЫКЛ 🔴"
         markup.add(auto_label)
-        markup.add("🔐 Авторизация Steam", "🔄 Проверить состояние бота")
+        markup.add("🔐 Авторизация Steam", "👤 Steam-аккаунты")
+        markup.add("🔄 Проверить состояние бота")
         markup.add("🔎 Проверить Steam-предложения")
         markup.add("🛡 Статус watchdog")
         markup.add("🔎 Проверить обновления")
@@ -5125,6 +5171,9 @@ def handle_all_messages(message):
             markup.add("🔑 Войти в Steam", "📡 Статус Steam")
             markup.add("⬅️ Назад")
             bot.send_message(message.chat.id, "🔐 <b>Авторизация Steam</b>\nСессия: " + ("действует по локальному таймеру" if valid else "нет действующей локальной сессии") + "\nПароль запрашивается только по команде входа. Не отправляй пароль в группы; бот попробует удалить сообщение сразу после получения. Удаление не гарантировано.", reply_markup=markup, parse_mode="HTML")
+            return
+        if text == "👤 Steam-аккаунты":
+            steam_accounts_cmd(message)
             return
         if text == "📡 Статус Steam":
             sess = load_json(SESSION_FILE, {})
