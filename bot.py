@@ -1217,7 +1217,13 @@ def record_funpay_buyer_input(
         return None, "invalid_url", "Steam trade-ссылка не содержит корректный ID покупателя."
 
     policy = get_funpay_delivery_policy()
-    if not policy["allow_chat_trade_url"] or not policy["auto_delivery"]:
+    # Keep normal chat-driven auto-delivery disabled by policy, but allow the
+    # explicitly authorised one-order acceptance run.  This flag is supplied
+    # only by the owner-controlled test path and never enables background
+    # delivery or changes the persisted policy.
+    if not policy["allow_chat_trade_url"] or (
+        not policy["auto_delivery"] and not explicit_test_authorization
+    ):
         return None, "disabled", "Автовыдача отключена настройкой FunPay; заказ оставлен без изменений."
 
     with funpay_orders_lock:
