@@ -1633,6 +1633,7 @@ def test_log_funpay_audit_emits_structured_secret_free_event():
     assert payload["result"] == "delivery_uncertain"
     assert payload["error"] == "steam_result_uncertain"
     assert payload["source"] == "funpay_steam"
+    assert payload["correlation_id"].startswith("funpay_steam:fp-order-ABC123:")
     assert isinstance(payload["timestamp"], int)
     assert "steamcommunity.com" not in message
     assert "token=" not in message
@@ -1823,6 +1824,7 @@ def test_fpofferresolve_returned_audits_only_after_restore_and_ledger_save():
         assert entry.startswith("FUNPAY_AUDIT ")
         payload = json.loads(entry.removeprefix("FUNPAY_AUDIT "))
         assert isinstance(payload.pop("timestamp"), int)
+        assert payload.pop("correlation_id").startswith("funpay_admin::")
         assert payload == {
             "order_id": "",
             "event": "manual_state_change",

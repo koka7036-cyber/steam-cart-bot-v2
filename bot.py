@@ -134,17 +134,21 @@ for _handler in logging.getLogger().handlers:
     _handler.setFormatter(RedactingFormatter(_LOG_FORMAT))
 
 
-def log_funpay_audit(order_id, event, state_before, action, result, error=None, source="funpay"):
+def log_funpay_audit(order_id, event, state_before, action, result, error=None, source="funpay", correlation_id=None):
     """Write a structured, secret-free audit event for a critical FunPay/Steam operation."""
+    safe_order_id = str(order_id or "")[:120]
+    safe_source = str(source)[:40]
+    correlation_id = str(correlation_id or f"{safe_source}:{safe_order_id}:{time.time_ns()}")[:160]
     payload = {
         "timestamp": int(time.time()),
-        "order_id": str(order_id or "")[:120],
+        "correlation_id": correlation_id,
+        "order_id": safe_order_id,
         "event": str(event)[:80],
         "state_before": str(state_before or "")[:80],
         "action": str(action)[:80],
         "result": str(result)[:120],
         "error": str(error or "")[:120],
-        "source": str(source)[:40],
+        "source": safe_source,
     }
     logging.info("FUNPAY_AUDIT %s", json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
 
