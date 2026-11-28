@@ -33,6 +33,7 @@ from steam_inventory import (
 )
 from steam_accounts import загрузить_аккаунты, выбрать_аккаунт
 from services.steam_offer_service import найти_строгие_подтверждения
+from services.funpay_order_service import карточка_заказа
 
 # --- КОНФИГУРАЦИЯ ---
 TG_TOKEN = os.getenv("TG_TOKEN", "")
@@ -4128,30 +4129,7 @@ def funpay_orders_cmd(message):
     bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown", reply_markup=markup)
 
 
-def _funpay_order_card_text(order):
-    """Build a secret-free Telegram card for one FunPay order."""
-    if not isinstance(order, dict):
-        return "❌ Заказ не найден."
-    reservation = order.get("reservation") if isinstance(order.get("reservation"), dict) else {}
-    asset_ids = reservation.get("asset_ids") if isinstance(reservation.get("asset_ids"), list) else []
-    notes = order.get("notes") if isinstance(order.get("notes"), list) else []
-    number = html.escape(str(order.get("funpay_order_number") or order.get("key") or "—"))
-    status = html.escape(str(order.get("status") or "unknown"))
-    buyer = html.escape(str(order.get("buyer") or "—"))
-    offer = html.escape(str(order.get("steam_trade_offer_id") or "не создан"))
-    partner = html.escape(str(order.get("steam_trade_partner_id") or "не зафиксирован"))
-    last_note = html.escape(str(notes[-1])[:300]) if notes else "нет"
-    return (
-        "🧾 <b>КАРТОЧКА ЗАКАЗА</b>\n"
-        f"Номер: <b>{number}</b>\n"
-        f"Покупатель: <b>{buyer}</b>\n"
-        f"Наборов: <b>{int(order.get('sets_total', 0) or 0)}</b>\n"
-        f"Статус журнала: <b>{status}</b>\n"
-        f"Резерв: <b>{len(asset_ids)} карточек</b>\n"
-        f"Steam offer: <b>{offer}</b>\n"
-        f"ID покупателя Steam: <b>{partner}</b>\n"
-        f"Последняя запись: <i>{last_note}</i>"
-    )
+_funpay_order_card_text = карточка_заказа
 
 
 def _funpay_order_card_markup(order_key):
