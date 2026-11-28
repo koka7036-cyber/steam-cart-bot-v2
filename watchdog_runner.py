@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import os
+from notifications import отправить_телеграм
 
 from watchdog_model import (
     ДействиеСторожа,
@@ -37,6 +39,7 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="запустить run_bot.ps1 только если watchdog разрешит перезапуск",
     )
+    result.add_argument("--notify", action="store_true", help="уведомить настроенный личный чат администратора")
     return result
 
 
@@ -53,6 +56,15 @@ def run_once(args: argparse.Namespace) -> int:
         максимум_перезапусков=args.max_restarts,
     )
     print(f"action={decision.действие.value} reason={decision.причина}")
+    if args.notify:
+        token, chat_id = os.getenv("TG_TOKEN", ""), os.getenv("WATCHDOG_NOTIFY_CHAT_ID", "")
+        if token and chat_id:
+            try:
+                отправить_телеграм(token, chat_id, f"🛡 Watchdog: {decision.действие.value}. Причина: {decision.причина}.")
+            except Exception as exc:
+                print(f"notify=ошибка тип={type(exc).__name__}")
+        else:
+            print("notify=пропущено причина=не настроен личный чат администратора")
 
     if decision.действие != ДействиеСторожа.ПЕРЕЗАПУСК or not args.restart:
         return 0 if decision.действие != ДействиеСторожа.ПАУЗА else 2

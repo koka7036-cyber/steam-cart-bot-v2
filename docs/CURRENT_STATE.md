@@ -5,12 +5,12 @@
 
 ## Актуальный live-срез
 
-- Репозиторий `main`: `994198c660b6ec6d115b3aeaa9bbfee890e33af1`.
-- Windows runtime marker и heartbeat: тот же SHA `994198c660b6ec6d115b3aeaa9bbfee890e33af1`.
-- Runtime PID после updater restart: `10176` на момент проверки.
+- Репозиторий `main`: `dbecc5925714772d3ea71cb726dc535afb016e11`.
+- Windows runtime marker и heartbeat: тот же SHA `dbecc5925714772d3ea71cb726dc535afb016e11`.
+- Runtime PID после updater restart: `29240` на момент проверки.
 - `CardBot - AutoStart` и `CardBot - Watchdog`: `Ready`; последний watchdog: `0`.
 - `update_bot.ps1 -CheckOnly`: после установки возвращает `CURRENT:<SHA>`.
-- Локальная проверка: `592 passed`; `git diff --check` без ошибок; рабочее дерево чистое.
+- Локальная проверка: `595 passed`; `git diff --check` без ошибок; рабочее дерево чистое до текущего изменения.
 - Secret scan и Telegram-handler smoke-check: успешно; tracked runtime/secret files не обнаружены.
 
 ### Acceptance-тест FunPay/Steam
@@ -22,6 +22,13 @@
 - Уведомление о завершении отправлено в Telegram admin chat.
 - Ограничение: это единственный контролируемый acceptance-тест; массовые покупки,
   оплаты, пополнение и изменение цен не выполнялись.
+
+### Последние изменения
+
+- `5282ca5` добавил строгую сверку принятых Steam offers по заказу, покупателю и точному числу asset ID; неоднозначные ответы остаются в manual review.
+- `dbecc59` добавил русскую карточку заказа FunPay с read-only проверкой Steam.
+- Текущий follow-up добавляет безопасный валидатор каталога Steam-аккаунтов без секретов и опциональное уведомление watchdog только через `WATCHDOG_NOTIFY_CHAT_ID`.
+- GitHub Actions для `dbecc59`: успешно; реальные торговые операции не запускались.
 
 ## Дата обновления
 
