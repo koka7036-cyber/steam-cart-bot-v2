@@ -416,7 +416,7 @@ def _run_update_check(chat_id, status_message_id):
             release_once()
 
         output = (result.stdout or "") + "\n" + (result.stderr or "")
-        match = re.search(r"(CURRENT|UPDATE_AVAILABLE):([0-9a-f]{40})", output)
+        parsed_status = parse_update_status(output)
         if result.returncode != 0:
             lower = output.lower()
             if "token is not saved" in lower or "credential" in lower and "not saved" in lower:
@@ -434,7 +434,7 @@ def _run_update_check(chat_id, status_message_id):
             )
             return
 
-        if not match:
+        if not parsed_status:
             bot.edit_message_text(
                 "⚠️ GitHub ответил, но версия не распознана. Проверь update_bot.log.",
                 chat_id,
@@ -442,7 +442,7 @@ def _run_update_check(chat_id, status_message_id):
             )
             return
 
-        state, remote_sha = match.groups()
+        state, remote_sha = parsed_status
         if state == "CURRENT":
             pending_bot_update_by_chat.pop(chat_id, None)
             bot.edit_message_text(
@@ -465,10 +465,7 @@ def _run_update_check(chat_id, status_message_id):
             ),
         )
         bot.edit_message_text(
-            "🆕 Доступно обновление бота.\n"
-            "Новая версия main: " + remote_sha[:12] + "\n\n"
-            "Перед установкой файлы будут проверены и сохранены в резервную копию. "
-            "После обновления бот перезапустится. Продолжить?",
+            build_update_available_message(remote_sha),
             chat_id,
             status_message_id,
             reply_markup=markup,
@@ -827,6 +824,7 @@ from playerok_monitor import PlayerokMonitor
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
 from heartbeat import записать_heartbeat
 from runtime.health_service import HeartbeatService
+from runtime.update_service import build_update_available_message, parse_update_status
 from ai_consultant import проанализировать
 from supplier_http import HTTPПоставщикТолькоЧтение, безопасное_описание, настройки_из_окружения
 from supplier_model import СостояниеКаталога
