@@ -9,7 +9,7 @@ certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
 colorama==0.4.6
-curl_cffi==0.14.0
+curl_cffi==0.15.0
 frozenlist==1.8.0
 idna==3.20
 iniconfig==2.3.1
@@ -27,7 +27,7 @@ pyTelegramBotAPI==4.37.1
 pytest==9.2.0
 requests==2.34.2
 rsa==4.9.1
-setuptools==82.0.0
+setuptools==84.1.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 urllib3==2.8.0
