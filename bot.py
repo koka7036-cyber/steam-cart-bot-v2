@@ -1978,6 +1978,25 @@ def _steam_session_cookie_is_valid(cookie_value):
         return False
 
 
+def _steam_cookie_has_audience(cookie_value, audience):
+    """Return whether a steamLoginSecure JWT targets the requested web domain."""
+    if not isinstance(cookie_value, str) or "%7C%7C" not in cookie_value:
+        return False
+    _steam_id, token = cookie_value.split("%7C%7C", 1)
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        payload = parts[1] + "=" * ((4 - len(parts[1]) % 4) % 4)
+        data = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+    except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+        return False
+    values = data.get("aud")
+    if isinstance(values, str):
+        values = [values]
+    return isinstance(values, list) and audience in values
+
+
 def get_steam_session(force_new=False, password_override=None):
     sess = load_json(SESSION_FILE, {})
     saved_cookie = sess.get("steamLoginSecure")
@@ -2109,8 +2128,17 @@ def _finalize_steam_web_session(steam_id, refresh_token):
                     timeout=15,
                     allow_redirects=True,
                 ).raise_for_status()
-        cookie = next((c.value for c in web.cookies if c.name == "steamLoginSecure"), None)
-        if not cookie or not cookie.startswith(str(steam_id) + "%7C%7C"):
+        cookies = [c.value for c in web.cookies if c.name == "steamLoginSecure"]
+        cookie = next(
+            (
+                value
+                for value in cookies
+                if value.startswith(str(steam_id) + "%7C%7C")
+                and _steam_cookie_has_audience(value, "web:community")
+            ),
+            None,
+        )
+        if not cookie:
             return None, "Steam web-сессия не создала проверенный steamLoginSecure cookie."
         return cookie, None
     except (requests.RequestException, ValueError, TypeError):

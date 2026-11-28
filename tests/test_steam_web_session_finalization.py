@@ -1,3 +1,5 @@
+import base64
+import json
 from types import SimpleNamespace
 
 import bot
@@ -16,22 +18,15 @@ class _FakeWebSession:
 
     def post(self, url, data=None, timeout=None, allow_redirects=None):
         self.posts.append({"url": url, "data": data, "timeout": timeout, "allow_redirects": allow_redirects})
-        self.cookies.append(SimpleNamespace(name="steamLoginSecure", value="76561198000000000%7C%7Ccookie"))
+        header = base64.urlsafe_b64encode(b'{"alg":"none"}').decode().rstrip("=")
+        payload = base64.urlsafe_b64encode(json.dumps({"aud": ["web:community"]}).encode()).decode().rstrip("=")
+        self.cookies.append(SimpleNamespace(name="steamLoginSecure", value=f"76561198000000000%7C%7C{header}.{payload}.signature"))
         return _FakeResponse()
 
 
 def test_finalize_steam_web_session_posts_steam_id_to_each_transfer(monkeypatch):
     fake = _FakeWebSession()
     monkeypatch.setattr(bot.requests, "Session", lambda: fake)
-    monkeypatch.setattr(
-        fake,
-        "post",
-        lambda url, data=None, timeout=None, allow_redirects=None: (
-            fake.posts.append({"url": url, "data": data, "timeout": timeout, "allow_redirects": allow_redirects})
-            or fake.cookies.append(SimpleNamespace(name="steamLoginSecure", value="76561198000000000%7C%7Ccookie"))
-            or _FakeResponse()
-        ),
-    )
 
     class _FinalizeResponse:
         def raise_for_status(self):
