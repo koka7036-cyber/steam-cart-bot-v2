@@ -22,7 +22,7 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Starts the Steam card Telegram bot after this user signs in.' -Force | Out-Null
 
 $python = (Get-Command py -ErrorAction Stop).Source
-$watchdogAction = New-ScheduledTaskAction -Execute $python -Argument ('-3 "' + $watchdogFile + '" --restart') -WorkingDirectory $botRoot
+$watchdogAction = New-ScheduledTaskAction -Execute $python -Argument ('-3 "' + $watchdogFile + '" --restart --notify') -WorkingDirectory $botRoot
 $watchdogTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
 $watchdogSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::FromMinutes(1))
 Register-ScheduledTask -TaskName $watchdogTaskName -Action $watchdogAction -Trigger $watchdogTrigger -Settings $watchdogSettings -Principal $principal -Description 'Checks Steam Cart Bot heartbeat and performs bounded fail-closed restarts.' -Force | Out-Null

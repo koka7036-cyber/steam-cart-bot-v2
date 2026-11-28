@@ -11,6 +11,9 @@
 - `services/steam_offer_service.py` — чистые правила строгой сверки accepted offer.
 - `services/funpay_order_service.py` — безопасное форматирование карточки заказа для Telegram.
 
+Watchdog при `--notify` отправляет сообщение только при stale/pause/restart-состоянии
+в `admin_id` из локального ledger; актуальный heartbeat не создаёт уведомлений.
+
 ## Доменные контуры
 
 - FunPay: `funpay_orders.py`, `funpay_risk.py`, `order_parser.py`.

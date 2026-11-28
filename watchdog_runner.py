@@ -21,6 +21,7 @@ from watchdog_model import (
 BASE_DIR = Path(__file__).resolve().parent
 HEARTBEAT_FILE = BASE_DIR / "bot_heartbeat.json"
 RESTART_HISTORY_FILE = BASE_DIR / "watchdog_restarts.json"
+ADMIN_STATE_FILE = BASE_DIR / "vouchers.json"
 RUNNER = BASE_DIR / "run_bot.ps1"
 
 
@@ -55,8 +56,15 @@ def run_once(args: argparse.Namespace) -> int:
         максимум_перезапусков=args.max_restarts,
     )
     print(f"action={decision.действие.value} reason={decision.причина}")
-    if args.notify:
-        token, chat_id = os.getenv("TG_TOKEN", ""), os.getenv("WATCHDOG_NOTIFY_CHAT_ID", "")
+    if args.notify and decision.действие != ДействиеСторожа.НЕТ:
+        token = os.getenv("TG_TOKEN", "")
+        chat_id = os.getenv("WATCHDOG_NOTIFY_CHAT_ID", "")
+        if not chat_id:
+            try:
+                import json
+                chat_id = str(json.loads(ADMIN_STATE_FILE.read_text(encoding="utf-8")).get("admin_id") or "")
+            except (OSError, ValueError, TypeError):
+                chat_id = ""
         if token and chat_id:
             try:
                 отправить_телеграм(token, chat_id, f"🛡 Watchdog: {decision.действие.value}. Причина: {decision.причина}.")
