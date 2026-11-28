@@ -55,7 +55,9 @@ jobs:
       - name: Verify Cloud Codex workflow safety contract
         run: python scripts/verify_cloud_codex_workflow.py
       - name: Run regression tests
-        run: python -m pytest -q
+        run: |
+          python -m coverage run --source=. -m pytest -q
+          python -m coverage report --fail-under=75
       - name: Audit locked dependencies
         run: python -m pip_audit -r requirements-lock.txt
 
