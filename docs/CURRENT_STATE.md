@@ -5,9 +5,9 @@
 
 ## Актуальный live-срез
 
-- Репозиторий `main`: `22528090770ad8bf0602adbcd158a6fd6d15d3e6`.
-- Windows runtime marker и heartbeat: тот же SHA `22528090770ad8bf0602adbcd158a6fd6d15d3e6`.
-- Runtime PID после штатного запуска: `34120` на момент проверки.
+- Репозиторий `main`: `5a77e039098d12b47a1406bf1f8c9990cb2d448e`.
+- Windows runtime marker и heartbeat: тот же SHA `5a77e039098d12b47a1406bf1f8c9990cb2d448e`.
+- Runtime PID после штатного запуска: `20828` на момент проверки.
 - `CardBot - AutoStart` и `CardBot - Watchdog`: `Ready`; последний watchdog: `0`.
 - `update_bot.ps1 -CheckOnly`: после установки возвращает `CURRENT:<SHA>`.
 - Локальная проверка: `602 passed`; coverage `78%` при пороге CI `75%`; `git diff --check` без ошибок; рабочее дерево чистое до текущего изменения.
@@ -31,7 +31,8 @@
 - GitHub Actions для `dbecc59`: успешно; реальные торговые операции не запускались.
 - `c94a462` добавил CI-контракт безопасности Cloud Codex; `dd1ba73` добавил русские GitHub labels и обновил Project setup.
 - `2252809` добавил coverage-порог `75%` в CI; GitHub Actions run `46153957505` успешно завершил все проверки.
-- Последний runtime-срез: heartbeat свежий, PID `34120`, watchdog завершился с кодом `0`, marker совпадает с `main`.
+- `5a77e03` вынес read-only health/watchdog presentation в `runtime/health_service.py`, сохранив `HeartbeatService` и совместимый фасад `watchdog_status.py`; GitHub Actions run `46157280525` успешно завершён.
+- Последний runtime-срез: heartbeat свежий, PID `20828`, watchdog завершился с кодом `0`, marker совпадает с `main`.
 
 ## Дата обновления
 
