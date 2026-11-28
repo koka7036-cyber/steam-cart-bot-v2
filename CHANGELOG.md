@@ -2,6 +2,7 @@
 
 ## 2026-11-28 — runtime readiness baseline
 
+- Heartbeat worker вынесен в `runtime/health_service.py`; добавлены регрессионные тесты, поведение polling не изменено.
 - Runtime обновлён штатным updater до `db15831`.
 - После перезапуска подтверждены heartbeat, новый PID и watchdog.
 - Добавлены readiness-документы и acceptance runbook.

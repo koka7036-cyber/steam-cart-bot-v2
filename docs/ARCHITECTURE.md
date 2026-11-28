@@ -6,6 +6,7 @@
 - `start.bat` / `run_bot.ps1` — Windows launcher и удержание процесса.
 - `watchdog_runner.py` — одноразовая проверка heartbeat и ограниченный restart.
 - `update_bot.ps1` — проверка GitHub SHA, backup, integrity-check, установка и restart.
+- `runtime/health_service.py` — периодическая запись heartbeat; сервис получает revision через callback и не содержит бизнес-логики.
 
 ## Доменные контуры
 
@@ -25,3 +26,5 @@
 ## Технический долг
 
 `bot.py` остаётся крупным orchestration-модулем. Разделение Telegram handlers, доменных сервисов и runtime-контроля следует выполнять постепенно, начиная с новых изменений и сохраняя существующие публичные маршруты.
+
+Первый runtime-срез уже вынесен: `HeartbeatService` заменяет локальный worker в `bot.py`, сохраняя прежний интервал, формат heartbeat и fail-safe логирование.
