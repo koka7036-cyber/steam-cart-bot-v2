@@ -32,6 +32,7 @@ from steam_inventory import (
     parse_retry_after_seconds,
 )
 from steam_accounts import загрузить_аккаунты, выбрать_аккаунт
+from services.steam_offer_service import найти_строгие_подтверждения
 
 # --- КОНФИГУРАЦИЯ ---
 TG_TOKEN = os.getenv("TG_TOKEN", "")
@@ -2310,32 +2311,11 @@ def _strictly_reconcile_accepted_offers(statuses):
     with funpay_orders_lock:
         data = load_funpay_orders()
         terminal = data.setdefault("terminal_order_keys", {})
-        by_offer = {
-            str(order.get("steam_trade_offer_id")): (key, order)
-            for key, order in data["orders"].items()
-            if isinstance(order, dict) and order.get("steam_trade_offer_id")
-        }
-        for item in statuses or []:
-            if item.get("status") != "accepted":
-                continue
-            match = by_offer.get(str(item.get("offer_id")))
-            if not match:
-                continue
-            key, order = match
-            if order.get("status") not in {"offer_sent", "offer_pending_confirmation"}:
-                continue
+        for key, before, offer_id in найти_строгие_подтверждения(data["orders"], statuses):
+            order = data["orders"][key]
             reservation = order.get("reservation")
             asset_ids = reservation.get("asset_ids") if isinstance(reservation, dict) else None
-            expected_partner = str(order.get("steam_trade_partner_id") or "")
-            actual_partner = str(item.get("partner_id") or "")
             expected_assets = len(asset_ids) if isinstance(asset_ids, list) else 0
-            if not expected_partner or expected_partner != actual_partner:
-                logging.warning("Steam offer %s accepted but buyer ID did not match order %s", item.get("offer_id"), key)
-                continue
-            if expected_assets <= 0 or int(item.get("asset_count") or 0) != expected_assets:
-                logging.warning("Steam offer %s accepted but asset count did not match order %s", item.get("offer_id"), key)
-                continue
-            before = order.get("status")
             order["status"] = "completed"
             order["reservation"] = None
             order["steam_offer_status"] = "accepted"
@@ -2344,7 +2324,7 @@ def _strictly_reconcile_accepted_offers(statuses):
             order.setdefault("notes", []).append("Steam offer автоматически подтверждён после строгой сверки buyer ID и asset count.")
             order["updated_at"] = int(time.time())
             terminal[key] = "completed"
-            changed.append((key, before, str(item.get("offer_id"))))
+            changed.append((key, before, offer_id))
         if changed:
             save_json(FP_ORDERS_FILE, data)
             for key, before, offer_id in changed:
