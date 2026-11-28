@@ -4971,7 +4971,19 @@ def handle_all_messages(message):
         }
         if text in section_buttons:
             admin_menu_state[message.chat.id] = section_buttons[text]
-            bot.send_message(message.chat.id, "Выбери действие в разделе:", reply_markup=build_admin_keyboard())
+            section_titles = {
+                "stock": "📦 <b>СКЛАД И ЗАКАЗЫ</b>\nПроверка кэша, остатков и заказов без лишних действий.",
+                "funpay": "🟢 <b>FUNPAY</b>\nСводка заказов, диагностика и безопасное управление выдачей.",
+                "playerok": "🔵 <b>PLAYEROK</b>\nМониторинг сделок и состояние интеграции.",
+                "sales": "📈 <b>ПРОДАЖИ И АНАЛИТИКА</b>\nПродажи, склад, рынок и финансовые предпросмотры.",
+                "settings": "⚙️ <b>НАСТРОЙКИ И СИСТЕМА</b>\nSteam, ASF, автозапуск, watchdog и обновления.",
+            }
+            bot.send_message(
+                message.chat.id,
+                section_titles[section_buttons[text]],
+                reply_markup=build_admin_keyboard(),
+                parse_mode="HTML",
+            )
             return
         if text in {ADMIN_BACK_MENU, ADMIN_MAIN_MENU}:
             admin_menu_state[message.chat.id] = "main"
