@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 import time
-import os
 from notifications import отправить_телеграм
 
 from watchdog_model import (

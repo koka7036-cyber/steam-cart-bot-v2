@@ -19,7 +19,7 @@ import telebot
 from telebot import types, apihelper
 from funpay_risk import оценить_выдачу_в_пробном_режиме, оценить_реальную_выдачу
 from runtime_paths import resolve_runtime_paths
-from steam_asf import получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf
+from steam_asf import получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf, получить_статус_бота_asf
 from log_redaction import RedactingFormatter
 from telegram_handler_checks import validate_required_handlers
 from catalog_wizard import CatalogWizardDraft
