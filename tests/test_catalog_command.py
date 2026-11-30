@@ -232,8 +232,12 @@ def test_playerok_core_preview_reports_unmapped_listing_for_manual_review(monkey
 def test_playerok_monitor_callback_mirrors_minimal_event_to_core_inbox(monkeypatch, tmp_path):
     outputs = _prepare(monkeypatch)
     ledger = {"orders": {}}
-    monkeypatch.setattr(bot, "load_playerok_orders", lambda _path: ledger)
+    product = Product("cards-one", "cards", "Один набор", "local", "src", 1, 2,
+                       "RUB", 0, "manual", "low", playerok_item_id="listing-1",
+                       playerok_sets_per_item=1)
+    monkeypatch.setattr(bot, "load_playerok_orders", lambda _path, **_kwargs: ledger)
     monkeypatch.setattr(bot, "save_playerok_orders", lambda _data, _path: None)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
     monkeypatch.setattr(bot, "_playerok_core_store", None)
     monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(tmp_path / "trading_core.sqlite3"))
 
@@ -244,12 +248,11 @@ def test_playerok_monitor_callback_mirrors_minimal_event_to_core_inbox(monkeypat
     })
 
     assert result is None
-    (saved,) = bot._get_playerok_core_store().забрать_события()
-    assert saved.заказ_id == "deal-55"
-    assert saved.тип == "item_paid:paid"
-    assert "private" not in repr(saved)
-    assert "secret" not in repr(saved)
-    assert outputs
+    store = bot._get_playerok_core_store()
+    assert store.забрать_события() == ()
+    assert store.получить_заказ("Playerok", "deal-55") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-55") is None
+    assert not any("ручную проверку" in output.lower() for output in outputs)
 
 
 def test_playerok_core_inbox_is_idempotent_and_does_not_reserve(monkeypatch, tmp_path):

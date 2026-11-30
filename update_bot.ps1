@@ -38,6 +38,7 @@ $ApplicationFiles = @(
     'services/__init__.py', 'services/funpay_order_service.py', 'services/funpay_service.py',
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/sqlite_trading_store.py',
+    'services/playerok_inbox_consumer.py',
     'services/steam_account_service.py', 'services/steam_offer_service.py', 'services/steam_service.py',
     'steam_accounts.py', 'steam_asf.py', 'steam_inventory.py', 'stock_model.py',
     'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py', 'supplier_model.py',

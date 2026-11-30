@@ -993,6 +993,7 @@ from product_catalog import (
 )
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
+from services.playerok_inbox_consumer import PlayerokInboxConsumer
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from integrations.funpay_cardinal.steam_cart_bridge import (
     preview_catalog_mapping_for_order,
@@ -3820,6 +3821,20 @@ def handle_playerok_event(event):
                 logging.exception("Не удалось уведомить администратора об ошибке inbox Playerok")
         return False
 
+    try:
+        reconciliation = _process_playerok_core_inbox(1)
+        if reconciliation.ручная_проверка and admin_id:
+            bot.send_message(
+                admin_id,
+                "⚠️ Событие Playerok не прошло сверку с локальным журналом и каталогом; "
+                "оно переведено в ручную проверку. Используй /playerok_core_preview для диагностики.",
+            )
+        if reconciliation.отложено:
+            logging.warning("Событие Playerok отложено: локальный ledger или каталог временно недоступен")
+    except Exception as exc:
+        # The inbox remains durable in processing and is recovered after restart.
+        logging.error("Не удалось выполнить read-only сверку Playerok inbox (%s)", type(exc).__name__)
+
     if not admin_id:
         return
     if conflict_deal_id:
@@ -3872,6 +3887,24 @@ def _enqueue_playerok_core_event(event):
         return True
     _get_playerok_core_store().принять_событие(normalized)
     return True
+
+
+def _process_playerok_core_inbox(limit=1):
+    """Сверить pending Playerok события без записи заказа, резерва или выдачи."""
+    def load_ledger():
+        with playerok_orders_lock:
+            return load_playerok_orders(PLAYEROK_ORDERS_FILE, migrate=False)
+
+    def load_products():
+        with catalog_lock:
+            return load_catalog(PRODUCTS_FILE)
+
+    consumer = PlayerokInboxConsumer(
+        _get_playerok_core_store(),
+        загрузить_ledger=load_ledger,
+        загрузить_каталог=load_products,
+    )
+    return consumer.обработать(limit)
 
 
 def handle_playerok_monitor_status(status):

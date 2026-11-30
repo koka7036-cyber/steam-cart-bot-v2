@@ -17,7 +17,7 @@ git diff --check
 .venv312\Scripts\python.exe -m pytest -q tests/test_sqlite_trading_store.py tests/test_local_shop.py
 ```
 
-Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay проверяется fake callback → временный inbox, без сетевого SDK и реальных учетных данных.
+Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → ledger/catalog reconciliation, без сетевого SDK и реальных учетных данных; проверки подтверждают отсутствие записи normalized orders/reservations/deliveries.
 
 ## Сценарии fake-магазина
 

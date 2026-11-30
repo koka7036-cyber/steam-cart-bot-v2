@@ -574,15 +574,28 @@ class SQLiteТорговоеХранилище:
             )
             return True
 
-    def забрать_события(self, limit: int = 10) -> tuple[ТорговоеСобытие, ...]:
+    def забрать_события(
+        self,
+        limit: int = 10,
+        *,
+        источник: str | None = None,
+    ) -> tuple[ТорговоеСобытие, ...]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("Размер пачки событий должен быть от 1 до 1000")
+        safe_source = _идентификатор(источник, "Источник события") if источник is not None else None
         with self._транзакция(запись=True) as connection:
-            rows = connection.execute(
-                """SELECT receipt_id FROM marketplace_events
-                   WHERE state = 'pending' ORDER BY receipt_id LIMIT ?""",
-                (limit,),
-            ).fetchall()
+            if safe_source is None:
+                rows = connection.execute(
+                    """SELECT receipt_id FROM marketplace_events
+                       WHERE state = 'pending' ORDER BY receipt_id LIMIT ?""",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    """SELECT receipt_id FROM marketplace_events
+                       WHERE state = 'pending' AND source = ? ORDER BY receipt_id LIMIT ?""",
+                    (safe_source, limit),
+                ).fetchall()
             if not rows:
                 return ()
             receipt_ids = tuple(row["receipt_id"] for row in rows)

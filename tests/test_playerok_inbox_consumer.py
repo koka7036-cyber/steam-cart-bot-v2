@@ -1,0 +1,115 @@
+"""Read-only reconciliation Playerok inbox against its existing ledger."""
+from services.playerok_event_adapter import нормализовать_playerok_событие
+from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from product_model import Product
+from services.trading_core import ТорговоеСобытие
+
+
+def _product(item_id="listing-1", sets=1):
+    return Product("cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+                   "manual", "low", playerok_item_id=item_id,
+                   playerok_sets_per_item=sets)
+
+
+def _record(deal_id="deal-1", item_id="listing-1", sets=1, fulfillment="awaiting_trade_url"):
+    return {
+        "deal_id": deal_id, "item_id": item_id, "sets": sets,
+        "platform_status": "paid", "fulfillment_status": fulfillment,
+    }
+
+
+def _queue(store, deal_id="deal-1", event_type="ITEM_PAID", status="paid"):
+    event = нормализовать_playerok_событие({
+        "deal_id": deal_id, "event_type": event_type, "status": status,
+    })
+    assert event is not None
+    store.принять_событие(event)
+    return event
+
+
+def _consumer(store, records, products):
+    return PlayerokInboxConsumer(
+        store,
+        загрузить_ledger=lambda: {"orders": records},
+        загрузить_каталог=lambda: products,
+    )
+
+
+def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    event = _queue(store)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.ручная_проверка, result.отложено) == (1, 1, 0, 0)
+    assert result.заказы[0].товар_id == "cards-1"
+    assert store.получить_заказ("Playerok", "deal-1") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert store.забрать_события() == ()
+    assert store.завершить_событие(event.источник, event.идентификатор) is False
+
+
+def test_consumer_sends_unknown_or_conflicting_mapping_to_manual_review(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+    result = _consumer(store, {"deal-1": _record(item_id="unmapped")}, (_product(),)).обработать(1)
+
+    assert (result.завершено, result.ручная_проверка) == (0, 1)
+    assert result.заказы == ()
+    assert store.забрать_события() == ()
+
+
+def test_consumer_sends_review_state_and_missing_ledger_record_to_manual_review(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store, "deal-review")
+    _queue(store, "deal-missing", event_type="ITEM_SENT", status="sent")
+    result = _consumer(store, {
+        "deal-review": _record("deal-review", fulfillment="manual_review"),
+    }, (_product(),)).обработать(2)
+
+    assert (result.завершено, result.ручная_проверка) == (0, 2)
+    assert store.забрать_события() == ()
+
+
+def test_consumer_sends_mapping_conflict_and_unknown_status_to_manual_review(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store, "deal-conflict")
+    _queue(store, "deal-unknown", event_type="DEAL_STATUS_CHANGED", status="unknown")
+    conflict = _record("deal-conflict") | {"mapping_conflict": True}
+    result = _consumer(store, {
+        "deal-conflict": conflict,
+        "deal-unknown": _record("deal-unknown"),
+    }, (_product(),)).обработать(2)
+
+    assert (result.завершено, result.ручная_проверка) == (0, 2)
+
+
+def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+    consumer = PlayerokInboxConsumer(
+        store,
+        загрузить_ledger=lambda: (_ for _ in ()).throw(OSError("offline")),
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.отложено) == (1, 1)
+    assert store.забрать_события(1)[0].заказ_id == "deal-1"
+
+
+def test_playerok_consumer_leaves_other_marketplace_events_untouched(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    other = ТорговоеСобытие("FunPay", "fp-event", "paid", "fp-key", "fp-order")
+    store.принять_событие(other)
+    _queue(store)
+
+    result = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(10)
+
+    assert result.проверено == 1
+    assert result.завершено == 1
+    claimed = store.забрать_события(1, источник="FunPay")
+    assert claimed == (other,)
