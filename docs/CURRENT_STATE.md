@@ -8,6 +8,7 @@
 ### Durable очередь задач — 2026-12-01
 
 - Добавлен `services/sqlite_task_queue.py`: прикладная реализация `ОчередьЗадач` поверх проверенного SQLite durable inbox v5 без изменения schema и без подключения к runtime worker.
+- Локальный fake-магазин переключён с прямых вызовов inbox на `SQLiteОчередьЗадач`, включая enqueue, claim, ACK, defer, manual-review и recovery; real marketplace/runtime handlers не менялись.
 - Поддержаны source namespace, идемпотентная постановка нормализованного события, lease claim/fencing, продление, завершение, defer, ручная проверка и возврат только истёкших claims. Произвольный payload и исполнение задач отсутствуют.
 - Синтетические проверки очереди/SQLite ядра: 68 passed; полный набор: 1 841 passed, 2 skipped. Compileall и `git diff --check` прошли. Тесты подтвердили restart persistence, дедупликацию, повтор после defer и отказ stale claim.
 - Риск: production worker, расписание backoff и интеграция с адаптерами не добавлены; очередь не имеет права на внешние операции. Откат — удалить модуль очереди, тесты и соответствующие записи документации; схема БД и runtime не менялись.

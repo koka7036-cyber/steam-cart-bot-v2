@@ -2,6 +2,7 @@
 import pytest
 
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
 from tests.fakes.local_shop import (
     ЛокальнаяВыдача,
@@ -32,6 +33,7 @@ def магазин(path, *, outcomes=None, clock=None):
 
 def test_duplicate_paid_event_delivers_once_and_consumes_reserved_unit(tmp_path):
     store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    assert isinstance(shop.очередь, SQLiteОчередьЗадач)
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("order-1")
     market.добавить(paid)
@@ -132,43 +134,41 @@ def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
 def test_persisted_unprocessed_marketplace_event_resumes_after_restart(tmp_path):
     path = tmp_path / "shop.sqlite3"
     now = [100.0]
-    store, _, _, _ = магазин(path, clock=lambda: now[0])
+    store, _, _, initial_shop = магазин(path, clock=lambda: now[0])
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("pending-restart")
-    assert store.принять_событие(paid.событие) is True
-    (old_claim,) = store.забрать_события(1)
+    assert initial_shop.очередь.поставить(paid.событие) is True
+    (old_claim,) = initial_shop.очередь.забрать(1)
     assert old_claim == paid.событие
 
     restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
         path, clock=lambda: now[0],
     )
     now[0] = 161.0
-    assert restarted_store.восстановить_прерванные_события() == 1
+    assert restarted_shop.очередь.восстановить_истёкшие() == 1
     restarted_market.повторить(paid)
 
     assert restarted_shop.обработать_следующее() == "delivered"
     assert restarted_delivery.вызовы == 1
-    assert restarted_store.завершить_событие(
-        "FakeMarket", paid.событие.идентификатор, claim_token=old_claim.claim_token,
-    ) is False
+    assert restarted_shop.очередь.завершить(old_claim) is False
 
 
 def test_restart_recovers_event_from_saved_order_without_platform_replay(tmp_path):
     path = tmp_path / "shop.sqlite3"
     now = [100.0]
-    store, _, _, _ = магазин(path, clock=lambda: now[0])
+    store, _, _, initial_shop = магазин(path, clock=lambda: now[0])
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("order-saved-before-crash")
     store.создать(paid.заказ, 1)
-    store.принять_событие(paid.событие)
-    (old_claim,) = store.забрать_события()
+    initial_shop.очередь.поставить(paid.событие)
+    (old_claim,) = initial_shop.очередь.забрать()
     assert old_claim == paid.событие
 
     restarted_store, _, restarted_delivery, restarted_shop = магазин(
         path, clock=lambda: now[0],
     )
     now[0] = 161.0
-    restarted_store.восстановить_прерванные_события()
+    restarted_shop.очередь.восстановить_истёкшие()
 
     assert restarted_shop.обработать_следующее() == "delivered"
     assert restarted_delivery.вызовы == 1

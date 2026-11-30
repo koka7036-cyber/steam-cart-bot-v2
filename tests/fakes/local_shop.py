@@ -13,6 +13,7 @@ from services.sqlite_trading_store import (
     НедостаточноЕдиниц,
     SQLiteТорговоеХранилище,
 )
+from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.trading_core import (
     Выдача,
     Заказ,
@@ -87,13 +88,14 @@ class ЛокальныйМагазин:
         self.хранилище = хранилище
         self.площадка = площадка
         self.выдача = выдача
+        self.очередь = SQLiteОчередьЗадач(хранилище, namespace="FakeMarket")
 
     def обработать_следующее(self) -> str:
         incoming = self.площадка.получить_событие()
         duplicate = False
         if incoming is not None:
-            duplicate = not self.хранилище.принять_событие(incoming.событие)
-        claimed = self.хранилище.забрать_события(1)
+            duplicate = not self.очередь.поставить(incoming.событие)
+        claimed = self.очередь.забрать(1)
         if not claimed:
             return "повтор_игнорирован" if duplicate else "очередь_пуста"
         event = claimed[0]
@@ -149,16 +151,10 @@ class ЛокальныйМагазин:
         return result.состояние.value
 
     def _завершить(self, event: ТорговоеСобытие) -> bool:
-        return self.хранилище.завершить_событие(
-            event.источник, event.идентификатор, claim_token=event.claim_token,
-        )
+        return self.очередь.завершить(event)
 
     def _на_проверку(self, event: ТорговоеСобытие) -> bool:
-        return self.хранилище.отправить_событие_на_проверку(
-            event.источник, event.идентификатор, claim_token=event.claim_token,
-        )
+        return self.очередь.отправить_на_проверку(event)
 
     def _отложить(self, event: ТорговоеСобытие) -> bool:
-        return self.хранилище.отложить_событие(
-            event.источник, event.идентификатор, claim_token=event.claim_token,
-        )
+        return self.очередь.отложить(event)
