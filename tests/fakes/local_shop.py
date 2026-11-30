@@ -189,11 +189,14 @@ class ЛокальныйМагазин:
             self._перевести_или_потерять(self._завершить(event))
             return "ожидает_оплаты"
         if event.тип in {"cancelled", "refunded"}:
+            target = СостояниеЗаказа.ОТМЕНЁН if event.тип == "cancelled" else СостояниеЗаказа.ВОЗВРАТ
+            if order.состояние is not target:
+                self._перевести_или_потерять(self._на_проверку(event))
+                return "требуется_проверка"
             reserve = self.хранилище.получить_резерв_заказа(order.площадка, order.идентификатор)
             if reserve is None:
                 self._перевести_или_потерять(self._завершить(event))
                 return "отмена_без_резерва"
-            target = СостояниеЗаказа.ОТМЕНЁН if event.тип == "cancelled" else СостояниеЗаказа.ВОЗВРАТ
             try:
                 self.хранилище.освободить_резерв(reserve.идентификатор, подтверждённое_состояние=target)
             except КонфликтРезервирования:
