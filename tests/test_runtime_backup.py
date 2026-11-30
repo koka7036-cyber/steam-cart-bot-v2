@@ -10,6 +10,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import pytest
 
 import runtime_backup as backup
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.trading_core import Заказ, СостояниеЗаказа
 
 
 PASSPHRASE = "synthetic-test-backup-passphrase-0123456789"
@@ -46,6 +48,29 @@ def test_encrypted_backup_round_trip_hides_names_and_contents(tmp_path):
     assert result["files"] == 2
     assert (restored / "funpay_config.json").read_bytes() == (runtime / "funpay_config.json").read_bytes()
     assert (restored / "nested" / "products.json").read_bytes() == (runtime / "nested" / "products.json").read_bytes()
+
+
+def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
+    runtime = tmp_path / "sqlite-runtime"
+    runtime.mkdir()
+    database_path = runtime / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-set", ["opaque-unit-1", "opaque-unit-2"])
+    order = Заказ("FunPay", "order-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "funpay:order-1")
+    reserve = store.создать(order, 1)
+    backup_file = tmp_path / "sqlite-runtime.scbkp"
+    restored_dir = tmp_path / "sqlite-restored"
+
+    created = backup.create_backup(runtime, backup_file, PASSPHRASE)
+    assert created["files"] == 1
+    assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1
+    restored = backup.restore_backup(backup_file, restored_dir, PASSPHRASE)
+
+    assert restored["files"] == 1
+    recovered = SQLiteТорговоеХранилище(restored_dir / "trading.sqlite3")
+    assert recovered.получить(reserve.идентификатор) == reserve
+    assert recovered.свободные_единицы("steam-set") == ("opaque-unit-2",)
+    assert recovered.проверить_целостность().здорово is True
 
 
 def test_wrong_passphrase_and_tampering_fail_before_restore(tmp_path):

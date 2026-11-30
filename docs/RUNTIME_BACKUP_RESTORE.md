@@ -1,60 +1,40 @@
-# Offline runtime backup and restore
+# Офлайн-резервирование и восстановление runtime-данных
 
-`runtime_backup.py` is a manual, offline tool for making a portable encrypted
-copy of the bot's runtime data. It is not called by the bot, watchdog, updater,
-or any sale/delivery workflow. The updater's deployment backup remains a
-separate mechanism for application files.
+`runtime_backup.py` — ручная офлайн-утилита для создания переносимой зашифрованной копии runtime-данных бота. Она не вызывается ботом, watchdog, updater или торговыми сценариями. Резерв updater содержит только файлы приложения и не заменяет резерв runtime-данных.
 
-## Requirements
+## Требования и защита пароля
 
-For a new Windows setup, `setup_windows.ps1` installs `requirements.txt`, which
-includes `cryptography`. The updater deliberately does not install Python
-packages; on an existing installation, install only the additional backup
-dependency before use:
+Для новой установки Windows `setup_windows.ps1` устанавливает `requirements.txt`, в котором есть `cryptography`. В существующей установке updater не добавляет Python-зависимости; перед запуском установите библиотеку отдельно:
 
 ```powershell
 py -3 -m pip install "cryptography>=41.0"
 ```
 
-Choose a passphrase made from at least 32 randomly generated characters and
-store it separately from the backup. Store the encrypted backup offline and
-outside the source repository. The tool does not save or log the passphrase.
-It derives a key with Scrypt and encrypts/authenticates the archive with
-AES-GCM. The salt and nonce are random for each backup; the authenticated
-header is part of the encrypted format.
+Используйте парольную фразу из не менее чем 32 случайных символов и храните её отдельно от архива. Архив держите офлайн и вне каталога исходного кода. Утилита не сохраняет и не записывает пароль в журнал. Для ключа используется Scrypt, архив шифруется и аутентифицируется через AES-GCM; соль и nonce генерируются отдельно для каждого архива.
 
-References: [AESGCM](https://cryptography.io/en/latest/hazmat/primitives/aead/#cryptography.hazmat.primitives.ciphers.aead.AESGCM),
-[Scrypt](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#scrypt).
+Справка: [AESGCM](https://cryptography.io/en/latest/hazmat/primitives/aead/#cryptography.hazmat.primitives.ciphers.aead.AESGCM), [Scrypt](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#scrypt).
 
-## Create and verify
+## Создание и проверка копии
 
-Stop the bot and watchdog first, and use the actual runtime data directory
-identified by the local installation. Keep the backup outside that directory.
-The tool refuses to overwrite an existing backup.
+Сначала остановите бот и watchdog. Укажите фактический runtime-каталог этой установки и сохраните архив за его пределами. Утилита откажется перезаписывать существующий файл архива.
 
 ```powershell
-py -3 runtime_backup.py create --data-dir "<runtime-data-directory>" --output "<offline-backup.scbkp>" --offline-confirmed
-py -3 runtime_backup.py verify --backup "<offline-backup.scbkp>"
+py -3 runtime_backup.py create --data-dir "<каталог-runtime-данных>" --output "<офлайн-копия.scbkp>" --offline-confirmed
+py -3 runtime_backup.py verify --backup "<офлайн-копия.scbkp>"
 ```
 
-The passphrase is requested interactively and must be entered twice on create.
-The backup is limited to 128 MiB and 10,000 regular files. Symlinks, unsafe
-paths and files that change during the copy are rejected. Filenames and file
-contents are inside the authenticated encrypted payload.
+При создании пароль запрашивается интерактивно дважды. Размер копии ограничен 128 МиБ и 10 000 обычных файлов. Символические ссылки, небезопасные пути и файлы, изменившиеся во время чтения, отклоняются. Имена и содержимое файлов находятся внутри аутентифицированного зашифрованного архива.
 
-## Restore
+Если SQLite торгового ядра размещена внутри указанного runtime-каталога, остановленная база включается в тот же зашифрованный архив как обычный файл. В тесте на disposable базе подтверждено создание архива, его проверка, восстановление в новый каталог, повторное открытие SQLite и сохранение резерва, свободного остатка и проверяемой целостности. Производственная база этим тестом не затрагивалась.
 
-Restore creates a **new** directory and refuses to overwrite an existing one.
-Restore into a separate, stopped installation or staging location first; do
-not point it at the active data directory. Review the restored files and
-perform installation-specific recovery manually after validating the result.
+## Восстановление
+
+Восстановление создаёт **новый** каталог и отказывается перезаписывать существующий. Сначала восстанавливайте в отдельную остановленную установку или staging-каталог; не указывайте активный runtime-каталог. После этого вручную проверьте восстановленные файлы и выполните необходимые для установки действия.
 
 ```powershell
-py -3 runtime_backup.py restore --backup "<offline-backup.scbkp>" --destination "<new-staging-directory>" --restore-confirmed
+py -3 runtime_backup.py restore --backup "<офлайн-копия.scbkp>" --destination "<новый-staging-каталог>" --restore-confirmed
 ```
 
-The command authenticates the complete backup and checks each file's size and
-SHA-256 digest before writing. It does not contact Steam, FunPay, Telegram,
-Playerok, or any provider, and does not alter order states or enable delivery.
-No live runtime data has been backed up or restored as part of adding this
-tool; verify the procedure with disposable test data before relying on it.
+Команда аутентифицирует архив целиком и перед записью сверяет размер и SHA-256 каждого файла. Она не подключается к Steam, FunPay, Telegram, Playerok или поставщикам, не меняет состояние заказов и не включает выдачу. Автоматическое переключение runtime на восстановленную SQLite базу не реализовано.
+
+Тестируется только disposable тестовая база. Ни фактические runtime-данные, ни production-копия не резервировались и не восстанавливались; перед эксплуатацией процедуру следует проверить на отдельной тестовой установке.
