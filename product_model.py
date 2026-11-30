@@ -32,6 +32,8 @@ class Product:
     risk_level: str
     funpay_lot_id: str | None = None
     funpay_sets_per_item: int | None = None
+    playerok_item_id: str | None = None
+    playerok_sets_per_item: int | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -93,6 +95,21 @@ class Product:
             if numeric_lot_id <= 0:
                 raise ValueError("FunPay lot ID must be positive")
             object.__setattr__(self, "funpay_lot_id", str(numeric_lot_id))
+
+        playerok_item_id = self.playerok_item_id
+        playerok_sets = self.playerok_sets_per_item
+        if playerok_item_id is None and playerok_sets is None:
+            pass
+        elif (
+            not isinstance(playerok_item_id, str)
+            or not playerok_item_id.strip()
+            or playerok_item_id != playerok_item_id.strip()
+            or len(playerok_item_id) > 256
+            or isinstance(playerok_sets, bool)
+            or not isinstance(playerok_sets, int)
+            or playerok_sets not in {1, 5}
+        ):
+            raise ValueError("Playerok item binding requires an exact item ID and set size 1 or 5")
 
         object.__setattr__(self, "purchase_price", purchase_price)
         object.__setattr__(self, "sale_price", sale_price)

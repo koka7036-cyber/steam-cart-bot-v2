@@ -42,6 +42,8 @@ def _from_dict(data: object) -> Product:
             risk_level=data["risk_level"],
             funpay_lot_id=data.get("funpay_lot_id"),
             funpay_sets_per_item=data.get("funpay_sets_per_item"),
+            playerok_item_id=data.get("playerok_item_id"),
+            playerok_sets_per_item=data.get("playerok_sets_per_item"),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ValueError("invalid product record") from exc
@@ -73,6 +75,9 @@ def load_catalog(path: str | Path) -> tuple[Product, ...]:
     lot_ids = [item.funpay_lot_id for item in products if item.funpay_lot_id is not None]
     if len(lot_ids) != len(set(lot_ids)):
         raise ValueError("catalog binds a FunPay lot to multiple products")
+    playerok_ids = [item.playerok_item_id for item in products if item.playerok_item_id is not None]
+    if len(playerok_ids) != len(set(playerok_ids)):
+        raise ValueError("catalog binds a Playerok item to multiple products")
     return products
 
 
@@ -84,6 +89,9 @@ def save_catalog(path: str | Path, products: tuple[Product, ...] | list[Product]
     lot_ids = [item.funpay_lot_id for item in values if item.funpay_lot_id is not None]
     if len(lot_ids) != len(set(lot_ids)):
         raise ValueError("catalog binds a FunPay lot to multiple products")
+    playerok_ids = [item.playerok_item_id for item in values if item.playerok_item_id is not None]
+    if len(playerok_ids) != len(set(playerok_ids)):
+        raise ValueError("catalog binds a Playerok item to multiple products")
     try:
         contents = json.dumps([_to_dict(item) for item in values], ensure_ascii=False, indent=2).encode("utf-8")
     except (TypeError, ValueError) as exc:
@@ -148,11 +156,36 @@ def set_funpay_lot_binding(
         current.product_id, current.category, current.name, current.source,
         current.source_product_id, current.purchase_price, current.sale_price,
         current.currency, current.quantity, current.delivery_method, current.risk_level,
-        lot_id, sets_per_item,
+        lot_id, sets_per_item, current.playerok_item_id, current.playerok_sets_per_item,
     )
     if lot_id is not None and any(
         item.product_id != product_id and item.funpay_lot_id == updated.funpay_lot_id
         for item in values
     ):
         raise ValueError("FunPay lot is already bound to another product")
+    return tuple(updated if item.product_id == product_id else item for item in values)
+
+
+def set_playerok_item_binding(
+    products: tuple[Product, ...] | list[Product],
+    product_id: str,
+    item_id: str | None,
+    sets_per_item: int | None,
+) -> tuple[Product, ...]:
+    """Set or remove one exact Playerok listing mapping in the local catalog."""
+    values = tuple(products)
+    current = next((item for item in values if item.product_id == product_id), None)
+    if current is None:
+        raise ValueError("product ID not found")
+    updated = Product(
+        current.product_id, current.category, current.name, current.source,
+        current.source_product_id, current.purchase_price, current.sale_price,
+        current.currency, current.quantity, current.delivery_method, current.risk_level,
+        current.funpay_lot_id, current.funpay_sets_per_item, item_id, sets_per_item,
+    )
+    if item_id is not None and any(
+        item.product_id != product_id and item.playerok_item_id == updated.playerok_item_id
+        for item in values
+    ):
+        raise ValueError("Playerok item is already bound to another product")
     return tuple(updated if item.product_id == product_id else item for item in values)

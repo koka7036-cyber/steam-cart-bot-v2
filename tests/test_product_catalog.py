@@ -91,6 +91,17 @@ def test_funpay_lot_binding_rejects_duplicate_after_lot_id_normalization():
         set_funpay_lot_binding((first, second), "p2", "00123456", 5)
 
 
+def test_playerok_binding_round_trips_and_requires_unique_exact_listing_id(tmp_path):
+    from product_catalog import set_playerok_item_binding
+    first, second = product("p1"), product("p2")
+    updated = set_playerok_item_binding((first, second), "p1", "listing-A", 5)
+    path = tmp_path / "catalog.json"
+    save_catalog(path, updated)
+    assert load_catalog(path)[0].playerok_item_id == "listing-A"
+    with pytest.raises(ValueError, match="already bound"):
+        set_playerok_item_binding(updated, "p2", "listing-A", 1)
+
+
 def test_failed_catalog_replace_preserves_original_and_cleans_temporary_file(tmp_path, monkeypatch):
     import product_catalog
 

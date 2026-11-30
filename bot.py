@@ -985,6 +985,7 @@ from notifications import отправить_телеграм
 from product_model import Product
 from product_catalog import (
     load_catalog, remove_product, save_catalog, set_funpay_lot_binding,
+    set_playerok_item_binding,
     update_product, upsert_product,
 )
 from integrations.funpay_cardinal.steam_cart_bridge import (
@@ -4102,6 +4103,8 @@ def catalog_update_cmd(message):
                 parts[7].strip(), int(parts[8].strip()), parts[9].strip(), parts[10].strip(),
                 existing.funpay_lot_id if existing else None,
                 existing.funpay_sets_per_item if existing else None,
+                existing.playerok_item_id if existing else None,
+                existing.playerok_sets_per_item if existing else None,
             )
             save_catalog(PRODUCTS_FILE, update_product(products, product))
             audit_ok = _append_catalog_audit("update", product.product_id, message.from_user.id)
@@ -4135,7 +4138,8 @@ def catalog_quantity_set_cmd(message):
             updated = Product(existing.product_id, existing.category, existing.name, existing.source,
                               existing.source_product_id, existing.purchase_price, existing.sale_price,
                               existing.currency, quantity, existing.delivery_method, existing.risk_level,
-                              existing.funpay_lot_id, existing.funpay_sets_per_item)
+                              existing.funpay_lot_id, existing.funpay_sets_per_item,
+                              existing.playerok_item_id, existing.playerok_sets_per_item)
             save_catalog(PRODUCTS_FILE, update_product(products, updated))
             audit_ok = _append_catalog_audit("quantity_set", product_id, message.from_user.id, {"quantity": quantity})
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
@@ -4196,6 +4200,60 @@ def catalog_funpay_bind_cmd(message):
         bot.send_message(
             message.chat.id,
             "⚠️ Привязка не изменена: проверь product ID, числовой lot ID, размер набора (1/5) и уникальность лота.",
+            reply_markup=build_admin_keyboard(),
+        )
+
+
+@bot.message_handler(commands=["catalog_playerok_bind"])
+def catalog_playerok_bind_cmd(message):
+    """Изменить только явную локальную привязку объявления Playerok."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    parts = message.text.partition(" ")[2].split("|") if message.text else []
+    removing = len(parts) == 3 and parts[1].strip().lower() == "remove"
+    if (removing and parts[2].strip() != "CONFIRM") or (
+        not removing and (len(parts) != 4 or parts[3].strip() != "CONFIRM")
+    ):
+        bot.send_message(
+            message.chat.id,
+            "Формат: /catalog_playerok_bind product_id|item_id|1-or-5|CONFIRM или product_id|remove|CONFIRM",
+            reply_markup=build_admin_keyboard(),
+        )
+        return
+    product_id = parts[0].strip()
+    item_id = None if removing else parts[1].strip()
+    try:
+        sets_per_item = None if removing else int(parts[2].strip())
+        with catalog_lock:
+            products = load_catalog(PRODUCTS_FILE)
+            updated = set_playerok_item_binding(products, product_id, item_id, sets_per_item)
+            save_catalog(PRODUCTS_FILE, updated)
+            saved_product = next(item for item in updated if item.product_id == product_id)
+            audit_ok = _append_catalog_audit(
+                "playerok_item_unbind" if removing else "playerok_item_bind",
+                product_id,
+                message.from_user.id,
+                {"removed": True} if removing else {
+                    "item_id": saved_product.playerok_item_id,
+                    "sets_per_item": saved_product.playerok_sets_per_item,
+                },
+            )
+        warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
+        outcome = "Привязка удалена" if removing else (
+            f"Объявление Playerok {saved_product.playerok_item_id}, "
+            f"размер набора {saved_product.playerok_sets_per_item}"
+        )
+        bot.send_message(
+            message.chat.id,
+            f"✅ {outcome} записана только в локальный каталог товара <code>{_safe_html_text(product_id)}</code>. "
+            f"Объявление Playerok не изменено, резерв и выдача не запускались.{warning}",
+            reply_markup=build_admin_keyboard(), parse_mode="HTML",
+        )
+    except (OSError, ValueError, ArithmeticError, TypeError):
+        bot.send_message(
+            message.chat.id,
+            "⚠️ Привязка не изменена: проверь product ID, точный item ID, размер набора (1/5) и уникальность объявления.",
             reply_markup=build_admin_keyboard(),
         )
 
@@ -4312,7 +4370,8 @@ def catalog_price_set_cmd(message):
             updated = Product(existing.product_id, existing.category, existing.name, existing.source,
                               existing.source_product_id, purchase_price, sale_price,
                               existing.currency, existing.quantity, existing.delivery_method, existing.risk_level,
-                              existing.funpay_lot_id, existing.funpay_sets_per_item)
+                              existing.funpay_lot_id, existing.funpay_sets_per_item,
+                              existing.playerok_item_id, existing.playerok_sets_per_item)
             save_catalog(PRODUCTS_FILE, update_product(products, updated))
             audit_ok = _append_catalog_audit("price_set", product_id, message.from_user.id, {"purchase_price": str(purchase_price), "sale_price": str(sale_price)})
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."

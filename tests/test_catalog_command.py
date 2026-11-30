@@ -168,6 +168,50 @@ def test_catalog_funpay_bind_updates_only_local_metadata_and_audits(monkeypatch)
     assert "выдач" in outputs[-1].lower()
 
 
+def test_catalog_playerok_bind_updates_only_local_metadata_and_audits(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    original = _product()
+    saved = []
+    audit = []
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (original,))
+    monkeypatch.setattr(bot, "save_catalog", lambda path, values: saved.append((path, tuple(values))))
+    monkeypatch.setattr(bot, "_append_catalog_audit", lambda *args: audit.append(args) or True)
+    monkeypatch.setattr(bot, "save_json", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("runtime JSON write")))
+    monkeypatch.setattr(bot, "send_trade_offer", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("Steam POST")))
+    message = _message()
+    message.text = "/catalog_playerok_bind p1|listing-1|5|CONFIRM"
+
+    bot.catalog_playerok_bind_cmd(message)
+
+    assert saved[0][1][0].playerok_item_id == "listing-1"
+    assert saved[0][1][0].playerok_sets_per_item == 5
+    assert audit == [("playerok_item_bind", "p1", 42, {"item_id": "listing-1", "sets_per_item": 5})]
+    assert "не изменено" in outputs[-1]
+
+
+def test_catalog_quantity_and_price_updates_preserve_both_marketplace_bindings(monkeypatch):
+    _prepare(monkeypatch)
+    original = Product("p1", "cards", "Card", "local", "src", 10, 20, "RUB", 3,
+                       "manual", "low", "123456", 5, "listing-1", 1)
+    saved = []
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (original,))
+    monkeypatch.setattr(bot, "save_catalog", lambda _path, values: saved.append(tuple(values)))
+    monkeypatch.setattr(bot, "_append_catalog_audit", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(bot, "send_trade_offer", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("Steam POST")))
+
+    quantity_message = _message()
+    quantity_message.text = "/catalog_quantity_set p1|9"
+    bot.catalog_quantity_set_cmd(quantity_message)
+    price_message = _message()
+    price_message.text = "/catalog_price_set p1|11|21"
+    bot.catalog_price_set_cmd(price_message)
+
+    assert len(saved) == 2
+    for rows in saved:
+        assert rows[0].funpay_lot_id == "123456"
+        assert rows[0].playerok_item_id == "listing-1"
+
+
 def test_catalog_funpay_bind_reports_and_audits_canonical_lot_id(monkeypatch):
     outputs = _prepare(monkeypatch)
     original = _product()

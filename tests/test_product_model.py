@@ -127,3 +127,15 @@ def test_product_rejects_invalid_or_incomplete_funpay_binding(funpay_lot_id, fun
 def test_product_normalizes_numeric_funpay_lot_id():
     product = make_product(funpay_lot_id="000123", funpay_sets_per_item=1)
     assert product.funpay_lot_id == "123"
+
+
+def test_product_accepts_explicit_playerok_item_binding():
+    product = make_product(playerok_item_id="item-123", playerok_sets_per_item=5)
+    assert product.playerok_item_id == "item-123"
+    assert product.playerok_sets_per_item == 5
+
+
+@pytest.mark.parametrize("values", [("item", None), (None, 1), (" ", 1), ("item", 2)])
+def test_product_rejects_invalid_playerok_binding(values):
+    with pytest.raises(ValueError, match="Playerok"):
+        make_product(playerok_item_id=values[0], playerok_sets_per_item=values[1])
