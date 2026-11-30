@@ -10,7 +10,13 @@ from services.sqlite_trading_store import (
     ОшибкаТорговогоХранилища,
     SQLiteТорговоеХранилище,
 )
-from services.trading_core import Заказ, СостояниеЗаказа, СостояниеРезерва
+from services.trading_core import (
+    Выдача,
+    Заказ,
+    СостояниеЗаказа,
+    СостояниеРезерва,
+    СостояниеВыдачи,
+)
 
 
 def заказ(order_id: str, *, product_id: str = "steam-set", quantity: int = 1) -> Заказ:
@@ -168,7 +174,7 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 1
+    assert first.версия_схемы() == second.версия_схемы() == 2
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 301, True])
@@ -235,7 +241,156 @@ def test_integrity_check_detects_orphaned_reserved_inventory_unit(tmp_path):
     report = store.проверить_целостность()
 
     assert report.здорово is False
-    assert "обособленная зарезервированная единица" in report.ошибки
+    assert "обособленная единица резерва или выдачи" in report.ошибки
+
+
+def test_v1_schema_migrates_to_v2_without_losing_inventory_or_reservations(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["asset-1", "asset-2"])
+    reserve = store.создать(заказ("legacy-order"), 1)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE delivery_attempts")
+        connection.execute("PRAGMA user_version = 1")
+
+    migrated = SQLiteТорговоеХранилище(path)
+
+    assert migrated.версия_схемы() == 2
+    assert migrated.получить_резерв(reserve.идентификатор) == reserve
+    assert migrated.свободные_единицы("steam-set") == ("asset-2",)
+    assert migrated.проверить_целостность().здорово is True
+
+
+def _оплаченный_резерв(store, order_id="delivery-order"):
+    store.добавить_единицы("steam-set", ["delivery-unit"])
+    order = заказ(order_id)
+    reserve = store.создать(order, 1)
+    return order, reserve
+
+
+def test_delivery_attempt_is_created_once_and_requires_same_idempotency_key(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    order, reserve = _оплаченный_резерв(store)
+
+    attempt, should_send = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+    repeated, should_send_again = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+
+    assert attempt.состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+    assert repeated == attempt
+    assert should_send is True
+    assert should_send_again is False
+    with pytest.raises(КонфликтРезервирования):
+        store.начать_выдачу(order, reserve.идентификатор, "different-key")
+
+
+def test_confirmed_delivery_consumes_stock_and_is_idempotent(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    order, reserve = _оплаченный_резерв(store)
+    attempt, _ = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+    delivered = Выдача(
+        attempt.идентификатор,
+        attempt.заказ_id,
+        attempt.резерв_id,
+        attempt.ключ_идемпотентности,
+        СостояниеВыдачи.ВЫПОЛНЕНА,
+    )
+
+    assert store.зафиксировать_результат_выдачи(delivered) is True
+    assert store.зафиксировать_результат_выдачи(delivered) is False
+    assert store.получить_заказ("Тест", "delivery-order").состояние is СостояниеЗаказа.ВЫДАН
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.ИСПОЛЬЗОВАН
+    assert store.свободные_единицы("steam-set") == ()
+    assert store.проверить_целостность().здорово is True
+
+
+def test_delivery_result_rolls_back_all_state_changes_on_inventory_mismatch(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    order, reserve = _оплаченный_резерв(store)
+    attempt, _ = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+    result = Выдача(
+        attempt.идентификатор,
+        attempt.заказ_id,
+        attempt.резерв_id,
+        attempt.ключ_идемпотентности,
+        СостояниеВыдачи.ВЫПОЛНЕНА,
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE inventory_units SET state = 'available' WHERE unit_id = 'delivery-unit'")
+
+    with pytest.raises(ОшибкаТорговогоХранилища, match="расходится"):
+        store.зафиксировать_результат_выдачи(result)
+
+    assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+    assert store.получить_заказ("Тест", "delivery-order").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+
+
+@pytest.mark.parametrize(
+    ("delivery_state", "order_state"),
+    (
+        (СостояниеВыдачи.НЕИЗВЕСТНО, СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА),
+        (СостояниеВыдачи.ОШИБКА, СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА),
+        (СостояниеВыдачи.РУЧНАЯ_ПРОВЕРКА, СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА),
+    ),
+)
+def test_non_success_delivery_keeps_stock_locked_and_blocks_retry(tmp_path, delivery_state, order_state):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    order, reserve = _оплаченный_резерв(store)
+    attempt, should_send = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+    result = Выдача(
+        attempt.идентификатор,
+        attempt.заказ_id,
+        attempt.резерв_id,
+        attempt.ключ_идемпотентности,
+        delivery_state,
+    )
+
+    assert should_send is True
+    assert store.зафиксировать_результат_выдачи(result) is True
+    retry, should_send_again = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+
+    assert retry.состояние is delivery_state
+    assert should_send_again is False
+    assert store.получить_заказ("Тест", "delivery-order").состояние is order_state
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.РУЧНАЯ_ПРОВЕРКА
+    assert store.свободные_единицы("steam-set") == ()
+    assert store.проверить_целостность().здорово is True
+
+
+def test_interrupted_delivery_is_recovered_as_unknown_and_never_retried(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    order, reserve = _оплаченный_резерв(store)
+    attempt, should_send = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+    assert should_send is True
+
+    restarted = SQLiteТорговоеХранилище(path)
+    assert restarted.восстановить_прерванные_выдачи() == 1
+    assert restarted.восстановить_прерванные_выдачи() == 0
+    recovered, should_send_after_restart = restarted.начать_выдачу(
+        order, reserve.идентификатор, "delivery:delivery-order"
+    )
+
+    assert recovered.идентификатор == attempt.идентификатор
+    assert recovered.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert should_send_after_restart is False
+    assert restarted.получить_заказ("Тест", "delivery-order").состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert restarted.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.РУЧНАЯ_ПРОВЕРКА
+
+
+def test_recovery_rolls_back_when_reserved_inventory_is_inconsistent(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    order, reserve = _оплаченный_резерв(store)
+    attempt, _ = store.начать_выдачу(order, reserve.идентификатор, "delivery:delivery-order")
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE inventory_units SET state = 'available' WHERE unit_id = 'delivery-unit'")
+
+    with pytest.raises(ОшибкаТорговогоХранилища, match="расходится"):
+        store.восстановить_прерванные_выдачи()
+
+    assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+    assert store.получить_заказ("Тест", "delivery-order").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
 
 
 def test_order_identifiers_with_control_characters_are_rejected(tmp_path):

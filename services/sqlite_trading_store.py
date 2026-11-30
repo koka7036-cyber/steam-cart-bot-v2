@@ -14,10 +14,17 @@ import sqlite3
 from collections.abc import Iterable, Iterator
 from uuid import uuid4
 
-from services.trading_core import Заказ, Резерв, СостояниеЗаказа, СостояниеРезерва
+from services.trading_core import (
+    Выдача,
+    Заказ,
+    Резерв,
+    СостояниеЗаказа,
+    СостояниеРезерва,
+    СостояниеВыдачи,
+)
 
 
-_ВЕРСИЯ_СХЕМЫ = 1
+_ВЕРСИЯ_СХЕМЫ = 2
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
 _СОСТОЯНИЯ_РЕЗЕРВА = {
@@ -25,6 +32,14 @@ _СОСТОЯНИЯ_РЕЗЕРВА = {
     "released": СостояниеРезерва.ОСВОБОЖДЁН,
     "consumed": СостояниеРезерва.ИСПОЛЬЗОВАН,
     "manual_review": СостояниеРезерва.РУЧНАЯ_ПРОВЕРКА,
+}
+_СОСТОЯНИЯ_ВЫДАЧИ = {
+    "pending": СостояниеВыдачи.ОЖИДАЕТ,
+    "sending": СостояниеВыдачи.ВЫПОЛНЯЕТСЯ,
+    "delivered": СостояниеВыдачи.ВЫПОЛНЕНА,
+    "unknown": СостояниеВыдачи.НЕИЗВЕСТНО,
+    "failed": СостояниеВыдачи.ОШИБКА,
+    "manual_review": СостояниеВыдачи.РУЧНАЯ_ПРОВЕРКА,
 }
 
 
@@ -169,7 +184,45 @@ class SQLiteТорговоеХранилище:
                 for statement in schema_statements:
                     connection.execute(statement)
                 connection.execute("PRAGMA user_version = 1")
-                version = _ВЕРСИЯ_СХЕМЫ
+                version = 1
+            if version < 2:
+                required_v1_tables = {
+                    "orders",
+                    "inventory_units",
+                    "reservations",
+                    "reservation_units",
+                    "audit_log",
+                }
+                existing_tables = {
+                    row["name"]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if not required_v1_tables.issubset(existing_tables):
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема торгового хранилища неполная; автоматическое исправление запрещено"
+                    )
+                connection.execute(
+                    """CREATE TABLE delivery_attempts (
+                        delivery_id TEXT PRIMARY KEY,
+                        order_platform TEXT NOT NULL,
+                        order_id TEXT NOT NULL,
+                        reservation_id TEXT NOT NULL REFERENCES reservations(reservation_id),
+                        idempotency_key TEXT NOT NULL UNIQUE,
+                        state TEXT NOT NULL CHECK (state IN (
+                            'pending', 'sending', 'delivered', 'unknown', 'failed', 'manual_review'
+                        )),
+                        FOREIGN KEY (order_platform, order_id)
+                            REFERENCES orders(platform, order_id),
+                        UNIQUE(order_platform, order_id)
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX delivery_attempts_by_state ON delivery_attempts(state, delivery_id)"
+                )
+                connection.execute("PRAGMA user_version = 2")
+                version = 2
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -183,6 +236,7 @@ class SQLiteТорговоеХранилище:
                     "reservations",
                     "reservation_units",
                     "audit_log",
+                    "delivery_attempts",
                 }
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
@@ -411,6 +465,269 @@ class SQLiteТорговоеХранилище:
         """Метод чтения из протокола менеджера резервов."""
         return self.получить_резерв(резерв_id)
 
+    def получить_резерв_заказа(self, площадка: str, заказ_id: str) -> Резерв | None:
+        safe_platform = _идентификатор(площадка, "Площадка")
+        safe_order_id = _идентификатор(заказ_id, "Идентификатор заказа")
+        with self._транзакция() as connection:
+            row = connection.execute(
+                """SELECT reservation_id FROM reservations
+                   WHERE order_platform = ? AND order_id = ?""",
+                (safe_platform, safe_order_id),
+            ).fetchone()
+            if row is None:
+                return None
+            return self._собрать_резерв(connection, row["reservation_id"])
+
+    def начать_выдачу(
+        self,
+        заказ: Заказ,
+        резерв_id: str,
+        ключ_идемпотентности: str,
+    ) -> tuple[Выдача, bool]:
+        """Создать durable intent; bool разрешает только первый вызов адаптера."""
+        if not isinstance(заказ, Заказ):
+            raise ValueError("Требуется нормализованный заказ")
+        safe_key = _идентификатор(ключ_идемпотентности, "Ключ выдачи", maximum=512)
+        safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        with self._транзакция(запись=True) as connection:
+            existing = connection.execute(
+                """SELECT * FROM delivery_attempts
+                   WHERE order_platform = ? AND order_id = ?""",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["reservation_id"] != safe_reserve_id
+                    or existing["idempotency_key"] != safe_key
+                ):
+                    raise КонфликтРезервирования("Повтор выдачи не совпадает с сохранённой попыткой")
+                return self._собрать_выдачу(existing), False
+
+            saved_order = connection.execute(
+                """SELECT product_id, quantity, state FROM orders
+                   WHERE platform = ? AND order_id = ?""",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            reserve = connection.execute(
+                """SELECT product_id, quantity, state FROM reservations
+                   WHERE reservation_id = ? AND order_platform = ? AND order_id = ?""",
+                (safe_reserve_id, заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if (
+                saved_order is None
+                or reserve is None
+                or saved_order["state"] != СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value
+                or reserve["state"] != "reserved"
+                or saved_order["product_id"] != заказ.товар_id
+                or saved_order["quantity"] != заказ.количество
+                or reserve["product_id"] != заказ.товар_id
+                or reserve["quantity"] != заказ.количество
+            ):
+                raise КонфликтРезервирования("Выдача разрешена только по точному активному резерву")
+
+            delivery = Выдача(
+                uuid4().hex,
+                f"{заказ.площадка}:{заказ.идентификатор}",
+                safe_reserve_id,
+                safe_key,
+                СостояниеВыдачи.ВЫПОЛНЯЕТСЯ,
+            )
+            try:
+                connection.execute(
+                    """INSERT INTO delivery_attempts(
+                           delivery_id, order_platform, order_id, reservation_id, idempotency_key, state
+                       ) VALUES (?, ?, ?, ?, ?, 'sending')""",
+                    (
+                        delivery.идентификатор,
+                        заказ.площадка,
+                        заказ.идентификатор,
+                        safe_reserve_id,
+                        safe_key,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования("Выдача для заказа уже зарегистрирована") from exc
+            self._аудит(
+                connection,
+                заказ.площадка,
+                заказ.идентификатор,
+                "delivery_started",
+                {"delivery_id": delivery.идентификатор, "reservation_id": safe_reserve_id},
+            )
+            return delivery, True
+
+    @staticmethod
+    def _собрать_выдачу(row: sqlite3.Row) -> Выдача:
+        return Выдача(
+            row["delivery_id"],
+            f"{row['order_platform']}:{row['order_id']}",
+            row["reservation_id"],
+            row["idempotency_key"],
+            _СОСТОЯНИЯ_ВЫДАЧИ[row["state"]],
+        )
+
+    def получить_выдачу(self, delivery_id: str) -> Выдача | None:
+        safe_id = _идентификатор(delivery_id, "Идентификатор выдачи")
+        with self._транзакция() as connection:
+            row = connection.execute(
+                "SELECT * FROM delivery_attempts WHERE delivery_id = ?", (safe_id,)
+            ).fetchone()
+            return self._собрать_выдачу(row) if row is not None else None
+
+    def получить_выдачу_заказа(self, площадка: str, заказ_id: str) -> Выдача | None:
+        safe_platform = _идентификатор(площадка, "Площадка")
+        safe_order_id = _идентификатор(заказ_id, "Идентификатор заказа")
+        with self._транзакция() as connection:
+            row = connection.execute(
+                """SELECT * FROM delivery_attempts
+                   WHERE order_platform = ? AND order_id = ?""",
+                (safe_platform, safe_order_id),
+            ).fetchone()
+            return self._собрать_выдачу(row) if row is not None else None
+
+    def зафиксировать_результат_выдачи(self, результат: Выдача) -> bool:
+        if not isinstance(результат, Выдача) or результат.состояние not in {
+            СостояниеВыдачи.ВЫПОЛНЕНА,
+            СостояниеВыдачи.НЕИЗВЕСТНО,
+            СостояниеВыдачи.ОШИБКА,
+            СостояниеВыдачи.РУЧНАЯ_ПРОВЕРКА,
+        }:
+            raise ValueError("Результат выдачи должен быть терминальным и проверенным")
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT * FROM delivery_attempts WHERE delivery_id = ?",
+                (результат.идентификатор,),
+            ).fetchone()
+            if row is None:
+                raise ОшибкаТорговогоХранилища("Попытка выдачи не найдена")
+            saved = self._собрать_выдачу(row)
+            if (
+                saved.заказ_id != результат.заказ_id
+                or saved.резерв_id != результат.резерв_id
+                or saved.ключ_идемпотентности != результат.ключ_идемпотентности
+            ):
+                raise КонфликтРезервирования("Результат выдачи не совпадает с сохранённым intent")
+            if saved.состояние == результат.состояние:
+                return False
+            if saved.состояние is not СостояниеВыдачи.ВЫПОЛНЯЕТСЯ:
+                raise КонфликтРезервирования("Терминальный результат выдачи нельзя переопределить")
+
+            platform, order_id = row["order_platform"], row["order_id"]
+            if результат.состояние is СостояниеВыдачи.ВЫПОЛНЕНА:
+                order_state = СостояниеЗаказа.ВЫДАН
+                reservation_state = "consumed"
+                unit_state = "consumed"
+                action = "delivery_confirmed"
+            elif результат.состояние is СостояниеВыдачи.НЕИЗВЕСТНО:
+                order_state = СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+                reservation_state = "manual_review"
+                unit_state = "manual_review"
+                action = "delivery_uncertain"
+            else:
+                order_state = СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
+                reservation_state = "manual_review"
+                unit_state = "manual_review"
+                action = "delivery_manual_review"
+
+            reserve_info = connection.execute(
+                "SELECT quantity, state FROM reservations WHERE reservation_id = ?",
+                (saved.резерв_id,),
+            ).fetchone()
+            if reserve_info is None or reserve_info["state"] != "reserved":
+                raise КонфликтРезервирования("Активный резерв выдачи изменился")
+
+            updated_delivery = connection.execute(
+                "UPDATE delivery_attempts SET state = ? WHERE delivery_id = ? AND state = 'sending'",
+                (результат.состояние.value, результат.идентификатор),
+            )
+            updated_order = connection.execute(
+                "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
+                (order_state.value, platform, order_id),
+            )
+            updated_reserve = connection.execute(
+                "UPDATE reservations SET state = ? WHERE reservation_id = ? AND state = 'reserved'",
+                (reservation_state, saved.резерв_id),
+            )
+            updated_units = connection.execute(
+                "UPDATE inventory_units SET state = ? WHERE reservation_id = ? AND state = 'reserved'",
+                (unit_state, saved.резерв_id),
+            )
+            if (
+                updated_delivery.rowcount != 1
+                or updated_order.rowcount != 1
+                or updated_reserve.rowcount != 1
+                or updated_units.rowcount != reserve_info["quantity"]
+            ):
+                raise ОшибкаТорговогоХранилища("Состояние заказа или складского резерва расходится с выдачей")
+            self._аудит(
+                connection,
+                platform,
+                order_id,
+                action,
+                {"delivery_id": saved.идентификатор, "reservation_id": saved.резерв_id},
+            )
+            return True
+
+    def восстановить_прерванные_выдачи(self) -> int:
+        """Закрыть interrupted intent как unknown, не повторяя внешний вызов."""
+        with self._транзакция(запись=True) as connection:
+            rows = connection.execute(
+                "SELECT * FROM delivery_attempts WHERE state = 'sending' ORDER BY delivery_id"
+            ).fetchall()
+            for row in rows:
+                platform, order_id = row["order_platform"], row["order_id"]
+                delivery_id, reserve_id = row["delivery_id"], row["reservation_id"]
+                reserve = connection.execute(
+                    "SELECT quantity, state FROM reservations WHERE reservation_id = ?",
+                    (reserve_id,),
+                ).fetchone()
+                order = connection.execute(
+                    "SELECT state FROM orders WHERE platform = ? AND order_id = ?",
+                    (platform, order_id),
+                ).fetchone()
+                if (
+                    reserve is None
+                    or reserve["state"] != "reserved"
+                    or order is None
+                    or order["state"] != СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value
+                ):
+                    raise ОшибкаТорговогоХранилища(
+                        "Нельзя безопасно восстановить выдачу с несогласованным заказом или резервом"
+                    )
+                updated_delivery = connection.execute(
+                    "UPDATE delivery_attempts SET state = 'unknown' WHERE delivery_id = ? AND state = 'sending'",
+                    (delivery_id,),
+                )
+                updated_order = connection.execute(
+                    "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
+                    (СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value, platform, order_id),
+                )
+                updated_reserve = connection.execute(
+                    "UPDATE reservations SET state = 'manual_review' WHERE reservation_id = ? AND state = 'reserved'",
+                    (reserve_id,),
+                )
+                updated_units = connection.execute(
+                    "UPDATE inventory_units SET state = 'manual_review' WHERE reservation_id = ? AND state = 'reserved'",
+                    (reserve_id,),
+                )
+                if (
+                    updated_delivery.rowcount != 1
+                    or updated_order.rowcount != 1
+                    or updated_reserve.rowcount != 1
+                    or updated_units.rowcount != reserve["quantity"]
+                ):
+                    raise ОшибкаТорговогоХранилища(
+                        "Состояние заказа или складского резерва расходится при восстановлении выдачи"
+                    )
+                self._аудит(
+                    connection,
+                    platform,
+                    order_id,
+                    "delivery_recovered_as_unknown",
+                    {"delivery_id": delivery_id, "reservation_id": reserve_id},
+                )
+            return len(rows)
+
     def освободить_резерв(
         self,
         резерв_id: str,
@@ -438,6 +755,14 @@ class SQLiteТорговоеХранилище:
                 return self._собрать_резерв(connection, safe_id)
             if reserve["state"] != "reserved":
                 raise КонфликтРезервирования("Освобождать можно только активный резерв")
+            delivery = connection.execute(
+                "SELECT state FROM delivery_attempts WHERE reservation_id = ?",
+                (safe_id,),
+            ).fetchone()
+            if delivery is not None:
+                raise КонфликтРезервирования(
+                    "Резерв с зарегистрированной выдачей нельзя освободить без сверки результата"
+                )
             connection.execute(
                 "UPDATE reservations SET state = 'released' WHERE reservation_id = ? AND state = 'reserved'",
                 (safe_id,),
@@ -504,13 +829,16 @@ class SQLiteТорговоеХранилище:
                        LEFT JOIN reservations r ON r.reservation_id = u.reservation_id
                        LEFT JOIN reservation_units ru
                            ON ru.reservation_id = u.reservation_id AND ru.unit_id = u.unit_id
-                       WHERE u.state = 'reserved' AND (
-                           r.reservation_id IS NULL OR r.state != 'reserved'
+                       WHERE u.state IN ('reserved', 'manual_review', 'consumed') AND (
+                           r.reservation_id IS NULL
                            OR r.order_platform != u.order_platform OR r.order_id != u.order_id
                            OR ru.unit_id IS NULL
+                           OR (u.state = 'reserved' AND r.state != 'reserved')
+                           OR (u.state = 'manual_review' AND r.state != 'manual_review')
+                           OR (u.state = 'consumed' AND r.state != 'consumed')
                        ) LIMIT 1"""
                 ).fetchone() is not None:
-                    errors.append("обособленная зарезервированная единица")
+                    errors.append("обособленная единица резерва или выдачи")
                 if connection.execute(
                     """SELECT 1 FROM inventory_units
                        WHERE state = 'available' AND (
@@ -518,6 +846,25 @@ class SQLiteТорговоеХранилище:
                        ) LIMIT 1"""
                 ).fetchone() is not None:
                     errors.append("свободная единица связана с резервом")
+                if connection.execute(
+                    """SELECT 1 FROM delivery_attempts d
+                       JOIN orders o ON o.platform = d.order_platform AND o.order_id = d.order_id
+                       JOIN reservations r ON r.reservation_id = d.reservation_id
+                       WHERE
+                           (d.state = 'sending' AND (
+                               o.state != 'reserved' OR r.state != 'reserved'
+                           ))
+                           OR (d.state = 'delivered' AND (
+                               o.state != 'delivered' OR r.state != 'consumed'
+                           ))
+                           OR (d.state = 'unknown' AND (
+                               o.state != 'delivery_uncertain' OR r.state != 'manual_review'
+                           ))
+                           OR (d.state IN ('failed', 'manual_review') AND (
+                               o.state != 'manual_review' OR r.state != 'manual_review'
+                           )) LIMIT 1"""
+                ).fetchone() is not None:
+                    errors.append("состояние выдачи расходится с заказом или резервом")
         except sqlite3.DatabaseError:
             errors.append("база недоступна или повреждена")
             version = -1

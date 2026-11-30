@@ -1,0 +1,125 @@
+"""Автоматические сценарии полного локального fake-магазина без внешнего IO."""
+import pytest
+
+from services.sqlite_trading_store import КонфликтРезервирования, SQLiteТорговоеХранилище
+from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
+from tests.fakes.local_shop import (
+    ЛокальнаяВыдача,
+    ЛокальныйМагазин,
+    ЛокальнаяПлощадка,
+    СобытиеЗаказа,
+)
+
+
+def событие(order_id: str, kind: str = "paid") -> СобытиеЗаказа:
+    order = Заказ("FakeMarket", order_id, "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, f"order:{order_id}")
+    event = ТорговоеСобытие("FakeMarket", f"event:{order_id}:{kind}", kind, f"delivery:{order_id}", order_id)
+    return СобытиеЗаказа(event, order)
+
+
+def магазин(path, *, outcomes=None):
+    store = SQLiteТорговоеХранилище(path)
+    marketplace = ЛокальнаяПлощадка()
+    delivery = ЛокальнаяВыдача(outcomes)
+    return store, marketplace, delivery, ЛокальныйМагазин(store, marketplace, delivery)
+
+
+def test_duplicate_paid_event_delivers_once_and_consumes_reserved_unit(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("order-1")
+    market.добавить(paid)
+
+    assert shop.обработать_следующее() == "delivered"
+    market.повторить(paid)
+    assert shop.обработать_следующее() == "повтор_игнорирован"
+    assert delivery.вызовы == 1
+    assert store.проверить_целостность().здорово is True
+
+
+def test_cancel_before_reservation_leaves_inventory_available(tmp_path):
+    store, market, _, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("cancelled-order", "cancelled"))
+
+    assert shop.обработать_следующее() == "отмена_без_резерва"
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+
+
+def test_confirmed_refund_before_delivery_releases_reservation(tmp_path):
+    store, market, _, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("refund-order")
+    reserve = store.создать(paid.заказ, 1)
+    market.добавить(событие("refund-order", "refunded"))
+
+    assert shop.обработать_следующее() == "резерв_освобождён"
+    assert store.получить_резерв(reserve.идентификатор).состояние.value == "released"
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+
+
+def test_cancelled_reservation_is_released_and_late_paid_event_cannot_redeliver(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("cancelled-order")
+    reserve = store.создать(paid.заказ, 1)
+    market.добавить(событие("cancelled-order", "cancelled"))
+
+    assert shop.обработать_следующее() == "резерв_освобождён"
+    market.повторить(paid)
+    with pytest.raises(КонфликтРезервирования):
+        shop.обработать_следующее()
+    assert store.получить_резерв(reserve.идентификатор).единицы == ("fake-asset",)
+    assert delivery.вызовы == 0
+
+
+def test_cancellation_after_delivery_intent_keeps_stock_locked(tmp_path):
+    store, market, _, shop = магазин(tmp_path / "shop.sqlite3", outcomes=[СостояниеВыдачи.НЕИЗВЕСТНО])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("uncertain-order"))
+    assert shop.обработать_следующее() == "unknown"
+    market.добавить(событие("uncertain-order", "cancelled"))
+
+    with pytest.raises(КонфликтРезервирования, match="активный резерв"):
+        shop.обработать_следующее()
+    assert store.свободные_единицы("steam-set") == ()
+
+
+def test_insufficient_inventory_then_replay_after_stock_arrives(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    paid = событие("wait-stock")
+    market.добавить(paid)
+    assert shop.обработать_следующее() == "недостаточно_товара"
+    assert store.получить_заказ("FakeMarket", "wait-stock") is None
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.повторить(paid)
+
+    assert shop.обработать_следующее() == "delivered"
+    assert delivery.вызовы == 1
+
+
+def test_marketplace_timeout_does_not_mutate_order_or_inventory(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.сорвать_следующий_опрос()
+
+    with pytest.raises(TimeoutError, match="Локальный таймаут"):
+        shop.обработать_следующее()
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+    assert delivery.вызовы == 0
+
+
+def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
+    path = tmp_path / "shop.sqlite3"
+    store, market, delivery, shop = магазин(path, outcomes=[СостояниеВыдачи.НЕИЗВЕСТНО])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("unknown-restart")
+    market.добавить(paid)
+    assert shop.обработать_следующее() == "unknown"
+
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(path)
+    restarted_store.восстановить_прерванные_выдачи()
+    restarted_market.повторить(paid)
+    assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
+    assert delivery.вызовы == 1
+    assert restarted_delivery.вызовы == 0
