@@ -12,6 +12,7 @@
 - `runtime/update_service.py` — чистый разбор результата updater и безопасный текст подтверждения обновления.
 - `services/steam_account_service.py` — валидация и выбор профиля Steam/ASF без секретов.
 - `services/steam_offer_service.py` — чистые правила строгой сверки accepted offer.
+- `services/trading_core.py` — общие неизменяемые контракты заказа, резерва, выдачи, события и интерфейсы хранилища/очереди. Существующие platform ledger остаются источником истины; интеграция выполняется отдельными совместимыми срезами.
 - `services/funpay_order_service.py` — безопасное форматирование карточки заказа и read-only панели FunPay для Telegram.
 - `services/funpay_service.py` — совместимая доменная граница парсеров, ledger helpers и read-only диагностики FunPay.
 - `services/steam_service.py` — совместимая доменная граница inventory helpers и строгой read-only сверки Steam offers.
@@ -26,6 +27,12 @@ Watchdog при `--notify` отправляет сообщение только 
 - Steam/ASF: `steam_inventory.py`, `steam_asf.py`, `runtime_paths.py`.
 - Каталог и аналитика: `product_catalog.py`, `pricing_model.py`, `profit_model.py`, `sales_analytics.py`.
 - Preview-only функции: `purchase_preview.py`, `supplier_preview.py`, `market_preview.py`, `financial_preview.py`.
+
+## Общее торговое ядро
+
+`services/trading_core.py` задаёт нормализованные контракты поверх существующих FunPay и Playerok ledger. Доменная модель требует ключ идемпотентности для заказов, выдачи и событий, уникальные идентификаторы единиц в резерве и отдельные состояния `unknown`/ручной проверки. Контракты пока не подключены к live обработчикам и не создают новый источник состояния. Резерв создаётся только через владельца складского ядра; площадка не получает прямого метода списания.
+
+Фоновые задачи и шина событий представлены протоколами без выбранной инфраструктуры или автоматического исполнения. SQLite, миграция JSON и production-подключение очередей не входят в этот срез.
 
 ## Границы безопасности
 
