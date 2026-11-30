@@ -132,6 +132,33 @@ def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
     assert restarted_delivery.вызовы == 0
 
 
+def test_confirmed_delivery_is_not_repeated_when_queue_ack_is_lost(tmp_path):
+    path = tmp_path / "ack-lost.sqlite3"
+    now = [100.0]
+    store, market, delivery, shop = магазин(path, clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("ack-lost")
+    market.добавить(paid)
+    acknowledge = shop.очередь.завершить
+    shop.очередь.завершить = lambda task: False
+
+    assert shop.обработать_следующее() == "delivered"
+    assert delivery.вызовы == 1
+    shop.очередь.завершить = acknowledge
+
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    now[0] += 61.0
+    restarted_market.повторить(paid)
+    assert restarted_shop.очередь.восстановить_истёкшие() == 1
+
+    assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
+    assert delivery.вызовы == 1
+    assert restarted_delivery.вызовы == 0
+    assert restarted_store.проверить_целостность().здорово is True
+
+
 def test_persisted_unprocessed_marketplace_event_resumes_after_restart(tmp_path):
     path = tmp_path / "shop.sqlite3"
     now = [100.0]
