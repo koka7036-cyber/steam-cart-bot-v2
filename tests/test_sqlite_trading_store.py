@@ -202,7 +202,7 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 4
+    assert first.версия_схемы() == second.версия_схемы() == 5
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 301, True])
@@ -285,13 +285,13 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 4
+    assert migrated.версия_схемы() == 5
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ("asset-2",)
     assert migrated.проверить_целостность().здорово is True
 
 
-def test_v2_schema_migrates_to_v4_without_losing_reservation(tmp_path):
+def test_v2_schema_migrates_to_v5_without_losing_reservation(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
     store.добавить_единицы("steam-set", ["asset-1"])
@@ -303,9 +303,62 @@ def test_v2_schema_migrates_to_v4_without_losing_reservation(tmp_path):
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 4
+    assert migrated.версия_схемы() == 5
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True
+
+
+def test_v4_schema_migration_adds_claim_lease_columns_without_losing_state(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["asset-1"])
+    reserve = store.создать(заказ("migration-order"), 1)
+    legacy_claim = _event(source="Playerok", event_id="legacy-processing", key="legacy-key")
+    store.принять_событие(legacy_claim)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP INDEX marketplace_events_claim_token_unique")
+        connection.execute(
+            "UPDATE marketplace_events SET state = 'processing' WHERE event_id = 'legacy-processing'"
+        )
+        connection.execute("ALTER TABLE marketplace_events DROP COLUMN lease_until")
+        connection.execute("ALTER TABLE marketplace_events DROP COLUMN claim_token")
+        connection.execute("PRAGMA user_version = 4")
+
+    migrated = SQLiteТорговоеХранилище(path)
+
+    with sqlite3.connect(path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(marketplace_events)")}
+    assert migrated.версия_схемы() == 5
+    assert {"claim_token", "lease_until"}.issubset(columns)
+    assert migrated.получить_резерв(reserve.идентификатор) == reserve
+    assert migrated.свободные_единицы("steam-set") == ()
+    (recovered_claim,) = migrated.забрать_события(1, источник="Playerok")
+    assert recovered_claim == legacy_claim
+    assert recovered_claim.claim_token
+
+
+def test_inbox_lease_expires_and_reclaim_fences_previous_claim(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3", clock=lambda: now[0])
+    event = _event(source="Playerok", event_id="lease-event", key="lease-key")
+    assert store.принять_событие(event)
+
+    (first_claim,) = store.забрать_события(1, источник="Playerok", lease_seconds=10)
+    assert first_claim == event
+    assert first_claim.claim_token
+    assert store.восстановить_прерванные_события() == 0
+    assert store.забрать_события(1, источник="Playerok") == ()
+
+    now[0] = 105.0
+    assert store.продлить_аренду("Playerok", "lease-event", "wrong-token", lease_seconds=10) is False
+    assert store.продлить_аренду("Playerok", "lease-event", first_claim.claim_token, lease_seconds=10)
+    now[0] = 114.0
+    assert store.восстановить_прерванные_события() == 0
+    now[0] = 115.0
+    assert store.восстановить_прерванные_события() == 1
+
+    (second_claim,) = store.забрать_события(1, источник="Playerok")
+    assert second_claim.claim_token != first_claim.claim_token
 
 
 def test_snapshot_manual_review_state_is_a_safety_lock(tmp_path):
@@ -422,14 +475,16 @@ def test_event_can_be_deferred_after_temporary_insufficient_inventory(tmp_path):
 
 def test_interrupted_events_return_to_pending_after_restart(tmp_path):
     path = tmp_path / "trading.sqlite3"
-    store = SQLiteТорговоеХранилище(path)
+    now = [0.0]
+    store = SQLiteТорговоеХранилище(path, clock=lambda: now[0])
     first, second = _event(event_id="e1", key="k1"), _event(event_id="e2", key="k2")
     store.принять_событие(first)
     store.принять_событие(second)
     store.забрать_события(2)
     store.завершить_событие("FunPay", "e1")
 
-    restarted = SQLiteТорговоеХранилище(path)
+    restarted = SQLiteТорговоеХранилище(path, clock=lambda: now[0])
+    now[0] = 61.0
     assert restarted.восстановить_прерванные_события() == 1
     assert restarted.восстановить_прерванные_события() == 0
     assert restarted.забрать_события() == (second,)

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
 
@@ -143,6 +143,7 @@ class ТорговоеСобытие:
     тип: str
     ключ_идемпотентности: str
     заказ_id: str = ""
+    claim_token: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
         for name in ("источник", "идентификатор", "тип", "ключ_идемпотентности"):
@@ -153,6 +154,8 @@ class ТорговоеСобытие:
         if not isinstance(self.заказ_id, str):
             raise ValueError("Идентификатор заказа в событии должен быть строкой")
         object.__setattr__(self, "заказ_id", self.заказ_id.strip())
+        if not isinstance(self.claim_token, str):
+            raise ValueError("Токен claim должен быть строкой")
 
 
 class ХранилищеЗаказов(Protocol):

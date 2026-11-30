@@ -11,7 +11,9 @@ import json
 import math
 from pathlib import Path
 import sqlite3
+import time
 from collections.abc import Iterable, Iterator
+from collections.abc import Callable
 from uuid import uuid4
 
 from services.trading_core import (
@@ -26,8 +28,9 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 4
+_ВЕРСИЯ_СХЕМЫ = 5
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
+_МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
 _СОСТОЯНИЯ_РЕЗЕРВА = {
     "reserved": СостояниеРезерва.СОЗДАН,
@@ -84,7 +87,13 @@ class SQLiteТорговоеХранилище:
     к торговым обработчикам автоматически. Путь к базе задаётся вызывающим кодом.
     """
 
-    def __init__(self, путь: str | Path, *, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        путь: str | Path,
+        *,
+        timeout: float = 10.0,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self.путь = Path(путь).expanduser().resolve()
         if (
             isinstance(timeout, bool)
@@ -95,6 +104,9 @@ class SQLiteТорговоеХранилище:
         ):
             raise ValueError("Таймаут SQLite должен быть положительным и не превышать 300 секунд")
         self.timeout = float(timeout)
+        if not callable(clock):
+            raise ValueError("Часы SQLite должны быть вызываемыми")
+        self._clock = clock
         self.путь.parent.mkdir(parents=True, exist_ok=True)
         self._применить_миграции()
 
@@ -290,6 +302,40 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 4")
                 version = 4
+            if version < 5:
+                tables = {
+                    row["name"]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "marketplace_events" not in tables:
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема не готова к миграции lease inbox; автоматическое исправление запрещено"
+                    )
+                connection.execute("ALTER TABLE marketplace_events ADD COLUMN claim_token TEXT")
+                connection.execute("ALTER TABLE marketplace_events ADD COLUMN lease_until REAL")
+                # v4 claims не имеют владельца или срока и потому небезопасны для ACK.
+                legacy_claims = connection.execute(
+                    "SELECT source, event_id FROM marketplace_events WHERE state = 'processing'"
+                ).fetchall()
+                connection.execute(
+                    "UPDATE marketplace_events SET state = 'pending' WHERE state = 'processing'"
+                )
+                connection.execute(
+                    "CREATE UNIQUE INDEX marketplace_events_claim_token_unique "
+                    "ON marketplace_events(claim_token) WHERE claim_token IS NOT NULL"
+                )
+                for row in legacy_claims:
+                    self._аудит(
+                        connection,
+                        row["source"],
+                        row["event_id"],
+                        "marketplace_event_requeued_during_lease_upgrade",
+                        {},
+                    )
+                connection.execute("PRAGMA user_version = 5")
+                version = 5
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -658,7 +704,26 @@ class SQLiteТорговоеХранилище:
             row["event_type"],
             row["idempotency_key"],
             row["order_id"],
+            row["claim_token"] or "",
         )
+
+    def _текущее_время(self) -> float:
+        value = self._clock()
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("Часы SQLite должны возвращать конечное числовое время")
+        return float(value)
+
+    @staticmethod
+    def _проверить_ttl(lease_seconds: float) -> float:
+        if (
+            isinstance(lease_seconds, bool)
+            or not isinstance(lease_seconds, (int, float))
+            or not math.isfinite(lease_seconds)
+            or lease_seconds <= 0
+            or lease_seconds > _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК
+        ):
+            raise ValueError("Срок аренды inbox должен быть от 0 до 3600 секунд")
+        return float(lease_seconds)
 
     def принять_событие(self, событие: ТорговоеСобытие) -> bool:
         """Долговечно принять нормализованное событие; точный повтор — no-op."""
@@ -717,9 +782,12 @@ class SQLiteТорговоеХранилище:
         limit: int = 10,
         *,
         источник: str | None = None,
+        lease_seconds: float = 60,
     ) -> tuple[ТорговоеСобытие, ...]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("Размер пачки событий должен быть от 1 до 1000")
+        ttl = self._проверить_ttl(lease_seconds)
+        now = self._текущее_время()
         safe_source = _идентификатор(источник, "Источник события") if источник is not None else None
         with self._транзакция(запись=True) as connection:
             if safe_source is None:
@@ -736,20 +804,44 @@ class SQLiteТорговоеХранилище:
                 ).fetchall()
             if not rows:
                 return ()
+            for row in rows:
+                connection.execute(
+                    """UPDATE marketplace_events
+                       SET state = 'processing', attempt_count = attempt_count + 1,
+                           claim_token = ?, lease_until = ?
+                       WHERE receipt_id = ? AND state = 'pending'""",
+                    (uuid4().hex, now + ttl, row["receipt_id"]),
+                )
             receipt_ids = tuple(row["receipt_id"] for row in rows)
             placeholders = ",".join("?" for _ in receipt_ids)
-            connection.execute(
-                f"""UPDATE marketplace_events
-                    SET state = 'processing', attempt_count = attempt_count + 1
-                    WHERE receipt_id IN ({placeholders}) AND state = 'pending'""",
-                receipt_ids,
-            )
             claimed = connection.execute(
                 f"""SELECT * FROM marketplace_events
                     WHERE receipt_id IN ({placeholders}) ORDER BY receipt_id""",
                 receipt_ids,
             ).fetchall()
             return tuple(self._собрать_событие(row) for row in claimed)
+
+    def продлить_аренду(
+        self,
+        источник: str,
+        event_id: str,
+        claim_token: str,
+        *,
+        lease_seconds: float = 60,
+    ) -> bool:
+        source = _идентификатор(источник, "Источник события")
+        safe_event_id = _идентификатор(event_id, "Идентификатор события")
+        safe_token = _идентификатор(claim_token, "Токен claim", maximum=128)
+        ttl = self._проверить_ttl(lease_seconds)
+        now = self._текущее_время()
+        with self._транзакция(запись=True) as connection:
+            cursor = connection.execute(
+                """UPDATE marketplace_events SET lease_until = ?
+                   WHERE source = ? AND event_id = ? AND state = 'processing'
+                     AND claim_token = ? AND lease_until > ?""",
+                (now + ttl, source, safe_event_id, safe_token, now),
+            )
+            return cursor.rowcount == 1
 
     def завершить_событие(self, источник: str, event_id: str) -> bool:
         return self._перевести_событие(
@@ -822,13 +914,18 @@ class SQLiteТорговоеХранилище:
             return True
 
     def восстановить_прерванные_события(self) -> int:
-        """Возвратить незавершённые claims в очередь без выполнения бизнес-эффектов."""
+        """Переочередить истёкшие claims; действующая аренда остаётся у владельца."""
         with self._транзакция(запись=True) as connection:
+            now = self._текущее_время()
             rows = connection.execute(
-                "SELECT source, event_id FROM marketplace_events WHERE state = 'processing'"
+                """SELECT source, event_id FROM marketplace_events
+                   WHERE state = 'processing' AND lease_until <= ?""",
+                (now,),
             ).fetchall()
             connection.execute(
-                "UPDATE marketplace_events SET state = 'pending' WHERE state = 'processing'"
+                """UPDATE marketplace_events SET state = 'pending', claim_token = NULL, lease_until = NULL
+                   WHERE state = 'processing' AND lease_until <= ?""",
+                (now,),
             )
             for row in rows:
                 self._аудит(
