@@ -282,3 +282,52 @@ def test_restart_recovers_event_from_saved_order_without_platform_replay(tmp_pat
 
     assert restarted_shop.обработать_следующее() == "delivered"
     assert restarted_delivery.вызовы == 1
+
+
+def test_restart_after_delivery_result_before_receipt_ack_does_not_send_twice(tmp_path):
+    path = tmp_path / "shop.sqlite3"
+    now = [100.0]
+    store, market, delivery, shop = магазин(path, clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("crash-after-result")
+    market.добавить(paid)
+
+    def crash_before_ack(*_args, **_kwargs):
+        raise RuntimeError("synthetic crash before receipt ack")
+
+    store.завершить_событие = crash_before_ack
+    with pytest.raises(RuntimeError, match="synthetic crash"):
+        shop.обработать_следующее()
+    assert delivery.вызовы == 1
+    assert store.получить_выдачу_заказа("FakeMarket", "crash-after-result").состояние is СостояниеВыдачи.ВЫПОЛНЕНА
+
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    now[0] = 161.0
+    assert restarted_store.восстановить_прерванные_события() == 1
+    restarted_market.повторить(paid)
+
+    assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
+    assert delivery.вызовы == 1
+    assert restarted_delivery.вызовы == 0
+
+
+def test_paid_event_with_different_idempotency_key_after_delivery_needs_review(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("delivered-key-conflict"))
+    assert shop.обработать_следующее() == "delivered"
+
+    conflicting = событие("delivered-key-conflict")
+    different_key = СобытиеЗаказа(
+        ТорговоеСобытие(
+            "FakeMarket", "event:delivered-key-conflict:second-paid", "paid",
+            "different-idempotency-key", "delivered-key-conflict",
+        ),
+        conflicting.заказ,
+    )
+    market.добавить(different_key)
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert delivery.вызовы == 1

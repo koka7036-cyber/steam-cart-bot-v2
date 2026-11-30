@@ -140,6 +140,30 @@ class ЛокальныйМагазин:
         if order is None and event.заказ_id:
             order = self.площадка.последний_заказ(event.источник, event.заказ_id)
         operational_order = self.хранилище.получить_заказ(event.источник, event.заказ_id)
+        if (
+            event.тип == "paid"
+            and operational_order is not None
+            and operational_order.состояние in {
+                СостояниеЗаказа.ВЫДАН,
+                СостояниеЗаказа.ЗАВЕРШЁН,
+            }
+        ):
+            delivery = self.хранилище.получить_выдачу_заказа(event.источник, event.заказ_id)
+            if (
+                delivery is not None
+                and delivery.ключ_идемпотентности == event.ключ_идемпотентности
+                and order is not None
+                and order.товар_id == operational_order.товар_id
+                and order.количество == operational_order.количество
+                and order.состояние in {
+                    СостояниеЗаказа.ОПЛАЧЕН,
+                    СостояниеЗаказа.В_ОБРАБОТКЕ,
+                    СостояниеЗаказа.РЕЗЕРВ_СОЗДАН,
+                    СостояниеЗаказа.ВЫДАЁТСЯ,
+                }
+            ):
+                self._перевести_или_потерять(self._завершить(event))
+                return "повтор_игнорирован"
         if operational_order is not None and operational_order.состояние in {
             СостояниеЗаказа.ВЫДАН,
             СостояниеЗаказа.ЗАВЕРШЁН,
