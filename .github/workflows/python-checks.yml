@@ -55,6 +55,8 @@ jobs:
       - name: Verify Cloud Codex workflow safety contract
         run: python scripts/verify_cloud_codex_workflow.py
       - name: Run regression tests
+        env:
+          TG_TOKEN: 1:ci
         run: |
           python -m coverage run --source=. -m pytest -q
           python -m coverage report --fail-under=75
@@ -82,10 +84,12 @@ jobs:
           }
           Write-Host 'Running updater local-integrity regression tests...'
           & (Join-Path $PWD 'tests/test_update_bot_integrity.ps1')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $integrityPassed = $?
+          if (-not $integrityPassed) { exit 1 }
           Write-Host 'Running updater credential-storage contract tests...'
           & (Join-Path $PWD 'tests/test_update_bot_credential_manager.ps1')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $credentialTestPassed = $?
+          if (-not $credentialTestPassed) { exit 1 }
 
   playerok-sdk-smoke:
     runs-on: ubuntu-latest
