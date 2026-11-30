@@ -5,7 +5,7 @@
 - Monitor Playerok после записи legacy ledger передаёт минимальное событие сделки в локальный SQLite inbox: хешированный event ID, тип/статус и deal ID; сообщения, чат, названия лотов, raw payload и trade URL не копируются.
 - Повтор callback идемпотентен. Если SQLite недоступна, legacy запись остаётся сохранённой, callback не подтверждается, администратор получает уведомление. Inbox без consumer; резервирование и выдача этим relay не выполняются.
 - Новый `trading_core.sqlite3` и его WAL/SHM файлы исключены из Git. Updater включает relay и SQLite зависимости; ручное зашифрованное runtime backup охватывает файлы каталога данных, но оперативное восстановление live базы отдельно не проверялось.
-- Проверки: полный набор — 1 771 passed, 2 skipped, coverage 90%; фокусный Playerok relay, updater и runtime policy — 92 passed. GitHub Actions для функционального commit будет добавлен после запуска.
+- Проверки: полный набор — 1 771 passed, 2 skipped, coverage 90%; фокусный Playerok relay, updater и runtime policy — 92 passed. GitHub Actions run `46465434703` на `ed81892`: Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke — все jobs passed.
 
 ## 2026-11-30 — durable inbox marketplace events
 
