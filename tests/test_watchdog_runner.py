@@ -9,6 +9,16 @@ import watchdog_runner
 from heartbeat import записать_heartbeat
 
 
+def _pretend_windows(monkeypatch):
+    """Mock the runner's platform view without changing process-wide os.name."""
+    platform_os = watchdog_runner.os
+    monkeypatch.setattr(
+        watchdog_runner,
+        "os",
+        SimpleNamespace(name="nt", getenv=platform_os.getenv),
+    )
+
+
 def test_watchdog_runtime_files_follow_configured_data_directory(monkeypatch, tmp_path):
     data_dir = tmp_path / "runtime-data"
     monkeypatch.setenv("CARDBOT_DATA_DIR", str(data_dir))
@@ -168,7 +178,7 @@ def test_failed_restart_spawn_does_not_consume_restart_budget(tmp_path: Path, mo
     run_script.write_text("# isolated test stub", encoding="utf-8")
     записать_heartbeat(heartbeat, revision="abc", timestamp=100)
     history.write_text("[90]", encoding="utf-8")
-    monkeypatch.setattr(watchdog_runner.os, "name", "nt")
+    _pretend_windows(monkeypatch)
     monkeypatch.setattr(watchdog_runner, "_python_bot_mutex_state", lambda: False)
     monkeypatch.setattr(watchdog_runner.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("powershell missing")))
     args = watchdog_runner.parser().parse_args([
@@ -191,7 +201,7 @@ def test_stale_heartbeat_with_free_bot_mutex_launches_mocked_runner(tmp_path: Pa
     heartbeat.write_text('{"timestamp":100,"pid":1234,"revision":"abc"}', encoding="utf-8")
     history.write_text("[90]", encoding="utf-8")
     spawn = []
-    monkeypatch.setattr(watchdog_runner.os, "name", "nt")
+    _pretend_windows(monkeypatch)
     monkeypatch.setattr(watchdog_runner, "_python_bot_mutex_state", lambda: False)
     monkeypatch.setattr(watchdog_runner.subprocess, "Popen", lambda *a, **k: spawn.append((a, k)))
     args = watchdog_runner.parser().parse_args([
@@ -223,7 +233,7 @@ def test_stale_heartbeat_does_not_consume_restart_when_bot_mutex_is_held_or_unkn
     history.write_text("[90]", encoding="utf-8")
     spawn = []
     notifications = []
-    monkeypatch.setattr(watchdog_runner.os, "name", "nt")
+    _pretend_windows(monkeypatch)
     monkeypatch.setattr(watchdog_runner, "_python_bot_mutex_state", lambda: mutex_state)
     monkeypatch.setattr(watchdog_runner.subprocess, "Popen", lambda *a, **k: spawn.append((a, k)))
     monkeypatch.setattr(watchdog_runner, "отправить_телеграм", lambda *args: notifications.append(args))
@@ -251,7 +261,7 @@ def test_updater_recovery_marker_suppresses_watchdog_restart(tmp_path: Path, mon
     heartbeat.write_text('{"timestamp":100,"pid":1234,"revision":"abc"}', encoding="utf-8")
     history.write_text("[90]", encoding="utf-8")
     recovery_marker.write_text("manual recovery required", encoding="utf-8")
-    monkeypatch.setattr(watchdog_runner.os, "name", "nt")
+    _pretend_windows(monkeypatch)
     monkeypatch.setattr(
         watchdog_runner, "_python_bot_mutex_state",
         lambda: (_ for _ in ()).throw(AssertionError("recovery marker must pause before mutex probing")),
