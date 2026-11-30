@@ -76,6 +76,83 @@ def test_payment_pending_for_paid_order_goes_to_manual_review(tmp_path):
     assert delivery.вызовы == 0
 
 
+@pytest.mark.parametrize("state", [СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, СостояниеЗаказа.В_ОБРАБОТКЕ])
+def test_paid_snapshot_cannot_deliver_even_if_reservation_already_exists(tmp_path, state):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("reserved-unpaid")
+    reserve = store.создать(paid.заказ, 1)
+    conflicting = СобытиеЗаказа(
+        ТорговоеСобытие("FakeMarket", f"event:reserved-unpaid:{state.value}", "paid",
+                        f"event:reserved-unpaid:{state.value}", "reserved-unpaid"),
+        Заказ("FakeMarket", "reserved-unpaid", "steam-set", 1, state, "order:reserved-unpaid"),
+    )
+    market.добавить(conflicting)
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.получить_резерв(reserve.идентификатор).состояние.value == "reserved"
+    assert store.получить_выдачу_заказа("FakeMarket", "reserved-unpaid") is None
+    assert delivery.вызовы == 0
+
+
+def test_queued_pending_then_paid_events_use_their_own_order_snapshots(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    pending = событие("queued-payment-flow", "payment_pending", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
+    paid = событие("queued-payment-flow", "paid", СостояниеЗаказа.ОПЛАЧЕН)
+    market.добавить(pending)
+    market.добавить(paid)
+
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    assert shop.обработать_следующее() == "delivered"
+    assert delivery.вызовы == 1
+
+
+def test_late_pending_after_delivery_goes_to_manual_review(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("late-pending"))
+    assert shop.обработать_следующее() == "delivered"
+    market.повторить(событие("late-pending", "payment_pending", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ))
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert delivery.вызовы == 1
+
+
+@pytest.mark.parametrize("transition", ["processed", "manual_review", "deferred"])
+def test_expired_event_lease_is_reported_as_claim_lost(tmp_path, monkeypatch, transition):
+    now = [100.0]
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3", clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(
+        событие(
+            f"lease-{transition}",
+            "payment_pending" if transition != "deferred" else "unsupported",
+            СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ,
+        )
+    )
+    finalize = {
+        "processed": "завершить_событие",
+        "manual_review": "отправить_событие_на_проверку",
+        "deferred": "отложить_событие",
+    }[transition]
+
+    original_claim = store.забрать_события
+
+    def claim_then_expire(*args, **kwargs):
+        claims = original_claim(*args, **kwargs)
+        now[0] += 61.0
+        return claims
+
+    original_finalize = getattr(store, finalize)
+
+    monkeypatch.setattr(store, "забрать_события", claim_then_expire)
+    monkeypatch.setattr(store, finalize, original_finalize)
+
+    assert shop.обработать_следующее() == "аренда_события_утеряна"
+    assert delivery.вызовы == 0
+
+
 def test_cancel_before_reservation_leaves_inventory_available(tmp_path):
     store, market, _, shop = магазин(tmp_path / "shop.sqlite3")
     store.добавить_единицы("steam-set", ["fake-asset"])
