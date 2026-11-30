@@ -93,8 +93,10 @@ def _normalize_item(source: str, raw: dict[str, Any]) -> ТоварПостав�
     if any(not isinstance(raw[key], str) for key in ("id", "name", "currency")):
         raise ValueError("текстовые поля записи каталога должны быть строками")
     available = raw["available"]
-    if not isinstance(available, int) or isinstance(available, bool) or available < 0:
-        raise ValueError("поле available должно быть неотрицательным целым числом")
+    if available is not None and (
+        not isinstance(available, int) or isinstance(available, bool) or available < 0
+    ):
+        raise ValueError("поле available должно быть null или неотрицательным целым числом")
     return ТоварПоставщика(
         source,
         raw["id"].strip(),
@@ -299,8 +301,9 @@ class LittleFoxCatalogAdapter(DefaultSupplierAdapter):
         if unlimited:
             if stock is not None:
                 raise ValueError("неограниченный остаток LittleFox должен быть null")
-            raise ValueError("общая модель пока не поддерживает неограниченный остаток LittleFox")
-        available = stock
+            available = None
+        else:
+            available = stock
         return _normalize_item(source, {
             "id": str(raw.get("id")) if isinstance(raw.get("id"), int) and not isinstance(raw.get("id"), bool) else raw.get("id"),
             "name": raw.get("name"),

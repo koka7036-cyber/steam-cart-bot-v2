@@ -70,18 +70,17 @@ def test_littlefox_catalog_maps_confirmed_read_only_schema_and_auth():
     assert response.closed
 
 
-def test_littlefox_catalog_rejects_unlimited_null_stock_as_fake_finite_count():
+def test_littlefox_catalog_preserves_documented_unlimited_stock():
     payload = {"ok": True, "data": {"items": [
         {"id": 42, "name": "Товар", "price": "1.00", "currency": "RUB", "stock": None, "stock_unlimited": True}
-    ], "has_more": False}}
+    ], "page": 1, "limit": 100, "total": 1, "pages": 1, "has_more": False}}
     result = LittleFoxПоставщикТолькоЧтение(
         HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products"),
         get=lambda *_args, **_kwargs: Response(payload),
     ).каталог_результат()
 
-    assert result.состояние == СостояниеКаталога.ОШИБКА
-    assert result.товары == ()
-    assert result.ошибка == "ValueError"
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    assert result.товары[0].доступно is None
 
 
 def test_littlefox_catalog_fails_closed_when_more_pages_are_available():
