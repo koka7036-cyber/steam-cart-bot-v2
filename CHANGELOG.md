@@ -7,7 +7,7 @@
 - Unknown status, mapping conflict, отсутствующая запись и статусы ручной проверки переводятся в manual review. Ошибки чтения возвращают receipt в pending. Заказы и склад не изменяются, резервы и выдача не запускаются.
 - Новый consumer включён в updater manifest; тестируется на временной SQLite базе, fake ledger и каталоге.
 - Consumer фильтрует claim только по source `Playerok`; receipts других площадок остаются pending для собственного адаптера.
-- Полный набор: 1 777 passed, 2 skipped, coverage 90%; GitHub Actions на функциональном commit будет указан после завершения.
+- Полный набор: 1 777 passed, 2 skipped, coverage 90%; фокусный набор — 134 passed. GitHub Actions run `46468728797` на `1450737`: Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke — все jobs passed.
 
 ## 2026-11-30 — Playerok inbox relay
 
