@@ -193,6 +193,50 @@ class JSONFieldMapSupplierAdapter(DefaultSupplierAdapter):
         return _normalize_item(source, mapped)
 
 
+@dataclass(frozen=True)
+class LittleFoxCatalogAdapter(DefaultSupplierAdapter):
+    """Подтверждённое отображение read-only каталога LittleFox API v1."""
+
+    page_size: int = 100
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.page_size, int) or isinstance(self.page_size, bool) or not 1 <= self.page_size <= 100:
+            raise ValueError("размер страницы LittleFox должен быть от 1 до 100")
+
+    def build_headers(self, settings: "HTTPНастройкиПоставщика") -> dict[str, str]:
+        return {"Authorization": f"Bearer {settings.токен}"} if settings.токен else {}
+
+    def extract_rows(self, payload: object) -> list[object]:
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            raise ValueError("LittleFox вернул ответ без ok=true")
+        data = payload.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ValueError("ответ каталога LittleFox не содержит data.items")
+        if data.get("has_more") is True:
+            raise ValueError("каталог LittleFox неполный: требуется следующая страница")
+        return data["items"]
+
+    def normalize_item(self, source: str, raw: object) -> ТоварПоставщика:
+        if not isinstance(raw, dict):
+            raise ValueError("товар LittleFox должен быть объектом")
+        unlimited = raw.get("stock_unlimited")
+        if not isinstance(unlimited, bool):
+            raise ValueError("поле LittleFox stock_unlimited должно быть логическим")
+        stock = raw.get("stock")
+        if unlimited:
+            if stock is not None:
+                raise ValueError("неограниченный остаток LittleFox должен быть null")
+            raise ValueError("общая модель пока не поддерживает неограниченный остаток LittleFox")
+        available = stock
+        return _normalize_item(source, {
+            "id": str(raw.get("id")) if isinstance(raw.get("id"), int) and not isinstance(raw.get("id"), bool) else raw.get("id"),
+            "name": raw.get("name"),
+            "price": raw.get("price"),
+            "currency": raw.get("currency"),
+            "available": available,
+        })
+
+
 class HTTPПоставщикТолькоЧтение:
     """Получает JSON-каталог методом GET; другие HTTP-операции отсутствуют."""
 
@@ -251,6 +295,13 @@ class HTTPПоставщикТолькоЧтение:
                     response.close()
                 except Exception:
                     pass
+
+
+class LittleFoxПоставщикТолькоЧтение(HTTPПоставщикТолькоЧтение):
+    """Одна страница LittleFox API v1; URL задаётся оператором из документации."""
+
+    def __init__(self, settings: HTTPНастройкиПоставщика, *, get=None, adapter=None) -> None:
+        super().__init__(settings, get=get, adapter=adapter or LittleFoxCatalogAdapter())
 
 
 def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTTPНастройкиПоставщика | None:
