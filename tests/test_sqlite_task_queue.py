@@ -104,3 +104,27 @@ def test_queue_can_send_claim_to_manual_review_without_requeue(tmp_path):
 
     assert queue.отправить_на_проверку(claim) is True
     assert queue.забрать() == ()
+
+
+def test_queue_read_only_summary_counts_states_without_exposing_event_data(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "summary.sqlite", clock=lambda: now[0])
+    queue = SQLiteОчередьЗадач(store, namespace="FunPay")
+    queue.поставить(task("retry", source="FunPay"))
+    retry_queue = SQLiteОчередьЗадач(store, namespace="FunPay", retry_base_seconds=10)
+    processing, = retry_queue.забрать()
+    assert retry_queue.отложить(processing) is True
+    queue.поставить(task("ready", source="FunPay"))
+    queued, = queue.забрать()
+    assert queue.отправить_на_проверку(queued) is True
+    queue.поставить(task("still-ready", source="FunPay"))
+    queued, = queue.забрать()
+    assert queue.отправить_на_проверку(queued) is True
+    queue.поставить(task("processing", source="FunPay"))
+    queue.забрать()
+    other = SQLiteОчередьЗадач(store, namespace="Playerok")
+    other.поставить(task("other-source", source="Playerok"))
+
+    summary = queue.сводка()
+    assert summary == {"готово": 0, "отложено": 1, "обрабатывается": 1, "ручная_проверка": 2}
+    assert set(summary) == {"готово", "отложено", "обрабатывается", "ручная_проверка"}

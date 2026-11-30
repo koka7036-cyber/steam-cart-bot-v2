@@ -854,6 +854,27 @@ class SQLiteТорговоеХранилище:
             ).fetchall()
             return tuple(self._собрать_событие(row) for row in claimed)
 
+    def сводка_очереди(self, источник: str) -> dict[str, int]:
+        """Вернуть агрегатные счётчики inbox без чтения содержимого событий."""
+        safe_source = _идентификатор(источник, "Источник события")
+        with self._транзакция() as connection:
+            now = self._текущее_время()
+            row = connection.execute(
+                """SELECT
+                       COALESCE(SUM(CASE WHEN state = 'pending' AND available_at <= ? THEN 1 ELSE 0 END), 0) AS ready,
+                       COALESCE(SUM(CASE WHEN state = 'pending' AND available_at > ? THEN 1 ELSE 0 END), 0) AS delayed,
+                       COALESCE(SUM(CASE WHEN state = 'processing' THEN 1 ELSE 0 END), 0) AS processing,
+                       COALESCE(SUM(CASE WHEN state = 'manual_review' THEN 1 ELSE 0 END), 0) AS manual_review
+                   FROM marketplace_events WHERE source = ?""",
+                (now, now, safe_source),
+            ).fetchone()
+        return {
+            "готово": int(row["ready"]),
+            "отложено": int(row["delayed"]),
+            "обрабатывается": int(row["processing"]),
+            "ручная_проверка": int(row["manual_review"]),
+        }
+
     def продлить_аренду(
         self,
         источник: str,
