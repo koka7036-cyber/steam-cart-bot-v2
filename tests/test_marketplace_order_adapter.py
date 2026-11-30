@@ -4,8 +4,55 @@ import pytest
 from services.marketplace_order_adapter import (
     проецировать_funpay_заказ,
     проецировать_playerok_заказ,
+    разрешить_и_проецировать_playerok_заказ,
 )
 from services.trading_core import СостояниеЗаказа
+from product_model import Product
+
+
+def _playerok_product(product_id="cards-one", item_id="listing-one", sets=1):
+    return Product(product_id, "cards", "Набор", "local", "source", 1, 2, "RUB", 0,
+                   "manual", "low", playerok_item_id=item_id, playerok_sets_per_item=sets)
+
+
+def _playerok_record(item_id="listing-one", sets=1):
+    return {
+        "deal_id": "deal-exact-map", "item_id": item_id, "sets": sets,
+        "platform_status": "paid", "fulfillment_status": "awaiting_trade_url",
+    }
+
+
+def test_playerok_catalog_resolver_projects_only_exact_listing_binding():
+    product = _playerok_product()
+    record = _playerok_record()
+
+    result = разрешить_и_проецировать_playerok_заказ(record, (product,))
+
+    assert result.заказ.товар_id == product.product_id
+    assert result.заказ.количество == 1
+    assert record["item_id"] == "listing-one"
+
+
+def test_playerok_catalog_resolver_fails_closed_for_unknown_or_missing_item_id():
+    products = (_playerok_product(),)
+
+    unknown = разрешить_и_проецировать_playerok_заказ(_playerok_record("other"), products)
+    missing = разрешить_и_проецировать_playerok_заказ(_playerok_record().copy() | {"item_id": None}, products)
+
+    assert unknown.заказ is None and unknown.причина == "product_identity_missing"
+    assert missing.заказ is None and missing.причина == "product_identity_missing"
+
+
+def test_playerok_catalog_resolver_rejects_duplicate_mapping_and_quantity_mismatch():
+    first = _playerok_product()
+    duplicate = _playerok_product("cards-two")
+    conflict = разрешить_и_проецировать_playerok_заказ(_playerok_record(), (first, duplicate))
+    mismatch = разрешить_и_проецировать_playerok_заказ(
+        _playerok_record(sets=5), (_playerok_product(sets=1),),
+    )
+
+    assert conflict.причина == "product_mapping_conflict"
+    assert mismatch.причина == "product_mapping_quantity_mismatch"
 
 
 def test_funpay_projection_requires_explicit_product_identity():
@@ -183,10 +230,6 @@ def test_playerok_projection_rejects_invalid_quantity_and_unstable_deal_id():
 
     assert no_id.причина == "stable_order_id_missing"
     assert bad_quantity.причина == "quantity_invalid"
-from services.marketplace_order_adapter import проецировать_playerok_заказ
-from services.trading_core import СостояниеЗаказа
-
-
 def test_playerok_unknown_fulfillment_status_fails_closed():
     result = проецировать_playerok_заказ({
         "deal_id": "deal-13",

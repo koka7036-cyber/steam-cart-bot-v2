@@ -5,11 +5,12 @@ an explicitly confirmed product ID; unmapped or malformed records fail closed.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from services.trading_core import Заказ, СостояниеЗаказа
+from product_model import Product
 
 
 @dataclass(frozen=True)
@@ -175,3 +176,31 @@ def проецировать_playerok_заказ(record: Any, *, товар_id: 
         количество=record.get("sets"),
         состояние=state,
     )
+
+
+def разрешить_и_проецировать_playerok_заказ(
+    record: Any,
+    products: Iterable[Product],
+) -> РезультатПроекции:
+    """Разрешить Playerok товар только по уникальному точному item_id в каталоге."""
+    if not isinstance(record, Mapping):
+        return _отказ("record_invalid")
+    item_id = record.get("item_id")
+    if not isinstance(item_id, str) or not item_id or len(item_id) > 256:
+        return _отказ("product_identity_missing")
+    try:
+        values = tuple(products)
+    except (TypeError, ValueError):
+        return _отказ("catalog_invalid")
+    matches = [
+        product for product in values
+        if isinstance(product, Product) and product.playerok_item_id == item_id
+    ]
+    if not matches:
+        return _отказ("product_identity_missing")
+    if len(matches) != 1:
+        return _отказ("product_mapping_conflict")
+    product = matches[0]
+    if product.playerok_sets_per_item != record.get("sets"):
+        return _отказ("product_mapping_quantity_mismatch")
+    return проецировать_playerok_заказ(record, товар_id=product.product_id)
