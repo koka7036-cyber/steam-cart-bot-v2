@@ -126,6 +126,12 @@ class ЛокальныйМагазин:
         if order is None:
             self._на_проверку(event)
             return "требуется_проверка"
+        if event.тип == "payment_pending":
+            if order.состояние is not СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ:
+                self._на_проверку(event)
+                return "требуется_проверка"
+            self._завершить(event)
+            return "ожидает_оплаты"
         if event.тип in {"cancelled", "refunded"}:
             reserve = self.хранилище.получить_резерв_заказа(order.площадка, order.идентификатор)
             if reserve is None:

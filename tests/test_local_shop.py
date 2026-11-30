@@ -11,8 +11,12 @@ from tests.fakes.local_shop import (
 )
 
 
-def событие(order_id: str, kind: str = "paid") -> СобытиеЗаказа:
-    order = Заказ("FakeMarket", order_id, "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, f"order:{order_id}")
+def событие(
+    order_id: str,
+    kind: str = "paid",
+    state: СостояниеЗаказа = СостояниеЗаказа.ОПЛАЧЕН,
+) -> СобытиеЗаказа:
+    order = Заказ("FakeMarket", order_id, "steam-set", 1, state, f"order:{order_id}")
     event = ТорговоеСобытие(
         "FakeMarket", f"event:{order_id}:{kind}", kind, f"event:{order_id}:{kind}", order_id
     )
@@ -41,6 +45,35 @@ def test_duplicate_paid_event_delivers_once_and_consumes_reserved_unit(tmp_path)
     assert shop.обработать_следующее() == "повтор_игнорирован"
     assert delivery.вызовы == 1
     assert store.проверить_целостность().здорово is True
+
+
+def test_payment_pending_does_not_reserve_and_later_paid_event_delivers(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    pending = событие("payment-flow", "payment_pending", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
+    market.добавить(pending)
+
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    assert store.получить_заказ("FakeMarket", "payment-flow") is None
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+    assert delivery.вызовы == 0
+
+    market.добавить(событие("payment-flow", "paid", СостояниеЗаказа.ОПЛАЧЕН))
+    assert shop.обработать_следующее() == "delivered"
+    assert store.получить_заказ("FakeMarket", "payment-flow") is not None
+    assert store.свободные_единицы("steam-set") == ()
+    assert delivery.вызовы == 1
+
+
+def test_payment_pending_for_paid_order_goes_to_manual_review(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("contradictory-payment", "payment_pending", СостояниеЗаказа.ОПЛАЧЕН))
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.получить_заказ("FakeMarket", "contradictory-payment") is None
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+    assert delivery.вызовы == 0
 
 
 def test_cancel_before_reservation_leaves_inventory_available(tmp_path):
