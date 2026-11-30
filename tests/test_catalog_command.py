@@ -189,6 +189,46 @@ def test_catalog_playerok_bind_updates_only_local_metadata_and_audits(monkeypatc
     assert "не изменено" in outputs[-1]
 
 
+def test_playerok_core_preview_projects_ledger_read_only(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    record = {
+        "deal_id": "deal-42", "item_id": "listing-1", "sets": 5,
+        "platform_status": "paid", "fulfillment_status": "awaiting_trade_url",
+    }
+    product = Product("cards-5", "cards", "Пять наборов", "local", "src", 1, 2,
+                       "RUB", 0, "manual", "low", playerok_item_id="listing-1",
+                       playerok_sets_per_item=5)
+    monkeypatch.setattr(bot, "load_playerok_orders", lambda _path: {"orders": {"deal-42": record}})
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
+    monkeypatch.setattr(bot, "save_playerok_orders", lambda *_a: (_ for _ in ()).throw(AssertionError("ledger write")))
+    monkeypatch.setattr(bot, "save_catalog", lambda *_a: (_ for _ in ()).throw(AssertionError("catalog write")))
+    message = _message()
+    message.text = "/playerok_core_preview deal-42"
+
+    bot.playerok_core_preview_cmd(message)
+
+    assert "cards-5" in outputs[-1]
+    assert "Количество: 5" in outputs[-1]
+    assert "read-only" in outputs[-1]
+
+
+def test_playerok_core_preview_reports_unmapped_listing_for_manual_review(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    record = {
+        "deal_id": "deal-43", "item_id": "unknown-listing", "sets": 1,
+        "platform_status": "paid", "fulfillment_status": "awaiting_trade_url",
+    }
+    monkeypatch.setattr(bot, "load_playerok_orders", lambda _path: {"orders": {"deal-43": record}})
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (_product(),))
+    message = _message()
+    message.text = "/playerok_core_preview deal-43"
+
+    bot.playerok_core_preview_cmd(message)
+
+    assert "product_identity_missing" in outputs[-1]
+    assert "ручная проверка" in outputs[-1].lower()
+
+
 def test_catalog_quantity_and_price_updates_preserve_both_marketplace_bindings(monkeypatch):
     _prepare(monkeypatch)
     original = Product("p1", "cards", "Card", "local", "src", 10, 20, "RUB", 3,

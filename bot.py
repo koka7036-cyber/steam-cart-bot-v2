@@ -988,6 +988,7 @@ from product_catalog import (
     set_playerok_item_binding,
     update_product, upsert_product,
 )
+from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from integrations.funpay_cardinal.steam_cart_bridge import (
     preview_catalog_mapping_for_order,
     read_order_event,
@@ -3629,6 +3630,8 @@ def build_playerok_dashboard_text(show_orders=False):
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+        if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
+            raise ValueError("Playerok ledger shape is invalid")
             orders = ledger["orders"]
     except Exception as exc:
         logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
@@ -4202,6 +4205,53 @@ def catalog_funpay_bind_cmd(message):
             "⚠️ Привязка не изменена: проверь product ID, числовой lot ID, размер набора (1/5) и уникальность лота.",
             reply_markup=build_admin_keyboard(),
         )
+
+
+@bot.message_handler(commands=["playerok_core_preview"])
+def playerok_core_preview_cmd(message):
+    """Сверить сохранённую сделку Playerok с общим контрактом без записи."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
+        return
+    deal_id = message.text.partition(" ")[2].strip() if message.text else ""
+    if not deal_id or len(deal_id) > 128 or any(ord(char) < 32 for char in deal_id):
+        bot.send_message(
+            message.chat.id,
+            "Формат: /playerok_core_preview deal_id. Команда только читает локальные данные.",
+            reply_markup=build_admin_keyboard(),
+        )
+        return
+    try:
+        with playerok_orders_lock:
+            ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+        matches = [
+            record for record in ledger.get("orders", {}).values()
+            if isinstance(record, dict) and record.get("deal_id") == deal_id
+        ]
+        if len(matches) != 1:
+            text = "Сделка не найдена в локальном журнале." if not matches else "В журнале несколько записей с этим ID; нужна ручная сверка."
+        else:
+            with catalog_lock:
+                products = load_catalog(PRODUCTS_FILE)
+            result = разрешить_и_проецировать_playerok_заказ(matches[0], products)
+            if result.заказ is None:
+                text = (
+                    f"⚠️ Сделка <code>{html.escape(deal_id)}</code> не разрешена в общем каталоге. "
+                    f"Причина: <code>{html.escape(result.причина or 'unknown')}</code>. Нужна ручная проверка."
+                )
+            else:
+                order = result.заказ
+                text = (
+                    f"🔎 <b>Предпросмотр Playerok → торговое ядро</b>\n"
+                    f"Сделка: <code>{html.escape(order.идентификатор)}</code>\n"
+                    f"Товар: <code>{html.escape(order.товар_id)}</code>\n"
+                    f"Количество: {order.количество}\n"
+                    f"Состояние: <code>{html.escape(order.состояние.value)}</code>\n"
+                    "Режим read-only: ledger, резерв и выдача не изменялись."
+                )
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        text = "⚠️ Предпросмотр заблокирован: локальный журнал или каталог недоступен либо повреждён."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
 @bot.message_handler(commands=["catalog_playerok_bind"])
