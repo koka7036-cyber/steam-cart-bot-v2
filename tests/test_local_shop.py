@@ -1,6 +1,7 @@
 """Автоматические сценарии полного локального fake-магазина без внешнего IO."""
-import pytest
+from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
@@ -172,3 +173,34 @@ def test_restart_recovers_event_from_saved_order_without_platform_replay(tmp_pat
 
     assert restarted_shop.обработать_следующее() == "delivered"
     assert restarted_delivery.вызовы == 1
+
+
+def test_funpay_and_playerok_cannot_reserve_the_same_last_unit_concurrently(tmp_path):
+    path = tmp_path / "shared-shop.sqlite3"
+    first_store = SQLiteТорговоеХранилище(path)
+    second_store = SQLiteТорговоеХранилище(path)
+    first_store.добавить_единицы("steam-set", ["shared-fake-asset"])
+
+    shops = []
+    for platform, store in (("FunPay", first_store), ("Playerok", second_store)):
+        marketplace = ЛокальнаяПлощадка()
+        delivery = ЛокальнаяВыдача()
+        order_id = f"{platform.lower()}-race"
+        order = Заказ(platform, order_id, "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН,
+                      f"order:{platform}:{order_id}")
+        event = ТорговоеСобытие(platform, f"event:{order_id}", "paid",
+                                f"event:{platform}:{order_id}", order_id)
+        marketplace.добавить(СобытиеЗаказа(event, order))
+        shops.append((ЛокальныйМагазин(store, marketplace, delivery, namespace=platform), delivery))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda item: item[0].обработать_следующее(), shops))
+
+    assert sorted(results) == ["delivered", "недостаточно_товара"]
+    assert sum(delivery.вызовы for _, delivery in shops) == 1
+    assert sum(
+        first_store.получить_резерв_заказа(platform, f"{platform.lower()}-race") is not None
+        for platform in ("FunPay", "Playerok")
+    ) == 1
+    assert first_store.проверить_целостность().здорово is True
+    assert first_store.свободные_единицы("steam-set") == ()
