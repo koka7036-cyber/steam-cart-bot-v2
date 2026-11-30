@@ -229,6 +229,73 @@ def test_playerok_core_preview_reports_unmapped_listing_for_manual_review(monkey
     assert "ручная проверка" in outputs[-1].lower()
 
 
+def test_playerok_monitor_callback_mirrors_minimal_event_to_core_inbox(monkeypatch, tmp_path):
+    outputs = _prepare(monkeypatch)
+    ledger = {"orders": {}}
+    monkeypatch.setattr(bot, "load_playerok_orders", lambda _path: ledger)
+    monkeypatch.setattr(bot, "save_playerok_orders", lambda _data, _path: None)
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(tmp_path / "trading_core.sqlite3"))
+
+    result = bot.handle_playerok_event({
+        "event_type": "ITEM_PAID", "deal_id": "deal-55", "status": "paid",
+        "item_id": "listing-1", "item_name": "private title", "sets": 1,
+        "chat_id": "private-chat", "message": "secret payload",
+    })
+
+    assert result is None
+    (saved,) = bot._get_playerok_core_store().забрать_события()
+    assert saved.заказ_id == "deal-55"
+    assert saved.тип == "item_paid:paid"
+    assert "private" not in repr(saved)
+    assert "secret" not in repr(saved)
+    assert outputs
+
+
+def test_playerok_core_inbox_is_idempotent_and_does_not_reserve(monkeypatch, tmp_path):
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(tmp_path / "trading_core.sqlite3"))
+    event = {
+        "event_type": "ITEM_PAID", "deal_id": "deal-56", "status": "paid",
+        "item_id": "listing-1", "sets": 1, "item_name": "private title",
+        "has_trade_url": True, "message": "secret payload",
+    }
+
+    assert bot._enqueue_playerok_core_event(event) is True
+    assert bot._enqueue_playerok_core_event(event) is True
+    store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
+    (saved,) = store.забрать_события()
+
+    assert saved.источник == "Playerok"
+    assert saved.заказ_id == "deal-56"
+    assert "secret" not in repr(saved)
+    assert store.забрать_события() == ()
+    assert store.получить_резерв_заказа("Playerok", "deal-56") is None
+
+
+def test_playerok_core_inbox_failure_is_not_acknowledged_after_legacy_save(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    ledger = {"orders": {}}
+    saved = []
+    monkeypatch.setattr(bot, "load_playerok_orders", lambda _path: ledger)
+    monkeypatch.setattr(bot, "save_playerok_orders", lambda data, path: saved.append((data, path)))
+    monkeypatch.setattr(
+        bot, "_enqueue_playerok_core_event",
+        lambda _event: (_ for _ in ()).throw(OSError("synthetic SQLite failure")),
+    )
+
+    result = bot.handle_playerok_event({
+        "event_type": "ITEM_PAID", "deal_id": "deal-57", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    })
+
+    assert result is False
+    assert len(saved) == 1
+    assert "сохранено в журнал Playerok" in outputs[-1]
+
+
 def test_catalog_quantity_and_price_updates_preserve_both_marketplace_bindings(monkeypatch):
     _prepare(monkeypatch)
     original = Product("p1", "cards", "Card", "local", "src", 10, 20, "RUB", 3,

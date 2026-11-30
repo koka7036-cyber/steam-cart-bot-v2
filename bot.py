@@ -73,6 +73,7 @@ INVENTORY_COOLDOWN_FILE = os.path.join(DATA_DIR, "steam_inventory_cooldown.json"
 FP_CONFIG_FILE = os.path.join(DATA_DIR, "funpay_config.json")
 FP_ORDERS_FILE = os.path.join(DATA_DIR, "funpay_orders.json")
 PLAYEROK_ORDERS_FILE = os.path.join(DATA_DIR, "playerok_orders.json")
+TRADING_CORE_DB_FILE = os.path.join(DATA_DIR, "trading_core.sqlite3")
 HEARTBEAT_FILE = os.path.join(DATA_DIR, "bot_heartbeat.json")
 WATCHDOG_HISTORY_FILE = os.path.join(DATA_DIR, "watchdog_restarts.json")
 UPDATE_RECOVERY_MARKER = os.path.join(BASE_DIR, ".bot_update_recovery_required")
@@ -746,6 +747,8 @@ delivery_lock = threading.Lock()
 funpay_orders_lock = threading.Lock()
 pending_funpay_input_selections = {}
 playerok_orders_lock = threading.RLock()
+_playerok_core_store_lock = threading.Lock()
+_playerok_core_store = None
 playerok_monitor = None
 
 def get_fp_session():
@@ -989,6 +992,8 @@ from product_catalog import (
     update_product, upsert_product,
 )
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
+from services.playerok_event_adapter import нормализовать_playerok_событие
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from integrations.funpay_cardinal.steam_cart_bridge import (
     preview_catalog_mapping_for_order,
     read_order_event,
@@ -3800,6 +3805,21 @@ def handle_playerok_event(event):
             bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
         return False
 
+    try:
+        if not _enqueue_playerok_core_event(event):
+            raise RuntimeError("Playerok core inbox rejected the normalized event")
+    except Exception as exc:
+        logging.error("Событие Playerok сохранено в основном журнале, но не попало во inbox ядра (%s)", type(exc).__name__)
+        if admin_id:
+            try:
+                bot.send_message(
+                    admin_id,
+                    "⚠️ Событие сохранено в журнал Playerok, но не попало в очередь ядра. Проверь локальную базу и статус повторного мониторинга.",
+                )
+            except Exception:
+                logging.exception("Не удалось уведомить администратора об ошибке inbox Playerok")
+        return False
+
     if not admin_id:
         return
     if conflict_deal_id:
@@ -3834,6 +3854,24 @@ def handle_playerok_event(event):
             bot.send_message(admin_id, "⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
         elif trade_link_result == "unmatched":
             bot.send_message(admin_id, "⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
+
+
+def _get_playerok_core_store():
+    """Лениво открыть локальную базу ядра; monitor не запускает consumer."""
+    global _playerok_core_store
+    with _playerok_core_store_lock:
+        if _playerok_core_store is None:
+            _playerok_core_store = SQLiteТорговоеХранилище(TRADING_CORE_DB_FILE)
+        return _playerok_core_store
+
+
+def _enqueue_playerok_core_event(event):
+    """Записать только минимальное нормализованное событие Playerok в inbox."""
+    normalized = нормализовать_playerok_событие(event)
+    if normalized is None:
+        return True
+    _get_playerok_core_store().принять_событие(normalized)
+    return True
 
 
 def handle_playerok_monitor_status(status):

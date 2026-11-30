@@ -51,6 +51,9 @@ def test_runtime_data_names_are_ignored_by_git():
         "purchase_candidates.json",
         ".bot_update_expected_sha.txt",
         "offline-runtime.scbkp",
+        "trading_core.sqlite3",
+        "trading_core.sqlite3-wal",
+        "trading_core.sqlite3-shm",
     )
     for name in names:
         result = subprocess.run(
@@ -68,3 +71,9 @@ def test_funpay_ledger_archives_are_forbidden_from_tracking():
 
 def test_encrypted_runtime_backups_are_forbidden_from_tracking():
     assert is_forbidden("offline-runtime.scbkp")
+
+
+def test_sqlite_trading_database_is_forbidden_from_tracking():
+    assert is_forbidden("trading_core.sqlite3")
+    assert is_forbidden("trading_core.sqlite3-wal")
+    assert is_forbidden("trading_core.sqlite3-shm")

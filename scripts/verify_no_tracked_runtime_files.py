@@ -19,6 +19,7 @@ FORBIDDEN_NAMES = {
     "funpay_orders.json",
     "funpay_pending_inputs.json",
     "playerok_orders.json",
+    "trading_core.sqlite3",
     "steam_inventory_cooldown.json",
     "watchdog_restarts.json",
     "steam_accounts.json",
@@ -41,7 +42,11 @@ FORBIDDEN_NAMES = {
     ".bot_update_commit.txt",
     ".bot_update_expected_sha.txt",
 }
-FORBIDDEN_PREFIXES = ("inventory_cache_", "funpay_orders.json.backup_")
+FORBIDDEN_PREFIXES = (
+    "inventory_cache_",
+    "funpay_orders.json.backup_",
+    "trading_core.sqlite3-",
+)
 FORBIDDEN_PARTS = ("steam_sessions/",)
 
 
