@@ -523,7 +523,10 @@ def test_readonly_ping_reports_current_connection_without_writing_config(failure
         response.text = '<div data-app-data="{broken"></div>'
     config = {"golden_key": "test-key", "last_raise_ts": 1}
     save = Mock()
-    state = {"online": True, "error": None, "last_raise": "unchanged"}
+    state = {
+        "online": True, "error": None, "last_raise": "unchanged",
+        "last_ping": "12:00:00", "last_ping_monotonic": 123.0,
+    }
     namespace = {
         "get_fp_session": lambda: (session, config, None),
         "fp_state": state,
@@ -538,12 +541,14 @@ def test_readonly_ping_reports_current_connection_without_writing_config(failure
     assert ok is (failure is None)
     assert namespace["fp_state"]["online"] is (failure is None)
     if failure:
+        assert namespace["fp_state"]["last_ping_monotonic"] is None
         assert detail == namespace["fp_state"]["error"]
         assert detail
         assert "test HTTP 503" not in detail
         assert "test timeout" not in detail
         assert "GoldenKey_SECRET" not in detail
     else:
+        assert namespace["fp_state"]["last_ping_monotonic"] is not None
         assert namespace["fp_state"]["user_id"] == 123
         assert namespace["fp_state"]["error"] is None
     session.post.assert_not_called()
