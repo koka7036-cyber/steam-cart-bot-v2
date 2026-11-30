@@ -437,23 +437,63 @@ def test_event_inbox_claims_fifo_and_acknowledges_only_claimed_events(tmp_path):
     store.принять_событие(first)
     store.принять_событие(second)
 
-    assert store.забрать_события(1) == (first,)
-    assert store.завершить_событие("FunPay", "e1") is True
-    assert store.завершить_событие("FunPay", "e1") is False
+    (first_claim,) = store.забрать_события(1)
+    assert first_claim == first
+    assert store.завершить_событие("FunPay", "e1", claim_token=first_claim.claim_token) is True
+    assert store.завершить_событие("FunPay", "e1", claim_token=first_claim.claim_token) is False
     with pytest.raises(КонфликтРезервирования, match="состояния"):
-        store.завершить_событие("FunPay", "e2")
-    assert store.забрать_события(10) == (second,)
-    assert store.завершить_событие("FunPay", "e2") is True
+        store.завершить_событие("FunPay", "e2", claim_token="no-claim")
+    (second_claim,) = store.забрать_события(10)
+    assert second_claim == second
+    assert store.завершить_событие("FunPay", "e2", claim_token=second_claim.claim_token) is True
+
+
+def test_stale_claim_token_cannot_ack_after_expiry_and_reclaim(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3", clock=lambda: now[0])
+    event = _event(event_id="fenced", key="fenced-key")
+    store.принять_событие(event)
+    with pytest.raises(TypeError):
+        store.завершить_событие("FunPay", "fenced")
+
+    (first,) = store.забрать_события(1, lease_seconds=5)
+    assert store.завершить_событие("FunPay", "fenced", claim_token="wrong-token") is False
+    now[0] = 105.0
+    assert store.завершить_событие("FunPay", "fenced", claim_token=first.claim_token) is False
+    assert store.восстановить_прерванные_события() == 1
+    (second,) = store.забрать_события()
+    assert second.claim_token != first.claim_token
+    assert store.завершить_событие("FunPay", "fenced", claim_token=first.claim_token) is False
+    assert store.завершить_событие("FunPay", "fenced", claim_token=second.claim_token) is True
+
+
+def test_defer_and_manual_review_require_current_claim_token(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    event = _event(event_id="transition", key="transition-key")
+    store.принять_событие(event)
+    (first,) = store.забрать_события()
+    assert store.отложить_событие("FunPay", "transition", claim_token="wrong-token") is False
+    assert store.отложить_событие("FunPay", "transition", claim_token=first.claim_token) is True
+    (second,) = store.забрать_события()
+    assert store.отправить_событие_на_проверку(
+        "FunPay", "transition", claim_token=first.claim_token,
+    ) is False
+    assert store.отправить_событие_на_проверку(
+        "FunPay", "transition", claim_token=second.claim_token,
+    ) is True
 
 
 def test_event_can_be_sent_to_manual_review_only_while_processing(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     event = _event()
     store.принять_событие(event)
-    with pytest.raises(КонфликтРезервирования, match="состояния"):
+    with pytest.raises(TypeError):
         store.отправить_событие_на_проверку("FunPay", "event-1")
-    assert store.забрать_события() == (event,)
-    assert store.отправить_событие_на_проверку("FunPay", "event-1") is True
+    (claim,) = store.забрать_события()
+    assert claim == event
+    assert store.отправить_событие_на_проверку(
+        "FunPay", "event-1", claim_token=claim.claim_token,
+    ) is True
     assert store.забрать_события() == ()
 
 
@@ -462,10 +502,12 @@ def test_event_can_be_deferred_after_temporary_insufficient_inventory(tmp_path):
     store = SQLiteТорговоеХранилище(path)
     event = _event()
     store.принять_событие(event)
-    assert store.забрать_события() == (event,)
-    assert store.отложить_событие("FunPay", "event-1") is True
-    assert store.отложить_событие("FunPay", "event-1") is False
-    assert store.забрать_события() == (event,)
+    (first_claim,) = store.забрать_события()
+    assert first_claim == event
+    assert store.отложить_событие("FunPay", "event-1", claim_token=first_claim.claim_token) is True
+    assert store.отложить_событие("FunPay", "event-1", claim_token=first_claim.claim_token) is False
+    (second_claim,) = store.забрать_события()
+    assert second_claim == event
     with sqlite3.connect(path) as connection:
         attempts = connection.execute(
             "SELECT attempt_count FROM marketplace_events WHERE source = 'FunPay' AND event_id = 'event-1'"
@@ -480,14 +522,16 @@ def test_interrupted_events_return_to_pending_after_restart(tmp_path):
     first, second = _event(event_id="e1", key="k1"), _event(event_id="e2", key="k2")
     store.принять_событие(first)
     store.принять_событие(second)
-    store.забрать_события(2)
-    store.завершить_событие("FunPay", "e1")
+    claims = store.забрать_события(2)
+    first_claim = next(claim for claim in claims if claim.идентификатор == "e1")
+    store.завершить_событие("FunPay", "e1", claim_token=first_claim.claim_token)
 
     restarted = SQLiteТорговоеХранилище(path, clock=lambda: now[0])
     now[0] = 61.0
     assert restarted.восстановить_прерванные_события() == 1
     assert restarted.восстановить_прерванные_события() == 0
-    assert restarted.забрать_события() == (second,)
+    (recovered_claim,) = restarted.забрать_события()
+    assert recovered_claim == second
 
 
 def test_concurrent_claims_do_not_return_same_event(tmp_path):

@@ -843,22 +843,26 @@ class SQLiteТорговоеХранилище:
             )
             return cursor.rowcount == 1
 
-    def завершить_событие(self, источник: str, event_id: str) -> bool:
+    def завершить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool:
         return self._перевести_событие(
-            источник, event_id, "processed", "marketplace_event_processed"
+            источник, event_id, claim_token, "processed", "marketplace_event_processed"
         )
 
-    def отправить_событие_на_проверку(self, источник: str, event_id: str) -> bool:
+    def отправить_событие_на_проверку(
+        self, источник: str, event_id: str, *, claim_token: str,
+    ) -> bool:
         return self._перевести_событие(
-            источник, event_id, "manual_review", "marketplace_event_manual_review"
+            источник, event_id, claim_token, "manual_review", "marketplace_event_manual_review"
         )
 
-    def отложить_событие(self, источник: str, event_id: str) -> bool:
+    def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool:
         source = _идентификатор(источник, "Источник события")
         safe_event_id = _идентификатор(event_id, "Идентификатор события")
+        safe_token = _идентификатор(claim_token, "Токен claim", maximum=128)
+        now = self._текущее_время()
         with self._транзакция(запись=True) as connection:
             row = connection.execute(
-                "SELECT state FROM marketplace_events WHERE source = ? AND event_id = ?",
+                "SELECT state, claim_token, lease_until FROM marketplace_events WHERE source = ? AND event_id = ?",
                 (source, safe_event_id),
             ).fetchone()
             if row is None:
@@ -869,9 +873,14 @@ class SQLiteТорговоеХранилище:
                 raise КонфликтРезервирования(
                     "Отложить можно только событие, находящееся в обработке"
                 )
+            if row["claim_token"] != safe_token or row["lease_until"] is None or row["lease_until"] <= now:
+                return False
             connection.execute(
-                "UPDATE marketplace_events SET state = 'pending' WHERE source = ? AND event_id = ? AND state = 'processing'",
-                (source, safe_event_id),
+                """UPDATE marketplace_events
+                   SET state = 'pending', claim_token = NULL, lease_until = NULL
+                   WHERE source = ? AND event_id = ? AND state = 'processing'
+                     AND claim_token = ? AND lease_until > ?""",
+                (source, safe_event_id, safe_token, now),
             )
             self._аудит(
                 connection,
@@ -883,13 +892,20 @@ class SQLiteТорговоеХранилище:
             return True
 
     def _перевести_событие(
-        self, источник: str, event_id: str, target_state: str, action: str
+        self,
+        источник: str,
+        event_id: str,
+        claim_token: str,
+        target_state: str,
+        action: str,
     ) -> bool:
         source = _идентификатор(источник, "Источник события")
         safe_event_id = _идентификатор(event_id, "Идентификатор события")
+        safe_token = _идентификатор(claim_token, "Токен claim", maximum=128)
+        now = self._текущее_время()
         with self._транзакция(запись=True) as connection:
             row = connection.execute(
-                "SELECT state FROM marketplace_events WHERE source = ? AND event_id = ?",
+                "SELECT state, claim_token, lease_until FROM marketplace_events WHERE source = ? AND event_id = ?",
                 (source, safe_event_id),
             ).fetchone()
             if row is None:
@@ -900,9 +916,13 @@ class SQLiteТорговоеХранилище:
                 raise КонфликтРезервирования(
                     "Событие можно завершить только из состояния обработки"
                 )
+            if row["claim_token"] != safe_token or row["lease_until"] is None or row["lease_until"] <= now:
+                return False
             connection.execute(
-                "UPDATE marketplace_events SET state = ? WHERE source = ? AND event_id = ? AND state = 'processing'",
-                (target_state, source, safe_event_id),
+                """UPDATE marketplace_events SET state = ?, claim_token = NULL, lease_until = NULL
+                   WHERE source = ? AND event_id = ? AND state = 'processing'
+                     AND claim_token = ? AND lease_until > ?""",
+                (target_state, source, safe_event_id, safe_token, now),
             )
             self._аудит(
                 connection,

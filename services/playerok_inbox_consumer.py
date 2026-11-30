@@ -16,9 +16,11 @@ class ХранилищеInbox(Protocol):
     def забрать_события(
         self, limit: int = 10, *, источник: str | None = None,
     ) -> tuple[ТорговоеСобытие, ...]: ...
-    def завершить_событие(self, источник: str, event_id: str) -> bool: ...
-    def отправить_событие_на_проверку(self, источник: str, event_id: str) -> bool: ...
-    def отложить_событие(self, источник: str, event_id: str) -> bool: ...
+    def завершить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool: ...
+    def отправить_событие_на_проверку(
+        self, источник: str, event_id: str, *, claim_token: str,
+    ) -> bool: ...
+    def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -51,12 +53,20 @@ class PlayerokInboxConsumer:
         for event in events:
             try:
                 if not self._валидное_событие(event):
-                    self._store.отправить_событие_на_проверку(event.источник, event.идентификатор)
-                    manual += 1
+                    if self._store.отправить_событие_на_проверку(
+                        event.источник, event.идентификатор, claim_token=event.claim_token,
+                    ):
+                        manual += 1
+                    else:
+                        deferred += 1
                     continue
                 if event.тип.endswith(":unknown"):
-                    self._store.отправить_событие_на_проверку(event.источник, event.идентификатор)
-                    manual += 1
+                    if self._store.отправить_событие_на_проверку(
+                        event.источник, event.идентификатор, claim_token=event.claim_token,
+                    ):
+                        manual += 1
+                    else:
+                        deferred += 1
                     continue
                 ledger = self._загрузить_ledger()
                 raw_orders = ledger.get("orders") if isinstance(ledger, Mapping) else None
@@ -66,8 +76,12 @@ class PlayerokInboxConsumer:
                     or record.get("deal_id") != event.заказ_id
                     or record.get("mapping_conflict") is True
                 ):
-                    self._store.отправить_событие_на_проверку(event.источник, event.идентификатор)
-                    manual += 1
+                    if self._store.отправить_событие_на_проверку(
+                        event.источник, event.идентификатор, claim_token=event.claim_token,
+                    ):
+                        manual += 1
+                    else:
+                        deferred += 1
                     continue
                 projection = разрешить_и_проецировать_playerok_заказ(
                     record, self._загрузить_каталог(),
@@ -76,8 +90,12 @@ class PlayerokInboxConsumer:
                     projection.заказ is None
                     or projection.заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
                 ):
-                    self._store.отправить_событие_на_проверку(event.источник, event.идентификатор)
-                    manual += 1
+                    if self._store.отправить_событие_на_проверку(
+                        event.источник, event.идентификатор, claim_token=event.claim_token,
+                    ):
+                        manual += 1
+                    else:
+                        deferred += 1
                     continue
                 current = self._store.получить_снимок_заказа(
                     projection.заказ.площадка, projection.заказ.идентификатор,
@@ -86,18 +104,29 @@ class PlayerokInboxConsumer:
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,
                 ):
-                    self._store.отложить_событие(event.источник, event.идентификатор)
+                    self._store.отложить_событие(
+                        event.источник, event.идентификатор, claim_token=event.claim_token,
+                    )
                     deferred += 1
                     continue
-                if not self._store.завершить_событие(event.источник, event.идентификатор):
-                    raise RuntimeError("Inbox event state changed during reconciliation")
+                if not self._store.завершить_событие(
+                    event.источник, event.идентификатор, claim_token=event.claim_token,
+                ):
+                    deferred += 1
+                    continue
                 orders.append(projection.заказ)
                 done += 1
             except КонфликтРезервирования:
-                self._store.отправить_событие_на_проверку(event.источник, event.идентификатор)
-                manual += 1
+                if self._store.отправить_событие_на_проверку(
+                    event.источник, event.идентификатор, claim_token=event.claim_token,
+                ):
+                    manual += 1
+                else:
+                    deferred += 1
             except (OSError, TypeError, ValueError, KeyError):
-                self._store.отложить_событие(event.источник, event.идентификатор)
+                self._store.отложить_событие(
+                    event.источник, event.идентификатор, claim_token=event.claim_token,
+                )
                 deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
 

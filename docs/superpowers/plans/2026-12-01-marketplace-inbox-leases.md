@@ -44,10 +44,10 @@
 
 **Interfaces:** `завершить_событие`, `отправить_событие_на_проверку` и `отложить_событие` принимают обязательный `claim_token`; recovery обновляет только `lease_until <= clock()` и очищает ownership.
 
-- [ ] Написать tests, что без/с неправильным/просроченным token невозможно менять claim, правильный token работает, и old token не меняет уже повторно заявленное событие.
-- [ ] Запустить tests и подтвердить ожидаемое падение на отсутствующем аргументе/API.
-- [ ] Реализовать SQL fencing; передать `event.claim_token` во все Playerok consumer transition calls.
-- [ ] Запустить SQLite + Playerok consumer tests.
+- [x] Написать tests, что без/с неправильным/просроченным token невозможно менять claim, правильный token работает, и old token не меняет уже повторно заявленное событие.
+- [x] Запустить tests и подтвердить ожидаемое падение на отсутствующем аргументе/API.
+- [x] Реализовать SQL fencing; передать `event.claim_token` во все Playerok consumer transition calls.
+- [x] Запустить SQLite + Playerok consumer tests.
 
 ### Task 3: Документация и полный regression
 

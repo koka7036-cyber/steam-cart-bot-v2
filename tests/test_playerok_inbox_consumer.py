@@ -51,7 +51,9 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
     assert store.получить_заказ("Playerok", "deal-1") is None
     assert store.получить_резерв_заказа("Playerok", "deal-1") is None
     assert store.забрать_события() == ()
-    assert store.завершить_событие(event.источник, event.идентификатор) is False
+    assert store.завершить_событие(
+        event.источник, event.идентификатор, claim_token="already-processed",
+    ) is False
 
 
 def test_consumer_sends_unknown_or_conflicting_mapping_to_manual_review(tmp_path):

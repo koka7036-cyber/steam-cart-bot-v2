@@ -19,8 +19,12 @@ def событие(order_id: str, kind: str = "paid") -> СобытиеЗака�
     return СобытиеЗаказа(event, order)
 
 
-def магазин(path, *, outcomes=None):
-    store = SQLiteТорговоеХранилище(path)
+def магазин(path, *, outcomes=None, clock=None):
+    store = (
+        SQLiteТорговоеХранилище(path, clock=clock)
+        if clock is not None
+        else SQLiteТорговоеХранилище(path)
+    )
     marketplace = ЛокальнаяПлощадка()
     delivery = ЛокальнаяВыдача(outcomes)
     return store, marketplace, delivery, ЛокальныйМагазин(store, marketplace, delivery)
@@ -127,31 +131,43 @@ def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
 
 def test_persisted_unprocessed_marketplace_event_resumes_after_restart(tmp_path):
     path = tmp_path / "shop.sqlite3"
-    store = SQLiteТорговоеХранилище(path)
+    now = [100.0]
+    store, _, _, _ = магазин(path, clock=lambda: now[0])
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("pending-restart")
     assert store.принять_событие(paid.событие) is True
-    assert store.забрать_события(1) == (paid.событие,)
+    (old_claim,) = store.забрать_события(1)
+    assert old_claim == paid.событие
 
-    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(path)
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    now[0] = 161.0
     assert restarted_store.восстановить_прерванные_события() == 1
     restarted_market.повторить(paid)
 
     assert restarted_shop.обработать_следующее() == "delivered"
     assert restarted_delivery.вызовы == 1
-    assert restarted_store.завершить_событие("FakeMarket", paid.событие.идентификатор) is False
+    assert restarted_store.завершить_событие(
+        "FakeMarket", paid.событие.идентификатор, claim_token=old_claim.claim_token,
+    ) is False
 
 
 def test_restart_recovers_event_from_saved_order_without_platform_replay(tmp_path):
     path = tmp_path / "shop.sqlite3"
-    store = SQLiteТорговоеХранилище(path)
+    now = [100.0]
+    store, _, _, _ = магазин(path, clock=lambda: now[0])
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("order-saved-before-crash")
     store.создать(paid.заказ, 1)
     store.принять_событие(paid.событие)
-    store.забрать_события()
+    (old_claim,) = store.забрать_события()
+    assert old_claim == paid.событие
 
-    restarted_store, _, restarted_delivery, restarted_shop = магазин(path)
+    restarted_store, _, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    now[0] = 161.0
     restarted_store.восстановить_прерванные_события()
 
     assert restarted_shop.обработать_следующее() == "delivered"
