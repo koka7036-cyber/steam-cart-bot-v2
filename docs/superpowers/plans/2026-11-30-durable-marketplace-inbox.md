@@ -39,4 +39,4 @@
 - [x] Перевести fake marketplace очередь в local shop на durable inbox; проверить полный цикл повторного события и restart.
 - [x] Запустить тесты store/local shop, полный pytest с coverage, pyflakes изменённых Python файлов, compileall и `git diff --check`.
 - [x] Обновить русскую документацию фактическими результатами и ограничениями.
-- [ ] Создать отдельный commit, push в текущую рабочую ветку, обновить Draft PR и проверить GitHub Actions.
+- [x] Создать отдельный commit, push в текущую рабочую ветку, обновить Draft PR и проверить GitHub Actions (run #1050 — все четыре jobs успешны).

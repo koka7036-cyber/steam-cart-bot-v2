@@ -6,7 +6,7 @@
 - Inbox сохраняет нормализованные поля события, отклоняет конфликт source/event ID, возвращает `false` для точного повтора и не пишет raw payload.
 - Добавлены FIFO batch claims с блокировкой конкурирующих consumers, попытки, terminal `processed`/`manual_review`, отложенный retry и restart recovery.
 - Fake-магазин переведён на durable inbox: обработанные дубли игнорируются, события `processing` восстанавливаются после перезапуска, нехватка товара оставляет событие ожидающим.
-- Фокусные SQLite/fake tests: 54 passed; полный набор — 1 751 passed, 2 skipped, общее покрытие 90%. GitHub Actions для этого среза ещё не запускался.
+- Фокусные SQLite/fake tests: 54 passed; полный набор — 1 751 passed, 2 skipped, общее покрытие 90%. GitHub Actions run #1050 на commit `de7329e` прошёл все четыре jobs.
 
 ## 2026-11-30 — устойчивый intent выдачи и тестовый магазин
 
