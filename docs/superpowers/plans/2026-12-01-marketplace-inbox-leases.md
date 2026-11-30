@@ -53,6 +53,6 @@
 
 **Files:** `docs/ARCHITECTURE.md`, `docs/CURRENT_STATE.md`, `docs/TESTING.md`, `docs/ROADMAP.md`, `docs/CHANGELOG.md`
 
-- [ ] Обновить описание recovery и multi-process ограничения.
-- [ ] Запустить полный regression под `.venv312`, coverage, pyflakes, compileall, `git diff --check`.
+- [x] Обновить описание recovery и multi-process ограничения.
+- [x] Запустить полный regression под `.venv312`, coverage, pyflakes, compileall, `git diff --check`.
 - [ ] Создать отдельные коммиты функциональности и CI evidence; push в текущую рабочую ветку и проверить Actions и Draft PR.

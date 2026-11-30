@@ -1,5 +1,6 @@
 """Проверки изолированного SQLite-репозитория торгового ядра."""
 from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
 import sqlite3
 
 import pytest
@@ -545,6 +546,37 @@ def test_concurrent_claims_do_not_return_same_event(tmp_path):
 
     assert {batch[0] for batch in claimed} == set(events)
     assert all(len(batch) == 1 for batch in claimed)
+
+
+def _claim_in_process(database_path, barrier, result_queue):
+    store = SQLiteТорговоеХранилище(database_path)
+    barrier.wait(timeout=10)
+    events = store.забрать_события(1)
+    result_queue.put((events[0].идентификатор, events[0].claim_token))
+
+
+def test_separate_processes_claim_distinct_events_from_same_sqlite_file(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    events = (_event(event_id="process-1", key="process-key-1"),
+              _event(event_id="process-2", key="process-key-2"))
+    for event in events:
+        store.принять_событие(event)
+
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    result_queue = context.Queue()
+    workers = [context.Process(target=_claim_in_process, args=(str(path), barrier, result_queue))
+               for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    results = [result_queue.get(timeout=20) for _ in workers]
+    for worker in workers:
+        worker.join(timeout=10)
+
+    assert all(worker.exitcode == 0 for worker in workers)
+    assert {event_id for event_id, _ in results} == {"process-1", "process-2"}
+    assert len({token for _, token in results}) == 2
 
 
 def _оплаченный_резерв(store, order_id="delivery-order"):
