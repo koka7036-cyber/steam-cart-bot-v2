@@ -144,6 +144,7 @@ class ТорговоеСобытие:
     ключ_идемпотентности: str
     заказ_id: str = ""
     claim_token: str = field(default="", compare=False, repr=False)
+    попытка: int = field(default=0, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         for name in ("источник", "идентификатор", "тип", "ключ_идемпотентности"):
@@ -156,6 +157,8 @@ class ТорговоеСобытие:
         object.__setattr__(self, "заказ_id", self.заказ_id.strip())
         if not isinstance(self.claim_token, str):
             raise ValueError("Токен claim должен быть строкой")
+        if isinstance(self.попытка, bool) or not isinstance(self.попытка, int) or self.попытка < 0:
+            raise ValueError("Номер попытки события должен быть неотрицательным целым числом")
 
 
 class ХранилищеЗаказов(Protocol):
@@ -211,7 +214,7 @@ class ОчередьЗадач(Protocol):
 
     def завершить(self, задача: ТорговоеСобытие) -> bool: ...
 
-    def отложить(self, задача: ТорговоеСобытие) -> bool: ...
+    def отложить(self, задача: ТорговоеСобытие, *, задержка_секунд: float | None = None) -> bool: ...
 
     def отправить_на_проверку(self, задача: ТорговоеСобытие) -> bool: ...
 

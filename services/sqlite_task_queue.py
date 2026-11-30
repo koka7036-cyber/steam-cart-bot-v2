@@ -1,6 +1,8 @@
 """Долговечная очередь задач поверх проверенного SQLite inbox ядра."""
 from __future__ import annotations
 
+import math
+
 from services.trading_core import ТорговоеСобытие
 
 
@@ -11,9 +13,30 @@ class SQLiteОчередьЗадач:
     обязан валидировать задачу до постановки и обработать claim отдельно.
     """
 
-    def __init__(self, хранилище, *, namespace: str = "core-task") -> None:
+    def __init__(
+        self,
+        хранилище,
+        *,
+        namespace: str = "core-task",
+        retry_base_seconds: float = 1,
+        retry_max_seconds: float = 300,
+    ) -> None:
         if not isinstance(namespace, str) or not namespace.strip():
             raise ValueError("пространство очереди обязательно")
+        for value, label in (
+            (retry_base_seconds, "Базовая задержка повтора"),
+            (retry_max_seconds, "Максимальная задержка повтора"),
+        ):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+                or value > 86_400
+            ):
+                raise ValueError(f"{label} должна быть от 0 до 86400 секунд")
+        if retry_max_seconds < retry_base_seconds:
+            raise ValueError("Максимальная задержка не может быть меньше базовой")
         required = (
             "принять_событие", "забрать_события", "продлить_аренду",
             "завершить_событие", "отложить_событие",
@@ -23,6 +46,8 @@ class SQLiteОчередьЗадач:
             raise ValueError("хранилище не реализует контракт durable inbox")
         self._хранилище = хранилище
         self.namespace = namespace.strip()
+        self._retry_base_seconds = float(retry_base_seconds)
+        self._retry_max_seconds = float(retry_max_seconds)
 
     def поставить(self, событие: ТорговоеСобытие) -> bool:
         if not isinstance(событие, ТорговоеСобытие):
@@ -49,11 +74,26 @@ class SQLiteОчередьЗадач:
             задача.источник, задача.идентификатор, claim_token=задача.claim_token,
         )
 
-    def отложить(self, задача: ТорговоеСобытие) -> bool:
+    def отложить(
+        self, задача: ТорговоеСобытие, *, задержка_секунд: float | None = None,
+    ) -> bool:
         self._проверить_claim(задача)
-        return self._хранилище.отложить_событие(
-            задача.источник, задача.идентификатор, claim_token=задача.claim_token,
+        delay = (
+            self._задержка_повтора(задача.попытка)
+            if задержка_секунд is None else задержка_секунд
         )
+        return self._хранилище.отложить_событие(
+            задача.источник,
+            задача.идентификатор,
+            claim_token=задача.claim_token,
+            delay_seconds=delay,
+        )
+
+    def _задержка_повтора(self, попытка: int) -> float:
+        if self._retry_base_seconds == 0:
+            return 0
+        multiplier = 2 ** min(max(0, попытка - 1), 20)
+        return min(self._retry_max_seconds, self._retry_base_seconds * multiplier)
 
     def отправить_на_проверку(self, задача: ТорговоеСобытие) -> bool:
         self._проверить_claim(задача)

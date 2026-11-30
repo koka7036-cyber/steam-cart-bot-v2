@@ -28,7 +28,7 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 5
+_ВЕРСИЯ_СХЕМЫ = 6
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
@@ -336,6 +336,23 @@ class SQLiteТорговоеХранилище:
                     )
                 connection.execute("PRAGMA user_version = 5")
                 version = 5
+            if version < 6:
+                events_table = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'marketplace_events'"
+                ).fetchone()
+                if events_table is None:
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема не готова к миграции расписания повторов inbox"
+                    )
+                connection.execute(
+                    "ALTER TABLE marketplace_events ADD COLUMN available_at REAL NOT NULL DEFAULT 0"
+                )
+                connection.execute(
+                    "CREATE INDEX marketplace_events_scheduled_pending "
+                    "ON marketplace_events(source, state, available_at, receipt_id)"
+                )
+                connection.execute("PRAGMA user_version = 6")
+                version = 6
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -356,6 +373,16 @@ class SQLiteТорговоеХранилище:
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
                         "Схема торгового хранилища неполная; автоматическое исправление запрещено"
+                    )
+                event_columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(marketplace_events)")
+                }
+                if not {"attempt_count", "claim_token", "lease_until", "available_at"}.issubset(
+                    event_columns
+                ):
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема inbox не содержит обязательные поля попытки, fencing или расписания"
                     )
 
     @staticmethod
@@ -708,6 +735,7 @@ class SQLiteТорговоеХранилище:
             row["idempotency_key"],
             row["order_id"],
             row["claim_token"] or "",
+            int(row["attempt_count"]),
         )
 
     def _текущее_время(self) -> float:
@@ -796,14 +824,16 @@ class SQLiteТорговоеХранилище:
             if safe_source is None:
                 rows = connection.execute(
                     """SELECT receipt_id FROM marketplace_events
-                       WHERE state = 'pending' ORDER BY receipt_id LIMIT ?""",
-                    (limit,),
+                       WHERE state = 'pending' AND available_at <= ?
+                       ORDER BY receipt_id LIMIT ?""",
+                    (now, limit),
                 ).fetchall()
             else:
                 rows = connection.execute(
                     """SELECT receipt_id FROM marketplace_events
-                       WHERE state = 'pending' AND source = ? ORDER BY receipt_id LIMIT ?""",
-                    (safe_source, limit),
+                       WHERE state = 'pending' AND source = ? AND available_at <= ?
+                       ORDER BY receipt_id LIMIT ?""",
+                    (safe_source, now, limit),
                 ).fetchall()
             if not rows:
                 return ()
@@ -858,10 +888,18 @@ class SQLiteТорговоеХранилище:
             источник, event_id, claim_token, "manual_review", "marketplace_event_manual_review"
         )
 
-    def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool:
+    def отложить_событие(
+        self,
+        источник: str,
+        event_id: str,
+        *,
+        claim_token: str,
+        delay_seconds: float = 0,
+    ) -> bool:
         source = _идентификатор(источник, "Источник события")
         safe_event_id = _идентификатор(event_id, "Идентификатор события")
         safe_token = _идентификатор(claim_token, "Токен claim", maximum=128)
+        delay = self._проверить_retry_delay(delay_seconds)
         with self._транзакция(запись=True) as connection:
             now = self._текущее_время()
             row = connection.execute(
@@ -880,19 +918,31 @@ class SQLiteТорговоеХранилище:
                 return False
             connection.execute(
                 """UPDATE marketplace_events
-                   SET state = 'pending', claim_token = NULL, lease_until = NULL
+                   SET state = 'pending', claim_token = NULL, lease_until = NULL, available_at = ?
                    WHERE source = ? AND event_id = ? AND state = 'processing'
                      AND claim_token = ? AND lease_until > ?""",
-                (source, safe_event_id, safe_token, now),
+                (now + delay, source, safe_event_id, safe_token, now),
             )
             self._аудит(
                 connection,
                 source,
                 safe_event_id,
                 "marketplace_event_deferred",
-                {"state": "pending"},
+                {"state": "pending", "available_at": now + delay, "delay_seconds": delay},
             )
             return True
+
+    @staticmethod
+    def _проверить_retry_delay(delay_seconds: float) -> float:
+        if (
+            isinstance(delay_seconds, bool)
+            or not isinstance(delay_seconds, (int, float))
+            or not math.isfinite(delay_seconds)
+            or delay_seconds < 0
+            or delay_seconds > 86_400
+        ):
+            raise ValueError("Задержка повтора должна быть от 0 до 86400 секунд")
+        return float(delay_seconds)
 
     def _перевести_событие(
         self,

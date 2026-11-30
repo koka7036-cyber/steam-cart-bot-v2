@@ -35,7 +35,7 @@ def test_durable_queue_deduplicates_task_and_claim_token_fences_ack(tmp_path):
 
 def test_durable_queue_defers_retry_without_losing_idempotency(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "shop.sqlite")
-    queue = SQLiteОчередьЗадач(store)
+    queue = SQLiteОчередьЗадач(store, retry_base_seconds=0, retry_max_seconds=0)
     assert queue.поставить(task()) is True
     claim, = queue.забрать()
 
@@ -45,6 +45,45 @@ def test_durable_queue_defers_retry_without_losing_idempotency(tmp_path):
     assert retry.идентификатор == claim.идентификатор
     assert retry.claim_token != claim.claim_token
     assert queue.завершить(retry) is True
+
+
+def test_durable_queue_persists_exponential_retry_schedule_and_attempt_count(tmp_path):
+    now = [100.0]
+    path = tmp_path / "scheduled.sqlite"
+    store = SQLiteТорговоеХранилище(path, clock=lambda: now[0])
+    queue = SQLiteОчередьЗадач(
+        store, retry_base_seconds=2, retry_max_seconds=5,
+    )
+    assert queue.поставить(task()) is True
+
+    first, = queue.забрать()
+    assert first.попытка == 1
+    assert queue.отложить(first) is True
+    reopened = SQLiteОчередьЗадач(
+        SQLiteТорговоеХранилище(path, clock=lambda: now[0]),
+        retry_base_seconds=2,
+        retry_max_seconds=5,
+    )
+    assert reopened.забрать() == ()
+
+    now[0] = 101.99
+    assert reopened.забрать() == ()
+    now[0] = 102.0
+    second, = reopened.забрать()
+    assert second.попытка == 2
+    assert reopened.отложить(second) is True
+    now[0] = 105.99
+    assert reopened.забрать() == ()
+    now[0] = 106.0
+    third, = reopened.забрать()
+    assert third.попытка == 3
+    assert reopened.отложить(third) is True
+    now[0] = 110.99
+    assert reopened.забрать() == ()
+    now[0] = 111.0
+    capped, = reopened.забрать()
+    assert capped.попытка == 4
+    assert reopened.завершить(capped) is True
 
 
 def test_queue_rejects_task_from_other_namespace(tmp_path):

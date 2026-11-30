@@ -90,7 +90,12 @@ class ЛокальныйМагазин:
         self.хранилище = хранилище
         self.площадка = площадка
         self.выдача = выдача
-        self.очередь = SQLiteОчередьЗадач(хранилище, namespace=namespace)
+        self.очередь = SQLiteОчередьЗадач(
+            хранилище,
+            namespace=namespace,
+            retry_base_seconds=0,
+            retry_max_seconds=0,
+        )
 
     def обработать_следующее(self) -> str:
         incoming = self.площадка.получить_событие()

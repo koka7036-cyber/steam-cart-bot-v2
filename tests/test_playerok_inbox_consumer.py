@@ -34,6 +34,9 @@ def _queue(store, deal_id="deal-1", event_type="ITEM_PAID", status="paid"):
 def _consumer(store, records, products):
     return PlayerokInboxConsumer(
         store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
         загрузить_ledger=lambda: {"orders": records},
         загрузить_каталог=lambda: products,
     )
@@ -150,6 +153,9 @@ def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
     _queue(store)
     consumer = PlayerokInboxConsumer(
         store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
         загрузить_ledger=lambda: (_ for _ in ()).throw(OSError("offline")),
         загрузить_каталог=lambda: (_product(),),
     )
