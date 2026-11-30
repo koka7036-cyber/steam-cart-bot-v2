@@ -156,7 +156,7 @@ def test_expired_event_lease_is_reported_as_claim_lost(tmp_path, monkeypatch, tr
 def test_cancel_before_reservation_leaves_inventory_available(tmp_path):
     store, market, _, shop = магазин(tmp_path / "shop.sqlite3")
     store.добавить_единицы("steam-set", ["fake-asset"])
-    market.добавить(событие("cancelled-order", "cancelled"))
+    market.добавить(событие("cancelled-order", "cancelled", СостояниеЗаказа.ОТМЕНЁН))
 
     assert shop.обработать_следующее() == "отмена_без_резерва"
     assert store.свободные_единицы("steam-set") == ("fake-asset",)
@@ -167,7 +167,7 @@ def test_confirmed_refund_before_delivery_releases_reservation(tmp_path):
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("refund-order")
     reserve = store.создать(paid.заказ, 1)
-    market.добавить(событие("refund-order", "refunded"))
+    market.добавить(событие("refund-order", "refunded", СостояниеЗаказа.ВОЗВРАТ))
 
     assert shop.обработать_следующее() == "резерв_освобождён"
     assert store.получить_резерв(reserve.идентификатор).состояние.value == "released"
@@ -179,7 +179,7 @@ def test_cancelled_reservation_is_released_and_late_paid_event_cannot_redeliver(
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("cancelled-order")
     reserve = store.создать(paid.заказ, 1)
-    market.добавить(событие("cancelled-order", "cancelled"))
+    market.добавить(событие("cancelled-order", "cancelled", СостояниеЗаказа.ОТМЕНЁН))
 
     assert shop.обработать_следующее() == "резерв_освобождён"
     market.повторить(paid)
@@ -193,9 +193,30 @@ def test_cancellation_after_delivery_intent_keeps_stock_locked(tmp_path):
     store.добавить_единицы("steam-set", ["fake-asset"])
     market.добавить(событие("uncertain-order"))
     assert shop.обработать_следующее() == "unknown"
-    market.добавить(событие("uncertain-order", "cancelled"))
+    market.добавить(событие("uncertain-order", "cancelled", СостояниеЗаказа.ОТМЕНЁН))
 
     assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.свободные_единицы("steam-set") == ()
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "cancelled",
+        "refunded",
+    ],
+)
+def test_contradictory_cancel_or_refund_does_not_release_reservation(
+    tmp_path, kind,
+):
+    store, market, _, shop = магазин(tmp_path / f"{kind}.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие(f"contradictory-{kind}")
+    reserve = store.создать(paid.заказ, 1)
+    market.добавить(событие(f"contradictory-{kind}", kind))
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.получить_резерв(reserve.идентификатор).состояние.value == "reserved"
     assert store.свободные_единицы("steam-set") == ()
 
 
