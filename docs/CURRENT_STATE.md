@@ -10,7 +10,7 @@
 - Добавлены модульные проверки нормализации, идемпотентных ключей, уникальности резервируемых единиц и неопределённого результата выдачи.
 - Проверки этапа: `.venv312\\Scripts\\python.exe -m pytest -q` — 1 679 passed, 2 skipped; сфокусированный прогон ядра/FunPay/Playerok/Steam — 64 passed; secret scan, runtime-file scan, line-ending check и `git diff --check` прошли.
 - Проверка полного CI-командного набора с `TG_TOKEN=1:ci`: 1 679 passed, 2 skipped; общий coverage 90% при пороге 75%. Локальные Windows updater integrity и Credential Manager contract tests прошли последовательно.
-- GitHub Actions run #1037 выявил два дефекта CI-конфигурации: regression job не задавал фиктивный `TG_TOKEN`, а PowerShell job использовал оставшийся `$LASTEXITCODE` после успешного `.ps1`-теста. Оба исправлены в workflow; повторный GitHub Actions run ожидает завершения.
+- GitHub Actions run #1037 выявил отсутствие фиктивного `TG_TOKEN` в regression job и stale `$LASTEXITCODE` в PowerShell job. Run #1038 подтвердил прохождение обоих PowerShell-скриптов, но показал, что `pwsh` возвращал exit code предыдущей внешней команды; в workflow добавлен явный успешный выход `exit 0`. Следующий GitHub Actions run ожидает завершения.
 - Остаточный риск: интеграционные адаптеры и восстановление через общие контракты ещё не реализованы; Steam recipient mismatch остаётся NO-GO/manual review.
 - Откат среза: удалить новый модуль, его тест и соответствующие записи документации; существующие ledger и runtime не мигрировались.
 

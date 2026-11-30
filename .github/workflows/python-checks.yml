@@ -90,6 +90,8 @@ jobs:
           & (Join-Path $PWD 'tests/test_update_bot_credential_manager.ps1')
           $credentialTestPassed = $?
           if (-not $credentialTestPassed) { exit 1 }
+          Write-Host 'Windows deployment checks passed.'
+          exit 0
 
   playerok-sdk-smoke:
     runs-on: ubuntu-latest
