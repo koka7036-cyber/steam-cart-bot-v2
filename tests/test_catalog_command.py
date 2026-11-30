@@ -229,6 +229,22 @@ def test_playerok_core_preview_reports_unmapped_listing_for_manual_review(monkey
     assert "ручная проверка" in outputs[-1].lower()
 
 
+def test_playerok_dashboard_says_listener_is_stopped_after_failed_startup_sync(monkeypatch):
+    _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "_get_playerok_monitor_status", lambda: {
+        "state": "error", "last_sync_error": "IncompleteDealPage",
+        "last_sync_at": 1_800_000_000, "last_sync_count": 2,
+        "auto_delivery": False,
+    })
+    monkeypatch.setattr(bot, "load_playerok_orders", lambda _path: {"orders": {}})
+
+    dashboard = bot.build_playerok_dashboard_text()
+
+    assert "IncompleteDealPage" in dashboard
+    assert "слушатель остановлен" in dashboard.lower()
+    assert "поток событий продолжает работать" not in dashboard.lower()
+
+
 def test_playerok_monitor_callback_mirrors_minimal_event_to_core_inbox(monkeypatch, tmp_path):
     outputs = _prepare(monkeypatch)
     ledger = {"orders": {}}

@@ -27,6 +27,8 @@ CLI принимает лишь явно заданные `--orders` и `--inven
 
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → ledger/catalog reconciliation, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 
+Playerok dashboard проверяется с синтетическим корректным ledger и failed initial sync: экран должен отобразить заказы без исключения и сообщить, что listener остановлен. Реальные события и SDK не запускаются.
+
 ## Сценарии fake-магазина
 
 Read-only FunPay ping покрыт тестами без обращения к сети: успешный ответ обновляет только состояние в памяти; timeout, HTTP-ошибка или повреждённый ответ сбрасывают отметку свежести предыдущего успешного соединения. Запись настроек и запросы поднятия лотов для `raise_lots=False` запрещены.
