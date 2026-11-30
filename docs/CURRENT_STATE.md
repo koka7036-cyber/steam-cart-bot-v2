@@ -9,6 +9,7 @@
 - Новый локальный срез переводит хранилище на schema v3: добавлен durable inbox нормализованных marketplace events, с source-scoped ID, дедупликацией, FIFO claims, атомарным переводом статусов и restart recovery. Сохраняются только нормализованные поля без raw payload. Fake-магазин принимает события через inbox; нехватка товара отлагает событие, неизвестный источник/состояние уходит в manual review.
 - Миграции v1→v2→v3 сохраняют склад и резервы; фокусный прогон SQLite и fake-магазина: 54 passed. Полный набор: 1 751 passed, 2 skipped за 91,43 с; общее покрытие 90% (24 186 statements), SQLite-хранилище v3 — 87%, fake-магазин — 87%. Изменённые Python-файлы прошли pyflakes и compileall; secret scan, runtime-file scan, line-ending check и `git diff --check` прошли.
 - GitHub Actions run #1050 на commit `de7329e` прошёл все четыре jobs: regression Python 3.11/3.12, PowerShell, Playerok SDK и аудит зависимостей. Run #1049 на предыдущем documentation-only commit `429caba` также прошёл все четыре jobs.
+- Ограничение inbox: recovery требует единственного владельца после остановки прежнего worker; lease/heartbeat для распределённого multi-process сервера пока отсутствует.
 - Fake-магазин и общий SQLite store остаются вне live FunPay/Playerok runtime; JSON-ledger не мигрировались, автоматическая выдача выключена.
 
 - Добавлены общие неизменяемые контракты заказа, резерва, выдачи и торгового события в `services/trading_core.py`, а также протоколы хранилища, менеджера резерва/выдачи, шины событий и очереди задач.
