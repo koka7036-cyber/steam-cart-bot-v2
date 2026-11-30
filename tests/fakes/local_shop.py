@@ -20,6 +20,7 @@ from services.trading_core import (
     СостояниеВыдачи,
     ТорговоеСобытие,
 )
+from supplier_model import ПоставщикТолькоЧтение, ТоварПоставщика
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,28 @@ class ЛокальнаяПлощадка:
             ошибка, self._ошибка_опроса = self._ошибка_опроса, None
             raise ошибка
         return self._события.popleft() if self._события else None
+
+
+class ЛокальныйПоставщик(ПоставщикТолькоЧтение):
+    """Fake каталога поставщика; не имеет методов покупки или изменения склада."""
+
+    def __init__(
+        self,
+        имя: str,
+        товары: tuple[ТоварПоставщика, ...] = (),
+        *,
+        ошибка: Exception | None = None,
+    ) -> None:
+        self.имя = имя
+        self._товары = tuple(товары)
+        self._ошибка = ошибка
+        self.вызовы = 0
+
+    def каталог(self) -> tuple[ТоварПоставщика, ...]:
+        self.вызовы += 1
+        if self._ошибка is not None:
+            raise self._ошибка
+        return self._товары
 
 
 class ЛокальнаяВыдача:
