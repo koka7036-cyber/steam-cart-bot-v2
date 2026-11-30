@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import multiprocessing
 import sqlite3
+import threading
 
 import pytest
 
@@ -87,7 +88,7 @@ def test_marketplace_order_snapshot_uses_cas_revision_and_never_reserves_invento
     assert store.сохранить_снимок_заказа(delivering, ожидаемая_ревизия=2) is True
     assert store.сохранить_снимок_заказа(delivered, ожидаемая_ревизия=3) is True
     assert store.получить_снимок_заказа("Playerok", "deal-1").ревизия == 4
-    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=4) is True
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=4) is False
     assert store.получить_снимок_заказа("Playerok", "deal-1").заказ == delivered
     with pytest.raises(КонфликтРезервирования, match="Конфликт"):
         store.сохранить_снимок_заказа(
@@ -394,7 +395,7 @@ def test_snapshot_rejects_skipped_nonmonotone_transition_without_revision_change
     completed = Заказ("Playerok", "deal-1", "cards", 1,
                       СостояниеЗаказа.ЗАВЕРШЁН, "Playerok:deal-1")
     assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None)
-    assert store.сохранить_снимок_заказа(completed, ожидаемая_ревизия=1)
+    assert store.сохранить_снимок_заказа(completed, ожидаемая_ревизия=1) is False
     snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
     assert snapshot is not None
     assert snapshot.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
@@ -442,8 +443,7 @@ def test_event_inbox_claims_fifo_and_acknowledges_only_claimed_events(tmp_path):
     assert first_claim == first
     assert store.завершить_событие("FunPay", "e1", claim_token=first_claim.claim_token) is True
     assert store.завершить_событие("FunPay", "e1", claim_token=first_claim.claim_token) is False
-    with pytest.raises(КонфликтРезервирования, match="состояния"):
-        store.завершить_событие("FunPay", "e2", claim_token="no-claim")
+    assert store.завершить_событие("FunPay", "e2", claim_token="no-claim") is False
     (second_claim,) = store.забрать_события(10)
     assert second_claim == second
     assert store.завершить_событие("FunPay", "e2", claim_token=second_claim.claim_token) is True
@@ -466,6 +466,45 @@ def test_stale_claim_token_cannot_ack_after_expiry_and_reclaim(tmp_path):
     assert second.claim_token != first.claim_token
     assert store.завершить_событие("FunPay", "fenced", claim_token=first.claim_token) is False
     assert store.завершить_событие("FunPay", "fenced", claim_token=second.claim_token) is True
+
+
+def test_ack_checks_lease_after_waiting_for_sqlite_write_lock(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    now = [100.0]
+    clock_called = threading.Event()
+
+    def clock():
+        clock_called.set()
+        return now[0]
+
+    store = SQLiteТорговоеХранилище(path, clock=clock)
+    event = _event(event_id="lock-expiry", key="lock-expiry-key")
+    store.принять_событие(event)
+    (claim,) = store.забрать_события(1, lease_seconds=5)
+    clock_called.clear()
+    blocker = sqlite3.connect(path, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+    result = []
+    worker = threading.Thread(target=lambda: result.append(
+        store.завершить_событие("FunPay", event.идентификатор, claim_token=claim.claim_token)
+    ))
+    worker.start()
+    try:
+        assert not clock_called.wait(0.2)
+        now[0] = 106.0
+    finally:
+        blocker.commit()
+        blocker.close()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert result == [False]
+    with sqlite3.connect(path) as connection:
+        state = connection.execute(
+            "SELECT state FROM marketplace_events WHERE source = ? AND event_id = ?",
+            ("FunPay", event.идентификатор),
+        ).fetchone()[0]
+    assert state == "processing"
 
 
 def test_defer_and_manual_review_require_current_claim_token(tmp_path):

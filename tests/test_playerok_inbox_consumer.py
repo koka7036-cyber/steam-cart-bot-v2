@@ -131,3 +131,38 @@ def test_playerok_consumer_leaves_other_marketplace_events_untouched(tmp_path):
     assert result.завершено == 1
     claimed = store.забрать_события(1, источник="FunPay")
     assert claimed == (other,)
+
+
+def test_consumer_recovers_expired_playerok_claims_before_reconciliation(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3", clock=lambda: now[0])
+    _queue(store)
+    (claim,) = store.забрать_события(1, источник="Playerok", lease_seconds=5)
+    assert claim.claim_token
+    now[0] = 106.0
+
+    result = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+
+    assert (result.проверено, result.завершено, result.отложено) == (1, 1, 0)
+    assert store.забрать_события(1, источник="Playerok") == ()
+
+
+def test_playerok_sent_then_confirmed_advances_snapshot_through_real_lifecycle(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+    _queue(store, event_type="ITEM_PAID", status="paid")
+    assert consumer.обработать(1).завершено == 1
+    sent_record = _record(fulfillment="sent") | {"platform_status": "sent"}
+    consumer = _consumer(store, {"deal-1": sent_record}, (_product(),))
+    _queue(store, event_type="ITEM_SENT", status="sent")
+    assert consumer.обработать(1).завершено == 1
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ВЫДАН
+
+    record = _record(fulfillment="confirmed") | {"platform_status": "confirmed"}
+    consumer = _consumer(store, {"deal-1": record}, (_product(),))
+    _queue(store, event_type="DEAL_CONFIRMED", status="confirmed")
+
+    result = consumer.обработать(1)
+
+    assert result.завершено == 1
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ЗАВЕРШЁН

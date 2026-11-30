@@ -13,6 +13,7 @@ from services.trading_core import Заказ, ТорговоеСобытие, С
 
 
 class ХранилищеInbox(Protocol):
+    def восстановить_прерванные_события(self, *, источник: str | None = None) -> int: ...
     def забрать_события(
         self, limit: int = 10, *, источник: str | None = None,
     ) -> tuple[ТорговоеСобытие, ...]: ...
@@ -47,6 +48,7 @@ class PlayerokInboxConsumer:
         self._загрузить_каталог = загрузить_каталог
 
     def обработать(self, limit: int = 10) -> РезультатСверки:
+        self._store.восстановить_прерванные_события(источник="Playerok")
         events = self._store.забрать_события(limit, источник="Playerok")
         done = manual = deferred = 0
         orders: list[Заказ] = []

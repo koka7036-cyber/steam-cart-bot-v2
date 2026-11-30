@@ -486,7 +486,10 @@ class SQLiteТорговоеХранилище:
         transitions = {
             СостояниеЗаказа.НОВЫЙ: {СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, СостояниеЗаказа.ОПЛАЧЕН},
             СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ: {СостояниеЗаказа.ОПЛАЧЕН},
-            СостояниеЗаказа.ОПЛАЧЕН: {СостояниеЗаказа.В_ОБРАБОТКЕ, СостояниеЗаказа.РЕЗЕРВ_СОЗДАН},
+            СостояниеЗаказа.ОПЛАЧЕН: {
+                СостояниеЗаказа.В_ОБРАБОТКЕ, СостояниеЗаказа.РЕЗЕРВ_СОЗДАН,
+                СостояниеЗаказа.ВЫДАН,
+            },
             СостояниеЗаказа.В_ОБРАБОТКЕ: {СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, СостояниеЗаказа.ВЫДАЁТСЯ},
             СостояниеЗаказа.РЕЗЕРВ_СОЗДАН: {СостояниеЗаказа.ВЫДАЁТСЯ},
             СостояниеЗаказа.ВЫДАЁТСЯ: {СостояниеЗаказа.ВЫДАН},
@@ -533,7 +536,7 @@ class SQLiteТорговоеХранилище:
             elif заказ.состояние in {СостояниеЗаказа.ОТМЕНЁН, СостояниеЗаказа.ВОЗВРАТ}:
                 pass
             elif заказ.состояние not in transitions.get(previous, set()):
-                return True
+                return False
             new_revision = row["revision"] + 1
             connection.execute(
                 """UPDATE marketplace_order_snapshots SET state = ?, revision = ?
@@ -787,9 +790,9 @@ class SQLiteТорговоеХранилище:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("Размер пачки событий должен быть от 1 до 1000")
         ttl = self._проверить_ttl(lease_seconds)
-        now = self._текущее_время()
         safe_source = _идентификатор(источник, "Источник события") if источник is not None else None
         with self._транзакция(запись=True) as connection:
+            now = self._текущее_время()
             if safe_source is None:
                 rows = connection.execute(
                     """SELECT receipt_id FROM marketplace_events
@@ -833,8 +836,8 @@ class SQLiteТорговоеХранилище:
         safe_event_id = _идентификатор(event_id, "Идентификатор события")
         safe_token = _идентификатор(claim_token, "Токен claim", maximum=128)
         ttl = self._проверить_ttl(lease_seconds)
-        now = self._текущее_время()
         with self._транзакция(запись=True) as connection:
+            now = self._текущее_время()
             cursor = connection.execute(
                 """UPDATE marketplace_events SET lease_until = ?
                    WHERE source = ? AND event_id = ? AND state = 'processing'
@@ -859,8 +862,8 @@ class SQLiteТорговоеХранилище:
         source = _идентификатор(источник, "Источник события")
         safe_event_id = _идентификатор(event_id, "Идентификатор события")
         safe_token = _идентификатор(claim_token, "Токен claim", maximum=128)
-        now = self._текущее_время()
         with self._транзакция(запись=True) as connection:
+            now = self._текущее_время()
             row = connection.execute(
                 "SELECT state, claim_token, lease_until FROM marketplace_events WHERE source = ? AND event_id = ?",
                 (source, safe_event_id),
@@ -902,8 +905,8 @@ class SQLiteТорговоеХранилище:
         source = _идентификатор(источник, "Источник события")
         safe_event_id = _идентификатор(event_id, "Идентификатор события")
         safe_token = _идентификатор(claim_token, "Токен claim", maximum=128)
-        now = self._текущее_время()
         with self._транзакция(запись=True) as connection:
+            now = self._текущее_время()
             row = connection.execute(
                 "SELECT state, claim_token, lease_until FROM marketplace_events WHERE source = ? AND event_id = ?",
                 (source, safe_event_id),
@@ -913,6 +916,8 @@ class SQLiteТорговоеХранилище:
             if row["state"] == target_state:
                 return False
             if row["state"] != "processing":
+                if row["state"] == "pending":
+                    return False
                 raise КонфликтРезервирования(
                     "Событие можно завершить только из состояния обработки"
                 )
@@ -933,19 +938,24 @@ class SQLiteТорговоеХранилище:
             )
             return True
 
-    def восстановить_прерванные_события(self) -> int:
+    def восстановить_прерванные_события(self, *, источник: str | None = None) -> int:
         """Переочередить истёкшие claims; действующая аренда остаётся у владельца."""
         with self._транзакция(запись=True) as connection:
             now = self._текущее_время()
+            source_clause = " AND source = ?" if источник is not None else ""
+            parameters = (
+                (now, _идентификатор(источник, "Источник события"))
+                if источник is not None else (now,)
+            )
             rows = connection.execute(
-                """SELECT source, event_id FROM marketplace_events
-                   WHERE state = 'processing' AND lease_until <= ?""",
-                (now,),
+                f"""SELECT source, event_id FROM marketplace_events
+                   WHERE state = 'processing' AND lease_until <= ?{source_clause}""",
+                parameters,
             ).fetchall()
             connection.execute(
-                """UPDATE marketplace_events SET state = 'pending', claim_token = NULL, lease_until = NULL
-                   WHERE state = 'processing' AND lease_until <= ?""",
-                (now,),
+                f"""UPDATE marketplace_events SET state = 'pending', claim_token = NULL, lease_until = NULL
+                   WHERE state = 'processing' AND lease_until <= ?{source_clause}""",
+                parameters,
             )
             for row in rows:
                 self._аудит(
