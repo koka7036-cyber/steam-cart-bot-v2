@@ -199,6 +199,8 @@ class ШинаСобытий(Protocol):
 class ОчередьЗадач(Protocol):
     """Контракт durable задачи: постановка, claim, fencing и терминальный исход."""
 
+    namespace: str
+
     def поставить(self, событие: ТорговоеСобытие) -> bool: ...
 
     def забрать(

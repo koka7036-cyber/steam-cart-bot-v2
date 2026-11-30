@@ -13,6 +13,13 @@
 - Синтетические проверки очереди/SQLite ядра: 68 passed; полный набор: 1 841 passed, 2 skipped. Compileall и `git diff --check` прошли. Тесты подтвердили restart persistence, дедупликацию, повтор после defer и отказ stale claim.
 - Риск: production worker, расписание backoff и интеграция с адаптерами не добавлены; очередь не имеет права на внешние операции. Откат — удалить модуль очереди, тесты и соответствующие записи документации; схема БД и runtime не менялись.
 
+### Playerok consumer использует контракт очереди — 2026-12-01
+
+- `PlayerokInboxConsumer` принимает очередь ядра и по умолчанию создаёт `SQLiteОчередьЗадач` с namespace `Playerok`. Consumer отказывает при namespace другой площадки.
+- Recovery, claim, завершение, defer и ручная проверка receipt проходят через контракт очереди; нормализованный заказ по-прежнему сверяется с legacy ledger и точным каталогом, CAS snapshot остаётся отдельным от operational orders/склада/выдачи.
+- Добавлен queue consumer regression и проверка deployment manifest. Первый полный прогон обнаружил пропущенный `services/sqlite_task_queue.py` в `$ApplicationFiles`; файл внесён в манифест, updater не запускался. После исправления: 24 профильных теста прошли; полный regression — 1 844 passed, 2 skipped за 66,54 с; PowerShell parse, compileall и `git diff --check` прошли.
+- Риск: consumer не является production worker и не переключает источник истины; updater/runtime не запускались. Откат — вернуть прямые inbox вызовы, удалить тесты и убрать файл очереди из deployment manifest.
+
 ### Конкурентный общий склад FunPay/Playerok — 2026-12-01
 
 - Fake-магазин принимает имя namespace площадки, сохраняя `FakeMarket` по умолчанию.
