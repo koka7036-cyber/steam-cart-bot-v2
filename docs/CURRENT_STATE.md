@@ -7,16 +7,18 @@
 
 - Добавлены общие неизменяемые контракты заказа, резерва, выдачи и торгового события в `services/trading_core.py`, а также протоколы хранилища, менеджера резерва/выдачи, шины событий и очереди задач.
 - Добавлены чистые read-only проекции FunPay и Playerok ledger в общий контракт заказа. Каждая требует явно переданный `товар_id`, сохраняет исходный ledger без изменений и fail-closed обрабатывает неизвестные статусы и некорректные поля.
-- Контракты пока не подключены к live FunPay/Playerok обработчикам; текущие ledger остаются источниками истины. SQLite, миграция данных, очередь и внешние операции не выполнялись.
+- Добавлено изолированное `services/sqlite_trading_store.py`: транзакционная схема версии 1, общий склад с уникальными единицами, атомарное резервирование оплаченных заказов, идемпотентность, освобождение только после подтверждённой отмены/возврата, аудит и проверка целостности.
+- SQLite-хранилище не подключено к live FunPay/Playerok обработчикам и не мигрирует существующие JSON-ledger; они остаются production-источниками истины. Очередь фоновых задач и внешние операции не выполнялись.
+- Проверки нового ядра и SQLite-хранилища: 38 passed; `pyflakes` и `compileall` для нового модуля прошли, покрытие SQLite-хранилища — 86%.
 - Добавлены модульные проверки нормализации, идемпотентных ключей, уникальности резервируемых единиц и неопределённого результата выдачи.
 - Проверки базового среза: `.venv312\\Scripts\\python.exe -m pytest -q` — 1 679 passed, 2 skipped; сфокусированный прогон ядра/FunPay/Playerok/Steam — 64 passed; secret scan, runtime-file scan, line-ending check и `git diff --check` прошли.
 - Срез проекций: adapter/core/FunPay service/FunPay ledger/Playerok ledger/monitor — 465 passed; runtime handlers и ledger write paths не подключались.
-- Полный локальный прогон с `TG_TOKEN=1:ci`: 1 696 passed, 2 skipped за 98.04 с; `coverage report --fail-under=75` завершился успешно, общее покрытие 90% (23 188 statements, 2 355 пропусков). Локальные Windows updater integrity и Credential Manager contract tests прошли последовательно.
+- Полный локальный прогон с `TG_TOKEN=1:ci`: 1 722 passed, 2 skipped за 87.10 с; `coverage report --fail-under=75` завершился успешно, общее покрытие 90% (23 574 statements, 2 386 пропусков), SQLite-хранилище — 86%.
 - GitHub Actions run #1037 выявил отсутствие фиктивного `TG_TOKEN` в regression job и stale `$LASTEXITCODE` в PowerShell job. Run #1038 подтвердил прохождение обоих PowerShell-скриптов, но показал, что `pwsh` возвращал exit code предыдущей внешней команды; в workflow добавлен явный успешный выход `exit 0`. Run #1039 выявил Linux-only ошибку: тест watchdog менял общий `os.name`, ломая `pathlib`/pytest. Тест теперь подменяет только `watchdog_runner.os`; локально `tests/test_watchdog_runner.py` — 26 passed. Run #1040 — все GitHub Actions jobs успешно.
 - Read-only разбор recipient path подтвердил: FunPay-обработчик блокирует отсутствующий/некорректный независимый expected ID и mismatch; `send_trade_offer()` повторяет проверку у границы Steam POST; завершение требует сохранённого pre-send evidence и точного совпадения recipient/asset count. Это подтверждает fail-closed поведение текущего кода, но не объясняет исторический runtime-инцидент. Runtime после него не перезапускался, повторный offer не отправлялся; заказ/резерв остаются ручным gate.
 - Сводка локальных runtime-файлов: под `C:\CardBot` файл `funpay_orders.json` не найден. В игнорируемом ledger рядом с checkout есть одна запись с причиной `wrong_recipient`, статусом `refund_review`, без expected recipient и pre-send evidence, с offer и пятью зарезервированными asset ID. Так как этот файл не подтверждён как production-источник, его состояние не используется для изменения или освобождения резерва; фактический runtime остаётся не сверенным.
 - Остаточный риск: интеграционные адаптеры и восстановление через общие контракты ещё не реализованы; Steam recipient mismatch остаётся NO-GO/manual review.
-- Откат среза: удалить новый модуль, его тест и соответствующие записи документации; существующие ledger и runtime не мигрировались.
+- Откат среза: удалить новые модули проекций/SQLite, их тесты и соответствующие записи документации; существующие ledger и runtime не мигрировались.
 
 ## Актуальный live-срез
 
