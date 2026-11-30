@@ -21,10 +21,11 @@ from services.trading_core import (
     СостояниеЗаказа,
     СостояниеРезерва,
     СостояниеВыдачи,
+    ТорговоеСобытие,
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 2
+_ВЕРСИЯ_СХЕМЫ = 3
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
 _СОСТОЯНИЯ_РЕЗЕРВА = {
@@ -223,6 +224,38 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 2")
                 version = 2
+            if version < 3:
+                tables = {
+                    row["name"]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "delivery_attempts" not in tables:
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема торгового хранилища неполная; inbox не будет добавлен автоматически"
+                    )
+                connection.execute(
+                    """CREATE TABLE marketplace_events (
+                        receipt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        source TEXT NOT NULL,
+                        event_id TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        idempotency_key TEXT NOT NULL,
+                        order_id TEXT NOT NULL,
+                        state TEXT NOT NULL CHECK (state IN (
+                            'pending', 'processing', 'processed', 'manual_review'
+                        )),
+                        attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+                        UNIQUE(source, event_id),
+                        UNIQUE(source, idempotency_key)
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX marketplace_events_pending ON marketplace_events(state, receipt_id)"
+                )
+                connection.execute("PRAGMA user_version = 3")
+                version = 3
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -237,6 +270,7 @@ class SQLiteТорговоеХранилище:
                     "reservation_units",
                     "audit_log",
                     "delivery_attempts",
+                    "marketplace_events",
                 }
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
@@ -477,6 +511,183 @@ class SQLiteТорговоеХранилище:
             if row is None:
                 return None
             return self._собрать_резерв(connection, row["reservation_id"])
+
+    @staticmethod
+    def _собрать_событие(row: sqlite3.Row) -> ТорговоеСобытие:
+        return ТорговоеСобытие(
+            row["source"],
+            row["event_id"],
+            row["event_type"],
+            row["idempotency_key"],
+            row["order_id"],
+        )
+
+    def принять_событие(self, событие: ТорговоеСобытие) -> bool:
+        """Долговечно принять нормализованное событие; точный повтор — no-op."""
+        if not isinstance(событие, ТорговоеСобытие):
+            raise ValueError("Требуется нормализованное торговое событие")
+        source = _идентификатор(событие.источник, "Источник события")
+        event_id = _идентификатор(событие.идентификатор, "Идентификатор события")
+        event_type = _идентификатор(событие.тип, "Тип события")
+        idempotency_key = _идентификатор(
+            событие.ключ_идемпотентности, "Ключ события", maximum=512
+        )
+        order_id = (
+            _идентификатор(событие.заказ_id, "Идентификатор заказа")
+            if событие.заказ_id
+            else ""
+        )
+        with self._транзакция(запись=True) as connection:
+            existing = connection.execute(
+                "SELECT * FROM marketplace_events WHERE source = ? AND event_id = ?",
+                (source, event_id),
+            ).fetchone()
+            if existing is not None:
+                expected = (event_type, idempotency_key, order_id)
+                saved = (
+                    existing["event_type"],
+                    existing["idempotency_key"],
+                    existing["order_id"],
+                )
+                if saved != expected:
+                    raise КонфликтРезервирования(
+                        "Повтор события с тем же источником и ID имеет другие данные"
+                    )
+                return False
+            try:
+                connection.execute(
+                    """INSERT INTO marketplace_events(
+                           source, event_id, event_type, idempotency_key, order_id, state
+                       ) VALUES (?, ?, ?, ?, ?, 'pending')""",
+                    (source, event_id, event_type, idempotency_key, order_id),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования(
+                    "Ключ идемпотентности события уже связан с другим событием"
+                ) from exc
+            self._аудит(
+                connection,
+                source,
+                event_id,
+                "marketplace_event_received",
+                {"event_type": event_type, "order_id": order_id},
+            )
+            return True
+
+    def забрать_события(self, limit: int = 10) -> tuple[ТорговоеСобытие, ...]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("Размер пачки событий должен быть от 1 до 1000")
+        with self._транзакция(запись=True) as connection:
+            rows = connection.execute(
+                """SELECT receipt_id FROM marketplace_events
+                   WHERE state = 'pending' ORDER BY receipt_id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            if not rows:
+                return ()
+            receipt_ids = tuple(row["receipt_id"] for row in rows)
+            placeholders = ",".join("?" for _ in receipt_ids)
+            connection.execute(
+                f"""UPDATE marketplace_events
+                    SET state = 'processing', attempt_count = attempt_count + 1
+                    WHERE receipt_id IN ({placeholders}) AND state = 'pending'""",
+                receipt_ids,
+            )
+            claimed = connection.execute(
+                f"""SELECT * FROM marketplace_events
+                    WHERE receipt_id IN ({placeholders}) ORDER BY receipt_id""",
+                receipt_ids,
+            ).fetchall()
+            return tuple(self._собрать_событие(row) for row in claimed)
+
+    def завершить_событие(self, источник: str, event_id: str) -> bool:
+        return self._перевести_событие(
+            источник, event_id, "processed", "marketplace_event_processed"
+        )
+
+    def отправить_событие_на_проверку(self, источник: str, event_id: str) -> bool:
+        return self._перевести_событие(
+            источник, event_id, "manual_review", "marketplace_event_manual_review"
+        )
+
+    def отложить_событие(self, источник: str, event_id: str) -> bool:
+        source = _идентификатор(источник, "Источник события")
+        safe_event_id = _идентификатор(event_id, "Идентификатор события")
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT state FROM marketplace_events WHERE source = ? AND event_id = ?",
+                (source, safe_event_id),
+            ).fetchone()
+            if row is None:
+                raise ОшибкаТорговогоХранилища("Событие inbox не найдено")
+            if row["state"] == "pending":
+                return False
+            if row["state"] != "processing":
+                raise КонфликтРезервирования(
+                    "Отложить можно только событие, находящееся в обработке"
+                )
+            connection.execute(
+                "UPDATE marketplace_events SET state = 'pending' WHERE source = ? AND event_id = ? AND state = 'processing'",
+                (source, safe_event_id),
+            )
+            self._аудит(
+                connection,
+                source,
+                safe_event_id,
+                "marketplace_event_deferred",
+                {"state": "pending"},
+            )
+            return True
+
+    def _перевести_событие(
+        self, источник: str, event_id: str, target_state: str, action: str
+    ) -> bool:
+        source = _идентификатор(источник, "Источник события")
+        safe_event_id = _идентификатор(event_id, "Идентификатор события")
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT state FROM marketplace_events WHERE source = ? AND event_id = ?",
+                (source, safe_event_id),
+            ).fetchone()
+            if row is None:
+                raise ОшибкаТорговогоХранилища("Событие inbox не найдено")
+            if row["state"] == target_state:
+                return False
+            if row["state"] != "processing":
+                raise КонфликтРезервирования(
+                    "Событие можно завершить только из состояния обработки"
+                )
+            connection.execute(
+                "UPDATE marketplace_events SET state = ? WHERE source = ? AND event_id = ? AND state = 'processing'",
+                (target_state, source, safe_event_id),
+            )
+            self._аудит(
+                connection,
+                source,
+                safe_event_id,
+                action,
+                {"state": target_state},
+            )
+            return True
+
+    def восстановить_прерванные_события(self) -> int:
+        """Возвратить незавершённые claims в очередь без выполнения бизнес-эффектов."""
+        with self._транзакция(запись=True) as connection:
+            rows = connection.execute(
+                "SELECT source, event_id FROM marketplace_events WHERE state = 'processing'"
+            ).fetchall()
+            connection.execute(
+                "UPDATE marketplace_events SET state = 'pending' WHERE state = 'processing'"
+            )
+            for row in rows:
+                self._аудит(
+                    connection,
+                    row["source"],
+                    row["event_id"],
+                    "marketplace_event_requeued_after_restart",
+                    {},
+                )
+            return len(rows)
 
     def начать_выдачу(
         self,

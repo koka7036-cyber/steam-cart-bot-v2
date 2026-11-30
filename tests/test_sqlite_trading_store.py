@@ -16,6 +16,7 @@ from services.trading_core import (
     СостояниеЗаказа,
     СостояниеРезерва,
     СостояниеВыдачи,
+    ТорговоеСобытие,
 )
 
 
@@ -174,7 +175,7 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 2
+    assert first.версия_схемы() == second.версия_схемы() == 3
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 301, True])
@@ -244,21 +245,139 @@ def test_integrity_check_detects_orphaned_reserved_inventory_unit(tmp_path):
     assert "обособленная единица резерва или выдачи" in report.ошибки
 
 
-def test_v1_schema_migrates_to_v2_without_losing_inventory_or_reservations(tmp_path):
+def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
     store.добавить_единицы("steam-set", ["asset-1", "asset-2"])
     reserve = store.создать(заказ("legacy-order"), 1)
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE marketplace_events")
         connection.execute("DROP TABLE delivery_attempts")
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 2
+    assert migrated.версия_схемы() == 3
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ("asset-2",)
     assert migrated.проверить_целостность().здорово is True
+
+
+def test_v2_schema_migrates_to_v3_without_losing_reservation(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["asset-1"])
+    reserve = store.создать(заказ("v2-order"), 1)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE marketplace_events")
+        connection.execute("PRAGMA user_version = 2")
+
+    migrated = SQLiteТорговоеХранилище(path)
+
+    assert migrated.версия_схемы() == 3
+    assert migrated.получить_резерв(reserve.идентификатор) == reserve
+    assert migrated.проверить_целостность().здорово is True
+
+
+def _event(source="FunPay", event_id="event-1", kind="paid", key="key-1", order_id="order-1"):
+    return ТорговоеСобытие(source, event_id, kind, key, order_id)
+
+
+def test_event_inbox_deduplicates_exact_replay(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    event = _event()
+
+    assert store.принять_событие(event) is True
+    assert store.принять_событие(event) is False
+    assert store.забрать_события() == (event,)
+
+
+def test_conflicting_duplicate_event_is_rejected(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.принять_событие(_event())
+
+    with pytest.raises(КонфликтРезервирования, match="события"):
+        store.принять_событие(_event(kind="refunded"))
+
+
+def test_event_identity_is_scoped_by_source(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    funpay = _event(source="FunPay", event_id="same-id", key="fp-key")
+    playerok = _event(source="Playerok", event_id="same-id", key="po-key")
+
+    assert store.принять_событие(funpay) is True
+    assert store.принять_событие(playerok) is True
+    assert store.забрать_события(2) == (funpay, playerok)
+
+
+def test_event_inbox_claims_fifo_and_acknowledges_only_claimed_events(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    first, second = _event(event_id="e1", key="k1"), _event(event_id="e2", key="k2")
+    store.принять_событие(first)
+    store.принять_событие(second)
+
+    assert store.забрать_события(1) == (first,)
+    assert store.завершить_событие("FunPay", "e1") is True
+    assert store.завершить_событие("FunPay", "e1") is False
+    with pytest.raises(КонфликтРезервирования, match="состояния"):
+        store.завершить_событие("FunPay", "e2")
+    assert store.забрать_события(10) == (second,)
+    assert store.завершить_событие("FunPay", "e2") is True
+
+
+def test_event_can_be_sent_to_manual_review_only_while_processing(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    event = _event()
+    store.принять_событие(event)
+    with pytest.raises(КонфликтРезервирования, match="состояния"):
+        store.отправить_событие_на_проверку("FunPay", "event-1")
+    assert store.забрать_события() == (event,)
+    assert store.отправить_событие_на_проверку("FunPay", "event-1") is True
+    assert store.забрать_события() == ()
+
+
+def test_event_can_be_deferred_after_temporary_insufficient_inventory(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    event = _event()
+    store.принять_событие(event)
+    assert store.забрать_события() == (event,)
+    assert store.отложить_событие("FunPay", "event-1") is True
+    assert store.отложить_событие("FunPay", "event-1") is False
+    assert store.забрать_события() == (event,)
+    with sqlite3.connect(path) as connection:
+        attempts = connection.execute(
+            "SELECT attempt_count FROM marketplace_events WHERE source = 'FunPay' AND event_id = 'event-1'"
+        ).fetchone()[0]
+    assert attempts == 2
+
+
+def test_interrupted_events_return_to_pending_after_restart(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    first, second = _event(event_id="e1", key="k1"), _event(event_id="e2", key="k2")
+    store.принять_событие(first)
+    store.принять_событие(second)
+    store.забрать_события(2)
+    store.завершить_событие("FunPay", "e1")
+
+    restarted = SQLiteТорговоеХранилище(path)
+    assert restarted.восстановить_прерванные_события() == 1
+    assert restarted.восстановить_прерванные_события() == 0
+    assert restarted.забрать_события() == (second,)
+
+
+def test_concurrent_claims_do_not_return_same_event(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    events = (_event(event_id="e1", key="k1"), _event(event_id="e2", key="k2"))
+    for event in events:
+        store.принять_событие(event)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        claimed = list(executor.map(lambda _: store.забрать_события(1), range(2)))
+
+    assert {batch[0] for batch in claimed} == set(events)
+    assert all(len(batch) == 1 for batch in claimed)
 
 
 def _оплаченный_резерв(store, order_id="delivery-order"):

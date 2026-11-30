@@ -34,12 +34,17 @@ class ЛокальнаяПлощадка:
     def __init__(self) -> None:
         self._события: deque[СобытиеЗаказа] = deque()
         self._ошибка_опроса: RuntimeError | None = None
+        self._заказы: dict[tuple[str, str], Заказ] = {}
 
     def добавить(self, событие: СобытиеЗаказа) -> None:
+        self._заказы[(событие.заказ.площадка, событие.заказ.идентификатор)] = событие.заказ
         self._события.append(событие)
 
     def повторить(self, событие: СобытиеЗаказа) -> None:
-        self._события.append(событие)
+        self.добавить(событие)
+
+    def найти_заказ(self, площадка: str, заказ_id: str) -> Заказ | None:
+        return self._заказы.get((площадка, заказ_id))
 
     def сорвать_следующий_опрос(self, ошибка: RuntimeError | None = None) -> None:
         self._ошибка_опроса = ошибка or TimeoutError("Локальный таймаут площадки")
@@ -84,34 +89,61 @@ class ЛокальныйМагазин:
         self.выдача = выдача
 
     def обработать_следующее(self) -> str:
-        queued = self.площадка.получить_событие()
-        if queued is None:
-            return "очередь_пуста"
-        event, order = queued.событие, queued.заказ
+        incoming = self.площадка.получить_событие()
+        duplicate = False
+        if incoming is not None:
+            duplicate = not self.хранилище.принять_событие(incoming.событие)
+        claimed = self.хранилище.забрать_события(1)
+        if not claimed:
+            return "повтор_игнорирован" if duplicate else "очередь_пуста"
+        event = claimed[0]
+        order = self.площадка.найти_заказ(event.источник, event.заказ_id)
+        if order is None and event.заказ_id:
+            order = self.хранилище.получить_заказ(event.источник, event.заказ_id)
+        if order is None:
+            self.хранилище.отправить_событие_на_проверку(event.источник, event.идентификатор)
+            return "требуется_проверка"
         if event.тип in {"cancelled", "refunded"}:
             reserve = self.хранилище.получить_резерв_заказа(order.площадка, order.идентификатор)
             if reserve is None:
+                self.хранилище.завершить_событие(event.источник, event.идентификатор)
                 return "отмена_без_резерва"
             target = СостояниеЗаказа.ОТМЕНЁН if event.тип == "cancelled" else СостояниеЗаказа.ВОЗВРАТ
-            self.хранилище.освободить_резерв(reserve.идентификатор, подтверждённое_состояние=target)
+            try:
+                self.хранилище.освободить_резерв(reserve.идентификатор, подтверждённое_состояние=target)
+            except КонфликтРезервирования:
+                self.хранилище.отправить_событие_на_проверку(event.источник, event.идентификатор)
+                return "требуется_проверка"
+            self.хранилище.завершить_событие(event.источник, event.идентификатор)
             return "резерв_освобождён"
         if event.тип != "paid":
+            self.хранилище.отправить_событие_на_проверку(event.источник, event.идентификатор)
             return "событие_пропущено"
         try:
-            reserve = self.хранилище.создать(order, order.количество)
+            reserve = self.хранилище.получить_резерв_заказа(order.площадка, order.идентификатор)
+            if reserve is not None and reserve.состояние.value == "released":
+                self.хранилище.отправить_событие_на_проверку(event.источник, event.идентификатор)
+                return "требуется_проверка"
+            if reserve is None:
+                reserve = self.хранилище.создать(order, order.количество)
         except НедостаточноЕдиниц:
+            self.хранилище.отложить_событие(event.источник, event.идентификатор)
             return "недостаточно_товара"
         except КонфликтРезервирования:
             # Заказ с уже сохранённым intent нельзя повторно направлять в выдачу.
             existing = self.хранилище.получить_выдачу_заказа(order.площадка, order.идентификатор)
             if existing is not None:
+                self.хранилище.завершить_событие(event.источник, event.идентификатор)
                 return "повтор_игнорирован"
-            raise
+            self.хранилище.отправить_событие_на_проверку(event.источник, event.идентификатор)
+            return "требуется_проверка"
         attempt, should_send = self.хранилище.начать_выдачу(
             order, reserve.идентификатор, event.ключ_идемпотентности
         )
         if not should_send:
+            self.хранилище.завершить_событие(event.источник, event.идентификатор)
             return "повтор_игнорирован"
         result = self.выдача.выполнить(attempt)
         self.хранилище.зафиксировать_результат_выдачи(result)
+        self.хранилище.завершить_событие(event.источник, event.идентификатор)
         return result.состояние.value
