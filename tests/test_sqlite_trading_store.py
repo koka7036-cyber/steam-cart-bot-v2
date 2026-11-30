@@ -70,6 +70,33 @@ def test_reservation_manager_protocol_creates_idempotent_reservation(tmp_path):
     assert store.свободные_единицы("steam-set") == ("asset-2",)
 
 
+def test_marketplace_order_snapshot_uses_cas_revision_and_never_reserves_inventory(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    paid = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    processing = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.В_ОБРАБОТКЕ, "Playerok:deal-1")
+    delivering = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ВЫДАЁТСЯ, "Playerok:deal-1")
+    delivered = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ВЫДАН, "Playerok:deal-1")
+
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None) is True
+    first = store.получить_снимок_заказа("Playerok", "deal-1")
+    assert first.заказ == paid and first.ревизия == 1
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None) is True
+    assert store.сохранить_снимок_заказа(processing, ожидаемая_ревизия=1) is True
+    assert store.сохранить_снимок_заказа(delivering, ожидаемая_ревизия=2) is True
+    assert store.сохранить_снимок_заказа(delivered, ожидаемая_ревизия=3) is True
+    assert store.получить_снимок_заказа("Playerok", "deal-1").ревизия == 4
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=4) is True
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ == delivered
+    with pytest.raises(КонфликтРезервирования, match="Конфликт"):
+        store.сохранить_снимок_заказа(
+            Заказ("Playerok", "deal-1", "other-product", 1, СостояниеЗаказа.ЗАВЕРШЁН, "Playerok:deal-1"),
+            ожидаемая_ревизия=1,
+        )
+    assert store.получить_заказ("Playerok", "deal-1") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+
+
 @pytest.mark.parametrize(("changed_order", "units"), [
     (заказ("order-1", product_id="different-product"), 1),
     (заказ("order-1", quantity=2), 2),
@@ -175,7 +202,7 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 3
+    assert first.версия_схемы() == second.версия_схемы() == 4
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 301, True])
@@ -251,32 +278,73 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
     store.добавить_единицы("steam-set", ["asset-1", "asset-2"])
     reserve = store.создать(заказ("legacy-order"), 1)
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE marketplace_order_snapshots")
         connection.execute("DROP TABLE marketplace_events")
         connection.execute("DROP TABLE delivery_attempts")
         connection.execute("PRAGMA user_version = 1")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 3
+    assert migrated.версия_схемы() == 4
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ("asset-2",)
     assert migrated.проверить_целостность().здорово is True
 
 
-def test_v2_schema_migrates_to_v3_without_losing_reservation(tmp_path):
+def test_v2_schema_migrates_to_v4_without_losing_reservation(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
     store.добавить_единицы("steam-set", ["asset-1"])
     reserve = store.создать(заказ("v2-order"), 1)
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE marketplace_order_snapshots")
         connection.execute("DROP TABLE marketplace_events")
         connection.execute("PRAGMA user_version = 2")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 3
+    assert migrated.версия_схемы() == 4
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True
+
+
+def test_snapshot_manual_review_state_is_a_safety_lock(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    review = Заказ("Playerok", "deal-1", "cards", 1,
+                   СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА, "Playerok:deal-1")
+    assert store.сохранить_снимок_заказа(review, ожидаемая_ревизия=None) is True
+    with pytest.raises(КонфликтРезервирования, match="ручной проверки"):
+        store.сохранить_снимок_заказа(
+            Заказ("Playerok", "deal-1", "cards", 1,
+                  СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1"),
+            ожидаемая_ревизия=1,
+        )
+
+
+def test_snapshot_cancellation_can_only_advance_to_refund_or_remain_terminal(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    cancelled = Заказ("Playerok", "deal-1", "cards", 1,
+                      СостояниеЗаказа.ОТМЕНЁН, "Playerok:deal-1")
+    assert store.сохранить_снимок_заказа(cancelled, ожидаемая_ревизия=None) is True
+    refunded = Заказ("Playerok", "deal-1", "cards", 1,
+                     СостояниеЗаказа.ВОЗВРАТ, "Playerok:deal-1")
+    assert store.сохранить_снимок_заказа(refunded, ожидаемая_ревизия=1) is True
+    with pytest.raises(КонфликтРезервирования, match="Терминальный"):
+        store.сохранить_снимок_заказа(cancelled, ожидаемая_ревизия=2)
+
+
+def test_snapshot_rejects_skipped_nonmonotone_transition_without_revision_change(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    paid = Заказ("Playerok", "deal-1", "cards", 1,
+                 СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    completed = Заказ("Playerok", "deal-1", "cards", 1,
+                      СостояниеЗаказа.ЗАВЕРШЁН, "Playerok:deal-1")
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None)
+    assert store.сохранить_снимок_заказа(completed, ожидаемая_ревизия=1)
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+    assert snapshot is not None
+    assert snapshot.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert snapshot.ревизия == 1
 
 
 def _event(source="FunPay", event_id="event-1", kind="paid", key="key-1", order_id="order-1"):

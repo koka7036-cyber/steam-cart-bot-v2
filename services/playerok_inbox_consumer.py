@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
+from services.sqlite_trading_store import КонфликтРезервирования
 
 from product_model import Product
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
@@ -78,10 +79,23 @@ class PlayerokInboxConsumer:
                     self._store.отправить_событие_на_проверку(event.источник, event.идентификатор)
                     manual += 1
                     continue
+                current = self._store.получить_снимок_заказа(
+                    projection.заказ.площадка, projection.заказ.идентификатор,
+                )
+                if not self._store.сохранить_снимок_заказа(
+                    projection.заказ,
+                    ожидаемая_ревизия=current.ревизия if current is not None else None,
+                ):
+                    self._store.отложить_событие(event.источник, event.идентификатор)
+                    deferred += 1
+                    continue
                 if not self._store.завершить_событие(event.источник, event.идентификатор):
                     raise RuntimeError("Inbox event state changed during reconciliation")
                 orders.append(projection.заказ)
                 done += 1
+            except КонфликтРезервирования:
+                self._store.отправить_событие_на_проверку(event.источник, event.идентификатор)
+                manual += 1
             except (OSError, TypeError, ValueError, KeyError):
                 self._store.отложить_событие(event.источник, event.идентификатор)
                 deferred += 1

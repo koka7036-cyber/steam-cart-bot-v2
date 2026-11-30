@@ -3,7 +3,7 @@ from services.playerok_event_adapter import нормализовать_playerok_
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from product_model import Product
-from services.trading_core import ТорговоеСобытие
+from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 
 
 def _product(item_id="listing-1", sets=1):
@@ -45,6 +45,9 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
 
     assert (result.проверено, result.завершено, result.ручная_проверка, result.отложено) == (1, 1, 0, 0)
     assert result.заказы[0].товар_id == "cards-1"
+    saved_snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+    assert saved_snapshot.заказ == result.заказы[0]
+    assert saved_snapshot.ревизия == 1
     assert store.получить_заказ("Playerok", "deal-1") is None
     assert store.получить_резерв_заказа("Playerok", "deal-1") is None
     assert store.забрать_события() == ()
@@ -99,6 +102,19 @@ def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
 
     assert (result.проверено, result.отложено) == (1, 1)
     assert store.забрать_события(1)[0].заказ_id == "deal-1"
+
+
+def test_consumer_defers_inbox_event_on_snapshot_identity_conflict(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+    conflicting = Заказ("Playerok", "deal-1", "different-product", 1,
+                        СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    assert store.сохранить_снимок_заказа(conflicting, ожидаемая_ревизия=None)
+
+    result = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.забрать_события(1, источник="Playerok") == ()
 
 
 def test_playerok_consumer_leaves_other_marketplace_events_untouched(tmp_path):

@@ -21,11 +21,12 @@ from services.trading_core import (
     СостояниеЗаказа,
     СостояниеРезерва,
     СостояниеВыдачи,
+    СнимокЗаказа,
     ТорговоеСобытие,
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 3
+_ВЕРСИЯ_СХЕМЫ = 4
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
 _СОСТОЯНИЯ_РЕЗЕРВА = {
@@ -256,6 +257,39 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 3")
                 version = 3
+            if version < 4:
+                tables = {
+                    row["name"]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "marketplace_events" not in tables or "marketplace_order_snapshots" in tables:
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема не готова к миграции снимков заказа; автоматическое исправление запрещено"
+                    )
+                connection.execute(
+                    """CREATE TABLE marketplace_order_snapshots (
+                        platform TEXT NOT NULL,
+                        order_id TEXT NOT NULL,
+                        product_id TEXT NOT NULL,
+                        quantity INTEGER NOT NULL CHECK (quantity > 0),
+                        state TEXT NOT NULL CHECK (state IN (
+                            'new', 'awaiting_payment', 'paid', 'processing', 'reserved',
+                            'sending', 'delivered', 'completed', 'cancelled', 'refunded',
+                            'manual_review', 'delivery_uncertain'
+                        )),
+                        idempotency_key TEXT NOT NULL UNIQUE,
+                        revision INTEGER NOT NULL CHECK (revision > 0),
+                        PRIMARY KEY (platform, order_id)
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX marketplace_order_snapshots_by_state "
+                    "ON marketplace_order_snapshots(state, platform, order_id)"
+                )
+                connection.execute("PRAGMA user_version = 4")
+                version = 4
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -271,6 +305,7 @@ class SQLiteТорговоеХранилище:
                     "audit_log",
                     "delivery_attempts",
                     "marketplace_events",
+                    "marketplace_order_snapshots",
                 }
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
@@ -361,6 +396,109 @@ class SQLiteТорговоеХранилище:
                 state,
                 row["idempotency_key"],
             )
+
+    def получить_снимок_заказа(self, площадка: str, заказ_id: str) -> СнимокЗаказа | None:
+        """Возвращает внешний снимок; operational orders и склад не затрагиваются."""
+        safe_platform = _идентификатор(площадка, "Площадка")
+        safe_order_id = _идентификатор(заказ_id, "Идентификатор заказа")
+        with self._транзакция() as connection:
+            row = connection.execute(
+                "SELECT * FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?",
+                (safe_platform, safe_order_id),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            order = Заказ(
+                row["platform"], row["order_id"], row["product_id"], row["quantity"],
+                СостояниеЗаказа(row["state"]), row["idempotency_key"],
+            )
+            return СнимокЗаказа(order, row["revision"])
+        except (ValueError, TypeError) as exc:
+            raise ОшибкаТорговогоХранилища("Сохранён некорректный снимок заказа") from exc
+
+    def сохранить_снимок_заказа(
+        self, заказ: Заказ, *, ожидаемая_ревизия: int | None,
+    ) -> bool:
+        """CAS-сохраняет монотонное состояние внешнего заказа без резервирования."""
+        if not isinstance(заказ, Заказ):
+            raise ValueError("Требуется нормализованный заказ")
+        for value, label, maximum in (
+            (заказ.площадка, "Площадка заказа", 256),
+            (заказ.идентификатор, "Идентификатор заказа", 256),
+            (заказ.товар_id, "Идентификатор товара", 256),
+            (заказ.ключ_идемпотентности, "Ключ идемпотентности", 512),
+        ):
+            _идентификатор(value, label, maximum=maximum)
+        if ожидаемая_ревизия is not None and (
+            isinstance(ожидаемая_ревизия, bool)
+            or not isinstance(ожидаемая_ревизия, int)
+            or ожидаемая_ревизия < 1
+        ):
+            raise ValueError("Ожидаемая ревизия должна быть положительным целым числом или None")
+
+        transitions = {
+            СостояниеЗаказа.НОВЫЙ: {СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, СостояниеЗаказа.ОПЛАЧЕН},
+            СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ: {СостояниеЗаказа.ОПЛАЧЕН},
+            СостояниеЗаказа.ОПЛАЧЕН: {СостояниеЗаказа.В_ОБРАБОТКЕ, СостояниеЗаказа.РЕЗЕРВ_СОЗДАН},
+            СостояниеЗаказа.В_ОБРАБОТКЕ: {СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, СостояниеЗаказа.ВЫДАЁТСЯ},
+            СостояниеЗаказа.РЕЗЕРВ_СОЗДАН: {СостояниеЗаказа.ВЫДАЁТСЯ},
+            СостояниеЗаказа.ВЫДАЁТСЯ: {СостояниеЗаказа.ВЫДАН},
+            СостояниеЗаказа.ВЫДАН: {СостояниеЗаказа.ЗАВЕРШЁН},
+        }
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT * FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if row is None:
+                if ожидаемая_ревизия is not None:
+                    return False
+                connection.execute(
+                    """INSERT INTO marketplace_order_snapshots
+                       (platform, order_id, product_id, quantity, state, idempotency_key, revision)
+                       VALUES (?, ?, ?, ?, ?, ?, 1)""",
+                    (заказ.площадка, заказ.идентификатор, заказ.товар_id, заказ.количество,
+                     заказ.состояние.value, заказ.ключ_идемпотентности),
+                )
+                self._аудит(connection, заказ.площадка, заказ.идентификатор,
+                            "marketplace_snapshot_created", {"state": заказ.состояние.value, "revision": 1})
+                return True
+            if (row["product_id"], row["quantity"], row["idempotency_key"]) != (
+                заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности,
+            ):
+                raise КонфликтРезервирования("Конфликт идентичности заказа")
+            previous = СостояниеЗаказа(row["state"])
+            if ожидаемая_ревизия is None:
+                return previous == заказ.состояние
+            if row["revision"] != ожидаемая_ревизия:
+                return previous == заказ.состояние
+            if previous == заказ.состояние:
+                return True
+            if заказ.состояние in {СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА, СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА}:
+                pass
+            elif previous in {СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА, СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА}:
+                raise КонфликтРезервирования("Снимок заблокирован для ручной проверки")
+            if previous in {СостояниеЗаказа.ОТМЕНЁН, СостояниеЗаказа.ВОЗВРАТ}:
+                if previous is СостояниеЗаказа.ОТМЕНЁН and заказ.состояние is СостояниеЗаказа.ВОЗВРАТ:
+                    pass
+                else:
+                    raise КонфликтРезервирования("Терминальный снимок заказа не может быть перезаписан")
+            elif заказ.состояние in {СостояниеЗаказа.ОТМЕНЁН, СостояниеЗаказа.ВОЗВРАТ}:
+                pass
+            elif заказ.состояние not in transitions.get(previous, set()):
+                return True
+            new_revision = row["revision"] + 1
+            connection.execute(
+                """UPDATE marketplace_order_snapshots SET state = ?, revision = ?
+                   WHERE platform = ? AND order_id = ? AND revision = ?""",
+                (заказ.состояние.value, new_revision, заказ.площадка, заказ.идентификатор,
+                 ожидаемая_ревизия),
+            )
+            self._аудит(connection, заказ.площадка, заказ.идентификатор,
+                        "marketplace_snapshot_updated", {"from": previous.value,
+                        "to": заказ.состояние.value, "revision": new_revision})
+            return True
 
     def зарезервировать(self, заказ: Заказ, резерв_id: str, количество_единиц: int) -> Резерв:
         if not isinstance(заказ, Заказ):
