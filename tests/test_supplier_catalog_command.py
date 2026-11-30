@@ -9,6 +9,8 @@ os.environ.setdefault("TG_TOKEN", "123456:TEST")
 os.environ.setdefault("CARDBOT_DATA_DIR", str(Path(__file__).resolve().parent / ".runtime-test"))
 
 import bot  # noqa: E402
+from product_catalog import save_catalog as write_product_catalog  # noqa: E402
+from product_model import Product  # noqa: E402
 from supplier_model import СостояниеКаталога, ТоварПоставщика  # noqa: E402
 
 
@@ -55,10 +57,29 @@ def test_supplier_catalog_reports_supplier_error_without_import(monkeypatch):
     assert "закупки и импорт не выполнялись" in outputs[-1]
 
 
-def test_supplier_catalog_renders_success_without_mutating_catalog(monkeypatch):
+def test_supplier_catalog_renders_success_without_mutating_catalog_or_stock(monkeypatch, tmp_path):
     outputs = _prepare(monkeypatch)
     settings = SimpleNamespace(имя="api")
     item = ТоварПоставщика("api", "p1", "Card", "10", "rub", 2)
+    catalog_path = tmp_path / "products.json"
+    write_product_catalog(catalog_path, [Product(
+        product_id="existing", category="digital", name="Existing",
+        source="local", source_product_id="existing-source",
+        purchase_price="1", sale_price="2", currency="RUB", quantity=3,
+        delivery_method="manual", risk_level="low",
+    )])
+    state_paths = {
+        "PRODUCTS_FILE": catalog_path,
+        "CACHE_FILE": tmp_path / "inventory_cache.json",
+        "STOCK_THRESHOLDS_FILE": tmp_path / "stock_thresholds.json",
+        "STOCK_ALERT_STATE_FILE": tmp_path / "stock_alert_state.json",
+        "CATALOG_AUDIT_FILE": tmp_path / "catalog_audit.jsonl",
+    }
+    for name, path in state_paths.items():
+        if name != "PRODUCTS_FILE":
+            path.write_bytes(f"sentinel:{name}".encode())
+        monkeypatch.setattr(bot, name, str(path))
+    before = {name: path.read_bytes() for name, path in state_paths.items()}
     monkeypatch.setattr(bot, "настройки_из_окружения", lambda: settings)
     monkeypatch.setattr(
         bot,
@@ -74,9 +95,22 @@ def test_supplier_catalog_renders_success_without_mutating_catalog(monkeypatch):
             AssertionError("supplier catalog must not import")
         ),
     )
+    monkeypatch.setattr(
+        bot, "save_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("catalog view must not save state")),
+    )
+    monkeypatch.setattr(
+        bot, "save_stock_threshold_config",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("catalog view must not change stock settings")),
+    )
+    monkeypatch.setattr(
+        bot, "append_catalog_event",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("catalog view must not write audit")),
+    )
     bot.supplier_catalog_cmd(_message())
     assert outputs and "Card" in outputs[-1] and "p1" in outputs[-1]
     assert "Данные не импортированы" in outputs[-1]
+    assert {name: path.read_bytes() for name, path in state_paths.items()} == before
 
 
 def test_supplier_catalog_is_admin_only(monkeypatch):
@@ -84,3 +118,183 @@ def test_supplier_catalog_is_admin_only(monkeypatch):
     monkeypatch.setattr(bot, "настройки_из_окружения", lambda: (_ for _ in ()).throw(AssertionError("must not be called")))
     bot.supplier_catalog_cmd(_message(admin_id=99))
     assert outputs == []
+
+
+def test_supplier_import_preview_is_read_only_and_requires_explicit_mapping(monkeypatch, tmp_path):
+    outputs = _prepare(monkeypatch)
+    item = ТоварПоставщика("api", "ext-1", "Card set", "5", "RUB", 9)
+    settings = SimpleNamespace(имя="api")
+    catalog_path = tmp_path / "products.json"
+    write_product_catalog(catalog_path, [Product(
+        product_id="existing", category="digital", name="Existing",
+        source="local", source_product_id="existing-source",
+        purchase_price="1", sale_price="2", currency="RUB", quantity=3,
+        delivery_method="manual", risk_level="low",
+    )])
+    state_paths = {
+        "PRODUCTS_FILE": catalog_path,
+        "CACHE_FILE": tmp_path / "inventory_cache.json",
+        "STOCK_THRESHOLDS_FILE": tmp_path / "stock_thresholds.json",
+        "STOCK_ALERT_STATE_FILE": tmp_path / "stock_alert_state.json",
+        "CATALOG_AUDIT_FILE": tmp_path / "catalog_audit.jsonl",
+    }
+    for name, path in state_paths.items():
+        if name != "PRODUCTS_FILE":
+            path.write_bytes(f"sentinel:{name}".encode())
+        monkeypatch.setattr(bot, name, str(path))
+    before = {name: path.read_bytes() for name, path in state_paths.items()}
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: settings)
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda _settings: SimpleNamespace(
+            каталог_результат=lambda: SimpleNamespace(
+                состояние=СостояниеКаталога.УСПЕХ,
+                товары=(item,),
+                ошибка="",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        bot,
+        "save_catalog",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview must not save")),
+    )
+    monkeypatch.setattr(
+        bot, "save_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview must not save state")),
+    )
+    monkeypatch.setattr(
+        bot, "save_stock_threshold_config",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview must not change stock settings")),
+    )
+    monkeypatch.setattr(
+        bot, "append_catalog_event",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview must not write audit")),
+    )
+    message = _message()
+    message.text = "/supplier_import_preview ext-1|local-1|digital|12|RUB|manual|low"
+
+    bot.supplier_import_preview_cmd(message)
+
+    assert outputs and "закупочная цена: 5 rub" in outputs[-1].lower()
+    assert "цена продажи: 12 rub" in outputs[-1].lower()
+    assert "Доступно у поставщика: 9; локальный остаток: 0" in outputs[-1]
+    assert "каталог, склад, цены и лоты не изменены" in outputs[-1]
+    assert {name: path.read_bytes() for name, path in state_paths.items()} == before
+
+
+def test_supplier_import_preview_rejects_existing_local_id_before_supplier_request(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (SimpleNamespace(product_id="local-1"),))
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: (_ for _ in ()).throw(AssertionError("must not call supplier")))
+    message = _message()
+    message.text = "/supplier_import_preview ext-1|local-1|digital|12|USD|manual|low"
+
+    bot.supplier_import_preview_cmd(message)
+
+    assert outputs and "не построен" in outputs[-1]
+
+
+def test_supplier_import_preview_rejects_currency_mismatch(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    item = ТоварПоставщика("api", "ext-1", "Card set", "5", "RUB", 9)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: SimpleNamespace(имя="api"))
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda _settings: SimpleNamespace(
+            каталог_результат=lambda: SimpleNamespace(
+                состояние=СостояниеКаталога.УСПЕХ, товары=(item,), ошибка=""
+            )
+        ),
+    )
+    message = _message()
+    message.text = "/supplier_import_preview ext-1|local-1|digital|12|USD|manual|low"
+
+    bot.supplier_import_preview_cmd(message)
+
+    assert outputs and "не построен" in outputs[-1]
+
+
+def test_supplier_import_preview_is_private_admin_only(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "настройки_из_окружения",
+        lambda: (_ for _ in ()).throw(AssertionError("supplier settings must not be read")),
+    )
+    message = _message(admin_id=99)
+    message.text = "/supplier_import_preview ext-1|local-1|digital|12|RUB|manual|low"
+
+    bot.supplier_import_preview_cmd(message)
+
+    assert outputs == []
+
+
+def test_supplier_import_preview_rejects_incomplete_mapping_before_network(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "настройки_из_окружения",
+        lambda: (_ for _ in ()).throw(AssertionError("supplier settings must not be read")),
+    )
+    message = _message()
+    message.text = "/supplier_import_preview ext-1|local-1"
+
+    bot.supplier_import_preview_cmd(message)
+
+    assert outputs and "Использование:" in outputs[-1]
+
+
+def test_supplier_import_preview_hides_unexpected_supplier_exception(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: SimpleNamespace(имя="api"))
+
+    class BrokenSupplier:
+        def __init__(self, _settings):
+            pass
+
+        def каталог_результат(self):
+            raise RuntimeError("synthetic secret=PRIVATE_SUPPLIER_TOKEN")
+
+    monkeypatch.setattr(bot, "HTTPПоставщикТолькоЧтение", BrokenSupplier)
+    monkeypatch.setattr(bot, "save_catalog", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("preview wrote catalog")))
+    message = _message()
+    message.text = "/supplier_import_preview ext-1|local-1|digital|12|RUB|manual|low"
+
+    bot.supplier_import_preview_cmd(message)
+
+    assert len(outputs) == 1
+    assert "Предпросмотр не построен" in outputs[0]
+    assert "PRIVATE_SUPPLIER_TOKEN" not in outputs[0]
+
+
+def test_supplier_import_preview_rejects_duplicate_external_id_matches(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    matches = (
+        ТоварПоставщика("api", "ext-1", "Card one", "5", "RUB", 9),
+        ТоварПоставщика("api", "ext-1", "Card two", "6", "RUB", 4),
+    )
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: SimpleNamespace(имя="api"))
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda _settings: SimpleNamespace(
+            каталог_результат=lambda: SimpleNamespace(
+                состояние=СостояниеКаталога.УСПЕХ, товары=matches, ошибка=""
+            )
+        ),
+    )
+    message = _message()
+    message.text = "/supplier_import_preview ext-1|local-1|digital|12|RUB|manual|low"
+
+    bot.supplier_import_preview_cmd(message)
+
+    assert len(outputs) == 1
+    assert "Предпросмотр не построен" in outputs[0]
+    assert "Card one" not in outputs[0]
+    assert "Card two" not in outputs[0]

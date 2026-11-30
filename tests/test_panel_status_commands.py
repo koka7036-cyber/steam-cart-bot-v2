@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 os.environ.setdefault("TG_TOKEN", "123456:TEST")
 os.environ.setdefault("CARDBOT_DATA_DIR", str(Path(__file__).resolve().parent / ".runtime-test"))
 
@@ -27,6 +29,7 @@ def _prepare(monkeypatch):
         lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default,
     )
     monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: {"orders": {}, "consumed_asset_ids": []})
     return outputs
 
 
@@ -53,11 +56,50 @@ def test_plugins_command_renders_status_without_importing_modules(monkeypatch):
     assert outputs and "только манифесты" in outputs[-1]
 
 
+def test_plugins_command_caps_large_manifest_preview_and_is_read_only(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    manifests = tuple(
+        {
+            "название": f"Module {index} <invalid> " + "n" * 200,
+            "версия": "1.0",
+            "автор_источник": "test",
+            "контрольная_сумма": "a" * 64,
+            "совместимая_версия_проекта": ">=2.0",
+            "права": [f"permission-{index}-" + "p" * 400 for index in range(8)],
+        }
+        for index in range(40)
+    )
+    monkeypatch.setattr(bot, "load_plugin_manifests", lambda path: manifests)
+
+    bot.plugins_cmd(_message("/plugins"))
+
+    assert len(outputs) == 1
+    assert len(outputs[0]) <= 3500
+    assert "остальные записи скрыты" in outputs[0]
+    assert "<invalid>" not in outputs[0]
+    assert "не импортировался и не выполнялся" in outputs[0]
+
+
 def test_watchdog_status_command_fails_closed(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "build_watchdog_status", lambda *args: (_ for _ in ()).throw(ValueError("bad")))
     bot.watchdog_status_cmd(_message("/watchdog_status"))
     assert outputs and "заблокирован" in outputs[-1]
+
+
+def test_watchdog_status_command_checks_updater_recovery_marker(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    received = {}
+
+    def render(heartbeat_path, history_path, **kwargs):
+        received.update(kwargs)
+        return "watchdog status"
+
+    monkeypatch.setattr(bot, "build_watchdog_status", render)
+    bot.watchdog_status_cmd(_message("/watchdog_status"))
+
+    assert outputs == ["watchdog status"]
+    assert received["recovery_marker_path"] == bot.UPDATE_RECOVERY_MARKER
 
 
 def test_ai_command_renders_read_only_recommendations(monkeypatch):
@@ -70,6 +112,81 @@ def test_ai_command_renders_read_only_recommendations(monkeypatch):
     assert "не выполнялись" in outputs[-1]
 
 
+def test_ai_command_does_not_mark_unverified_orders_or_external_apis_healthy(monkeypatch):
+    _prepare(monkeypatch)
+    loaded_files = []
+
+    def load_json(filename, default):
+        loaded_files.append(filename)
+        return {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default
+
+    monkeypatch.setattr(bot, "load_json", load_json)
+    monkeypatch.setattr(
+        bot,
+        "_steam_session_cookie_is_valid",
+        lambda _cookie: (_ for _ in ()).throw(AssertionError("/ai must not contact Steam")),
+    )
+    monkeypatch.setattr(
+        bot.os.path,
+        "exists",
+        lambda _path: (_ for _ in ()).throw(AssertionError("cache presence must not imply healthy stock")),
+    )
+    captured = []
+    monkeypatch.setattr(
+        bot,
+        "проанализировать",
+        lambda snapshot: captured.append(snapshot) or SimpleNamespace(рекомендации=()),
+    )
+
+    bot.ai_consultant_cmd(_message("/ai"))
+
+    components = {component.имя: component.состояние for component in captured[0].компоненты}
+    assert bot.SESSION_FILE not in loaded_files
+    assert components["Steam"] == bot.Состояние.НЕИЗВЕСТНО
+    assert components["склад"] == bot.Состояние.НЕИЗВЕСТНО
+    assert components["заказы"] == bot.Состояние.НЕИЗВЕСТНО
+    assert components["внешние API"] == bot.Состояние.НЕИЗВЕСТНО
+
+
+def test_json_loader_registers_funpay_and_steam_credentials_for_redaction(tmp_path, monkeypatch):
+    from log_redaction import redact_text
+
+    golden_key = "synthetic-funpay-key-from-config"
+    steam_cookie = "76561198000000000%7C%7Csynthetic-cookie-from-session"
+    fp_config = tmp_path / "funpay.json"
+    steam_session = tmp_path / "session.json"
+    fp_config.write_text('{"golden_key": "' + golden_key + '"}', encoding="utf-8")
+    steam_session.write_text('{"steamLoginSecure": "' + steam_cookie + '"}', encoding="utf-8")
+    monkeypatch.setattr(bot, "FP_CONFIG_FILE", str(fp_config))
+    monkeypatch.setattr(bot, "SESSION_FILE", str(steam_session))
+
+    assert bot.load_json(str(fp_config), {})["golden_key"] == golden_key
+    assert bot.load_json(str(steam_session), {})["steamLoginSecure"] == steam_cookie
+    redacted = redact_text(f"{golden_key} {steam_cookie}")
+    assert golden_key not in redacted
+    assert steam_cookie not in redacted
+    assert redacted.count("[REDACTED]") == 2
+
+
+def test_json_saver_registers_new_credentials_before_first_use(tmp_path, monkeypatch):
+    from log_redaction import redact_text
+
+    golden_key = "synthetic-new-funpay-key"
+    steam_cookie = "76561198000000000%7C%7Csynthetic-new-steam-cookie"
+    fp_config = tmp_path / "funpay.json"
+    steam_session = tmp_path / "session.json"
+    monkeypatch.setattr(bot, "FP_CONFIG_FILE", str(fp_config))
+    monkeypatch.setattr(bot, "SESSION_FILE", str(steam_session))
+
+    bot.save_json(str(fp_config), {"golden_key": golden_key})
+    bot.save_json(str(steam_session), {"steamLoginSecure": steam_cookie})
+
+    redacted = redact_text(f"{golden_key} {steam_cookie}")
+    assert golden_key not in redacted
+    assert steam_cookie not in redacted
+    assert redacted.count("[REDACTED]") == 2
+
+
 def test_status_command_renders_read_only_diagnostics(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
@@ -78,6 +195,141 @@ def test_status_command_renders_read_only_diagnostics(monkeypatch):
     bot.status_cmd(_message("/status"))
     assert outputs and "Диагностика магазина" in outputs[-1]
     assert "Read-only" in outputs[-1]
+
+
+def test_status_command_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):
+    import time
+
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: "abc1234567890")
+    monkeypatch.setattr(bot.os.path, "exists", lambda _path: True)
+    monkeypatch.setattr(bot.os.path, "getmtime", lambda _path: time.time())
+    captured = []
+    build_snapshot = bot.собрать_снимок
+
+    def capture(components):
+        components = tuple(components)
+        captured.append(components)
+        return build_snapshot(components)
+
+    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    bot.status_cmd(_message("/status"))
+
+    states = {component.имя: component.состояние for component in captured[-1]}
+    assert states["склад"] == bot.Состояние.НЕИЗВЕСТНО
+    assert states["заказы"] == bot.Состояние.НЕИЗВЕСТНО
+    assert outputs and "Кэш склада: обновлён" in outputs[-1]
+
+
+def test_general_status_button_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):
+    import time
+
+    _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: "abc1234567890")
+    monkeypatch.setattr(bot, "is_autostart_enabled", lambda: False)
+    monkeypatch.setattr(bot.os.path, "exists", lambda _path: True)
+    monkeypatch.setattr(bot.os.path, "getmtime", lambda _path: time.time())
+    captured = []
+    build_snapshot = bot.собрать_снимок
+
+    def capture(components):
+        components = tuple(components)
+        captured.append(components)
+        return build_snapshot(components)
+
+    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    bot.handle_all_messages(_message("🔄 Проверить состояние бота"))
+
+    states = {component.имя: component.состояние for component in captured[-1]}
+    assert states["склад"] == bot.Состояние.НЕИЗВЕСТНО
+    assert states["заказы"] == bot.Состояние.НЕИЗВЕСТНО
+
+
+@pytest.mark.parametrize("entrypoint", ("command", "button"))
+def test_external_api_token_presence_does_not_claim_service_is_healthy(monkeypatch, entrypoint):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setenv("PLAYEROK_TOKEN", "synthetic-playerok-token")
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default,
+    )
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: None)
+    monkeypatch.setattr(bot, "is_autostart_enabled", lambda: False)
+    captured = []
+    build_snapshot = bot.собрать_снимок
+
+    def capture(components):
+        components = tuple(components)
+        captured.append(components)
+        return build_snapshot(components)
+
+    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    if entrypoint == "command":
+        bot.status_cmd(_message("/status"))
+    else:
+        bot.handle_all_messages(_message("🔄 Проверить состояние бота"))
+
+    states = {component.имя: component.состояние for component in captured[-1]}
+    assert states["внешние API"] == bot.Состояние.НЕИЗВЕСТНО
+    assert "synthetic-playerok-token" not in outputs[-1]
+
+
+def test_cached_funpay_online_status_expires_after_two_ping_intervals(monkeypatch):
+    now = [1_000.0]
+    monkeypatch.setattr(bot.time, "monotonic", lambda: now[0])
+    monkeypatch.setitem(bot.fp_state, "online", True)
+
+    cases = (
+        (1_000.0, True),
+        (640.0, True),
+        (639.999, False),
+        (1_000.001, False),
+        (float("nan"), False),
+        (True, False),
+        (None, False),
+    )
+    for checked_at, expected in cases:
+        monkeypatch.setitem(bot.fp_state, "last_ping_monotonic", checked_at)
+        assert bot._funpay_connection_is_fresh() is expected
+
+    monkeypatch.setitem(bot.fp_state, "online", False)
+    monkeypatch.setitem(bot.fp_state, "last_ping_monotonic", 1_000.0)
+    assert bot._funpay_connection_is_fresh() is False
+
+
+@pytest.mark.parametrize(
+    ("handler", "command"),
+    (("ai_consultant_cmd", "/ai"), ("status_cmd", "/status")),
+)
+def test_read_only_status_commands_fail_closed_on_non_object_database(monkeypatch, handler, command):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: [] if filename == bot.DB_FILE else default,
+    )
+
+    getattr(bot, handler)(_message(command))
+
+    assert outputs == []
+
+
+def test_general_message_router_fails_closed_on_non_object_database(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: [] if filename == bot.DB_FILE else default,
+    )
+
+    bot.handle_all_messages(_message("🔄 Проверить состояние бота"))
+
+    assert outputs == []
 
 
 def test_status_command_redacts_credentials(monkeypatch):
@@ -108,6 +360,28 @@ def test_stock_status_command_uses_read_only_stock_summary(monkeypatch):
     assert calls == ["/stock_status"]
 
 
+def test_automation_status_rejects_corrupt_raw_cache_before_filter(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    corrupt_cache = {"games": {"Game": {"Card 1": ["1"], "Card 2": ["1"]}}}
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}}
+        if filename == bot.DB_FILE else corrupt_cache,
+    )
+    filter_calls = []
+    monkeypatch.setattr(
+        bot,
+        "apply_reserved_assets_to_cache",
+        lambda cache: filter_calls.append(cache) or {"games": {}},
+    )
+
+    bot.automation_status_cmd(_message("/automation_status"))
+
+    assert outputs and "критическая_ошибка" in outputs[-1]
+    assert filter_calls == []
+
+
 def test_stock_status_command_is_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     bot.stock_status_cmd(_message("/stock_status", admin_id=99))
@@ -128,11 +402,119 @@ def test_stock_status_includes_universal_catalog_quantity_and_thresholds(monkeyp
     assert "локальное количество 7" in outputs[-1]
     assert "внешний склад" not in outputs[-1]
     assert "2/5/9" in outputs[-1]
+    assert "ДОСТИГНУТ МИНИМАЛЬНЫЙ ПОРОГ ИЛИ НИЖЕ" not in outputs[-1]
+
+
+def test_stock_status_warns_when_local_quantity_is_at_minimum(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    product = SimpleNamespace(product_id="p-1", name="Card", quantity=2)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"total_cards": 0})
+    monkeypatch.setattr(bot, "load_catalog", lambda path: (product,))
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {"p-1": {"minimum_quantity": 2, "target_quantity": 5, "maximum_quantity": 9}}})
+    monkeypatch.setattr(bot, "stock_thresholds_from_config", lambda config, product_id: SimpleNamespace(minimum_quantity=2, target_quantity=5, maximum_quantity=9))
+    monkeypatch.setattr(bot, "count_available_sets", lambda cache: (0, ()))
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs and "локальное количество 2" in outputs[-1]
+    assert "ДОСТИГНУТ МИНИМАЛЬНЫЙ ПОРОГ ИЛИ НИЖЕ" in outputs[-1]
+    assert "пополнение не выполнялось" in outputs[-1].lower()
+
+
+def test_stock_status_reports_available_reserved_and_completed_funpay_sets(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    ledger = {
+        "orders": {
+            "reserved": {"status": "delivery_uncertain", "sets_total": 2, "reservation": {"asset_ids": ["1"]}},
+            "completed": {"status": "completed", "sets_total": 5, "reservation": None},
+        },
+        "consumed_asset_ids": [],
+    }
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: ledger)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"total_cards": 0, "games": {}})
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda _path: {"products": {}})
+    monkeypatch.setattr(bot, "apply_reserved_assets_to_cache", lambda cache, **_kwargs: cache)
+    monkeypatch.setattr(bot, "count_available_sets", lambda _cache: (7, ()))
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert "Доступно полных сетов Steam: <b>7 шт.</b>" in outputs[-1]
+    assert "Зарезервировано для FunPay: <b>2 сетов</b>" in outputs[-1]
+    assert "Завершено заказов FunPay: <b>5 сетов</b> (исторически)" in outputs[-1]
+
+
+def test_stock_thresholds_command_caps_large_read_only_list(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    config = {
+        "products": {
+            f"product-{index}": {
+                "minimum_quantity": 1,
+                "target_quantity": 2,
+                "maximum_quantity": 3,
+            }
+            for index in range(500)
+        }
+    }
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda _path: config)
+
+    bot.stock_thresholds_cmd(_message("/stock_thresholds"))
+
+    assert len(outputs[-1]) <= 3500
+    assert "слишком велик" in outputs[-1]
+
+
+def test_stock_thresholds_command_marks_orphaned_product_settings(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(
+        bot,
+        "load_stock_threshold_config",
+        lambda _path: {"products": {"removed-product": {"minimum_quantity": 1, "target_quantity": 2, "maximum_quantity": 3}}},
+    )
+
+    bot.stock_thresholds_cmd(_message("/stock_thresholds"))
+
+    assert "removed-product" in outputs[-1]
+    assert "товар отсутствует в каталоге; пороги не применяются" in outputs[-1]
+    assert "min=1, target=2, max=3" not in outputs[-1]
+
+
+def test_stock_threshold_commands_redact_product_ids_from_telegram(monkeypatch):
+    from log_redaction import register_secret
+
+    outputs = _prepare(monkeypatch)
+    secret = "synthetic-threshold-product-secret"
+    config = {
+        "products": {
+            secret: {"minimum_quantity": 1, "target_quantity": 2, "maximum_quantity": 3}
+        }
+    }
+    register_secret("test_stock_threshold_product_id", secret)
+    try:
+        monkeypatch.setattr(bot, "load_stock_threshold_config", lambda _path: config)
+        monkeypatch.setattr(bot, "save_stock_threshold_config", lambda *_args: None)
+        monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+
+        bot.stock_thresholds_cmd(_message("/stock_thresholds"))
+        assert secret not in outputs[-1]
+        assert "[REDACTED]" in outputs[-1]
+
+        bot.stock_threshold_remove_cmd(_message(f"/stock_threshold_remove {secret}"))
+        assert secret not in outputs[-1]
+        assert "[REDACTED]" in outputs[-1]
+
+        monkeypatch.setattr(bot, "load_stock_threshold_config", lambda _path: {"products": {}})
+        bot.stock_threshold_set_cmd(_message(f"/stock_threshold_set {secret}|1|2|3"))
+        assert secret not in outputs[-1]
+        assert "[REDACTED]" in outputs[-1]
+    finally:
+        register_secret("test_stock_threshold_product_id", "")
 
 
 def test_stock_status_uses_html_for_steam_cache_summary(monkeypatch):
     outputs = _prepare(monkeypatch)
-    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"total_cards": 3})
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"total_cards": 3, "games": {"Game": {}}})
     monkeypatch.setattr(bot, "load_catalog", lambda path: ())
     monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
     monkeypatch.setattr(bot, "count_available_sets", lambda cache: (1, (("Game <One>", 3, 1),)))
@@ -141,6 +523,166 @@ def test_stock_status_uses_html_for_steam_cache_summary(monkeypatch):
     assert "Game &lt;One&gt;" in outputs[-1]
     assert "<b>Сводка склада и пулов кодов</b>" in outputs[-1]
     assert "**" not in outputs[-1]
+
+
+def test_stock_status_redacts_registered_secret_in_game_name(monkeypatch):
+    from log_redaction import register_secret
+
+    outputs = _prepare(monkeypatch)
+    secret = "Synthetic-Game-Name-Secret"
+    register_secret("test_stock_game_name_secret", secret)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {"total_cards": 3, "games": {"Game": {}}})
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda _path: {"products": {}})
+    monkeypatch.setattr(bot, "count_available_sets", lambda _cache: (1, ((secret, 3, 1),)))
+    try:
+        bot.stock_status_cmd(_message("/stock_status"))
+    finally:
+        register_secret("test_stock_game_name_secret", "")
+
+    assert outputs
+    assert secret not in outputs[-1]
+    assert "[REDACTED]" in outputs[-1]
+
+
+def test_stock_status_warns_when_steam_cache_is_stale(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    stale_cache = {
+        "updated_at": bot.time.time() - 7 * 60 * 60,
+        "games": {"Game": {f"Card {index}": [str(index)] for index in range(5)}},
+    }
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}}
+        if filename == bot.DB_FILE else stale_cache,
+    )
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(bot, "apply_reserved_assets_to_cache", lambda cache, **_kwargs: cache)
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert "Доступно полных сетов Steam:" in outputs[-1]
+    assert "Свежесть Steam-кэша не подтверждена" in outputs[-1]
+    assert "Кэш склада устарел" in outputs[-1]
+
+
+def test_stock_status_reports_funpay_counts_when_steam_cache_is_missing(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(
+        bot,
+        "load_funpay_orders",
+        lambda: {
+            "orders": {
+                "reserved": {"status": "reserved", "sets_total": 2, "reservation": {"asset_ids": ["1"]}},
+                "completed": {"status": "completed", "sets_total": 5},
+            },
+            "consumed_asset_ids": [],
+        },
+    )
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert "Кэш Steam еще не создан" in outputs[-1]
+    assert "Зарезервировано для FunPay: <b>2 сетов</b>" in outputs[-1]
+    assert "Завершено заказов FunPay: <b>5 сетов</b>" in outputs[-1]
+
+
+def test_stock_status_excludes_wrapped_ledger_reservations_from_available_cache(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    cache = {
+        "updated_at": bot.time.time(),
+        "games": {"Game": {f"Card {index}": [str(index)] for index in range(1, 6)}},
+    }
+    ledger = {
+        "orders": {
+            "reserved": {
+                "status": "reserved",
+                "sets_total": 1,
+                "reservation": {"asset_ids": ["1", "2", "3", "4", "5"]},
+            }
+        },
+        "refunds": {},
+    }
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}}
+        if filename == bot.DB_FILE else cache,
+    )
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: ledger)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda _path: {"products": {}})
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert "Зарезервировано для FunPay: <b>1 сетов</b>" in outputs[-1]
+    assert "Доступно полных сетов Steam: <b>0 шт.</b>" in outputs[-1]
+
+
+def test_stock_status_blocks_malformed_funpay_reservation_when_steam_cache_is_missing(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(
+        bot,
+        "load_funpay_orders",
+        lambda: {"orders": {"reserved": {"status": "reserved", "reservation": {"asset_ids": ["1"]}}}},
+    )
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert "Сводка учёта FunPay заблокирована" in outputs[-1]
+    assert "Зарезервировано для FunPay: <b>0 сетов</b>" not in outputs[-1]
+
+
+def test_stock_status_blocks_malformed_completed_quantity_when_steam_cache_is_missing(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(
+        bot,
+        "load_funpay_orders",
+        lambda: {"orders": {"completed": {"status": "completed"}}},
+    )
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert "Сводка учёта FunPay заблокирована" in outputs[-1]
+    assert "Завершено заказов FunPay: <b>0 сетов</b>" not in outputs[-1]
+
+
+def test_stock_status_blocks_oversized_game_detail_message(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}}
+        if filename == bot.DB_FILE
+        else {"total_cards": 3, "games": {"Game": {}}},
+    )
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(
+        bot,
+        "count_available_sets",
+        lambda cache: (1, tuple((f"Game {index} " + "x" * 200, 3, 1) for index in range(30))),
+    )
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert len(outputs[-1]) <= bot.MAX_STOCK_STATUS_CHARS
+    assert "превышает безопасный размер" in outputs[-1]
+    assert "не изменялись" in outputs[-1]
 
 
 def test_stock_status_fails_closed_on_corrupt_steam_cache(monkeypatch):
@@ -154,6 +696,65 @@ def test_stock_status_fails_closed_on_corrupt_steam_cache(monkeypatch):
     assert "Изменения склада" in outputs[-1]
 
 
+def test_stock_status_does_not_report_corrupt_duplicate_assets_as_zero(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    corrupt_cache = {
+        "games": {
+            "Game": {
+                "Card 1": ["1001"],
+                "Card 2": ["1001"],
+                "Card 3": ["1003"],
+                "Card 4": ["1004"],
+                "Card 5": ["1005"],
+            }
+        }
+    }
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}}
+        if filename == bot.DB_FILE else corrupt_cache,
+    )
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert "Кэш Steam заблокирован" in outputs[-1]
+    assert "Доступно полных сетов Steam: <b>0 шт.</b>" not in outputs[-1]
+
+
+def test_stock_status_blocks_duplicate_reservation_assets_with_cached_inventory(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    cache = {
+        "updated_at": bot.time.time(),
+        "games": {"Game": {f"Card {index}": [str(index)] for index in range(1, 6)}},
+    }
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}}
+        if filename == bot.DB_FILE else cache,
+    )
+    monkeypatch.setattr(
+        bot,
+        "load_funpay_orders",
+        lambda: {"orders": {
+            "one": {"status": "reserved", "sets_total": 1, "reservation": {"asset_ids": ["1"]}},
+            "two": {"status": "reserved", "sets_total": 1, "reservation": {"asset_ids": ["1"]}},
+        }},
+    )
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert "Кэш Steam заблокирован" in outputs[-1]
+    assert "Доступно полных сетов Steam:" not in outputs[-1]
+
+
 def test_stock_status_fails_closed_on_corrupt_code_ledger(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {"bad": "not-an-object"}} if filename == bot.DB_FILE else {"games": {"Game": {}}})
@@ -164,6 +765,73 @@ def test_stock_status_fails_closed_on_corrupt_code_ledger(monkeypatch):
     assert outputs
     assert "Журнал кодов заблокирован" in outputs[-1]
     assert "Свободные коды не рассчитаны" in outputs[-1]
+
+
+def test_corrupt_code_ledger_status_still_bounds_catalog_output(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: (
+            {"admin_id": 42, "vouchers": {"bad": "not-an-object"}}
+            if filename == bot.DB_FILE else {"games": {"Game": {"Card": ["1"]}}}
+        ),
+    )
+    monkeypatch.setattr(
+        bot,
+        "load_catalog",
+        lambda path: tuple(
+            SimpleNamespace(product_id=str(i), name="<x>" * 200, quantity=1)
+            for i in range(20)
+        ),
+    )
+    monkeypatch.setattr(bot, "load_stock_threshold_config", lambda path: {"products": {}})
+    monkeypatch.setattr(bot, "stock_thresholds_from_config", lambda config, product_id: None)
+    monkeypatch.setattr(bot, "count_available_sets", lambda cache: (0, ()))
+
+    bot.stock_status_cmd(_message("/stock_status"))
+
+    assert outputs
+    assert len(outputs[-1]) <= bot.MAX_STOCK_STATUS_CHARS
+    assert "превышает безопасный размер" in outputs[-1]
+
+
+def test_funpay_reply_confirmation_does_not_echo_operator_message(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "send_funpay_chat_message", lambda node_id, text: (True, "Сообщение доставлено!"))
+    bot.active_reply_target[42] = "12345"
+    secret_text = "synthetic-password=do-not-echo"
+    message = _message(secret_text)
+    message.reply_to_message = None
+    try:
+        bot.handle_all_messages(message)
+    finally:
+        bot.active_reply_target.pop(42, None)
+
+    assert outputs == ["⏳ Отправляю ответ в чат FunPay #node12345...", "✅ Ответ отправлен на FunPay в чат #node12345."]
+    assert all(secret_text not in output for output in outputs)
+
+
+def test_funpay_reply_failure_redacts_and_bounds_operator_visible_error(monkeypatch):
+    from log_redaction import register_secret
+
+    outputs = _prepare(monkeypatch)
+    secret = "synthetic-funpay-error-secret"
+    register_secret("test_funpay_reply_error", secret)
+    monkeypatch.setattr(bot, "send_funpay_chat_message", lambda _node, _text: (False, secret + "x" * 2000))
+    bot.active_reply_target[42] = "12345"
+    try:
+        message = _message("Support reply")
+        message.reply_to_message = None
+        bot.handle_all_messages(message)
+    finally:
+        bot.active_reply_target.pop(42, None)
+        register_secret("test_funpay_reply_error", "")
+
+    assert len(outputs) == 2
+    assert secret not in "\n".join(outputs)
+    assert "[REDACTED]" in outputs[1]
+    assert len(outputs[1]) < 800
 
 
 def test_stock_status_marks_corrupt_catalog_without_faking_quantity(monkeypatch):
@@ -189,3 +857,252 @@ def test_panel_commands_are_admin_only(monkeypatch):
     ):
         handler(_message(command, admin_id=99))
     assert outputs == []
+
+
+def test_funpay_recent_orders_panel_bounds_untrusted_ledger_fields(monkeypatch):
+    _prepare(monkeypatch)
+    ledger = {
+        "orders": {
+            str(index): {
+                "funpay_order_number": "<" * 1000,
+                "status": "&" * 1000,
+                "input_kind": "<b>" * 1000,
+                "sets_total": 10 ** 100,
+                "updated_at": 100 - index,
+            }
+            for index in range(10)
+        }
+    }
+    outputs = []
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: ledger)
+    monkeypatch.setattr(bot.bot, "edit_message_text", lambda text, *args, **kwargs: outputs.append(str(text)))
+    monkeypatch.setattr(bot.bot, "answer_callback_query", lambda *_args, **_kwargs: None)
+    callback = SimpleNamespace(
+        id="callback",
+        data="fpdash_orders",
+        from_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(
+            chat=SimpleNamespace(id=42, type="private"),
+            message_id=1,
+        ),
+    )
+
+    bot.funpay_dashboard_callback(callback)
+
+    assert len(outputs) == 1
+    assert len(outputs[0]) <= 3500
+    assert "&lt;" in outputs[0]
+    assert "&amp;" in outputs[0]
+    assert "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" not in outputs[0]
+
+
+def test_fporders_command_escapes_and_bounds_untrusted_fields_and_callback_data(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default,
+    )
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: {
+        "orders": {
+            str(index): {
+                "key": "🔥" * 20 if index == 0 else f"order-{index}",
+                "funpay_order_number": "<b>&" * 1000,
+                "sets_total": 10 ** 100,
+                "status": "<script>" * 1000,
+                "input_kind": "<b>" * 1000,
+                "updated_at": 100 - index,
+            }
+            for index in range(10)
+        }
+    })
+    monkeypatch.setattr(bot.bot, "send_message", lambda *args, **kwargs: sent.append((args, kwargs)))
+
+    bot.funpay_orders_cmd(_message("/fporders"))
+
+    assert len(sent) == 1
+    text = sent[0][0][1]
+    assert len(text) <= 3500
+    assert sent[0][1]["parse_mode"] == "HTML"
+    assert "&lt;b&gt;&amp;" in text
+    assert "<script>" not in text
+    assert "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" not in text
+    buttons = sent[0][1]["reply_markup"].keyboard
+    callbacks = [button.callback_data for row in buttons for button in row]
+    assert all(len(value.encode("utf-8")) <= 64 for value in callbacks)
+    assert not any(value == "fporder:" + ("🔥" * 20) for value in callbacks)
+
+
+def test_funpay_order_views_redact_registered_secrets_and_suppress_sensitive_callbacks(monkeypatch):
+    from log_redaction import register_secret
+
+    _prepare(monkeypatch)
+    secret = "Synthetic-FunPay-Order-Private-Value"
+    key = f"fp-order-{secret}"
+    ledger = {
+        "orders": {
+            key: {
+                "key": key,
+                "funpay_order_number": secret,
+                "status": secret,
+                "input_kind": secret,
+                "sets_total": 1,
+                "updated_at": 1,
+            }
+        }
+    }
+    register_secret("test_funpay_order_view_secret", secret)
+    sent = []
+    edited = []
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: ledger)
+    monkeypatch.setattr(bot.bot, "send_message", lambda *args, **kwargs: sent.append((args, kwargs)))
+    monkeypatch.setattr(bot.bot, "edit_message_text", lambda text, *args, **kwargs: edited.append(str(text)))
+    monkeypatch.setattr(bot.bot, "answer_callback_query", lambda *_args, **_kwargs: None)
+    callback = SimpleNamespace(
+        id="callback",
+        data="fpdash_orders",
+        from_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(
+            chat=SimpleNamespace(id=42, type="private"),
+            message_id=1,
+        ),
+    )
+    try:
+        bot.funpay_orders_cmd(_message("/fporders"))
+        bot.funpay_dashboard_callback(callback)
+    finally:
+        register_secret("test_funpay_order_view_secret", "")
+
+    outputs = [sent[0][0][1], *edited]
+    assert all(secret not in text and secret.upper() not in text for text in outputs)
+    buttons = sent[0][1]["reply_markup"].keyboard
+    callbacks = [button.callback_data for row in buttons for button in row]
+    assert not any(secret in value or secret.upper() in value for value in callbacks)
+
+
+def test_funpay_order_list_and_card_commands_are_private_owner_only(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    ledger_reads = []
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: ledger_reads.append(True) or {"orders": {}})
+    for command, handler in (
+        ("/fporders", bot.funpay_orders_cmd),
+        ("/fporder order-1", bot.funpay_order_card_cmd),
+    ):
+        message = _message(command, admin_id=99)
+        message.from_user.id = 99
+        handler(message)
+
+    assert outputs == []
+    assert ledger_reads == []
+
+
+def test_funpay_order_card_buttons_respect_telegram_callback_byte_limit():
+    for key in ("order-1", "🔥" * 30, "🔥" * 100):
+        markup = bot._funpay_order_card_markup(key)
+        callbacks = [
+            button.callback_data
+            for row in markup.keyboard
+            for button in row
+        ] if markup else []
+        assert all(len(value.encode("utf-8")) <= 64 for value in callbacks)
+        if key == "order-1":
+            assert len(callbacks) == 2
+        if key == "🔥" * 100:
+            assert markup is None
+
+
+def test_funpay_reply_button_omitted_if_chat_id_exceeds_callback_byte_limit():
+    valid_markup = bot._funpay_reply_markup("1" * 56)
+    invalid_markup = bot._funpay_reply_markup("1" * 57)
+
+    assert valid_markup is not None
+    valid_callbacks = [button.callback_data for row in valid_markup.keyboard for button in row]
+    assert valid_callbacks == ["fpreply_" + ("1" * 56)]
+    assert all(len(value.encode("utf-8")) <= 64 for value in valid_callbacks)
+    assert invalid_markup is None
+
+
+def test_bounded_telegram_lines_caps_long_diagnostics_without_echoing_tail():
+    import ast
+
+    marker = "… диагностика сокращена"
+    text = bot._bound_telegram_lines(
+        ["Заголовок", "<sensitive-like-ledger-field>" * 1000, "tail"],
+        limit=3500,
+        marker=marker,
+    )
+
+    assert len(text) <= 3500
+    assert text.startswith("Заголовок\n")
+    assert marker in text
+    assert "tail" not in text
+
+    near_limit = bot._bound_telegram_lines(
+        ["header", "a" * 3000, "b" * 1000], limit=3500, marker=marker
+    )
+    assert len(near_limit) <= 3500
+    assert marker in near_limit
+
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8"))
+    diagnostic = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "funpay_chat_diagnostic_cmd"
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_bound_telegram_lines"
+        for node in ast.walk(diagnostic)
+    )
+
+
+def test_refresh_cache_summary_escapes_and_bounds_game_names(monkeypatch):
+    from log_redaction import register_secret
+
+    sent = []
+    secret = "Synthetic-Refresh-Game-Secret"
+    register_secret("test_refresh_game_name_secret", secret)
+    monkeypatch.setattr(
+        bot,
+        "load_json",
+        lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default,
+    )
+    monkeypatch.setattr(bot, "update_inventory_cache", lambda: ({"total_cards": 500}, None))
+    monkeypatch.setattr(
+        bot,
+        "count_available_sets",
+        lambda _cache: (100, [(secret, 5, 1)] + [("<game>&" * 1000, 5, 1) for _ in range(99)]),
+    )
+    monkeypatch.setattr(bot.bot, "send_message", lambda *args, **kwargs: sent.append((args, kwargs)))
+
+    try:
+        bot.handle_refresh_cache(_message("🔄 Обновить кэш склада"))
+    finally:
+        register_secret("test_refresh_game_name_secret", "")
+
+    summary = sent[-1][0][1]
+    assert len(summary) <= 3500
+    assert sent[-1][1]["parse_mode"] == "HTML"
+    assert "&lt;game&gt;&amp;" in summary
+    assert "<game>" not in summary
+    assert secret not in summary
+    assert "[REDACTED]" in summary
+    assert "Список игр сокращён" in summary
+
+
+def test_refresh_cache_error_redacts_and_bounds_operator_message(monkeypatch):
+    from log_redaction import register_secret
+
+    outputs = _prepare(monkeypatch)
+    secret = "Synthetic-Refresh-Error-Secret"
+    register_secret("test_refresh_error_secret", secret)
+    monkeypatch.setattr(bot, "update_inventory_cache", lambda: (None, secret + "x" * 2000))
+    try:
+        bot.handle_refresh_cache(_message("🔄 Обновить кэш склада"))
+    finally:
+        register_secret("test_refresh_error_secret", "")
+
+    assert outputs
+    assert secret not in outputs[-1]
+    assert "[REDACTED]" in outputs[-1]
+    assert len(outputs[-1]) <= 1003

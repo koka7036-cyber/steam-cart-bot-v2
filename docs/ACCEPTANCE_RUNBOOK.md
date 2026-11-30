@@ -4,6 +4,8 @@
 
 ## Предусловия
 
+Известный блокер: текущий срез `docs/CURRENT_STATE.md` описывает offer с несовпавшим получателем, статус `delivery_uncertain` и сохранённый резерв. Пока оператор не разрешит этот review по независимым данным Steam/FunPay, сценарий ниже запускать нельзя; не повторять offer и не освобождать резерв.
+
 1. Зафиксировать `main` SHA и убедиться, что heartbeat сообщает тот же SHA.
 2. Проверить `CardBot - Watchdog` и свежесть heartbeat.
 3. Проверить ledger: нет активных `reserved`, `sending`, `delivery_uncertain` или `offer_pending_confirmation` записей.
@@ -20,9 +22,15 @@
 6. Подтвердить переход ledger в `completed` только при полном совпадении доказательств.
 7. Повторить входящее событие и restart smoke-check: второй offer создаваться не должен.
 
+До первого Steam POST ожидаемый Steam ID можно записать командой `/fpreceiver КЛЮЧ STEAM_ID CONFIRM_INDEPENDENT` только после независимой ручной сверки аккаунта покупателя оператором. Trade URL не является источником этой сверки. Команда сохраняет ID, Telegram ID оператора и время в ledger и пишет audit; она не меняет резерв и не отправляет offer. Она доступна только до отправки либо после известного pre-POST `recipient_unverified` review, и запрещает изменение уже заданного ID. Если оператор не может подтвердить аккаунт независимо, выдача остаётся заблокированной.
+
+Для любого ручного завершения `accepted` требуется `/fpofferresolve КЛЮЧ accepted STEAM_ID ЧИСЛО_КАРТОЧЕК`. В ledger также должен быть числовой Steam offer ID, чтобы оператор мог сверить recipient и состав именно этого предложения в Steam history. Команда допускает завершение только при наличии независимо подтверждённого expected Steam ID и совпадении его с recipient из Steam history; число карточек должно точно совпасть с резервом. Проверка применяется и после restart, когда ledger мог остаться в `delivery_uncertain` без recipient-причины. Сведения о проверке сохраняются в ledger. Без всех условий заказ и резерв остаются на ручном разборе.
+
+Для `returned` перед снятием резерва команда дополнительно выполняет read-only проверку Steam inventory и требует увидеть все точные зарезервированные asset ID. При ошибке, неполном инвентаре или отсутствии хотя бы одного предмета склад и ledger не меняются.
+
 ## Немедленная остановка
 
-Остановить сценарий и оставить заказ на ручной разбор при любом timeout, `unknown`, расхождении получателя/order key/asset ID, повреждении ledger, устаревшем кэше или несоответствии heartbeat revision.
+Остановить сценарий и оставить заказ на ручной разбор при любом timeout, `unknown`, HTTP 408/409/429 или 5xx от Steam offer endpoint, успешном ответе без проверяемого offer ID, расхождении получателя/order key/asset ID, повреждении ledger, устаревшем кэше или несоответствии heartbeat revision. Такие ответы не доказывают отсутствие созданного предложения: повторный POST запрещён до ручной сверки Steam history.
 
 ## Артефакты приёмки
 
@@ -34,3 +42,14 @@
 - итог: `accepted`, `manual_review` или `aborted`.
 
 До отдельного явного разрешения пользователя выполняются только dry-run/read-only части этого сценария.
+
+## Offline acceptance dry-run
+
+Локально проверить критический участок recipient gate и replay без запуска бота и без runtime-файлов можно так:
+
+```powershell
+$env:PYTHONPATH='.'
+pytest -q tests/test_funpay_orders.py -k independently_recorded_recipient_mismatch_blocks_steam_post
+```
+
+Тест использует синтетический order key, in-memory ledger/reservation, заглушки Steam session/ASF и mock `requests.post`. Несовпавший recipient блокируется до POST; совпавший recipient проходит через mock-ответ, а повтор события определяется как `duplicate`. Реальный Steam API, Telegram, FunPay и локальный заказный ledger не вызываются. Этот тест не заменяет ручную сверку recipient или controlled acceptance.

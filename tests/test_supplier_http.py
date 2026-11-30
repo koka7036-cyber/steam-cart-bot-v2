@@ -1,19 +1,35 @@
+import json
 from decimal import Decimal
 
 from supplier_http import HTTPНастройкиПоставщика, HTTPПоставщикТолькоЧтение
+import supplier_http
 from supplier_model import СостояниеКаталога
 import pytest
 
 
 class Response:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200, *, headers=None, chunks=None):
         self.payload = payload
+        self.status_code = status_code
+        self.headers = headers or {}
+        self.chunks = chunks
+        self.closed = False
 
     def raise_for_status(self):
         return None
 
     def json(self):
         return self.payload
+
+    def iter_content(self, chunk_size):
+        assert chunk_size == supplier_http._CATALOG_CHUNK_BYTES
+        if self.chunks is not None:
+            yield from self.chunks
+        else:
+            yield json.dumps(self.payload).encode("utf-8")
+
+    def close(self):
+        self.closed = True
 
 
 def test_http_supplier_normalizes_read_only_catalog():
@@ -28,7 +44,9 @@ def test_http_supplier_normalizes_read_only_catalog():
     ).каталог_результат()
     assert result.состояние == СостояниеКаталога.УСПЕХ
     assert result.товары[0].цена_единицы == Decimal("10.5")
-    assert calls[0][1]["timeout"] == 10.0
+    assert calls[0][1]["timeout"] == (10.0, 1.0)
+    assert calls[0][1]["allow_redirects"] is False
+    assert calls[0][1]["stream"] is True
     assert calls[0][1]["headers"]["Authorization"] == "Bearer secret"
 
 
@@ -45,6 +63,20 @@ def test_supplier_rejects_non_https_url():
         HTTPНастройкиПоставщика("api", "http://example.invalid/catalog")
 
 
+@pytest.mark.parametrize(
+    "url",
+    (
+        "https://synthetic-user@example.invalid/catalog",
+        "https://synthetic-user:synthetic-password@example.invalid/catalog",
+    ),
+)
+def test_supplier_rejects_credentials_embedded_in_catalog_url(url):
+    with pytest.raises(ValueError, match="встроенные credentials") as error:
+        HTTPНастройкиПоставщика("api", url)
+
+    assert "synthetic-password" not in str(error.value)
+
+
 def test_http_supplier_rejects_duplicate_ids_fail_closed():
     def get(*args, **kwargs):
         return Response({"products": [
@@ -53,6 +85,56 @@ def test_http_supplier_rejects_duplicate_ids_fail_closed():
         ]})
 
     result = HTTPПоставщикТолькоЧтение(HTTPНастройкиПоставщика("api", "https://example.invalid"), get=get).каталог_результат()
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "ValueError"
+
+
+def test_http_supplier_rejects_duplicate_json_keys_fail_closed():
+    response = Response(
+        [],
+        chunks=[b'{"products":[{"id":"first","id":"second","name":"Card",'
+                b'"price":"1","currency":"RUB","available":1}]}'],
+    )
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid"),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "ValueError"
+    assert response.closed
+
+
+@pytest.mark.parametrize(
+    "price",
+    ("1e1001", "1e-1001", "12345678901234567890123456789"),
+)
+def test_http_supplier_rejects_price_outside_shared_monetary_range(price):
+    row = {"id": "p1", "name": "Card", "price": price, "currency": "RUB", "available": 1}
+    response = Response({"products": [row]})
+
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid/catalog"),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "ValueError"
+    assert response.closed
+
+
+def test_http_supplier_rejects_redirect_response_even_with_valid_json_body():
+    def get(*args, **kwargs):
+        return Response({"products": [{"id": "p1", "name": "Card", "price": "1", "currency": "RUB", "available": 1}]}, status_code=302)
+
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid/catalog", "synthetic-token"),
+        get=get,
+    ).каталог_результат()
+
     assert result.состояние == СостояниеКаталога.ОШИБКА
     assert result.товары == ()
     assert result.ошибка == "ValueError"
@@ -72,6 +154,72 @@ def test_http_supplier_rejects_bool_available_and_incomplete_rows():
         assert result.товары == ()
 
 
+def test_http_supplier_rejects_oversized_declared_body_before_consuming_chunks():
+    response = Response(
+        [], headers={"Content-Length": str(2 * 1024 * 1024 + 1)}, chunks=[b"must not be read"]
+    )
+
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid"),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "ValueError"
+    assert response.closed
+
+
+def test_http_supplier_stops_chunked_body_at_size_limit_and_closes_response():
+    response = Response(
+        [],
+        chunks=[b"x" * (1024 * 1024), b"y" * (1024 * 1024), b"z"],
+    )
+
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid"),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "ValueError"
+    assert response.closed
+
+
+def test_http_supplier_rejects_too_many_items_without_partial_success():
+    products = [
+        {"id": f"p{i}", "name": "Card", "price": "1", "currency": "RUB", "available": 1}
+        for i in range(10_001)
+    ]
+    response = Response({"products": products})
+
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid"),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "ValueError"
+    assert response.closed
+
+
+@pytest.mark.parametrize("field", ("id", "name", "currency"))
+@pytest.mark.parametrize("invalid_value", (None, 7))
+def test_http_supplier_rejects_non_string_required_text_fields(field, invalid_value):
+    row = {"id": "p1", "name": "Card", "price": "1", "currency": "RUB", "available": 1}
+    row[field] = invalid_value
+
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid"),
+        get=lambda *_args, **_kwargs: Response({"products": [row]}),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+
+
 def test_http_supplier_error_does_not_expose_exception_details():
     def get(*args, **kwargs):
         raise RuntimeError("token=PRIVATE_SECRET https://example.invalid/?secret=PRIVATE_SECRET")
@@ -80,3 +228,214 @@ def test_http_supplier_error_does_not_expose_exception_details():
     assert result.состояние == СостояниеКаталога.ОШИБКА
     assert result.ошибка == "RuntimeError"
     assert "PRIVATE_SECRET" not in result.ошибка
+
+
+def test_http_supplier_closes_response_and_hides_stream_exception_details():
+    def chunks():
+        yield b'{"products":'
+        raise TimeoutError("synthetic-token leaked by provider stream")
+
+    response = Response([], chunks=chunks())
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid/catalog", "synthetic-token"),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "TimeoutError"
+    assert "synthetic-token" not in result.ошибка
+    assert "leaked by provider stream" not in result.ошибка
+    assert response.closed
+
+
+def test_http_supplier_enforces_total_deadline_during_trickled_response(monkeypatch):
+    import supplier_http
+
+    clock = {"now": 0.0}
+    monkeypatch.setattr(supplier_http.time, "monotonic", lambda: clock["now"])
+    yielded = []
+
+    def chunks():
+        for value in json.dumps({"products": []}).encode("utf-8"):
+            clock["now"] += 0.25
+            yielded.append(value)
+            yield bytes((value,))
+
+    response = Response([], chunks=chunks())
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid/catalog", таймаут_сек=1.0),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка == "TimeoutError"
+    assert len(yielded) < len(json.dumps({"products": []}).encode("utf-8"))
+    assert response.closed
+
+
+@pytest.mark.parametrize("body", (b"\xff", b'{"products":'))
+def test_http_supplier_closes_response_on_invalid_utf8_or_json(body):
+    response = Response([], chunks=[body])
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid/catalog"),
+        get=lambda *_args, **_kwargs: response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert result.ошибка in {"UnicodeDecodeError", "JSONDecodeError"}
+    assert response.closed
+
+@pytest.mark.parametrize(
+    "url",
+    (
+        "https://example.invalid:abc/catalog",
+        "https://example.invalid:99999/catalog",
+        "https://example.invalid:/catalog",
+        "https://[::1/catalog",
+        "https:///catalog",
+    ),
+)
+def test_supplier_rejects_malformed_https_authority_before_request(url):
+    called = []
+    with pytest.raises(ValueError):
+        settings = HTTPНастройкиПоставщика("api", url)
+        HTTPПоставщикТолькоЧтение(settings, get=lambda *_a, **_k: called.append(True)).каталог_результат()
+    assert called == []
+
+@pytest.mark.parametrize("status_code", (301, 302, 303, 307, 308))
+def test_http_supplier_never_follows_any_redirect_status_with_credentials(status_code):
+    calls = []
+    response = Response({"products": [{"id": "p1", "name": "Card", "price": "1", "currency": "RUB", "available": 1}]}, status_code=status_code)
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        return response
+
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://supplier.example/catalog", "synthetic-token"),
+        get=get,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert len(calls) == 1
+    assert calls[0][0] == "https://supplier.example/catalog"
+    assert calls[0][1]["allow_redirects"] is False
+    assert calls[0][1]["headers"]["Authorization"] == "Bearer synthetic-token"
+    assert response.closed
+
+
+def test_supplier_http_accepts_custom_read_only_adapter_for_nested_payload_and_fields():
+    from supplier_http import DefaultSupplierAdapter
+
+    class VendorAdapter(DefaultSupplierAdapter):
+        def extract_rows(self, payload):
+            return payload["data"]["items"]
+
+        def normalize_item(self, source, raw):
+            return super().normalize_item(source, {
+                "id": raw["sku"], "name": raw["title"], "price": raw["amount"],
+                "currency": raw["currency_code"], "available": raw["stock"],
+            })
+
+    payload = {"data": {"items": [{
+        "sku": "sku-7", "title": "Card", "amount": "12.50",
+        "currency_code": "RUB", "stock": 4,
+    }]}}
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("vendor", "https://example.invalid/catalog"),
+        get=lambda *_a, **_k: Response(payload),
+        adapter=VendorAdapter(),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    assert result.товары[0].идентификатор_товара == "sku-7"
+    assert result.товары[0].доступно == 4
+
+
+def test_supplier_http_adapter_builds_auth_headers_without_changing_transport_policy():
+    from supplier_http import DefaultSupplierAdapter
+
+    class HeaderAdapter(DefaultSupplierAdapter):
+        def build_headers(self, settings):
+            return {"X-Api-Key": settings.токен, "Accept": "application/json"}
+
+    calls = []
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("vendor", "https://example.invalid/catalog", "synthetic-key"),
+        get=lambda url, **kwargs: calls.append((url, kwargs)) or Response({"products": []}),
+        adapter=HeaderAdapter(),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    assert calls[0][1]["headers"] == {"X-Api-Key": "synthetic-key", "Accept": "application/json"}
+    assert calls[0][1]["allow_redirects"] is False
+    assert calls[0][1]["stream"] is True
+
+@pytest.mark.parametrize(
+    "headers",
+    (
+        {"X-Api-Key\r\nInjected": "value"},
+        {"X-Api-Key": "value\r\nInjected: yes"},
+        {"X-Api-Key": 7},
+    ),
+)
+def test_supplier_adapter_rejects_malformed_headers_before_get(headers):
+    class HeaderAdapter:
+        def build_headers(self, _settings):
+            return headers
+
+    calls = []
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("vendor", "https://example.invalid/catalog"),
+        get=lambda *_a, **_k: calls.append(True),
+        adapter=HeaderAdapter(),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert calls == []
+    assert result.ошибка == "ValueError"
+
+
+def test_configurable_json_adapter_maps_nested_rows_and_vendor_field_names():
+    from supplier_http import JSONFieldMapSupplierAdapter
+
+    adapter = JSONFieldMapSupplierAdapter(
+        rows_path=("data", "items"),
+        id_field="sku", name_field="title", price_field="amount",
+        currency_field="currency_code", available_field="stock",
+        auth_header="X-Api-Key", auth_prefix="",
+    )
+    payload = {"data": {"items": [{
+        "sku": "sku-9", "title": "Booster", "amount": "7.25",
+        "currency_code": "RUB", "stock": 3,
+    }]}}
+    calls = []
+    result = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("vendor", "https://example.invalid/catalog", "runtime-key"),
+        get=lambda url, **kwargs: calls.append((url, kwargs)) or Response(payload),
+        adapter=adapter,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    assert result.товары[0].идентификатор_товара == "sku-9"
+    assert result.товары[0].цена_единицы == Decimal("7.25")
+    assert calls[0][1]["headers"]["X-Api-Key"] == "runtime-key"
+
+@pytest.mark.parametrize(
+    "changes",
+    (
+        {"rows_path": ("data", "")},
+        {"id_field": ""},
+        {"auth_header": "X-Key\r\nInjected"},
+        {"auth_prefix": "Bearer\r\nInjected: yes"},
+    ),
+)
+def test_json_field_map_adapter_rejects_invalid_configuration(changes):
+    from supplier_http import JSONFieldMapSupplierAdapter
+
+    with pytest.raises(ValueError):
+        JSONFieldMapSupplierAdapter(**changes)

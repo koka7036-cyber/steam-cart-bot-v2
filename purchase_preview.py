@@ -4,8 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
+from decimal_limits import is_within_monetary_range
 from market_model import РыночноеПредложение
 from profit_model import РасходыТовара
+
+_MAX_PREVIEW_QUANTITY = 10_000
 
 
 def _decimal(value: Decimal | int | str, field: str) -> Decimal:
@@ -15,6 +18,13 @@ def _decimal(value: Decimal | int | str, field: str) -> Decimal:
         raise ValueError(f"{field} должен быть числом") from None
     if not result.is_finite() or result < 0:
         raise ValueError(f"{field} не может быть отрицательным или нечисловым")
+    return result
+
+
+def _money(value: Decimal | int | str, field: str) -> Decimal:
+    result = _decimal(value, field)
+    if not is_within_monetary_range(result):
+        raise ValueError(f"{field} вне поддерживаемого денежного диапазона")
     return result
 
 
@@ -33,10 +43,14 @@ class ОграниченияЗакупки:
     запрещённые_продавцы: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "максимальная_цена", _decimal(self.максимальная_цена, "максимальная_цена"))
-        if self.количество < 1:
-            raise ValueError("Ограничения закупки заданы некорректно")
-        if self.максимум_у_продавца < 0:
+        object.__setattr__(self, "максимальная_цена", _money(self.максимальная_цена, "максимальная_цена"))
+        if (
+            not isinstance(self.количество, int)
+            or isinstance(self.количество, bool)
+            or not 1 <= self.количество <= _MAX_PREVIEW_QUANTITY
+        ):
+            raise ValueError("Количество выходит за допустимый диапазон предпросмотра")
+        if not isinstance(self.максимум_у_продавца, int) or isinstance(self.максимум_у_продавца, bool) or self.максимум_у_продавца < 0:
             raise ValueError("максимум_у_продавца не может быть отрицательным")
         if self.минимальный_рейтинг is not None:
             object.__setattr__(self, "минимальный_рейтинг", _decimal(self.минимальный_рейтинг, "минимальный_рейтинг"))
@@ -47,9 +61,9 @@ class ОграниченияЗакупки:
         for name in ("максимальный_бюджет", "дневной_бюджет"):
             value = getattr(self, name)
             if value is not None:
-                object.__setattr__(self, name, _decimal(value, name))
-        object.__setattr__(self, "минимальная_прибыль", _decimal(self.минимальная_прибыль, "минимальная_прибыль"))
-        object.__setattr__(self, "потрачено_сегодня", _decimal(self.потрачено_сегодня, "потрачено_сегодня"))
+                object.__setattr__(self, name, _money(value, name))
+        object.__setattr__(self, "минимальная_прибыль", _money(self.минимальная_прибыль, "минимальная_прибыль"))
+        object.__setattr__(self, "потрачено_сегодня", _money(self.потрачено_сегодня, "потрачено_сегодня"))
         if self.дневной_бюджет is not None and self.потрачено_сегодня > self.дневной_бюджет:
             raise ValueError("потрачено_сегодня не может превышать дневной_бюджет")
         if self.разрешённые_продавцы & self.запрещённые_продавцы:
@@ -112,6 +126,8 @@ def построить_dry_run_закупки(
         if len(выбранные) >= ограничения.количество:
             break
     общая_стоимость = sum((p.цена for p in выбранные), Decimal("0"))
+    if not is_within_monetary_range(общая_стоимость):
+        raise ValueError("Общая стоимость вне поддерживаемого денежного диапазона")
     if len(выбранные) < ограничения.количество:
         return ПредпросмотрЗакупки(товар, tuple(выбранные), ограничения.количество, общая_стоимость, Decimal("0"), Decimal("0"), "остановить", "недостаточно_подходящих_предложений")
     общая_прибыль = (
@@ -119,6 +135,11 @@ def построить_dry_run_закупки(
         - общая_стоимость
     )
     прибыль_на_единицу = общая_прибыль / Decimal(ограничения.количество)
+    if (
+        not is_within_monetary_range(общая_прибыль)
+        or not is_within_monetary_range(прибыль_на_единицу)
+    ):
+        raise ValueError("Прибыль вне поддерживаемого денежного диапазона")
     дневной_остаток = (
         None if ограничения.дневной_бюджет is None
         else ограничения.дневной_бюджет - ограничения.потрачено_сегодня

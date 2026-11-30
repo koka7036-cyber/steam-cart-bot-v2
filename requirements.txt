@@ -1,3 +1,4 @@
 requests
 rsa
 pyTelegramBotAPI
+cryptography>=41.0

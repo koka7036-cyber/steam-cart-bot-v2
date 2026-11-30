@@ -59,6 +59,28 @@ def test_supplier_status_reports_invalid_configuration_without_network(monkeypat
     assert "private-token" not in outputs[-1]
 
 
+def test_supplier_status_is_read_only_and_never_creates_http_client(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    original = {
+        "SUPPLIER_NAME": "synthetic-provider",
+        "SUPPLIER_CATALOG_URL": "https://example.invalid/catalog?key=synthetic",
+        "SUPPLIER_TOKEN": "synthetic-token",
+        "SUPPLIER_TIMEOUT": "7",
+    }
+    for key, value in original.items():
+        monkeypatch.setenv(key, value)
+
+    def forbidden_http_client(*_args, **_kwargs):
+        raise AssertionError("status command must not create a supplier HTTP client")
+
+    monkeypatch.setattr(bot, "HTTPПоставщикТолькоЧтение", forbidden_http_client)
+    bot.suppliers_status_cmd(_message())
+
+    assert outputs and "Поставщик (read-only)" in outputs[-1]
+    assert "synthetic-token" not in outputs[-1]
+    assert {key: os.environ.get(key) for key in original} == original
+
+
 def test_supplier_status_is_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "настройки_из_окружения", lambda: (_ for _ in ()).throw(AssertionError("must not load")))

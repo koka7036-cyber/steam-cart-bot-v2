@@ -8,16 +8,40 @@ import sys
 
 FORBIDDEN_NAMES = {
     ".asf_path.txt",
+    ".github_token.dpapi",
     "asset_release_transactions.json",
+    ".funpay_orders.json.initialized",
+    ".vouchers.json.initialized",
+    ".steam-cart-bot.lock",
     "bot_heartbeat.json",
+    ".bot_update_recovery_required",
     "funpay_config.json",
     "funpay_orders.json",
+    "funpay_pending_inputs.json",
+    "playerok_orders.json",
+    "steam_inventory_cooldown.json",
+    "watchdog_restarts.json",
     "steam_accounts.json",
+    "steam_account_selection.json",
     "steam_buyer_tradeoffers.html",
     "steam_session.json",
     "vouchers.json",
+    "inventory_cache.json",
+    "products.json",
+    "catalog_audit.jsonl",
+    "stock_thresholds.json",
+    "stock_alert_state.json",
+    "financial_records.json",
+    "market_history.json",
+    "plugins.json",
+    "supplier_candidates.json",
+    "purchase_candidates.json",
+    "requirements.installed.txt",
+    "auto_update_commit.txt",
+    ".bot_update_commit.txt",
+    ".bot_update_expected_sha.txt",
 }
-FORBIDDEN_PREFIXES = ("inventory_cache_",)
+FORBIDDEN_PREFIXES = ("inventory_cache_", "funpay_orders.json.backup_")
 FORBIDDEN_PARTS = ("steam_sessions/",)
 
 
@@ -35,7 +59,7 @@ def is_forbidden(path: str) -> bool:
         name in FORBIDDEN_NAMES
         or name.startswith(FORBIDDEN_PREFIXES)
         or any(part in normalized for part in FORBIDDEN_PARTS)
-        or name.endswith((".log", ".cookie", ".cookies", ".session"))
+        or name.endswith((".log", ".cookie", ".cookies", ".session", ".scbkp"))
     )
 
 

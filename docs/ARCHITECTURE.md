@@ -5,12 +5,14 @@
 - `bot.py` — Telegram polling, административные маршруты и сборка runtime-компонентов.
 - `start.bat` / `run_bot.ps1` — Windows launcher и удержание процесса.
 - `watchdog_runner.py` — одноразовая проверка heartbeat и ограниченный restart.
-- `update_bot.ps1` — проверка GitHub SHA, backup, integrity-check, установка и restart.
+- `update_bot.ps1` — проверка GitHub SHA, backup, integrity-check, установка и restart. Во время замены файлов держит `.bot_update_recovery_required`; launcher и watchdog блокируют автозапуск, если обновление прервано или rollback не завершён. Снять marker можно только после ручной проверки/восстановления файлов из `backups/`.
+- Updater backup covers deployment files only. `runtime_backup.py` separately provides a manual encrypted offline backup and restore for runtime data; it is not integrated with the updater or automated workflows. No live runtime backup or restore has been performed as part of verification; see `docs/RUNTIME_BACKUP_RESTORE.md` for safe use and limits.
 - `runtime/health_service.py` — периодическая запись heartbeat; сервис получает revision через callback и не содержит бизнес-логики.
+- `runtime/process_guards.py` — POSIX file locks для singleton/deployment guard в `bot.py`; Windows сохраняет named mutex. Linux startup/lock acceptance и updater/watchdog для VPS пока не проверены и не считаются готовыми.
 - `runtime/update_service.py` — чистый разбор результата updater и безопасный текст подтверждения обновления.
 - `services/steam_account_service.py` — валидация и выбор профиля Steam/ASF без секретов.
 - `services/steam_offer_service.py` — чистые правила строгой сверки accepted offer.
-- `services/funpay_order_service.py` — безопасное форматирование карточки заказа для Telegram.
+- `services/funpay_order_service.py` — безопасное форматирование карточки заказа и read-only панели FunPay для Telegram.
 - `services/funpay_service.py` — совместимая доменная граница парсеров, ledger helpers и read-only диагностики FunPay.
 - `services/steam_service.py` — совместимая доменная граница inventory helpers и строгой read-only сверки Steam offers.
 
@@ -28,6 +30,7 @@ Watchdog при `--notify` отправляет сообщение только 
 ## Границы безопасности
 
 - Ledger и резервирование являются источником истины для повторной обработки заказа.
+- Перед отправкой Steam POST recipient сверяется с persisted authorization. Независимо заданный expected Steam ID имеет приоритет и любое несовпадение блокирует выдачу. Если такого ID нет, только явно включённая FunPay-автовыдача может использовать partner ID из trade-ссылки, присланной в чате оплаченного заказа; ссылка определяет адрес доставки, но не подтверждает личность или владение аккаунтом. Эта авторизация привязана к заказу и чату, а повторная обработка не создаёт второй offer.
 - Неопределённый результат Steam-операции должен завершаться `unknown`/manual review, а не повторной выдачей.
 - Read-only и preview-команды не должны изменять внешний склад, лоты, оплату или выдачу.
 - Runtime-файлы, credentials, Steam-сессии и журналы исключены из Git.

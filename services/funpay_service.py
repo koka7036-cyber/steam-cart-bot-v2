@@ -6,6 +6,8 @@ network/service extraction and contains no FunPay write operation by itself.
 """
 from funpay_orders import (
     compact_funpay_text,
+    collect_consumed_asset_ids,
+    consume_reserved_assets,
     download_text_attachment,
     extract_order_number,
     extract_steam_trade_url,

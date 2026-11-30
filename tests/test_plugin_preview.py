@@ -29,6 +29,38 @@ def test_preview_rejects_sensitive_permissions():
     assert "опасные права" in text
 
 
+def test_preview_redacts_registered_secret_from_manifest_and_validation_error():
+    from log_redaction import register_secret
+
+    secret = "Synthetic-Plugin-Manifest-Secret"
+    register_secret("test_plugin_preview_secret", secret)
+    try:
+        text = build_plugin_preview([
+            manifest(название=secret, уровень_риска=secret),
+        ])
+    finally:
+        register_secret("test_plugin_preview_secret", "")
+
+    assert secret not in text
+    assert "[REDACTED]" in text
+
+
+def test_preview_stays_within_telegram_message_limit_for_large_manifest_fields():
+    manifests = [
+        manifest(
+            название=f"plugin-{index}-" + "&" * 2000,
+            уровень_риска="<invalid>" * 2000,
+        )
+        for index in range(30)
+    ]
+
+    text = build_plugin_preview(manifests)
+
+    assert len(text) <= 3500
+    assert "остальные записи скрыты" in text
+    assert "<invalid>" not in text
+
+
 def test_manifest_file_missing_is_empty(tmp_path):
     assert load_plugin_manifests(tmp_path / "plugins.json") == ()
 
@@ -37,4 +69,38 @@ def test_manifest_file_corruption_fails_closed(tmp_path):
     path = tmp_path / "plugins.json"
     path.write_text("not-json", encoding="utf-8")
     with pytest.raises(ValueError):
+        load_plugin_manifests(path)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    (
+        '[{"название":"first","название":"second"}]',
+        '[{"details":{"permission":"read","permission":"write"}}]',
+    ),
+)
+def test_manifest_file_rejects_duplicate_json_keys(tmp_path, payload):
+    path = tmp_path / "plugins.json"
+    path.write_text(payload, encoding="utf-8")
+    original = path.read_bytes()
+
+    with pytest.raises(ValueError, match="unavailable or corrupted"):
+        load_plugin_manifests(path)
+
+    assert path.read_bytes() == original
+
+
+def test_manifest_file_rejects_oversized_input(tmp_path):
+    path = tmp_path / "plugins.json"
+    path.write_bytes(b" " * (1024 * 1024 + 1))
+
+    with pytest.raises(ValueError, match="exceeds the supported size"):
+        load_plugin_manifests(path)
+
+
+def test_manifest_file_rejects_too_many_entries(tmp_path):
+    path = tmp_path / "plugins.json"
+    path.write_text(json.dumps([{}] * 1001), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="too many entries"):
         load_plugin_manifests(path)

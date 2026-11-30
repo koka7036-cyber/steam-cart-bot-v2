@@ -21,7 +21,6 @@ def is_paid_order_notification(order_text):
         r"\bоплата\s+(?:успешно\s+)?(?:прошла|получена|подтверждена|успешна)\b",
         r"\b(?:успешная|успешную)\s+оплата\b",
         r"\bплат[её]ж\s+(?:получен|успешен|подтвержден)\b",
-        r"\bпереведите\s+(?:товар|покупателю)\b",
         r"\bbuyer\b[\s\S]{0,120}\bpaid\s+(?:for\s+)?(?:order\b)?",
         r"\border\s*(?:#[A-Z0-9]{4,24})?\s+(?:has\s+been\s+)?paid\b",
         r"\bpayment\s+(?:was\s+)?(?:received|successful|confirmed)\b",
@@ -88,14 +87,20 @@ def detect_order_sets_and_quantity(order_text):
         sets_per_item = None
 
     quantity = 1
+    quantity_token = r"([0-9](?:[0-9., ]*[0-9])?)"
     quantity_patterns = (
-        r"(?:количество|кол-во|кол\.?|quantity|экземпляр(?:ов|а)?)\s*[:xх=]?\s*(\d{1,3})",
-        r"(?:x|х)\s*(\d{1,3})\b",
-        r"\b(\d{1,3})\s*(?:шт(?:ук)?|экземпляр(?:а|ов)?)\b",
+        rf"(?:количество|кол-во|кол\.?|quantity|экземпляр(?:ов|а)?)\s*[:xх=]?\s*{quantity_token}",
+        rf"(?:x|х)\s*{quantity_token}",
+        rf"\b{quantity_token}\s*(?:шт(?:ук)?|экземпляр(?:а|ов)?)\b",
     )
     for pattern in quantity_patterns:
         match = re.search(pattern, text)
         if match:
-            quantity = max(1, min(100, int(match.group(1))))
+            raw_quantity = match.group(1)
+            if not raw_quantity.isascii() or not raw_quantity.isdigit() or len(raw_quantity) > 9:
+                quantity = None
+            else:
+                parsed_quantity = int(raw_quantity)
+                quantity = parsed_quantity if parsed_quantity > 0 else None
             break
     return sets_per_item, quantity

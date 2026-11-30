@@ -8,17 +8,41 @@ from pathlib import Path
 
 from financial_analytics import построить_финансовый_отчёт
 
+MAX_FINANCIAL_PREVIEW_CHARS = 3900
+MAX_FINANCIAL_RECORDS_BYTES = 2 * 1024 * 1024
+MAX_FINANCIAL_RECORDS = 10_000
+
 
 def load_financial_records(path: str | Path) -> tuple[dict, ...]:
     """Load explicit records; absence is empty, corruption is an error."""
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        with Path(path).open("rb") as records_file:
+            contents = records_file.read(MAX_FINANCIAL_RECORDS_BYTES + 1)
     except FileNotFoundError:
         return ()
-    except (OSError, json.JSONDecodeError) as exc:
+    except OSError as exc:
+        raise ValueError("financial records are unavailable or corrupted") from exc
+    if len(contents) > MAX_FINANCIAL_RECORDS_BYTES:
+        raise ValueError("financial records exceed the safe size limit")
+
+    def reject_duplicate_json_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate financial record JSON key")
+            result[key] = value
+        return result
+
+    try:
+        raw = json.loads(
+            contents.decode("utf-8"), object_pairs_hook=reject_duplicate_json_keys
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError("financial records are unavailable or corrupted") from exc
     if not isinstance(raw, list) or any(not isinstance(row, dict) for row in raw):
         raise ValueError("financial records must be a list of objects")
+    if len(raw) > MAX_FINANCIAL_RECORDS:
+        raise ValueError("financial records exceed the safe record count")
     return tuple(raw)
 
 
@@ -28,6 +52,8 @@ def _money(value: Decimal | None) -> str:
 
 def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
     """Render a report without estimating missing financial values."""
+    if not isinstance(records, (tuple, list)) or len(records) > MAX_FINANCIAL_RECORDS:
+        return "⚠️ Финансовый отчёт заблокирован: объём записей превышает безопасный лимит."
     report = построить_финансовый_отчёт(records)
     lines = ["💼 <b>Финансовый отчёт</b>", f"Подтверждённых записей: <b>{report.заказы}</b>"]
     if report.заказы == 0:
@@ -35,13 +61,22 @@ def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
     elif report.причина_неполноты:
         lines.append(f"⚠️ Расчёт заблокирован: <code>{html.escape(report.причина_неполноты)}</code>.")
     else:
+        if report.прибыль < 0:
+            result_label = "убыток"
+        elif report.прибыль == 0:
+            result_label = "безубыточно"
+        else:
+            result_label = "прибыль"
         lines.extend([
             f"Выручка: <b>{_money(report.выручка)}</b>",
             f"Себестоимость: <b>{_money(report.себестоимость)}</b>",
             f"Комиссии: <b>{_money(report.комиссии)}</b>",
-            f"Прибыль: <b>{_money(report.прибыль)}</b>",
+            f"Результат: <b>{result_label} {_money(report.прибыль)}</b>",
             f"Маржа: <b>{'—' if report.маржа is None else f'{report.маржа * 100:.2f}%'} </b>",
             f"Средний чек: <b>{_money(report.средний_чек)}</b>",
         ])
     lines.append("ℹ️ Read-only: цены, комиссии, заказы и финансовые записи не изменялись.")
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    if len(text) > MAX_FINANCIAL_PREVIEW_CHARS:
+        return "⚠️ Финансовый отчёт заблокирован: форматированный результат превышает безопасный размер Telegram-сообщения."
+    return text

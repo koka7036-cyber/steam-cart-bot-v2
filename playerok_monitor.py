@@ -35,6 +35,7 @@ _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 )
+_PLAYEROK_READ_TIMEOUT_SECONDS = 20
 
 
 def _get(obj: Any, *names: str) -> Any:
@@ -287,11 +288,14 @@ class PlayerokMonitor:
             # The SDK limits each page to 24. Cap reconciliation to five pages so
             # a very old account cannot trigger a large scan during bot startup.
             for _ in range(5):
-                page = await account.get_deals(
-                    count=24,
-                    statuses=[ItemDealStatuses.PAID, ItemDealStatuses.PENDING],
-                    direction=ItemDealDirections.OUT,
-                    after_cursor=cursor,
+                page = await asyncio.wait_for(
+                    account.get_deals(
+                        count=24,
+                        statuses=[ItemDealStatuses.PAID, ItemDealStatuses.PENDING],
+                        direction=ItemDealDirections.OUT,
+                        after_cursor=cursor,
+                    ),
+                    timeout=_PLAYEROK_READ_TIMEOUT_SECONDS,
                 )
                 deals = _get(page, "deals")
                 if deals is None:
@@ -355,7 +359,10 @@ class PlayerokMonitor:
 
         self._set_status("connecting")
         account = AccountClient(token=self._token, user_agent=self._user_agent)
-        profile = await account.me
+        profile = await asyncio.wait_for(
+            account.me,
+            timeout=_PLAYEROK_READ_TIMEOUT_SECONDS,
+        )
         username = _get(profile, "username")
         account_id = _get(profile, "id")
         if not username:

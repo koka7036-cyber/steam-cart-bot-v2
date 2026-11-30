@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
+from decimal_limits import is_within_monetary_range
+
 
 @dataclass(frozen=True)
 class РыночноеПредложение:
@@ -33,8 +35,8 @@ class РыночноеПредложение:
             цена = Decimal(str(self.цена))
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("Цена предложения должна быть числом.") from None
-        if not цена.is_finite() or цена < 0:
-            raise ValueError("Цена предложения не может быть отрицательной или нечисловой.")
+        if not is_within_monetary_range(цена) or цена < 0:
+            raise ValueError("Цена предложения не может быть отрицательной или вне денежного диапазона.")
         if not isinstance(self.количество, int) or isinstance(self.количество, bool) or self.количество < 1:
             raise ValueError("Количество товара должно быть положительным целым числом.")
         валюта = self.валюта.strip().upper()
@@ -62,6 +64,30 @@ class СнимокРынка:
     идентификатор_товара: str
     предложения: tuple[РыночноеПредложение, ...]
 
+    def __post_init__(self) -> None:
+        товар = self.идентификатор_товара
+        if not isinstance(товар, str) or not товар.strip():
+            raise ValueError("Идентификатор товара не может быть пустым.")
+        товар = товар.strip()
+        try:
+            предложения = tuple(self.предложения)
+        except TypeError:
+            raise ValueError("Предложения должны быть последовательностью.") from None
+        if any(not isinstance(item, РыночноеПредложение) for item in предложения):
+            raise ValueError("Снимок рынка содержит предложение некорректного типа.")
+        offer_keys = [
+            (item.источник.strip().casefold(), item.идентификатор_предложения.strip())
+            for item in предложения
+        ]
+        if len(offer_keys) != len(set(offer_keys)):
+            raise ValueError("Снимок рынка содержит повторное предложение.")
+        if any(item.идентификатор_товара != товар for item in предложения):
+            raise ValueError("Снимок рынка может содержать только один товар.")
+        if len({item.валюта for item in предложения}) > 1:
+            raise ValueError("Снимок рынка может содержать только одну валюту.")
+        object.__setattr__(self, "идентификатор_товара", товар)
+        object.__setattr__(self, "предложения", предложения)
+
     @property
     def количество_предложений(self) -> int:
         return len(self.предложения)
@@ -84,6 +110,12 @@ def собрать_снимок_рынка(
         raise ValueError("Идентификатор товара не может быть пустым.")
 
     нормализованные = tuple(предложения)
+    offer_keys = [
+        (предложение.источник.strip().casefold(), предложение.идентификатор_предложения.strip())
+        for предложение in нормализованные
+    ]
+    if len(offer_keys) != len(set(offer_keys)):
+        raise ValueError("Снимок рынка содержит повторное предложение.")
     чужие = [
         предложение
         for предложение in нормализованные
@@ -91,8 +123,59 @@ def собрать_снимок_рынка(
     ]
     if чужие:
         raise ValueError("Снимок рынка может содержать только один товар.")
+    currencies = {предложение.валюта for предложение in нормализованные}
+    if len(currencies) > 1:
+        raise ValueError("Снимок рынка может содержать только одну валюту.")
 
     return СнимокРынка(идентификатор_товара=товар, предложения=нормализованные)
+
+
+def отфильтровать_конкурентов(
+    снимок: СнимокРынка,
+    *,
+    разрешённые_источники: Iterable[str] | None = None,
+    исключённые_продавцы: Iterable[str] = (),
+    минимальный_рейтинг: Decimal | int | str | None = None,
+) -> СнимокРынка:
+    """Filter a market snapshot only by caller-supplied, auditable criteria."""
+    if not isinstance(снимок, СнимокРынка):
+        raise ValueError("Рыночный снимок имеет некорректный тип.")
+
+    def normalized_ids(values, field_name):
+        if isinstance(values, str):
+            raise ValueError(f"{field_name} должен быть списком строк.")
+        try:
+            values = tuple(values)
+        except TypeError:
+            raise ValueError(f"{field_name} должен быть списком строк.") from None
+        if any(not isinstance(value, str) or not value.strip() for value in values):
+            raise ValueError(f"{field_name} должен содержать непустые строки.")
+        return {value.strip().casefold() for value in values}
+
+    allowed_sources = (
+        normalized_ids(разрешённые_источники, "разрешённые_источники")
+        if разрешённые_источники is not None else None
+    )
+    excluded_sellers = normalized_ids(исключённые_продавцы, "исключённые_продавцы")
+    minimum_rating = None
+    if минимальный_рейтинг is not None:
+        try:
+            minimum_rating = Decimal(str(минимальный_рейтинг))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("Минимальный рейтинг должен быть неотрицательным числом.") from None
+        if not minimum_rating.is_finite() or minimum_rating < 0:
+            raise ValueError("Минимальный рейтинг должен быть неотрицательным числом.")
+
+    offers = tuple(
+        offer for offer in снимок.предложения
+        if (allowed_sources is None or offer.источник.strip().casefold() in allowed_sources)
+        and offer.продавец.strip().casefold() not in excluded_sellers
+        and (
+            minimum_rating is None
+            or (offer.рейтинг is not None and offer.рейтинг >= minimum_rating)
+        )
+    )
+    return СнимокРынка(снимок.идентификатор_товара, offers)
 
 
 @dataclass(frozen=True)

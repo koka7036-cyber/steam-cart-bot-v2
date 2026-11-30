@@ -51,3 +51,26 @@ def test_market_preview_command_is_admin_only(monkeypatch):
     monkeypatch.setattr(bot, "load_catalog", lambda path: (_ for _ in ()).throw(AssertionError("must not load")))
     bot.market_preview_cmd(_message(admin_id=99))
     assert outputs == []
+
+
+def test_market_preview_command_passes_one_time_explicit_filters(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda path: ())
+    received = {}
+
+    def preview(products, path, **kwargs):
+        received.update(kwargs)
+        return "📊 filtered; Read-only"
+
+    monkeypatch.setattr(bot, "build_market_preview", preview)
+    message = _message()
+    message.text = "/market_preview FunPay,Shop|seller-1,seller-2|4.5"
+
+    bot.market_preview_cmd(message)
+
+    assert received == {
+        "allowed_sources": ("FunPay", "Shop"),
+        "excluded_sellers": ("seller-1", "seller-2"),
+        "minimum_rating": "4.5",
+    }
+    assert outputs and "filtered" in outputs[-1]

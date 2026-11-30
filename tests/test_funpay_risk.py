@@ -1,4 +1,8 @@
-from funpay_risk import оценить_выдачу_в_пробном_режиме, оценить_реальную_выдачу
+from funpay_risk import (
+    оценить_выдачу_в_пробном_режиме,
+    оценить_реальную_выдачу,
+    получатель_подтверждён_для_предпросмотра,
+)
 from risk_control import РешениеРиска
 
 
@@ -142,3 +146,51 @@ def test_реальная_выдача_разрешается_только_яв�
     assert результат.решение is РешениеРиска.РАЗРЕШИТЬ
     assert результат.причина == "разрешено_оператором_для_одного_теста"
     assert просмотр.резерв_готов is True
+
+
+def test_предпросмотр_получателя_требует_независимую_attestation_и_совпадение_id():
+    заказ = создать_заказ(
+        expected_steam_partner_id="123",
+        expected_recipient_verification={
+            "source": "admin_independent_attestation",
+            "expected_partner_id": "123",
+            "verified_by": 7,
+            "verified_at": 100,
+        },
+    )
+
+    assert получатель_подтверждён_для_предпросмотра(заказ, "123") is True
+    assert получатель_подтверждён_для_предпросмотра(заказ, "76561197960265851") is True
+    assert получатель_подтверждён_для_предпросмотра(заказ, "999") is False
+    assert получатель_подтверждён_для_предпросмотра(
+        {
+            **заказ,
+            "expected_recipient_verification": {
+                **заказ["expected_recipient_verification"],
+                "expected_partner_id": "999",
+            },
+        },
+        "123",
+    ) is False
+    assert получатель_подтверждён_для_предпросмотра(
+        {**заказ, "expected_recipient_verification": None}, "123"
+    ) is False
+
+
+def test_предпросмотр_получателя_блокирует_review_и_расхождение_условий():
+    заказ = создать_заказ(
+        expected_steam_partner_id="123",
+        expected_recipient_verification={
+            "source": "admin_independent_attestation",
+            "expected_partner_id": "123",
+            "verified_by": 7,
+            "verified_at": 100,
+        },
+    )
+
+    assert получатель_подтверждён_для_предпросмотра(
+        {**заказ, "manual_review_reason": "recipient_unverified"}, "123"
+    ) is False
+    assert получатель_подтверждён_для_предпросмотра(
+        {**заказ, "payment_terms_mismatch": True}, "123"
+    ) is False

@@ -47,6 +47,20 @@ def test_product_thresholds_are_loaded_explicitly():
     assert thresholds == StockThresholds(5, 10, 20)
 
 
+def test_padded_product_id_is_rejected_by_threshold_resolver():
+    config = {
+        "products": {
+            "steam-card-1": {
+                "minimum_quantity": 5,
+                "target_quantity": 10,
+                "maximum_quantity": 20,
+            }
+        }
+    }
+    with pytest.raises(ValueError, match="surrounding whitespace"):
+        stock_thresholds_from_config(config, " steam-card-1 ")
+
+
 def test_partial_product_thresholds_are_rejected():
     config = {
         "products": {

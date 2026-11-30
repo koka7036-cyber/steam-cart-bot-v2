@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from market_model import РыночноеПредложение
 from profit_model import РасходыТовара
 from purchase_preview import ОграниченияЗакупки, построить_dry_run_закупки
@@ -103,3 +105,39 @@ def test_daily_budget_cannot_have_spending_above_limit():
     import pytest
     with pytest.raises(ValueError):
         ОграниченияЗакупки(10, 1, дневной_бюджет=10, потрачено_сегодня=11)
+
+
+def test_purchase_preview_rejects_quantity_over_materialization_limit():
+    import pytest
+
+    with pytest.raises(ValueError, match="допустимый диапазон предпросмотра"):
+        ОграниченияЗакупки(10, 10_001)
+
+
+def test_purchase_preview_rejects_aggregate_cost_outside_monetary_range():
+    import pytest
+
+    offer = РыночноеПредложение("seller", "offer", "item", "1e1000", "RUB", 10_000)
+    limits = ОграниченияЗакупки("1e1000", 10_000)
+
+    with pytest.raises(ValueError, match="Общая стоимость вне поддерживаемого денежного диапазона"):
+        построить_dry_run_закупки("item", [offer], limits, РасходыТовара(0), Decimal("1"))
+
+
+@pytest.mark.parametrize(
+    "field",
+    (
+        "максимальная_цена",
+        "максимальный_бюджет",
+        "минимальная_прибыль",
+        "дневной_бюджет",
+        "потрачено_сегодня",
+    ),
+)
+@pytest.mark.parametrize("value", ("1e1001", "1e-1001", "12345678901234567890123456789"))
+def test_purchase_preview_rejects_monetary_limits_outside_shared_range(field, value):
+    settings = {"максимальная_цена": 10, "количество": 1}
+    settings[field] = value
+
+    with pytest.raises(ValueError, match="вне поддерживаемого денежного диапазона"):
+        ОграниченияЗакупки(**settings)

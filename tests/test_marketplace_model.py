@@ -39,8 +39,23 @@ def test_platform_errors_are_explicit_and_fail_closed():
 
     result = Broken().прочитать()
     assert result.состояние == СостояниеПлощадки.ОШИБКА
+    assert result.ошибка == "TimeoutError"
     with pytest.raises(RuntimeError, match="ошибка чтения"):
         объединить_объявления([Broken()])
+
+
+def test_platform_error_does_not_expose_exception_details():
+    class SensitiveFailure(ПлощадкаТолькоЧтение):
+        имя = "sensitive"
+
+        def объявления(self):
+            raise RuntimeError("Authorization: Bearer SYNTHETIC_SECRET https://host.invalid/?token=SYNTHETIC_SECRET")
+
+    result = SensitiveFailure().прочитать()
+
+    assert result.состояние == СостояниеПлощадки.ОШИБКА
+    assert result.ошибка == "RuntimeError"
+    assert "SYNTHETIC_SECRET" not in result.ошибка
 
 
 def test_duplicate_listing_is_rejected():

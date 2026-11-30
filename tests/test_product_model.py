@@ -44,6 +44,13 @@ def test_profit_is_derived_from_sale_and_purchase_price():
     assert product.profit == Decimal("3.75")
 
 
+def test_profit_rejects_exact_result_beyond_supported_precision():
+    product = make_product(purchase_price="1e-27", sale_price="1e27")
+
+    with pytest.raises(ValueError, match="gross profit is outside the supported monetary range"):
+        _ = product.profit
+
+
 @pytest.mark.parametrize(
     "field, value",
     [
@@ -59,6 +66,11 @@ def test_profit_is_derived_from_sale_and_purchase_price():
 def test_required_text_fields_must_not_be_empty(field, value):
     with pytest.raises(ValueError):
         make_product(**{field: value})
+
+
+def test_product_id_rejects_surrounding_whitespace():
+    with pytest.raises(ValueError, match="product_id must not have surrounding whitespace"):
+        make_product(product_id=" steam-card-1 ")
 
 
 @pytest.mark.parametrize(
@@ -79,8 +91,39 @@ def test_invalid_price_is_rejected():
         make_product(purchase_price="not-a-price")
 
 
+@pytest.mark.parametrize("field", ("purchase_price", "sale_price"))
+def test_price_outside_supported_monetary_range_is_rejected(field):
+    with pytest.raises(ValueError, match="supported monetary range"):
+        make_product(**{field: "1e1001"})
+
+
+def test_price_with_more_digits_than_calculation_context_is_rejected():
+    with pytest.raises(ValueError, match="supported monetary range"):
+        make_product(purchase_price="12345678901234567890123456789")
+
+
 def test_product_is_immutable():
     product = make_product()
 
     with pytest.raises(Exception):
         product.quantity = 10
+
+
+def test_product_accepts_explicit_funpay_lot_binding():
+    product = make_product(funpay_lot_id="123456", funpay_sets_per_item=5)
+    assert product.funpay_lot_id == "123456"
+    assert product.funpay_sets_per_item == 5
+
+
+@pytest.mark.parametrize(
+    ("funpay_lot_id", "funpay_sets_per_item"),
+    [("123456", None), (None, 1), ("lot-x", 1), ("123456", 3), ("", 1), ("١٢٣", 1), ("0", 1)],
+)
+def test_product_rejects_invalid_or_incomplete_funpay_binding(funpay_lot_id, funpay_sets_per_item):
+    with pytest.raises(ValueError, match="FunPay"):
+        make_product(funpay_lot_id=funpay_lot_id, funpay_sets_per_item=funpay_sets_per_item)
+
+
+def test_product_normalizes_numeric_funpay_lot_id():
+    product = make_product(funpay_lot_id="000123", funpay_sets_per_item=1)
+    assert product.funpay_lot_id == "123"

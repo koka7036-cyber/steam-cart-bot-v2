@@ -6,9 +6,21 @@ from pathlib import Path
 from typing import Any
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("конфигурация Steam-аккаунтов содержит повторяющийся ключ")
+        result[key] = value
+    return result
+
+
 def загрузить_аккаунты(path: str | Path) -> dict[str, Any]:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(
+            Path(path).read_text(encoding="utf-8"),
+            object_pairs_hook=_reject_duplicate_keys,
+        )
     except FileNotFoundError:
         return {"active": None, "accounts": {}}
     if not isinstance(data, dict) or not isinstance(data.get("accounts", {}), dict):

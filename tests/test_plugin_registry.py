@@ -51,3 +51,9 @@ def test_rejects_sensitive_permissions_by_default(право):
 def test_invalid_checksum_is_rejected():
     with pytest.raises(ОшибкаМодуля):
         manifest(контрольная_сумма="bad")
+
+
+@pytest.mark.parametrize("field", ["права", "зависимости", "журнал_изменений"])
+def test_manifest_rejects_string_where_tuple_of_items_is_required(field):
+    with pytest.raises(ОшибкаМодуля, match="должны быть кортежами"):
+        manifest(**{field: "x"})

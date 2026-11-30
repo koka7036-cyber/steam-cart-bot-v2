@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
+from decimal_limits import is_within_monetary_range
 from product_model import Product
 
 FIELDS = (
@@ -30,7 +31,7 @@ def _validate(field_name: str, value: str) -> str:
             number = Decimal(text)
         except (InvalidOperation, ValueError):
             raise ValueError("Введите корректное неотрицательное число.") from None
-        if not number.is_finite() or number < 0:
+        if not is_within_monetary_range(number) or number < 0:
             raise ValueError("Введите корректное неотрицательное число.")
         return str(number)
     if field_name == "quantity":

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from enum import StrEnum
 
+from decimal_limits import MAX_SIGNIFICANT_DIGITS, is_within_monetary_range
 from profit_model import РасходыТовара
 
 
@@ -17,10 +18,14 @@ class КандидатПоставщика:
     успешность: Decimal
     возвраты: Decimal
     риск: Decimal
+    валюта: str
 
     def __post_init__(self) -> None:
-        if not self.имя.strip():
+        if not isinstance(self.имя, str) or not self.имя.strip():
             raise ValueError("Имя поставщика не может быть пустым")
+        if not isinstance(self.валюта, str) or not self.валюта.strip():
+            raise ValueError("Валюта поставщика обязательна")
+        object.__setattr__(self, "валюта", self.валюта.strip().upper())
         try:
             цена = Decimal(str(self.цена_единицы))
             срок = Decimal(str(self.срок_часов))
@@ -29,8 +34,8 @@ class КандидатПоставщика:
             risk = Decimal(str(self.риск))
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("Числовые поля поставщика должны быть корректными") from None
-        if not цена.is_finite() or цена < 0:
-            raise ValueError("Цена не может быть отрицательной или нечисловой")
+        if not is_within_monetary_range(цена) or цена < 0:
+            raise ValueError("Цена не может быть отрицательной или вне денежного диапазона")
         if not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0:
             raise ValueError("Доступное количество должно быть неотрицательным целым числом")
         if not срок.is_finite() or срок < 0:
@@ -58,22 +63,37 @@ def сравнить_поставщиков(
     другие_расходы: РасходыТовара,
     цена_продажи: Decimal,
     требуемое_количество: int,
+    валюта_продажи: str,
 ) -> tuple[ОценкаПоставщика, ...]:
     """Вернуть кандидатов с расчётом и отметкой Pareto-доминирования.
 
     Никакие веса не задаются произвольно: решение о выборе остаётся за
     администратором или отдельным явно настроенным правилом.
     """
-    if требуемое_количество < 1:
+    if (
+        not isinstance(требуемое_количество, int)
+        or isinstance(требуемое_количество, bool)
+        or требуемое_количество < 1
+    ):
         raise ValueError("Требуемое количество должно быть положительным")
+    if not isinstance(валюта_продажи, str) or not валюта_продажи.strip():
+        raise ValueError("Валюта продажи обязательна")
+    expected_currency = валюта_продажи.strip().upper()
+    if any(candidate.валюта != expected_currency for candidate in кандидаты):
+        raise ValueError("Валюты предложений должны совпадать с валютой продажи")
     if другие_расходы.закупка != 0:
         raise ValueError("другие_расходы должны содержать закупку=0; цена поставщика берётся из кандидата")
     оценки = []
+    calculation_precision = 2 * MAX_SIGNIFICANT_DIGITS + len(str(требуемое_количество)) + 4
     for candidate in кандидаты:
         if candidate.доступно < требуемое_количество:
             continue
-        стоимость = другие_расходы.себестоимость + candidate.цена_единицы * требуемое_количество
-        прибыль = другие_расходы.прибыль(цена_продажи) * требуемое_количество - candidate.цена_единицы * требуемое_количество
+        with localcontext() as context:
+            context.prec = max(context.prec, calculation_precision)
+            стоимость = другие_расходы.себестоимость + candidate.цена_единицы * требуемое_количество
+            прибыль = другие_расходы.прибыль(цена_продажи) * требуемое_количество - candidate.цена_единицы * требуемое_количество
+        if not is_within_monetary_range(стоимость) or not is_within_monetary_range(прибыль):
+            raise ValueError("Результат сравнения вне поддерживаемого денежного диапазона")
         оценки.append(ОценкаПоставщика(candidate, стоимость, прибыль, False))
     result = []
     for item in оценки:
@@ -115,22 +135,21 @@ class ТоварПоставщика:
     доступно: int
 
     def __post_init__(self) -> None:
-        if not self.поставщик.strip() or not self.идентификатор_товара.strip():
-            raise ValueError("Поставщик и идентификатор товара обязательны")
-        if not self.название.strip():
-            raise ValueError("Название товара не может быть пустым")
+        for name in ("поставщик", "идентификатор_товара", "название", "валюта"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("Поставщик, идентификатор, название и валюта должны быть непустыми строками")
+            object.__setattr__(self, name, value.strip())
         try:
             price = Decimal(str(self.цена_единицы))
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("Цена товара должна быть числом") from None
-        if not price.is_finite() or price < 0:
-            raise ValueError("Цена товара не может быть отрицательной или нечисловой")
-        if not self.валюта.strip():
-            raise ValueError("Валюта товара обязательна")
+        if not is_within_monetary_range(price) or price < 0:
+            raise ValueError("Цена товара не может быть отрицательной или вне денежного диапазона")
         if not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0:
             raise ValueError("Наличие товара должно быть неотрицательным целым числом")
         object.__setattr__(self, "цена_единицы", price)
-        object.__setattr__(self, "валюта", self.валюта.strip().upper())
+        object.__setattr__(self, "валюта", self.валюта.upper())
 
 
 class ПоставщикТолькоЧтение:
@@ -162,18 +181,44 @@ class РезультатКаталога:
     ошибка: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.состояние, СостояниеКаталога):
+            raise ValueError("состояние каталога задано некорректно")
+        if not isinstance(self.ошибка, str):
+            raise ValueError("ошибка каталога должна быть строкой")
+        try:
+            товары = tuple(self.товары)
+        except TypeError:
+            raise ValueError("товары каталога должны быть последовательностью") from None
+        if any(not isinstance(item, ТоварПоставщика) for item in товары):
+            raise ValueError("каталог содержит товар некорректного типа")
+        object.__setattr__(self, "товары", товары)
         if self.состояние == СостояниеКаталога.УСПЕХ and self.ошибка:
             raise ValueError("успешный результат не должен содержать ошибку")
-        if self.состояние == СостояниеКаталога.ОШИБКА and not self.ошибка.strip():
-            raise ValueError("ошибка каталога должна содержать причину")
+        if self.состояние == СостояниеКаталога.ОШИБКА:
+            if not self.ошибка.strip():
+                raise ValueError("ошибка каталога должна содержать причину")
+            if товары:
+                raise ValueError("ошибка каталога не должна содержать частичные товары")
 
 
 def получить_каталог_безопасно(поставщик: ПоставщикТолькоЧтение) -> РезультатКаталога:
     """Вызвать read-only адаптер и вернуть явную ошибку без закупки или повтора."""
     try:
-        return РезультатКаталога(СостояниеКаталога.УСПЕХ, tuple(поставщик.каталог()))
+        supplier_name = getattr(поставщик, "имя", None)
+        if not isinstance(supplier_name, str) or not supplier_name.strip():
+            raise ValueError("supplier identity is invalid")
+        supplier_name = supplier_name.strip()
+        items = tuple(поставщик.каталог())
+        if any(not isinstance(item, ТоварПоставщика) for item in items):
+            raise TypeError("supplier returned invalid catalog item")
+        if any(item.поставщик != supplier_name for item in items):
+            raise ValueError("supplier returned item owned by another supplier")
+        identifiers = [item.идентификатор_товара for item in items]
+        if len(identifiers) != len(set(identifiers)):
+            raise ValueError("supplier returned duplicate product IDs")
+        return РезультатКаталога(СостояниеКаталога.УСПЕХ, items)
     except Exception as exc:
-        return РезультатКаталога(СостояниеКаталога.ОШИБКА, ошибка=f"{type(exc).__name__}: {exc}")
+        return РезультатКаталога(СостояниеКаталога.ОШИБКА, ошибка=type(exc).__name__)
 
 
 @dataclass(frozen=True)
@@ -184,8 +229,9 @@ class КаталогПоставщика(ПоставщикТолькоЧтен�
     товары: tuple[ТоварПоставщика, ...] = ()
 
     def __post_init__(self) -> None:
-        if not self.имя.strip():
+        if not isinstance(self.имя, str) or not self.имя.strip():
             raise ValueError("Имя поставщика не может быть пустым")
+        object.__setattr__(self, "имя", self.имя.strip())
         товары = tuple(self.товары)
         if any(item.поставщик != self.имя for item in товары):
             raise ValueError("Товар каталога принадлежит другому поставщику")

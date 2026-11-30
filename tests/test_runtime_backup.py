@@ -1,0 +1,272 @@
+from __future__ import annotations
+
+from io import BytesIO
+import json
+import hashlib
+from pathlib import Path
+import struct
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+import pytest
+
+import runtime_backup as backup
+
+
+PASSPHRASE = "synthetic-test-backup-passphrase-0123456789"
+
+
+def _make_runtime(tmp_path: Path) -> Path:
+    runtime = tmp_path / "runtime"
+    (runtime / "nested").mkdir(parents=True)
+    (runtime / "funpay_config.json").write_text(
+        '{"golden_key":"synthetic-golden-key"}', encoding="utf-8"
+    )
+    (runtime / "nested" / "products.json").write_text(
+        '[{"product_id":"test-product"}]', encoding="utf-8"
+    )
+    return runtime
+
+
+def test_encrypted_backup_round_trip_hides_names_and_contents(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    restored = tmp_path / "restored"
+
+    created = backup.create_backup(runtime, backup_file, PASSPHRASE)
+
+    assert created["files"] == 2
+    ciphertext = backup_file.read_bytes()
+    assert backup._MAGIC in ciphertext[:len(backup._MAGIC)]
+    assert b"funpay_config.json" not in ciphertext
+    assert b"synthetic-golden-key" not in ciphertext
+    assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 2
+
+    result = backup.restore_backup(backup_file, restored, PASSPHRASE)
+
+    assert result["files"] == 2
+    assert (restored / "funpay_config.json").read_bytes() == (runtime / "funpay_config.json").read_bytes()
+    assert (restored / "nested" / "products.json").read_bytes() == (runtime / "nested" / "products.json").read_bytes()
+
+
+def test_wrong_passphrase_and_tampering_fail_before_restore(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    restored = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="authentication failed"):
+        backup.restore_backup(backup_file, restored, "wrong-passphrase-012345678901234")
+    assert not restored.exists()
+
+    damaged = bytearray(backup_file.read_bytes())
+    damaged[-1] ^= 1
+    backup_file.write_bytes(damaged)
+    with pytest.raises(backup.RuntimeBackupError, match="authentication failed"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+
+def test_create_refuses_overwrite_and_backup_inside_source(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    output = tmp_path / "portable.scbkp"
+    output.write_bytes(b"existing")
+    with pytest.raises(backup.RuntimeBackupError, match="already exists"):
+        backup.create_backup(runtime, output, PASSPHRASE)
+    assert output.read_bytes() == b"existing"
+
+    with pytest.raises(backup.RuntimeBackupError, match="outside"):
+        backup.create_backup(runtime, runtime / "portable.scbkp", PASSPHRASE)
+
+
+def test_restore_refuses_existing_destination_without_modification(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    destination = tmp_path / "existing"
+    destination.mkdir()
+    sentinel = destination / "keep.txt"
+    sentinel.write_text("preserve", encoding="utf-8")
+
+    with pytest.raises(backup.RuntimeBackupError, match="already exists"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+    assert sentinel.read_text(encoding="utf-8") == "preserve"
+
+
+def test_restore_does_not_replace_empty_destination_created_during_publication(monkeypatch, tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    destination = tmp_path / "raced-destination"
+    publish = backup._rename_directory_no_replace
+
+    def create_racing_target(source, target):
+        target.mkdir()
+        (target / "keep.txt").write_text("preserve", encoding="utf-8")
+        return publish(source, target)
+
+    monkeypatch.setattr(backup, "_rename_directory_no_replace", create_racing_target)
+    with pytest.raises(backup.RuntimeBackupError, match="destination already exists"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert (destination / "keep.txt").read_text(encoding="utf-8") == "preserve"
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
+
+
+def test_restore_refuses_dangling_destination_symlink(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    target = tmp_path / "outside" / "restore-target"
+    destination_link = tmp_path / "restore-link"
+    try:
+        destination_link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"directory symlinks are unavailable: {type(exc).__name__}")
+
+    with pytest.raises(backup.RuntimeBackupError, match="symbolic link"):
+        backup.restore_backup(backup_file, destination_link, PASSPHRASE)
+
+    assert destination_link.is_symlink()
+    assert not target.exists()
+
+
+def test_restore_refuses_backup_file_symlink(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    backup_link = tmp_path / "backup-link.scbkp"
+    try:
+        backup_link.symlink_to(backup_file)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"file symlinks are unavailable: {type(exc).__name__}")
+    destination = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="backup file is unavailable"):
+        backup.restore_backup(backup_link, destination, PASSPHRASE)
+
+    assert backup_link.is_symlink()
+    assert not destination.exists()
+
+
+def test_restore_rejects_authenticated_archive_with_unsafe_path(tmp_path):
+    salt = b"s" * backup._SALT_BYTES
+    nonce = b"n" * backup._NONCE_BYTES
+    manifest = json.dumps({
+        "format_version": 1,
+        "created_at": "test",
+        "files": [{"path": "../escape.txt", "size": 1, "sha256": "0" * 64}],
+    }).encode()
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("../escape.txt", b"x")
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, buffer.getvalue(), header
+    )
+    backup_file = tmp_path / "unsafe.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+
+    with pytest.raises(backup.RuntimeBackupError, match="unsafe path"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+    assert not (tmp_path.parent / "escape.txt").exists()
+
+
+def test_verify_rejects_authenticated_manifest_with_duplicate_json_keys(tmp_path):
+    salt = b"d" * backup._SALT_BYTES
+    nonce = b"m" * backup._NONCE_BYTES
+    data = b"state"
+    manifest = (
+        b'{"format_version":1,"format_version":1,"created_at":"test",'
+        b'"files":[{"path":"state.json","size":5,"sha256":"'
+        + hashlib.sha256(data).hexdigest().encode()
+        + b'"}]}'
+    )
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("state.json", data)
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, buffer.getvalue(), header
+    )
+    backup_file = tmp_path / "duplicate-manifest.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+
+    with pytest.raises(backup.RuntimeBackupError, match="manifest is invalid"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+
+def test_restore_rejects_authenticated_archive_with_wrong_file_digest(tmp_path):
+    salt = b"s" * backup._SALT_BYTES
+    nonce = b"n" * backup._NONCE_BYTES
+    data = b"authenticated payload"
+    manifest = json.dumps({
+        "format_version": 1,
+        "created_at": "test",
+        "files": [{
+            "path": "state.json",
+            "size": len(data),
+            "sha256": "0" * 64,
+        }],
+    }).encode()
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("state.json", data)
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, buffer.getvalue(), header
+    )
+    backup_file = tmp_path / "mismatched-digest.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+    destination = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="integrity check failed"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert not destination.exists()
+
+
+def test_verify_normalizes_authenticated_archive_crc_failure(tmp_path):
+    salt = b"s" * backup._SALT_BYTES
+    nonce = b"n" * backup._NONCE_BYTES
+    data = b"authenticated payload"
+    manifest = json.dumps({
+        "format_version": 1,
+        "created_at": "test",
+        "files": [{
+            "path": "state.json",
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }],
+    }).encode()
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_STORED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("state.json", data)
+
+    payload = bytearray(buffer.getvalue())
+    with ZipFile(BytesIO(payload), "r") as archive:
+        info = archive.getinfo("state.json")
+    name_length, extra_length = struct.unpack_from("<HH", payload, info.header_offset + 26)
+    data_offset = info.header_offset + 30 + name_length + extra_length
+    payload[data_offset] ^= 0x01  # corrupt member bytes while keeping central CRC intact
+
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, bytes(payload), header
+    )
+    backup_file = tmp_path / "bad-crc.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+
+    with pytest.raises(backup.RuntimeBackupError, match="archive content is invalid"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+
+def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path):
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
+
+    assert backup.main([
+        "create", "--data-dir", str(_make_runtime(tmp_path)),
+        "--output", str(tmp_path / "portable.scbkp"),
+    ]) == 1

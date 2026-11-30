@@ -31,15 +31,15 @@ class StockSnapshot:
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"{field_name} must be a non-negative integer or None")
 
-        configured = (
-            self.minimum_quantity,
-            self.target_quantity,
-            self.maximum_quantity,
-        )
-        if all(value is not None for value in configured):
-            minimum, target, maximum = configured
-            if not minimum <= target <= maximum:
-                raise ValueError("stock thresholds must satisfy minimum <= target <= maximum")
+        minimum = self.minimum_quantity
+        target = self.target_quantity
+        maximum = self.maximum_quantity
+        if (
+            (minimum is not None and target is not None and minimum > target)
+            or (target is not None and maximum is not None and target > maximum)
+            or (minimum is not None and maximum is not None and minimum > maximum)
+        ):
+            raise ValueError("stock thresholds must satisfy minimum <= target <= maximum")
 
     @property
     def total_tracked_quantity(self) -> int | None:

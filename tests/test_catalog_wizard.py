@@ -29,6 +29,22 @@ def test_wizard_rejects_invalid_numeric_field_without_advancing():
     assert draft.stage == 5
 
 
+@pytest.mark.parametrize(
+    "value",
+    ("1e1001", "1e-1001", "12345678901234567890123456789"),
+)
+def test_wizard_rejects_prices_outside_product_monetary_range_without_advancing(value):
+    draft = CatalogWizardDraft()
+    for previous in complete_values()[:5]:
+        draft.advance(previous)
+
+    with pytest.raises(ValueError, match="корректное неотрицательное число"):
+        draft.advance(value)
+
+    assert draft.stage == 5
+    assert "purchase_price" not in draft.values
+
+
 def test_wizard_rejects_empty_field():
     with pytest.raises(ValueError):
         CatalogWizardDraft().advance("   ")

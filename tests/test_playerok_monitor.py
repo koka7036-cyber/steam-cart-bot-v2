@@ -184,6 +184,20 @@ def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "SyncPageLimitReached")
 
 
+def test_sync_times_out_when_playerok_read_request_stalls(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    monkeypatch.setattr(playerok_monitor, "_PLAYEROK_READ_TIMEOUT_SECONDS", 0.001)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            await asyncio.sleep(1)
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "TimeoutError")
+
+
 @pytest.mark.parametrize("message, expected", [
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", True),
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&amp;token=synthetic", True),

@@ -4,9 +4,12 @@ from __future__ import annotations
 import html
 from collections.abc import Mapping, Sequence
 
+from log_redaction import redact_text
 from replenishment_model import рассчитать_пополнение
 from stock_model import StockSnapshot
 from stock_thresholds import stock_thresholds_from_config
+
+_REPLENISHMENT_PREVIEW_MAX_CHARS = 3500
 
 
 def build_replenishment_preview(products: Sequence[object], config: Mapping[str, object], limit: int = 30) -> str:
@@ -15,7 +18,10 @@ def build_replenishment_preview(products: Sequence[object], config: Mapping[str,
         raise ValueError("limit must be a positive integer")
     lines = ["🔁 <b>Предпросмотр пополнения склада</b>"]
     configured = 0
-    for item in products[:limit]:
+    preview_products = products[:limit]
+    omitted_products = products[limit:]
+    omitted_configured = 0
+    for item in preview_products:
         product_id = getattr(item, "product_id", None)
         thresholds = stock_thresholds_from_config(config, product_id)
         if thresholds is None:
@@ -32,11 +38,25 @@ def build_replenishment_preview(products: Sequence[object], config: Mapping[str,
         )
         decision = рассчитать_пополнение(stock)
         lines.append(
-            f"• <b>{html.escape(str(getattr(item, 'name', product_id)))}</b> "
-            f"<code>{html.escape(str(product_id))}</code>: "
+            f"• <b>{html.escape(redact_text(str(getattr(item, 'name', product_id))))}</b> "
+            f"<code>{html.escape(redact_text(str(product_id)))}</code>: "
             f"{decision.статус} — {decision.причина}; количество: {decision.рекомендуемое_количество}"
         )
-    if not configured:
+    for item in omitted_products:
+        product_id = getattr(item, "product_id", None)
+        if stock_thresholds_from_config(config, product_id) is not None:
+            omitted_configured += 1
+    if not configured and not omitted_configured:
         lines.append("Нет товаров с полными явно настроенными порогами.")
+    if omitted_configured:
+        lines.append(
+            f"… Ещё {omitted_configured} товаров с порогами не показаны "
+            f"(лимит предпросмотра: {limit})."
+        )
+    elif omitted_products:
+        lines.append(f"… Ещё {len(omitted_products)} товаров каталога не показаны (лимит: {limit}).")
     lines.append("ℹ️ Read-only/dry-run: заказ, оплата, импорт и изменение склада не выполнялись.")
-    return "\n".join(lines)
+    result = "\n".join(lines)
+    if len(result) > _REPLENISHMENT_PREVIEW_MAX_CHARS:
+        return "⚠️ Предпросмотр пополнения слишком велик; сократите каталог или длину названий товаров."
+    return result

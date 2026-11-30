@@ -43,7 +43,10 @@ class МанифестМодуля:
             raise ОшибкаМодуля("неверный уровень доверия")
         if len(self.контрольная_сумма) != 64 or any(c not in "0123456789abcdef" for c in self.контрольная_сумма.lower()):
             raise ОшибкаМодуля("контрольная сумма должна быть SHA-256")
-        for field in (self.права, self.зависимости, self.журнал_изменений):
+        item_fields = (self.права, self.зависимости, self.журнал_изменений)
+        if any(not isinstance(field, tuple) for field in item_fields):
+            raise ОшибкаМодуля("права, зависимости и журнал изменений должны быть кортежами")
+        for field in item_fields:
             if any(not isinstance(item, str) or not item.strip() for item in field):
                 raise ОшибкаМодуля("списки манифеста не могут содержать пустые значения")
         if len(set(self.права)) != len(self.права) or len(set(self.зависимости)) != len(self.зависимости):

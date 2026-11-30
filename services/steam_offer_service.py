@@ -11,11 +11,14 @@ def normalize_steam_account_id(value: Any) -> str:
     raw = str(value or "").strip()
     if raw.startswith("[U:1:") and raw.endswith("]"):
         raw = raw[5:-1]
-    if not raw.isdigit():
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 17:
         return ""
     number = int(raw)
-    if STEAM_ID64_BASE <= number < STEAM_ID64_BASE + (1 << 32):
+    account_id_limit = 1 << 32
+    if STEAM_ID64_BASE <= number < STEAM_ID64_BASE + account_id_limit:
         number -= STEAM_ID64_BASE
+    if not 0 < number < account_id_limit:
+        return ""
     return str(number)
 
 
@@ -30,6 +33,19 @@ def classify_recipient_match(expected: Any, actual: Any) -> str:
     return "unknown_recipient"
 
 
+def validate_trade_recipient(
+    expected: Any,
+    trade_partner: Any,
+) -> tuple[bool, str]:
+    """Require an independently recorded recipient; a buyer URL is not evidence."""
+    match = classify_recipient_match(expected, trade_partner)
+    if match == "same_profile":
+        return True, ""
+    if match == "wrong_recipient":
+        return False, "Steam-отправка заблокирована: получатель не совпадает с ожидаемым."
+    return False, "Steam-отправка заблокирована: ожидаемый получатель не подтверждён."
+
+
 def найти_строгие_подтверждения(orders: dict[str, Any], statuses: list[dict[str, Any]] | None) -> list[tuple[str, str, str]]:
     """Вернуть (ключ, прежний статус, offer_id) только для безопасного completion."""
     by_offer = {
@@ -39,6 +55,8 @@ def найти_строгие_подтверждения(orders: dict[str, Any],
     }
     changed = []
     for item in statuses or []:
+        if not isinstance(item, dict):
+            continue
         if item.get("status") != "accepted":
             continue
         match = by_offer.get(str(item.get("offer_id")))
@@ -49,12 +67,17 @@ def найти_строгие_подтверждения(orders: dict[str, Any],
             continue
         reservation = order.get("reservation")
         asset_ids = reservation.get("asset_ids") if isinstance(reservation, dict) else None
-        expected_partner = normalize_steam_account_id(order.get("steam_trade_partner_id"))
+        expected_partner = normalize_steam_account_id(order.get("expected_steam_partner_id"))
         actual_partner = normalize_steam_account_id(item.get("partner_id"))
         expected_assets = len(asset_ids) if isinstance(asset_ids, list) else 0
+        raw_asset_count = item.get("asset_count")
+        if isinstance(raw_asset_count, bool) or not isinstance(raw_asset_count, (int, str)):
+            continue
+        if isinstance(raw_asset_count, str) and (not raw_asset_count.isascii() or not raw_asset_count.isdigit()):
+            continue
         if not expected_partner or expected_partner != actual_partner:
             continue
-        if expected_assets <= 0 or int(item.get("asset_count") or 0) != expected_assets:
+        if expected_assets <= 0 or int(raw_asset_count) != expected_assets:
             continue
         changed.append((key, str(order.get("status")), str(item.get("offer_id"))))
     return changed

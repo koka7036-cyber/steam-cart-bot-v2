@@ -34,6 +34,20 @@ def test_stock_thresholds_must_be_ordered():
         )
 
 
+@pytest.mark.parametrize(
+    "minimum,target,maximum",
+    [(10, 5, None), (None, 10, 5), (10, None, 5)],
+)
+def test_stock_thresholds_validate_known_pairs_without_all_values(minimum, target, maximum):
+    with pytest.raises(ValueError, match="minimum <= target <= maximum"):
+        StockSnapshot(
+            available_quantity=3,
+            minimum_quantity=minimum,
+            target_quantity=target,
+            maximum_quantity=maximum,
+        )
+
+
 def test_inventory_adapter_uses_existing_available_counter():
     cache = {"games": {"Game": {"Card": ["1", "2"]}}}
 

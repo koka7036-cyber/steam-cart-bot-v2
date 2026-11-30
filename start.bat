@@ -6,6 +6,12 @@ cd /d "%~dp0"
 set "LOG=%~dp0launcher_start.log"
 > "%LOG%" echo [%date% %time%] Launcher started from "%~dp0"
 
+if exist "%~dp0.bot_update_recovery_required" (
+  echo [ERROR] Update recovery marker is present. Automatic startup is blocked; inspect the updater backup and recover manually.
+  >> "%LOG%" echo [%date% %time%] ERROR: update recovery marker present; startup blocked.
+  exit /b 24
+)
+
 echo ==================================================
 echo Steam Cards Bot Launcher
 echo ==================================================
