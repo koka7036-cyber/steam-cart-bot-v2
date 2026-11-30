@@ -15,7 +15,7 @@
 
 - Панель Playerok падала даже на корректном журнале из-за недостижимого присваивания `orders`; после ошибки initial sync показывала ложное «поток событий продолжает работать», хотя монитор корректно не запускает listener.
 - Присваивание списка заказов перенесено в успешную ветку чтения, сообщение теперь указывает, что listener остановлен и поток не запущен; комментарий обработки неполной сверки приведён в соответствие с кодом.
-- Фокусные тесты `tests/test_playerok_monitor.py`, `tests/test_playerok_inbox_consumer.py`, `tests/test_catalog_command.py`: 89 passed. Полный набор Python 3.12: 1 841 passed, 2 skipped за 67,04 с. Откат — вернуть правки `bot.py`, `playerok_monitor.py`, тестов и документации; внешние операции, секреты и runtime-данные не затронуты.
+- Фокусные тесты `tests/test_playerok_monitor.py`, `tests/test_playerok_inbox_consumer.py`, `tests/test_catalog_command.py`: 89 passed. Полный набор Python 3.12: 1 841 passed, 2 skipped за 67,04 с. GitHub Actions push run `46515685765` и PR run `46515699289` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke и проверки безопасности репозитория. Откат — вернуть правки `bot.py`, `playerok_monitor.py`, тестов и документации; внешние операции, секреты и runtime-данные не затронуты.
 
 ### Свежесть read-only статуса FunPay — 2026-12-01
 
