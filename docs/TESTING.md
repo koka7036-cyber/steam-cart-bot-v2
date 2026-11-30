@@ -17,13 +17,13 @@ git diff --check
 .venv312\Scripts\python.exe -m pytest -q tests/test_sqlite_trading_store.py tests/test_local_shop.py
 ```
 
-Read-only preflight миграции проверяется только синтетическими JSON-файлами в pytest:
+Предварительная проверка миграции использует только синтетические JSON-файлы в pytest:
 
 ```powershell
 .venv312\Scripts\python.exe -m pytest -q tests/test_legacy_migration_audit.py
 ```
 
-CLI принимает лишь явно заданные `--orders` и `--inventory`. Для ручного запуска используйте disposable-копии: `python -m scripts.audit_legacy_migration --orders <копия ledger> --inventory <копия inventory cache>`. Успешный exit code сообщает только о возможности прочитать источники; поле `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение product mapping отсутствуют. Команда не пишет ни в источники, ни в SQLite.
+CLI принимает лишь явно заданные `--orders` и `--inventory`. Для ручного запуска используйте временные копии: `python -m scripts.audit_legacy_migration --orders <копия ledger> --inventory <копия inventory cache>`. Код завершения 0 сообщает только о возможности прочитать источники; `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение товарного соответствия отсутствуют. Команда не пишет ни в источники, ни в SQLite. Зарезервированные активы обычно исключены из кэша доступного остатка; именно их повторное присутствие в доступном кэше считается противоречием.
 
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → ledger/catalog reconciliation, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 

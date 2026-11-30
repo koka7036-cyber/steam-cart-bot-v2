@@ -26,7 +26,7 @@ _СОСТОЯНИЯ_БЕЗ_РЕЗЕРВА_НЕДОПУСТИМЫ = {
     "reserved", "sending", "delivery_uncertain", "offer_sent",
     "offer_pending_confirmation", "completion_review", "refund_review",
 }
-_СОСТОЯНИЯ_ПОЛУЧАТЕЛЯ_БЕЗ_РЕЗЕРВА = {"wrong_recipient", "recipient_unverified"}
+_ПРИЧИНЫ_REVIEW_ТРЕБУЮЩИЕ_РЕЗЕРВ = {"wrong_recipient", "recipient_unverified"}
 МАКСИМАЛЬНЫЙ_РАЗМЕР_ИСТОЧНИКА = 64 * 1024 * 1024
 
 
@@ -64,6 +64,20 @@ def _объект_json_без_дублей(пары: list[tuple[str, Any]]) -> d
     return объект
 
 
+def _отклонить_нестандартное_число(значение: str) -> None:
+    raise ОшибкаИсточникаМиграции("Источник содержит число вне стандарта JSON")
+
+
+def _ссылка_или_точка_перекрепления(сведения: os.stat_result) -> bool:
+    флаг_ссылки = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    атрибуты = getattr(сведения, "st_file_attributes", 0)
+    return stat.S_ISLNK(сведения.st_mode) or bool(атрибуты & флаг_ссылки)
+
+
+def _идентичность_файла(сведения: os.stat_result) -> tuple[int, int, int, int]:
+    return сведения.st_dev, сведения.st_ino, сведения.st_size, сведения.st_mtime_ns
+
+
 def прочитать_json_источник(
     путь: str | Path, роль: str,
 ) -> tuple[Any, МетаданныеИсточника]:
@@ -72,8 +86,16 @@ def прочитать_json_источник(
         raise ОшибкаИсточникаМиграции("Неизвестная роль источника")
     try:
         источник = Path(путь).expanduser()
+        if ".." in источник.parts:
+            raise ОшибкаИсточникаМиграции("Относительные переходы к родительскому каталогу запрещены")
+        if not источник.is_absolute():
+            источник = Path.cwd() / источник
+        for родитель in reversed(источник.parents):
+            сведения_родителя = родитель.lstat()
+            if _ссылка_или_точка_перекрепления(сведения_родителя):
+                raise ОшибкаИсточникаМиграции("Путь к источнику содержит ссылку")
         сведения_пути = источник.lstat()
-        if stat.S_ISLNK(сведения_пути.st_mode) or not stat.S_ISREG(сведения_пути.st_mode):
+        if _ссылка_или_точка_перекрепления(сведения_пути) or not stat.S_ISREG(сведения_пути.st_mode):
             raise ОшибкаИсточникаМиграции("Источник должен быть обычным файлом")
         if сведения_пути.st_size > МАКСИМАЛЬНЫЙ_РАЗМЕР_ИСТОЧНИКА:
             raise ОшибкаИсточникаМиграции("Источник превышает допустимый размер")
@@ -81,24 +103,28 @@ def прочитать_json_источник(
             до = os.fstat(файл.fileno())
             if not stat.S_ISREG(до.st_mode) or до.st_size > МАКСИМАЛЬНЫЙ_РАЗМЕР_ИСТОЧНИКА:
                 raise ОшибкаИсточникаМиграции("Источник изменился или превышает допустимый размер")
-            if (
-                сведения_пути.st_dev,
-                сведения_пути.st_ino,
-                сведения_пути.st_size,
-                сведения_пути.st_mtime_ns,
-            ) != (до.st_dev, до.st_ino, до.st_size, до.st_mtime_ns):
+            if _идентичность_файла(сведения_пути) != _идентичность_файла(до):
                 raise ОшибкаИсточникаМиграции("Источник заменён перед чтением")
             содержимое = файл.read(МАКСИМАЛЬНЫЙ_РАЗМЕР_ИСТОЧНИКА + 1)
             после = os.fstat(файл.fileno())
         if len(содержимое) > МАКСИМАЛЬНЫЙ_РАЗМЕР_ИСТОЧНИКА:
             raise ОшибкаИсточникаМиграции("Источник превышает допустимый размер")
-        if (до.st_size, до.st_mtime_ns, до.st_ino) != (после.st_size, после.st_mtime_ns, после.st_ino):
+        if _идентичность_файла(до) != _идентичность_файла(после):
             raise ОшибкаИсточникаМиграции("Источник изменился во время чтения")
+        сведения_после_чтения = источник.lstat()
+        if _ссылка_или_точка_перекрепления(сведения_после_чтения) or (
+            _идентичность_файла(сведения_пути) != _идентичность_файла(сведения_после_чтения)
+        ):
+            raise ОшибкаИсточникаМиграции("Путь к источнику изменился во время чтения")
         текст = содержимое.decode("utf-8-sig")
-        документ = json.loads(текст, object_pairs_hook=_объект_json_без_дублей)
+        документ = json.loads(
+            текст,
+            object_pairs_hook=_объект_json_без_дублей,
+            parse_constant=_отклонить_нестандартное_число,
+        )
     except ОшибкаИсточникаМиграции:
         raise
-    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError, ValueError):
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError, RuntimeError, ValueError):
         raise ОшибкаИсточникаМиграции("Источник недоступен или имеет неверный формат") from None
     метаданные = МетаданныеИсточника(
         роль=роль,
@@ -135,23 +161,24 @@ def проверить_структуры(заказы: object, инвентар
     препятствия: list[str] = []
 
     if not isinstance(заказы, Mapping) or not isinstance(заказы.get("orders"), Mapping):
-        ledger_orders: Mapping[str, Any] = {}
-        consumed_source: Any = None
+        заказы_ledger: Mapping[str, Any] = {}
+        списанные_в_источнике: Any = None
         препятствия.append("неподдерживаемая_структура_ledger")
     else:
-        ledger_orders = заказы["orders"]
-        consumed_source = заказы.get("consumed_asset_ids", [])
+        заказы_ledger = заказы["orders"]
+        списанные_в_источнике = заказы.get("consumed_asset_ids", [])
 
-    всего = len(ledger_orders)
+    всего = len(заказы_ledger)
     активных = 0
     с_резервом = 0
     ручная_проверка = 0
     резервы: set[str] = set()
     списанные_единицы: set[str] = set()
+    владельцы_списаний: dict[str, int] = {}
     id_инвентаря: set[str] = set()
     единиц_по_содержимому = 0
 
-    def добавить_списанные_единицы(значения: Any) -> None:
+    def добавить_списанные_единицы(значения: Any, владелец: int | None = None) -> None:
         if not isinstance(значения, list):
             препятствия.append("повреждённый_список_списанных_единиц")
             return
@@ -164,34 +191,44 @@ def проверить_структуры(заказы: object, инвентар
             if id_актива in локальные_единицы:
                 препятствия.append("дубликат_asset_id")
             локальные_единицы.add(id_актива)
+            прежний_владелец = владельцы_списаний.get(id_актива)
+            if владелец is not None and прежний_владелец is not None and прежний_владелец != владелец:
+                препятствия.append("конфликт_резервов_или_списаний")
+            elif владелец is not None:
+                владельцы_списаний[id_актива] = владелец
             списанные_единицы.add(id_актива)
 
-    if consumed_source is not None:
-        добавить_списанные_единицы(consumed_source)
+    if списанные_в_источнике is not None:
+        добавить_списанные_единицы(списанные_в_источнике)
     elif isinstance(заказы, Mapping) and isinstance(заказы.get("orders"), Mapping) and "consumed_asset_ids" in заказы:
         препятствия.append("повреждённый_список_списанных_единиц")
 
-    for запись in ledger_orders.values():
+    for позиция, запись in enumerate(заказы_ledger.values()):
         if not isinstance(запись, Mapping):
             препятствия.append("повреждённая_запись_заказа")
             continue
         состояние = запись.get("status")
         if not isinstance(состояние, str) or состояние not in _ИЗВЕСТНЫЕ_СОСТОЯНИЯ:
             препятствия.append("неизвестное_состояние_заказа")
-            continue
-        if состояние in _АКТИВНЫЕ_СОСТОЯНИЯ:
+            состояние_известно = False
+        else:
+            состояние_известно = True
+        if состояние_известно and состояние in _АКТИВНЫЕ_СОСТОЯНИЯ:
             активных += 1
-        if состояние in {"review", "refund_review", "delivery_uncertain", "completion_review"}:
+        if состояние_известно and состояние in {"review", "refund_review", "delivery_uncertain", "completion_review"}:
             ручная_проверка += 1
 
+        причина_ручной_проверки = запись.get("manual_review_reason")
+        if причина_ручной_проверки is not None and not isinstance(причина_ручной_проверки, str):
+            препятствия.append("некорректная_причина_ручной_проверки")
+            причина_ручной_проверки = None
         if "consumed_asset_ids" in запись:
-            добавить_списанные_единицы(запись.get("consumed_asset_ids"))
+            добавить_списанные_единицы(запись.get("consumed_asset_ids"), позиция)
 
         резерв = запись.get("reservation")
         if резерв is None:
             if состояние in _СОСТОЯНИЯ_БЕЗ_РЕЗЕРВА_НЕДОПУСТИМЫ or (
-                состояние == "review"
-                and запись.get("manual_review_reason") in _СОСТОЯНИЯ_ПОЛУЧАТЕЛЯ_БЕЗ_РЕЗЕРВА
+                состояние == "review" and причина_ручной_проверки in _ПРИЧИНЫ_REVIEW_ТРЕБУЮЩИЕ_РЕЗЕРВ
             ):
                 препятствия.append("активный_заказ_без_резерва")
             continue
@@ -211,15 +248,15 @@ def проверить_структуры(заказы: object, инвентар
     if not isinstance(инвентарь, Mapping) or not isinstance(инвентарь.get("games"), Mapping):
         препятствия.append("неподдерживаемая_структура_инвентаря")
     else:
-        for cards in инвентарь["games"].values():
-            if not isinstance(cards, Mapping):
+        for карточки in инвентарь["games"].values():
+            if not isinstance(карточки, Mapping):
                 препятствия.append("повреждённая_структура_инвентаря")
                 continue
-            for values in cards.values():
-                if not isinstance(values, list):
+            for список_id in карточки.values():
+                if not isinstance(список_id, list):
                     препятствия.append("повреждённая_структура_инвентаря")
                     continue
-                for значение in values:
+                for значение in список_id:
                     единиц_по_содержимому += 1
                     id_актива = _идентификатор_актива(значение)
                     if id_актива is None:
@@ -239,8 +276,8 @@ def проверить_структуры(заказы: object, инвентар
 
     if резервы & списанные_единицы:
         препятствия.append("конфликт_резервов_или_списаний")
-    if резервы - id_инвентаря:
-        препятствия.append("резерв_не_сверен_с_инвентарём")
+    if резервы & id_инвентаря:
+        препятствия.append("зарезервированная_единица_доступна_в_cache")
     if списанные_единицы & id_инвентаря:
         препятствия.append("списанная_единица_присутствует_в_инвентаре")
     if всего:

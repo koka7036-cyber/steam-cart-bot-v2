@@ -1,60 +1,53 @@
-# Read-only legacy migration preflight Implementation Plan
+# План реализации предварительной проверки legacy-миграции только для чтения
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Для исполнителей с агентным режимом: применять навык `superpowers:executing-plans`. Шаги отмечаются флажками выполнения.
 
-**Goal:** Добавить воспроизводимую проверку legacy FunPay ledger и Steam inventory cache без записи, импорта и разрешения runtime cutover.
+**Цель:** добавить воспроизводимую проверку legacy FunPay ledger и Steam inventory cache без записи, импорта и переключения runtime.
 
-**Architecture:** Чистый сервис принимает уже прочитанные структуры, проверяет ожидаемую JSON-форму и резервные инварианты и возвращает агрегированный отчёт. CLI читает только два явных файла, отклоняет symlink/слишком большие/невалидные источники и выводит отчёт без идентификаторов и полного пути.
+**Архитектура:** чистая функция проверяет уже прочитанные структуры и резервные инварианты. CLI читает только два явно заданных файла, отклоняет ссылки, слишком большие и некорректные источники, затем печатает агрегированный отчёт без идентификаторов и полного пути.
 
-**Tech Stack:** Python 3.12, стандартные `json`, `hashlib`, `argparse`, `pathlib`, pytest.
+**Технологии:** Python 3.12 и стандартные `json`, `hashlib`, `argparse`, `pathlib`, pytest.
 
-**Spec:** `docs/superpowers/specs/2026-12-01-legacy-migration-preflight-design.md`
+**Спецификация:** `docs/superpowers/specs/2026-12-01-legacy-migration-preflight-design.md`.
 
-## Global Constraints
+## Общие ограничения
 
-- Все сообщения пользователю и документы — на русском.
-- Не менять production/runtime, SQLite, заказы, резервы, цены, учёт склада, секреты или Steam-сессию.
-- Не выводить IDs заказов/покупателей/assets, JSON payload или полный путь.
-- Preflight не импортирует и всегда возвращает `миграция_разрешена: false`.
-- Новые внутренние Python-идентификаторы — на русском; внешние JSON поля сохраняют исходные имена.
+- Документы и сообщения пользователю — на русском; внешние JSON-поля остаются без изменений.
+- Не менять runtime, SQLite, заказы, резервы, цены, склад, секреты и Steam-сессии.
+- Не выводить ID заказов, покупателей или активов, JSON-содержимое и полный путь.
+- Проверка не импортирует данные и всегда возвращает `готово_к_импорту: false`.
+- Доступный `inventory_cache.json` не содержит зарезервированные активы по устройству runtime; проверять нужно, что резерв не остался доступен в кэше. Отсутствие зарезервированного ID ожидаемо.
 
-## Review Focus
+## На что обратить внимание при ревью
 
-- Повреждённый/неподдерживаемый JSON не должен пропустить миграцию: тест malformed schema.
-- Неизвестное состояние заказа не должно считаться terminal: тест unknown status.
-- Дубли asset ID между inventory/reservations/tombstones закрывают проверку: тест каждого конфликта.
-- Чувствительные значения не появляются в отчёте/ошибке: тест sentinel ID and buyer text.
-- Вход может измениться или быть недоступен: тест limits/symlink и проверка без записи.
+- Повреждённая или неизвестная структура блокирует миграцию.
+- Неизвестный статус заказа не считается конечным.
+- Повтор asset ID между разными заказами, активным резервом и tombstone блокирует проверку. Общий список tombstone может дублировать запись отдельного заказа.
+- Чувствительные значения не попадают в отчёт и ошибки.
+- Изменение файла, обнаруженная ссылка, превышение лимита и ошибка JSON безопасно отклоняются; источники не меняются. Проверка рассчитана на стабильные доверенные локальные копии и не обещает защиту от синхронной подмены родительских каталогов атакующим.
 
 ---
 
-### Task 1: Проверка структур и резервных инвариантов
+### Задача 1: структурная проверка и резервные инварианты
 
-**Files:**
-- Create: `services/legacy_migration_audit.py`
-- Test: `tests/test_legacy_migration_audit.py`
+**Файлы:** `services/legacy_migration_audit.py`, `tests/test_legacy_migration_audit.py`.
 
-**Interfaces:** `проверить_структуры(заказы: object, инвентарь: object) -> ОтчётПредварительнойПроверки`; отчёт содержит `готово_к_импорту: bool` (для этой версии всегда `False`), агрегаты, fingerprint-метаданные добавляет файловый слой, и tuple русских `препятствия`.
+**Интерфейс:** `проверить_структуры(заказы: object, инвентарь: object) -> ОтчётПредварительнойПроверки`; агрегаты и коды препятствий не содержат исходных идентификаторов.
 
-- [x] Сначала добавить тесты для корректных агрегатов при закрытом gate, неизвестного статуса, невалидных и дублирующихся asset ID, конфликта reservations/tombstones, несходящегося `total_cards`, отсутствующей обёртки ledger и подмены пути между `lstat/open`.
-- [x] Запустить `pytest tests/test_legacy_migration_audit.py -q` и проверить ожидаемый import/name failure.
-- [x] Реализовать чистую валидацию wrapper `orders`, `consumed_asset_ids`, reservation `asset_ids` и inventory `games -> cards -> asset_ids`; не включать значения входных данных в ошибки.
-- [x] Добавить тесты, подтверждающие отсутствие raw IDs/buyer text в `asdict` отчёта и `готово_к_импорту is False` даже при чистой структуре.
-- [x] Запустить focused tests.
+- [x] Сначала добавить проверки агрегатов, неизвестного статуса, некорректных и повторных asset ID, конфликтов резервов/tombstone, `total_cards`, обёртки ledger и подмены пути.
+- [x] Запустить focused tests и подтвердить ожидаемое падение до реализации.
+- [x] Проверить `orders`, `consumed_asset_ids`, reservation `asset_ids` и inventory `games -> cards -> asset_ids` без раскрытия значений.
+- [x] Проверить закрытый gate и отсутствие ID/данных покупателя в отчёте.
+- [x] Уточнить семантику кэша доступного остатка по фактическому runtime-коду.
 
-### Task 2: Ограниченное чтение файлов, CLI и документация
+### Задача 2: ограниченное чтение, CLI и документация
 
-**Files:**
-- Modify: `services/legacy_migration_audit.py`
-- Create: `scripts/audit_legacy_migration.py`
-- Test: `tests/test_legacy_migration_audit.py`
-- Modify: `docs/RECOVERY.md`, `docs/ROADMAP.md`, `docs/TESTING.md`, `docs/CURRENT_STATE.md`, `docs/CHANGELOG.md`
+**Файлы:** сервис, `scripts/audit_legacy_migration.py`, тесты, `docs/RECOVERY.md`, `docs/ROADMAP.md`, `docs/TESTING.md`, `docs/CURRENT_STATE.md`, `docs/CHANGELOG.md`.
 
-**Interfaces:** CLI `python -m scripts.audit_legacy_migration --orders PATH --inventory PATH`; JSON only to stdout; exit `0` when sources were parsed (even if migration gate is blocked), `2` for source/argument errors. File reader enforces regular non-symlink file and 64 MiB maximum; report exposes source role, byte count and SHA-256, never path or filename.
+**Интерфейс:** `python -m scripts.audit_legacy_migration --orders PATH --inventory PATH`. Код завершения 0 означает, что источники удалось прочитать; 2 — ошибка аргументов или источника. Ни один код не разрешает импорт.
 
-- [x] Добавить тесты на JSON parsing, role+SHA report, symlink/size/malformed errors, отсутствие вывода sentinel values, неизменность входных байтов и подмену файла между проверкой и чтением.
-- [x] Убедиться, что новые тесты красные до реализации CLI/file reader.
-- [x] Реализовать чтение явных файлов из тех же байтов, для которых рассчитан SHA-256; не создавать каталоги и базы.
-- [x] Добавить документацию о режиме только чтения, запрете импорта, incident/manual gate и условиях будущего миграционного этапа.
-- [x] Запустить focused tests, полный `pytest -q`, compileall, repository checks, `git diff --check`.
-- [ ] Зафиксировать изменения отдельным коммитом; push только в новую рабочую ветку, открыть Draft PR и дождаться CI.
+- [x] Добавить тесты JSON, SHA-256, ссылок, лимита размера, повреждённых источников, приватности, неизменности байтов и гонок замены файла.
+- [x] Читать и хешировать одни и те же байты; отклонять повторные JSON-ключи и числа вне стандарта JSON.
+- [x] Добавить документацию о режиме чтения, запрете импорта, проверке инцидента и будущем миграционном gate.
+- [ ] Запустить focused tests, полную регрессию, compileall, проверки репозитория и `git diff --check`.
+- [ ] Зафиксировать отдельным коммитом, отправить рабочую ветку и открыть Draft PR; проверить завершившийся CI.

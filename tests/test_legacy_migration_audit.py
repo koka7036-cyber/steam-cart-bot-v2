@@ -20,7 +20,10 @@ def _заказы(*, состояние="completed", резерв=None, **пол
 
 
 def _инвентарь(*идентификаторы):
-    return {"games": {"Игра покупателя": {"Карточка": list(идентификаторы)}}}
+    return {
+        "games": {"Игра покупателя": {"Карточка": list(идентификаторы)}},
+        "total_cards": len(идентификаторы),
+    }
 
 
 def test_чистая_структура_возвращает_агрегаты_но_не_разрешает_импорт():
@@ -33,7 +36,13 @@ def test_чистая_структура_возвращает_агрегаты_�
     assert отчет.активных_заказов == 1
     assert отчет.заказов_с_резервом == 1
     assert отчет.единиц_инвентаря == 2
-    assert отчет.препятствия
+    assert set(отчет.препятствия) == {
+        "зарезервированная_единица_доступна_в_cache",
+        "идентичность_заказа_и_товара_не_подтверждена",
+        "источник_ledger_не_подтверждён",
+        "live_steam_inventory_не_сверен",
+        "импорт_в_sqlite_не_реализован",
+    }
     assert отчет.готово_к_импорту is False
     assert отчет.режим == "только_проверка"
 
@@ -44,16 +53,16 @@ def test_неизвестное_состояние_заказа_закрывае
     assert "неизвестное_состояние_заказа" in отчет.препятствия
 
 
-@pytest.mark.parametrize("инвентарь", [
-    _инвентарь("12345", "12345"),
-    _инвентарь("asset-secret"),
-    {"games": []},
+@pytest.mark.parametrize(("инвентарь", "ожидаемое_препятствие"), [
+    (_инвентарь("12345", "12345"), "дубликат_asset_id"),
+    (_инвентарь("asset-secret"), "некорректный_asset_id"),
+    ({"games": []}, "неподдерживаемая_структура_инвентаря"),
 ])
-def test_повреждение_инвентаря_закрывает_проверку(инвентарь):
+def test_повреждение_инвентаря_закрывает_проверку(инвентарь, ожидаемое_препятствие):
     отчет = проверить_структуры({"orders": {}}, инвентарь)
 
     assert not отчет.готово_к_импорту
-    assert отчет.препятствия
+    assert ожидаемое_препятствие in отчет.препятствия
 
 
 def test_несовпадение_счётчика_инвентаря_закрывает_проверку():
@@ -64,6 +73,32 @@ def test_несовпадение_счётчика_инвентаря_закры
     assert "счётчик_инвентаря_не_совпадает" in отчет.препятствия
 
 
+def test_корректный_пустой_снимок_не_создаёт_структурных_ошибок():
+    отчет = проверить_структуры({"orders": {}}, _инвентарь())
+
+    assert set(отчет.препятствия) == {
+        "источник_ledger_не_подтверждён",
+        "live_steam_inventory_не_сверен",
+        "импорт_в_sqlite_не_реализован",
+    }
+
+
+def test_отсутствие_зарезервированной_карты_в_доступном_cache_ожидаемо():
+    заказы = _заказы(состояние="reserved", резерв={"asset_ids": ["12345"]})
+
+    отчет = проверить_структуры(заказы, _инвентарь("67890"))
+
+    assert "зарезервированная_единица_доступна_в_cache" not in отчет.препятствия
+
+
+def test_зарезервированная_карта_в_доступном_cache_закрывает_сверку():
+    заказы = _заказы(состояние="reserved", резерв={"asset_ids": ["12345"]})
+
+    отчет = проверить_структуры(заказы, _инвентарь("12345"))
+
+    assert "зарезервированная_единица_доступна_в_cache" in отчет.препятствия
+
+
 def test_отчёт_явно_фиксирует_что_live_источники_не_подтверждены():
     отчет = проверить_структуры({"orders": {}}, _инвентарь())
 
@@ -71,13 +106,24 @@ def test_отчёт_явно_фиксирует_что_live_источники_�
     assert "live_steam_inventory_не_сверен" in отчет.препятствия
 
 
-def test_дубли_резерва_и_пересечение_с_tombstone_закрывают_проверку():
+def test_двойной_резерв_одного_asset_id_закрывает_проверку():
     заказы = {"orders": {
         "first-secret": {"status": "reserved", "reservation": {"asset_ids": ["12345"]}},
         "second-secret": {"status": "delivery_uncertain", "reservation": {"asset_ids": ["12345"]}},
     }}
 
     отчет = проверить_структуры(заказы, _инвентарь("12345"))
+
+    assert "конфликт_резервов_или_списаний" in отчет.препятствия
+
+
+def test_резерв_и_tombstone_одного_asset_id_закрывают_проверку():
+    заказы = {"orders": {
+        "first": {"status": "reserved", "reservation": {"asset_ids": ["12345"]}},
+        "second": {"status": "completed", "consumed_asset_ids": ["12345"]},
+    }}
+
+    отчет = проверить_структуры(заказы, _инвентарь())
 
     assert "конфликт_резервов_или_списаний" in отчет.препятствия
 
@@ -91,8 +137,71 @@ def test_списанные_единицы_проверяются_на_пере�
     assert "списанная_единица_присутствует_в_инвентаре" in отчет.препятствия
 
 
+def test_повтор_tombstone_в_общем_списке_и_заказе_допустим():
+    заказы = {"orders": {
+        "first": {"status": "completed", "consumed_asset_ids": ["12345"]},
+    }, "consumed_asset_ids": ["12345"]}
+
+    отчет = проверить_структуры(заказы, _инвентарь())
+
+    assert "конфликт_резервов_или_списаний" not in отчет.препятствия
+
+
+def test_две_записи_заказов_не_могут_списать_одну_единицу():
+    заказы = {"orders": {
+        "first": {"status": "completed", "consumed_asset_ids": ["12345"]},
+        "second": {"status": "completed", "consumed_asset_ids": ["12345"]},
+    }, "consumed_asset_ids": ["12345"]}
+
+    отчет = проверить_структуры(заказы, _инвентарь())
+
+    assert "конфликт_резервов_или_списаний" in отчет.препятствия
+
+
+def test_неизвестный_статус_не_прячет_его_резерв_и_tombstone():
+    заказы = {"orders": {
+        "unknown": {
+            "status": "unexpected", "consumed_asset_ids": ["12345"],
+            "reservation": {"asset_ids": ["67890"]},
+        },
+        "completed": {"status": "completed", "consumed_asset_ids": ["12345"]},
+    }}
+
+    отчет = проверить_структуры(заказы, _инвентарь("67890"))
+
+    assert "неизвестное_состояние_заказа" in отчет.препятствия
+    assert "конфликт_резервов_или_списаний" in отчет.препятствия
+    assert "зарезервированная_единица_доступна_в_cache" in отчет.препятствия
+
+
 def test_активный_заказ_без_резерва_закрывает_проверку():
     отчет = проверить_структуры(_заказы(состояние="delivery_uncertain"), _инвентарь("12345"))
+
+    assert "активный_заказ_без_резерва" in отчет.препятствия
+
+
+def test_неверный_тип_причины_ручной_проверки_не_роняет_отчёт():
+    заказы = _заказы(состояние="review", manual_review_reason=["private"])
+
+    отчет = проверить_структуры(заказы, _инвентарь())
+
+    assert "некорректная_причина_ручной_проверки" in отчет.препятствия
+    assert "активный_заказ_без_резерва" not in отчет.препятствия
+
+
+def test_review_изза_нехватки_товара_может_быть_без_резерва():
+    отчет = проверить_структуры(
+        _заказы(состояние="review", manual_review_reason="inventory_unavailable"), _инвентарь()
+    )
+
+    assert "активный_заказ_без_резерва" not in отчет.препятствия
+
+
+@pytest.mark.parametrize("причина", ["wrong_recipient", "recipient_unverified"])
+def test_review_изза_непроверенного_получателя_требует_резерв(причина):
+    отчет = проверить_структуры(
+        _заказы(состояние="review", manual_review_reason=причина), _инвентарь()
+    )
 
     assert "активный_заказ_без_резерва" in отчет.препятствия
 
@@ -116,7 +225,7 @@ def test_отсутствующая_обертка_orders_не_трактует�
     assert "неподдерживаемая_структура_ledger" in отчет.препятствия
 
 
-def test_cli_выводит_только_агрегаты_и_fingerprint_не_меняя_источники(tmp_path, monkeypatch, capsys):
+def test_cli_выводит_агрегаты_и_контрольные_суммы_не_меняя_источники(tmp_path, monkeypatch, capsys):
     from scripts.audit_legacy_migration import main
 
     закрытая_папка = tmp_path / "private-path-sentinel"
@@ -187,7 +296,7 @@ def test_cli_отклоняет_символическую_ссылку(tmp_path
     assert str(tmp_path) not in вывод.out + вывод.err
 
 
-def test_reader_rejects_duplicate_json_keys_without_leaking_key(tmp_path):
+def test_читатель_отклоняет_повторные_ключи_json_не_раскрывая_их(tmp_path):
     from services.legacy_migration_audit import (
         ОшибкаИсточникаМиграции,
         прочитать_json_источник,
@@ -202,7 +311,7 @@ def test_reader_rejects_duplicate_json_keys_without_leaking_key(tmp_path):
     assert "private-order-id" not in str(ошибка.value)
 
 
-def test_reader_rejects_source_above_configured_limit(tmp_path, monkeypatch):
+def test_читатель_отклоняет_источник_выше_лимита(tmp_path, monkeypatch):
     from services import legacy_migration_audit
 
     путь = tmp_path / "orders.json"
@@ -213,7 +322,7 @@ def test_reader_rejects_source_above_configured_limit(tmp_path, monkeypatch):
         legacy_migration_audit.прочитать_json_источник(путь, "orders")
 
 
-def test_reader_rejects_source_changed_during_read(tmp_path, monkeypatch):
+def test_читатель_отклоняет_изменение_источника_во_время_чтения(tmp_path, monkeypatch):
     import os
     from types import SimpleNamespace
 
@@ -242,7 +351,100 @@ def test_reader_rejects_source_changed_during_read(tmp_path, monkeypatch):
         legacy_migration_audit.прочитать_json_источник(путь, "orders")
 
 
-def test_reader_rejects_path_replaced_between_lstat_and_open(tmp_path, monkeypatch):
+def test_читатель_отклоняет_атомарную_подмену_пути_во_время_чтения(tmp_path, monkeypatch):
+    from services import legacy_migration_audit
+
+    путь = tmp_path / "orders.json"
+    подмена = tmp_path / "replacement.json"
+    путь.write_text(json.dumps(_заказы()), encoding="utf-8")
+    подмена.write_text(json.dumps({"orders": {"second": {"status": "completed"}}}), encoding="utf-8")
+    исходный_lstat = Path.lstat
+    вызовы = 0
+
+    def меняющийся_lstat(объект):
+        nonlocal вызовы
+        if объект == путь:
+            вызовы += 1
+            if вызовы > 1:
+                return исходный_lstat(подмена)
+        return исходный_lstat(объект)
+
+    monkeypatch.setattr(Path, "lstat", меняющийся_lstat)
+
+    with pytest.raises(legacy_migration_audit.ОшибкаИсточникаМиграции):
+        legacy_migration_audit.прочитать_json_источник(путь, "orders")
+
+
+def test_читатель_отклоняет_ссылку_в_родительском_каталоге(tmp_path):
+    from services import legacy_migration_audit
+
+    настоящая_папка = tmp_path / "real"
+    настоящая_папка.mkdir()
+    путь = настоящая_папка / "orders.json"
+    путь.write_text(json.dumps(_заказы()), encoding="utf-8")
+    псевдоним = tmp_path / "alias"
+    try:
+        псевдоним.symlink_to(настоящая_папка, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Создание symlink каталога недоступно в текущей Windows-среде")
+
+    with pytest.raises(legacy_migration_audit.ОшибкаИсточникаМиграции):
+        legacy_migration_audit.прочитать_json_источник(псевдоним / "orders.json", "orders")
+
+
+def test_читатель_отклоняет_нестандартные_числа_json(tmp_path):
+    from services import legacy_migration_audit
+
+    путь = tmp_path / "orders.json"
+    путь.write_text('{"orders":{},"unexpected":NaN}', encoding="utf-8")
+
+    with pytest.raises(legacy_migration_audit.ОшибкаИсточникаМиграции):
+        legacy_migration_audit.прочитать_json_источник(путь, "orders")
+
+
+def test_cli_безопасно_обрабатывает_ошибку_раскрытия_home(tmp_path, monkeypatch, capsys):
+    from scripts.audit_legacy_migration import main
+    from services import legacy_migration_audit
+
+    путь = tmp_path / "private-home-path"
+    исходное_expanduser = Path.expanduser
+
+    def ошибочное_expanduser(объект):
+        if объект == путь:
+            raise RuntimeError("private-home-path")
+        return исходное_expanduser(объект)
+
+    monkeypatch.setattr(Path, "expanduser", ошибочное_expanduser)
+    with pytest.raises(legacy_migration_audit.ОшибкаИсточникаМиграции):
+        legacy_migration_audit.прочитать_json_источник(путь, "orders")
+
+    monkeypatch.setattr(sys, "argv", ["audit", "--orders", str(путь), "--inventory", str(путь)])
+    assert main() == 2
+    вывод = capsys.readouterr()
+    assert "private-home-path" not in вывод.out + вывод.err
+    assert "Traceback" not in вывод.err
+
+
+def test_cli_скрывает_значения_ошибочных_аргументов(tmp_path, monkeypatch, capsys):
+    from scripts.audit_legacy_migration import main
+
+    путь_заказов = tmp_path / "orders.json"
+    путь_инвентаря = tmp_path / "inventory.json"
+    путь_заказов.write_text(json.dumps(_заказы()), encoding="utf-8")
+    путь_инвентаря.write_text(json.dumps(_инвентарь()), encoding="utf-8")
+    поддельный_путь = str(tmp_path / "private-argument-path")
+    monkeypatch.setattr(sys, "argv", [
+        "audit_legacy_migration", "--orders", str(путь_заказов),
+        "--inventory", str(путь_инвентаря), поддельный_путь,
+    ])
+
+    assert main() == 2
+    вывод = capsys.readouterr()
+    assert поддельный_путь not in вывод.out + вывод.err
+    assert str(tmp_path) not in вывод.out + вывод.err
+
+
+def test_читатель_отклоняет_подмену_пути_между_lstat_и_open(tmp_path, monkeypatch):
     from services import legacy_migration_audit
 
     путь = tmp_path / "orders.json"

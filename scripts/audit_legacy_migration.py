@@ -13,13 +13,29 @@ from services.legacy_migration_audit import (
 )
 
 
+class ОшибкаАргументовКоманды(ValueError):
+    """Введённые параметры CLI нельзя безопасно обработать."""
+
+
+class _БезопасныйРазборщик(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise ОшибкаАргументовКоманды("Неверные параметры команды")
+
+
 def main() -> int:
-    разборщик = argparse.ArgumentParser(
+    разборщик = _БезопасныйРазборщик(
         description="Проверить структуру FunPay ledger и Steam inventory cache без записи и импорта."
     )
     разборщик.add_argument("--orders", required=True, help="Явный путь к FunPay order ledger JSON")
     разборщик.add_argument("--inventory", required=True, help="Явный путь к Steam inventory cache JSON")
-    аргументы = разборщик.parse_args()
+    try:
+        аргументы = разборщик.parse_args()
+    except ОшибкаАргументовКоманды:
+        print(
+            json.dumps({"ошибка": "Параметры команды заданы неверно."}, ensure_ascii=False),
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         заказы, метаданные_заказов = прочитать_json_источник(аргументы.orders, "orders")
