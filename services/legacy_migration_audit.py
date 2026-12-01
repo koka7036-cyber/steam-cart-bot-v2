@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sqlite3
 from typing import Any
 
 
@@ -63,6 +64,88 @@ class ОтчётPlayerok:
     всего_заказов: int
     ожидающих_receipt: int
     препятствия: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ОтчётСверкиSQLite:
+    """Сверка агрегатов и точных FunPay order IDs с изолированным SQLite snapshot."""
+
+    проверено: bool
+    совпало_заказов: int
+    отсутствует_в_sqlite: int
+    лишних_в_sqlite: int
+    совпало_резервов: int
+    расхождений_резервов: int
+    единиц_sqlite: int
+    препятствия: tuple[str, ...]
+
+
+def сверить_со_sqlite_snapshot(заказы: object, путь: str | Path) -> ОтчётСверкиSQLite:
+    """Сравнить FunPay order IDs и количество зарезервированных asset IDs с SQLite.
+
+    База открывается immutable/read-only и не мигрируется. Asset ID не сравниваются
+    с unit_id: их соответствие не определено контрактом проекта.
+    """
+    препятствия: list[str] = []
+    legacy = заказы.get("orders") if isinstance(заказы, Mapping) else None
+    if not isinstance(legacy, Mapping):
+        return ОтчётСверкиSQLite(False, 0, 0, 0, 0, 0, 0, ("неподдерживаемая_структура_ledger",))
+    expected_orders = {str(key) for key in legacy}
+    expected_reservations: dict[str, int] = {}
+    for order_id, record in legacy.items():
+        if not isinstance(record, Mapping):
+            continue
+        reservation = record.get("reservation")
+        if isinstance(reservation, Mapping):
+            assets = _список_активов(reservation.get("asset_ids"))
+            if assets is not None:
+                expected_reservations[str(order_id)] = len(assets)
+
+    try:
+        db_path = Path(путь).expanduser()
+        if not db_path.is_absolute() or db_path.is_symlink() or not db_path.is_file():
+            raise ValueError
+        if Path(str(db_path) + "-wal").exists() or Path(str(db_path) + "-shm").exists():
+            препятствия.append("sqlite_snapshot_сопровождается_wal_или_shm")
+            return ОтчётСверкиSQLite(False, 0, 0, 0, 0, 0, 0, tuple(препятствия))
+        uri = db_path.resolve().as_uri() + "?mode=ro&immutable=1"
+        connection = sqlite3.connect(uri, uri=True, timeout=2)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"orders", "reservations", "inventory_units"}.issubset(tables):
+            raise ValueError
+        sqlite_orders = {row[0] for row in connection.execute(
+            "SELECT order_id FROM orders WHERE platform='FunPay'")}
+        sqlite_reservations = {row[0]: row[1] for row in connection.execute(
+            "SELECT order_id, quantity FROM reservations WHERE order_platform='FunPay'")}
+        unit_count = int(connection.execute("SELECT COUNT(*) FROM inventory_units").fetchone()[0])
+        integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+        connection.close()
+        if integrity != "ok":
+            препятствия.append("sqlite_snapshot_не_прошёл_quick_check")
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        return ОтчётСверкиSQLite(False, 0, 0, 0, 0, 0, 0, ("sqlite_snapshot_недоступен_или_неподдерживаем",))
+
+    matched_orders = expected_orders & sqlite_orders
+    matched_reservations = sum(
+        1 for order_id, quantity in expected_reservations.items()
+        if sqlite_reservations.get(order_id) == quantity
+    )
+    reservation_mismatches = sum(
+        1 for order_id, quantity in expected_reservations.items()
+        if sqlite_reservations.get(order_id) != quantity
+    ) + sum(1 for order_id in sqlite_reservations if order_id not in expected_reservations)
+    if expected_orders != sqlite_orders:
+        препятствия.append("идентификаторы_funpay_заказов_расходятся")
+    if reservation_mismatches:
+        препятствия.append("количество_или_идентичность_резервов_расходится")
+    препятствия.append("соответствие_asset_id_и_sqlite_unit_id_не_задано")
+    return ОтчётСверкиSQLite(
+        True, len(matched_orders), len(expected_orders - sqlite_orders),
+        len(sqlite_orders - expected_orders), matched_reservations,
+        reservation_mismatches, unit_count, tuple(dict.fromkeys(препятствия)),
+    )
 
 
 def _объект_json_без_дублей(пары: list[tuple[str, Any]]) -> dict[str, Any]:

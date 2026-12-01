@@ -1,5 +1,12 @@
 # История изменений
 
+## 2026-12-01 — Сверять FunPay ledger с SQLite snapshot без записи
+
+- CLI получил необязательный `--sqlite-snapshot`: read-only immutable проверяет целостность базы, точные FunPay order IDs и количества резервов; WAL/SHM snapshot закрывается fail-closed.
+- Идентификаторы заказов не включаются в отчёт, `asset_id` не приравнивается к `unit_id`, импорт и cutover остаются недоступны.
+- Migration audit + backup/restore профиль: 60 passed; полная Python 3.12 регрессия: 2 050 passed, 2 skipped. Pyflakes, py_compile и `git diff --check` прошли; CI ожидается.
+- Откат — убрать CLI-параметр/сверку, тесты и соответствующую документацию; миграции базы и изменения runtime не выполнялись.
+
 ## 2026-12-01 — Проверять Playerok ledger в migration preflight
 
 - Добавлен необязательный источник `--playerok-orders`: проверяется существующим allowlist-нормализатором без записи; нестандартное или требующее изменения содержимое закрывает миграционную оценку.

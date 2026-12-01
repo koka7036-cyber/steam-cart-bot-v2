@@ -11,6 +11,7 @@ from services.legacy_migration_audit import (
     проверить_playerok_структуру,
     проверить_структуры,
     прочитать_json_источник,
+    сверить_со_sqlite_snapshot,
 )
 
 
@@ -31,6 +32,9 @@ def main() -> int:
     разборщик.add_argument("--inventory", required=True, help="Явный путь к Steam inventory cache JSON")
     разборщик.add_argument(
         "--playerok-orders", help="Дополнительный явный путь к Playerok order ledger JSON",
+    )
+    разборщик.add_argument(
+        "--sqlite-snapshot", help="Явный путь к закрытой checkpointed SQLite-копии для read-only сверки",
     )
     try:
         аргументы = разборщик.parse_args()
@@ -74,6 +78,8 @@ def main() -> int:
     }
     if метаданные_playerok is not None:
         отчет["источники"]["playerok_orders"] = asdict(метаданные_playerok)
+    if аргументы.sqlite_snapshot is not None:
+        отчет["sqlite_snapshot"] = asdict(сверить_со_sqlite_snapshot(заказы, аргументы.sqlite_snapshot))
     print(json.dumps(отчет, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 

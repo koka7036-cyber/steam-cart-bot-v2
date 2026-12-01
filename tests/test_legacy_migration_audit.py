@@ -9,7 +9,9 @@ import sys
 
 import pytest
 
-from services.legacy_migration_audit import проверить_playerok_структуру, проверить_структуры
+from services.legacy_migration_audit import (
+    проверить_playerok_структуру, проверить_структуры, сверить_со_sqlite_snapshot,
+)
 
 
 def _заказы(*, состояние="completed", резерв=None, **поля):
@@ -45,6 +47,75 @@ def test_чистая_структура_возвращает_агрегаты_�
     }
     assert отчет.готово_к_импорту is False
     assert отчет.режим == "только_проверка"
+
+
+def test_sqlite_snapshot_read_only_сверяет_funpay_ids_резервы_и_не_меняет_базу(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "snapshot.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE orders(platform TEXT, order_id TEXT, PRIMARY KEY(platform, order_id));
+        CREATE TABLE reservations(order_platform TEXT, order_id TEXT, quantity INTEGER);
+        CREATE TABLE inventory_units(unit_id TEXT PRIMARY KEY);
+        INSERT INTO orders VALUES ('FunPay', 'fp-1');
+        INSERT INTO reservations VALUES ('FunPay', 'fp-1', 2);
+        INSERT INTO inventory_units VALUES ('unit-private');
+    """)
+    connection.commit()
+    before = path.read_bytes()
+    legacy = {"orders": {"fp-1": {
+        "status": "reserved", "reservation": {"asset_ids": ["123", "456"]},
+    }}}
+
+    report = сверить_со_sqlite_snapshot(legacy, path)
+
+    assert report.проверено is True
+    assert report.совпало_заказов == 1
+    assert report.совпало_резервов == 1
+    assert report.единиц_sqlite == 1
+    assert "соответствие_asset_id_и_sqlite_unit_id_не_задано" in report.препятствия
+    assert path.read_bytes() == before
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
+    connection.close()
+
+
+def test_sqlite_snapshot_reports_identity_mismatches_without_exposing_ids(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "snapshot.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE orders(platform TEXT, order_id TEXT);
+        CREATE TABLE reservations(order_platform TEXT, order_id TEXT, quantity INTEGER);
+        CREATE TABLE inventory_units(unit_id TEXT);
+        INSERT INTO orders VALUES ('FunPay', 'other-private-order');
+    """)
+    connection.commit()
+    connection.close()
+
+    report = сверить_со_sqlite_snapshot({"orders": {"secret-order": {
+        "reservation": {"asset_ids": ["123"]},
+    }}}, path)
+    rendered = json.dumps(asdict(report), ensure_ascii=False)
+
+    assert report.проверено is True
+    assert report.отсутствует_в_sqlite == 1
+    assert report.лишних_в_sqlite == 1
+    assert report.расхождений_резервов == 1
+    assert "secret-order" not in rendered
+    assert "other-private-order" not in rendered
+
+
+def test_sqlite_snapshot_rejects_wal_database_and_invalid_file(tmp_path):
+    path = tmp_path / "snapshot.sqlite3"
+    path.write_bytes(b"not a database")
+    (tmp_path / "snapshot.sqlite3-wal").write_bytes(b"")
+
+    report = сверить_со_sqlite_snapshot({"orders": {}}, path)
+
+    assert report.проверено is False
+    assert report.препятствия == ("sqlite_snapshot_сопровождается_wal_или_shm",)
 
 
 def test_неизвестное_состояние_заказа_закрывает_проверку():
@@ -340,6 +411,36 @@ def test_cli_не_считает_пустой_playerok_путь_как_отсу�
     assert main() == 2
     output = capsys.readouterr()
     assert "ошибка" in json.loads(output.err)
+
+
+def test_cli_добавляет_read_only_sqlite_snapshot_сверку(tmp_path, monkeypatch, capsys):
+    import sqlite3
+    from scripts.audit_legacy_migration import main
+
+    orders = tmp_path / "orders.json"
+    inventory = tmp_path / "inventory.json"
+    snapshot = tmp_path / "snapshot.sqlite3"
+    orders.write_text(json.dumps({"orders": {"fp-order": {"status": "completed"}}}), encoding="utf-8")
+    inventory.write_text(json.dumps(_инвентарь()), encoding="utf-8")
+    connection = sqlite3.connect(snapshot)
+    connection.executescript("""
+        CREATE TABLE orders(platform TEXT, order_id TEXT);
+        CREATE TABLE reservations(order_platform TEXT, order_id TEXT, quantity INTEGER);
+        CREATE TABLE inventory_units(unit_id TEXT);
+        INSERT INTO orders VALUES ('FunPay', 'fp-order');
+    """)
+    connection.commit()
+    connection.close()
+    monkeypatch.setattr(sys, "argv", [
+        "audit_legacy_migration", "--orders", str(orders), "--inventory", str(inventory),
+        "--sqlite-snapshot", str(snapshot),
+    ])
+
+    assert main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["sqlite_snapshot"]["проверено"] is True
+    assert report["sqlite_snapshot"]["совпало_заказов"] == 1
+    assert report["готово_к_импорту"] is False
 
 
 def test_synthetic_backup_restore_сохраняет_источники_для_preflight(tmp_path, monkeypatch, capsys):

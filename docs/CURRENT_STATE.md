@@ -3,6 +3,13 @@
 > Актуальный live-срез: 2026-12-01. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
+## Read-only сравнение FunPay ledger с SQLite snapshot — 2026-12-01
+
+- CLI получил необязательный `--sqlite-snapshot`: явно указанный закрытый snapshot открывается только `mode=ro, immutable=1`, проверяется `quick_check`, сравниваются точные FunPay order IDs и количество зарезервированных asset IDs с reservation quantity.
+- WAL/SHM sidecars отклоняются, отчёт содержит только агрегаты и безопасные причины; база не мигрируется и не изменяется. Тесты подтверждают байтовую неизменность файла.
+- Внутренние SQLite unit IDs нельзя приравнять к Steam asset IDs без подтверждённого mapping; количество SQLite units выводится только как справочная величина. Импорт и cutover остаются запрещены.
+- Migration audit + backup/restore профиль: 60 passed; полная Python 3.12 регрессия: 2 050 passed, 2 skipped. Также прошли pyflakes затронутых Python-файлов, py_compile и `git diff --check`.
+
 ## Read-only preflight Playerok JSON-ledger — 2026-12-01
 
 - CLI предварительной миграционной проверки принимает необязательный `--playerok-orders`; источник читается только по явно заданному пути, SHA-256 считается для тех же разобранных байтов.
