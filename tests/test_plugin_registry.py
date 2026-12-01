@@ -48,6 +48,24 @@ def test_rejects_sensitive_permissions_by_default(право):
         РеестрМодулей().зарегистрировать(manifest(права=(право,)))
 
 
+@pytest.mark.parametrize("право", ["inventory.raw-write", "secrets.export", "unknown.permission"])
+def test_rejects_unrecognized_permissions_by_default(право):
+    with pytest.raises(ОшибкаМодуля, match="неподдерживаемые права"):
+        РеестрМодулей().зарегистрировать(manifest(права=(право,)))
+
+
+def test_accepts_known_read_permission():
+    registry = РеестрМодулей()
+    registry.зарегистрировать(manifest(права=("catalog.read",)))
+    assert registry.получить("catalog").права == ("catalog.read",)
+
+
+def test_accepts_explicitly_allowed_extension_permission():
+    registry = РеестрМодулей(разрешенные_права=frozenset({"custom.read"}))
+    registry.зарегистрировать(manifest(права=("custom.read",)))
+    assert registry.получить("catalog").права == ("custom.read",)
+
+
 def test_invalid_checksum_is_rejected():
     with pytest.raises(ОшибкаМодуля):
         manifest(контрольная_сумма="bad")
