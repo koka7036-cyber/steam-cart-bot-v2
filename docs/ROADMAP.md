@@ -528,6 +528,8 @@ Endpoint принимается только по HTTPS; HTTP и URL без host
 
 **Срез на 2026-12-01.** P0 safeguards и локальные механизмы каталога/склада, финансовой аналитики, ценообразования, мониторинга и очередей реализованы в read-only, dry-run или изолированном тестовом объёме. SQLite торговое ядро и Playerok snapshot consumer не подключены к production ledger/runtime. P3-02 частичен: каталог LittleFox read-only, есть журнал и изолированный HTTP-клиент с POST по умолчанию выключенным; он не подключён к runtime и не вызывался. Реальные закупки запрещены без отдельного разрешения; G-Engine и соединение HTTP-выдачи с ядром остаются незавершёнными. Это не означает готовность к live-приёмке.
 
+GitHub Security: Secret Scanning, push protection и Dependabot security updates включены в настройках публичного репозитория. CodeQL/Dependency Review workflows и Dependabot version-update расписание подготовлены в текущей рабочей ветке; их CI проверяется до интеграции. Версионные обновления Dependabot и еженедельный CodeQL schedule активируются только после попадания конфигурации в default branch. Защита `main` обязательными CI checks пока не включена.
+
 Текущий readiness — **NO-GO** по незакрытым доказательным и операционным gate:
 
 - FunPay order-to-lot identity не подтверждён: открытый issue [#133](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/133) фиксирует, что поддерживаемое событие содержит `OrderShortcut`, а кандидат lot ID выводится upstream из описания. Отдельно прочитанная модель полного заказа тоже не предоставляет подтверждённого lot ID; сырой payload и официальная схема endpoint не доступны для проверки. Нельзя связывать оплаченный заказ с товаром по тексту, подкатегории или Trade URL.
