@@ -10,7 +10,7 @@
 - Callback сохраняет каждое валидное нормализованное Playerok событие в существующий идемпотентный outbox, даже если legacy-запись не изменилась; это не теряет явный `ITEM_PAID` после `INITIAL_SYNC`.
 - Добавлен конкурентный тест: paid worker читает прежний snapshot и ждёт, refund worker фиксирует возврат, затем устаревший paid worker отклоняется. Проверены также истёкший claim, rollback транзакции и отсутствие резерва/выдачи при paid intake.
 - Профиль Playerok consumer/SQLite/catalog/catalog command/playerok replay: 176 passed. Полный Python 3.12 набор: 2 076 passed, 2 skipped. `compileall` и `git diff --check` прошли. Целевой pyflakes для изменённых сервисов и тестов проходит; полный вызов pyflakes для `bot.py` сообщает два предупреждения на строках 993 и 3073 вне изменённых строк.
-- Изменения пока находятся в локальной ветке `codex/playerok-core-fencing-2026-12-02` от PR #174; review, commit, push и CI для нового SHA ещё не выполнены. `main`, рабочие ledger и внешние API не затрагивались.
+- Изменения опубликованы в Draft PR #174 коммитом `d7704da`. Независимое review не нашло блокирующих замечаний; GitHub Actions для этого SHA прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. `main`, рабочие ledger и внешние API не затрагивались.
 
 ## Read-only сравнение FunPay ledger с SQLite snapshot — 2026-12-01
 

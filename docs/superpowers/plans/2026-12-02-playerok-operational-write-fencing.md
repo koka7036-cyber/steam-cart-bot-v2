@@ -78,5 +78,5 @@
 - [x] Исправить выявленный review кейс stale revision при совпадающем `paid` state; независимая повторная проверка не нашла блокирующих замечаний.
 - [x] Повторный полный Python 3.12 набор после последней правки: 2 076 passed, 2 skipped.
 - [x] Провести независимый code review diff и устранить блокирующие замечания.
-- [ ] Выполнить commit и fast-forward push в head PR #174 без force push; проверить все GitHub Actions на обновлённом SHA.
+- [x] Выполнить commit `d7704da` и fast-forward push в head PR #174 без force push; GitHub Actions на этом SHA прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
 - [ ] Сохранить PR Draft, пока все проверки не завершены; `main` не изменять.
