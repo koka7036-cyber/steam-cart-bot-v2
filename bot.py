@@ -776,6 +776,7 @@ def funpay_ping_and_raise(force_raise=False, raise_lots=True):
     s, cfg, err = get_fp_session()
     if err:
         fp_state["online"] = False
+        fp_state["last_ping_monotonic"] = None
         fp_state["error"] = err
         return False, err
 
@@ -788,6 +789,7 @@ def funpay_ping_and_raise(force_raise=False, raise_lots=True):
         match = re.search(r'data-app-data="([^"]+)"', r.text)
         if not match:
             fp_state["online"] = False
+            fp_state["last_ping_monotonic"] = None
             fp_state["error"] = "Не удалось прочитать FunPay."
             return False, fp_state["error"]
 
@@ -797,6 +799,7 @@ def funpay_ping_and_raise(force_raise=False, raise_lots=True):
 
         if not user_id:
             fp_state["online"] = False
+            fp_state["last_ping_monotonic"] = None
             fp_state["error"] = "Неверный или устаревший golden_key!"
             return False, fp_state["error"]
 
@@ -903,6 +906,7 @@ def funpay_ping_and_raise(force_raise=False, raise_lots=True):
         return True, f"Онлайн активен (ID: {user_id})"
     except Exception as e:
         fp_state["online"] = False
+        fp_state["last_ping_monotonic"] = None
         logging.warning("FunPay connectivity check failed (%s)", type(e).__name__)
         fp_state["error"] = f"Ошибка связи с FunPay ({type(e).__name__})."
         return False, fp_state["error"]

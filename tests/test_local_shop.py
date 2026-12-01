@@ -13,8 +13,12 @@ from tests.fakes.local_shop import (
 )
 
 
-def событие(order_id: str, kind: str = "paid") -> СобытиеЗаказа:
-    order = Заказ("FakeMarket", order_id, "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, f"order:{order_id}")
+def событие(
+    order_id: str,
+    kind: str = "paid",
+    state: СостояниеЗаказа = СостояниеЗаказа.ОПЛАЧЕН,
+) -> СобытиеЗаказа:
+    order = Заказ("FakeMarket", order_id, "steam-set", 1, state, f"order:{order_id}")
     event = ТорговоеСобытие(
         "FakeMarket", f"event:{order_id}:{kind}", kind, f"event:{order_id}:{kind}", order_id
     )
@@ -46,10 +50,116 @@ def test_duplicate_paid_event_delivers_once_and_consumes_reserved_unit(tmp_path)
     assert store.проверить_целостность().здорово is True
 
 
+def test_payment_pending_does_not_reserve_and_later_paid_event_delivers(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    pending = событие("payment-flow", "payment_pending", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
+    market.добавить(pending)
+
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    assert store.получить_заказ("FakeMarket", "payment-flow") is None
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+    assert delivery.вызовы == 0
+
+    market.добавить(событие("payment-flow", "paid", СостояниеЗаказа.ОПЛАЧЕН))
+    assert shop.обработать_следующее() == "delivered"
+    assert store.получить_заказ("FakeMarket", "payment-flow") is not None
+    assert store.свободные_единицы("steam-set") == ()
+    assert delivery.вызовы == 1
+
+
+def test_payment_pending_for_paid_order_goes_to_manual_review(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("contradictory-payment", "payment_pending", СостояниеЗаказа.ОПЛАЧЕН))
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.получить_заказ("FakeMarket", "contradictory-payment") is None
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+    assert delivery.вызовы == 0
+
+
+@pytest.mark.parametrize("state", [СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, СостояниеЗаказа.В_ОБРАБОТКЕ])
+def test_paid_snapshot_cannot_deliver_even_if_reservation_already_exists(tmp_path, state):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("reserved-unpaid")
+    reserve = store.создать(paid.заказ, 1)
+    conflicting = СобытиеЗаказа(
+        ТорговоеСобытие("FakeMarket", f"event:reserved-unpaid:{state.value}", "paid",
+                        f"event:reserved-unpaid:{state.value}", "reserved-unpaid"),
+        Заказ("FakeMarket", "reserved-unpaid", "steam-set", 1, state, "order:reserved-unpaid"),
+    )
+    market.добавить(conflicting)
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.получить_резерв(reserve.идентификатор).состояние.value == "reserved"
+    assert store.получить_выдачу_заказа("FakeMarket", "reserved-unpaid") is None
+    assert delivery.вызовы == 0
+
+
+def test_queued_pending_then_paid_events_use_their_own_order_snapshots(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    pending = событие("queued-payment-flow", "payment_pending", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
+    paid = событие("queued-payment-flow", "paid", СостояниеЗаказа.ОПЛАЧЕН)
+    market.добавить(pending)
+    market.добавить(paid)
+
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    assert shop.обработать_следующее() == "delivered"
+    assert delivery.вызовы == 1
+
+
+def test_late_pending_after_delivery_goes_to_manual_review(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("late-pending"))
+    assert shop.обработать_следующее() == "delivered"
+    market.повторить(событие("late-pending", "payment_pending", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ))
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert delivery.вызовы == 1
+
+
+@pytest.mark.parametrize("transition", ["processed", "manual_review", "deferred"])
+def test_expired_event_lease_is_reported_as_claim_lost(tmp_path, monkeypatch, transition):
+    now = [100.0]
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3", clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(
+        событие(
+            f"lease-{transition}",
+            "payment_pending" if transition != "deferred" else "unsupported",
+            СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ,
+        )
+    )
+    finalize = {
+        "processed": "завершить_событие",
+        "manual_review": "отправить_событие_на_проверку",
+        "deferred": "отложить_событие",
+    }[transition]
+
+    original_claim = store.забрать_события
+
+    def claim_then_expire(*args, **kwargs):
+        claims = original_claim(*args, **kwargs)
+        now[0] += 61.0
+        return claims
+
+    original_finalize = getattr(store, finalize)
+
+    monkeypatch.setattr(store, "забрать_события", claim_then_expire)
+    monkeypatch.setattr(store, finalize, original_finalize)
+
+    assert shop.обработать_следующее() == "аренда_события_утеряна"
+    assert delivery.вызовы == 0
+
+
 def test_cancel_before_reservation_leaves_inventory_available(tmp_path):
     store, market, _, shop = магазин(tmp_path / "shop.sqlite3")
     store.добавить_единицы("steam-set", ["fake-asset"])
-    market.добавить(событие("cancelled-order", "cancelled"))
+    market.добавить(событие("cancelled-order", "cancelled", СостояниеЗаказа.ОТМЕНЁН))
 
     assert shop.обработать_следующее() == "отмена_без_резерва"
     assert store.свободные_единицы("steam-set") == ("fake-asset",)
@@ -60,7 +170,7 @@ def test_confirmed_refund_before_delivery_releases_reservation(tmp_path):
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("refund-order")
     reserve = store.создать(paid.заказ, 1)
-    market.добавить(событие("refund-order", "refunded"))
+    market.добавить(событие("refund-order", "refunded", СостояниеЗаказа.ВОЗВРАТ))
 
     assert shop.обработать_следующее() == "резерв_освобождён"
     assert store.получить_резерв(reserve.идентификатор).состояние.value == "released"
@@ -72,7 +182,7 @@ def test_cancelled_reservation_is_released_and_late_paid_event_cannot_redeliver(
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("cancelled-order")
     reserve = store.создать(paid.заказ, 1)
-    market.добавить(событие("cancelled-order", "cancelled"))
+    market.добавить(событие("cancelled-order", "cancelled", СостояниеЗаказа.ОТМЕНЁН))
 
     assert shop.обработать_следующее() == "резерв_освобождён"
     market.повторить(paid)
@@ -86,9 +196,30 @@ def test_cancellation_after_delivery_intent_keeps_stock_locked(tmp_path):
     store.добавить_единицы("steam-set", ["fake-asset"])
     market.добавить(событие("uncertain-order"))
     assert shop.обработать_следующее() == "unknown"
-    market.добавить(событие("uncertain-order", "cancelled"))
+    market.добавить(событие("uncertain-order", "cancelled", СостояниеЗаказа.ОТМЕНЁН))
 
     assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.свободные_единицы("steam-set") == ()
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "cancelled",
+        "refunded",
+    ],
+)
+def test_contradictory_cancel_or_refund_does_not_release_reservation(
+    tmp_path, kind,
+):
+    store, market, _, shop = магазин(tmp_path / f"{kind}.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие(f"contradictory-{kind}")
+    reserve = store.создать(paid.заказ, 1)
+    market.добавить(событие(f"contradictory-{kind}", kind))
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert store.получить_резерв(reserve.идентификатор).состояние.value == "reserved"
     assert store.свободные_единицы("steam-set") == ()
 
 
@@ -142,7 +273,7 @@ def test_confirmed_delivery_is_not_repeated_when_queue_ack_is_lost(tmp_path):
     acknowledge = shop.очередь.завершить
     shop.очередь.завершить = lambda task: False
 
-    assert shop.обработать_следующее() == "delivered"
+    assert shop.обработать_следующее() == "аренда_события_утеряна"
     assert delivery.вызовы == 1
     shop.очередь.завершить = acknowledge
 
@@ -231,3 +362,52 @@ def test_funpay_and_playerok_cannot_reserve_the_same_last_unit_concurrently(tmp_
     ) == 1
     assert first_store.проверить_целостность().здорово is True
     assert first_store.свободные_единицы("steam-set") == ()
+
+
+def test_restart_after_delivery_result_before_receipt_ack_does_not_send_twice(tmp_path):
+    path = tmp_path / "shop.sqlite3"
+    now = [100.0]
+    store, market, delivery, shop = магазин(path, clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("crash-after-result")
+    market.добавить(paid)
+
+    def crash_before_ack(*_args, **_kwargs):
+        raise RuntimeError("synthetic crash before receipt ack")
+
+    store.завершить_событие = crash_before_ack
+    with pytest.raises(RuntimeError, match="synthetic crash"):
+        shop.обработать_следующее()
+    assert delivery.вызовы == 1
+    assert store.получить_выдачу_заказа("FakeMarket", "crash-after-result").состояние is СостояниеВыдачи.ВЫПОЛНЕНА
+
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    now[0] = 161.0
+    assert restarted_store.восстановить_прерванные_события() == 1
+    restarted_market.повторить(paid)
+
+    assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
+    assert delivery.вызовы == 1
+    assert restarted_delivery.вызовы == 0
+
+
+def test_paid_event_with_different_idempotency_key_after_delivery_needs_review(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "shop.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    market.добавить(событие("delivered-key-conflict"))
+    assert shop.обработать_следующее() == "delivered"
+
+    conflicting = событие("delivered-key-conflict")
+    different_key = СобытиеЗаказа(
+        ТорговоеСобытие(
+            "FakeMarket", "event:delivered-key-conflict:second-paid", "paid",
+            "different-idempotency-key", "delivered-key-conflict",
+        ),
+        conflicting.заказ,
+    )
+    market.добавить(different_key)
+
+    assert shop.обработать_следующее() == "требуется_проверка"
+    assert delivery.вызовы == 1

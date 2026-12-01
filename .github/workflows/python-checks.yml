@@ -2,7 +2,6 @@ name: Python checks
 
 on:
   pull_request:
-    branches: [main, "feature/**"]
   push:
     branches: [main, "feature/**", "codex/**", "telegram-controlled-windows-autostart"]
 

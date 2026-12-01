@@ -21,6 +21,7 @@ from services.trading_core import (
     СостояниеВыдачи,
     ТорговоеСобытие,
 )
+from supplier_model import ПоставщикТолькоЧтение, ТоварПоставщика
 
 
 @dataclass(frozen=True)
@@ -35,17 +36,23 @@ class ЛокальнаяПлощадка:
     def __init__(self) -> None:
         self._события: deque[СобытиеЗаказа] = deque()
         self._ошибка_опроса: RuntimeError | None = None
-        self._заказы: dict[tuple[str, str], Заказ] = {}
+        self._заказы: dict[tuple[str, str, str], Заказ] = {}
+        self._последние_заказы: dict[tuple[str, str], Заказ] = {}
 
     def добавить(self, событие: СобытиеЗаказа) -> None:
-        self._заказы[(событие.заказ.площадка, событие.заказ.идентификатор)] = событие.заказ
+        key = (событие.заказ.площадка, событие.заказ.идентификатор)
+        self._заказы[(*key, событие.событие.идентификатор)] = событие.заказ
+        self._последние_заказы[key] = событие.заказ
         self._события.append(событие)
 
     def повторить(self, событие: СобытиеЗаказа) -> None:
         self.добавить(событие)
 
-    def найти_заказ(self, площадка: str, заказ_id: str) -> Заказ | None:
-        return self._заказы.get((площадка, заказ_id))
+    def найти_заказ(self, площадка: str, заказ_id: str, event_id: str) -> Заказ | None:
+        return self._заказы.get((площадка, заказ_id, event_id))
+
+    def последний_заказ(self, площадка: str, заказ_id: str) -> Заказ | None:
+        return self._последние_заказы.get((площадка, заказ_id))
 
     def сорвать_следующий_опрос(self, ошибка: RuntimeError | None = None) -> None:
         self._ошибка_опроса = ошибка or TimeoutError("Локальный таймаут площадки")
@@ -55,6 +62,28 @@ class ЛокальнаяПлощадка:
             ошибка, self._ошибка_опроса = self._ошибка_опроса, None
             raise ошибка
         return self._события.popleft() if self._события else None
+
+
+class ЛокальныйПоставщик(ПоставщикТолькоЧтение):
+    """Fake каталога поставщика; не имеет методов покупки или изменения склада."""
+
+    def __init__(
+        self,
+        имя: str,
+        товары: tuple[ТоварПоставщика, ...] = (),
+        *,
+        ошибка: Exception | None = None,
+    ) -> None:
+        self.имя = имя
+        self._товары = tuple(товары)
+        self._ошибка = ошибка
+        self.вызовы = 0
+
+    def каталог(self) -> tuple[ТоварПоставщика, ...]:
+        self.вызовы += 1
+        if self._ошибка is not None:
+            raise self._ошибка
+        return self._товары
 
 
 class ЛокальнаяВыдача:
@@ -106,55 +135,140 @@ class ЛокальныйМагазин:
         if not claimed:
             return "повтор_игнорирован" if duplicate else "очередь_пуста"
         event = claimed[0]
-        order = self.площадка.найти_заказ(event.источник, event.заказ_id)
+        try:
+            return self._обработать_событие(event)
+        except КонфликтРезервирования as exc:
+            if "Аренда события истекла" in str(exc):
+                return "аренда_события_утеряна"
+            raise
+
+    def _обработать_событие(self, event: ТорговоеСобытие) -> str:
+        order = self.площадка.найти_заказ(
+            event.источник, event.заказ_id, event.идентификатор,
+        )
         if order is None and event.заказ_id:
-            order = self.хранилище.получить_заказ(event.источник, event.заказ_id)
-        if order is None:
-            self._на_проверку(event)
+            order = self.площадка.последний_заказ(event.источник, event.заказ_id)
+        operational_order = self.хранилище.получить_заказ(event.источник, event.заказ_id)
+        if (
+            event.тип == "paid"
+            and operational_order is not None
+            and operational_order.состояние in {
+                СостояниеЗаказа.ВЫДАН,
+                СостояниеЗаказа.ЗАВЕРШЁН,
+            }
+        ):
+            delivery = self.хранилище.получить_выдачу_заказа(event.источник, event.заказ_id)
+            if (
+                delivery is not None
+                and delivery.ключ_идемпотентности == event.ключ_идемпотентности
+                and order is not None
+                and order.товар_id == operational_order.товар_id
+                and order.количество == operational_order.количество
+                and order.состояние in {
+                    СостояниеЗаказа.ОПЛАЧЕН,
+                    СостояниеЗаказа.В_ОБРАБОТКЕ,
+                    СостояниеЗаказа.РЕЗЕРВ_СОЗДАН,
+                    СостояниеЗаказа.ВЫДАЁТСЯ,
+                }
+            ):
+                self._перевести_или_потерять(self._завершить(event))
+                return "повтор_игнорирован"
+        if operational_order is not None and operational_order.состояние in {
+            СостояниеЗаказа.ВЫДАН,
+            СостояниеЗаказа.ЗАВЕРШЁН,
+            СостояниеЗаказа.ОТМЕНЁН,
+            СостояниеЗаказа.ВОЗВРАТ,
+            СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА,
+            СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА,
+        }:
+            self._перевести_или_потерять(self._на_проверку(event))
             return "требуется_проверка"
+        if order is None:
+            order = operational_order
+        if order is None:
+            self._перевести_или_потерять(self._на_проверку(event))
+            return "требуется_проверка"
+        if event.тип == "payment_pending":
+            if (
+                order.состояние is not СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ
+                or operational_order is not None
+            ):
+                self._перевести_или_потерять(self._на_проверку(event))
+                return "требуется_проверка"
+            self._перевести_или_потерять(self._завершить(event))
+            return "ожидает_оплаты"
         if event.тип in {"cancelled", "refunded"}:
+            target = СостояниеЗаказа.ОТМЕНЁН if event.тип == "cancelled" else СостояниеЗаказа.ВОЗВРАТ
+            if order.состояние is not target:
+                self._перевести_или_потерять(self._на_проверку(event))
+                return "требуется_проверка"
             reserve = self.хранилище.получить_резерв_заказа(order.площадка, order.идентификатор)
             if reserve is None:
-                self._завершить(event)
+                self._перевести_или_потерять(self._завершить(event))
                 return "отмена_без_резерва"
-            target = СостояниеЗаказа.ОТМЕНЁН if event.тип == "cancelled" else СостояниеЗаказа.ВОЗВРАТ
             try:
                 self.хранилище.освободить_резерв(reserve.идентификатор, подтверждённое_состояние=target)
             except КонфликтРезервирования:
-                self._на_проверку(event)
+                self._перевести_или_потерять(self._на_проверку(event))
                 return "требуется_проверка"
-            self._завершить(event)
+            self._перевести_или_потерять(self._завершить(event))
             return "резерв_освобождён"
         if event.тип != "paid":
-            self._на_проверку(event)
+            self._перевести_или_потерять(self._на_проверку(event))
             return "событие_пропущено"
+        if operational_order is not None and (
+            operational_order.состояние in {
+                СостояниеЗаказа.ОТМЕНЁН,
+                СостояниеЗаказа.ВОЗВРАТ,
+                СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА,
+                СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА,
+                СостояниеЗаказа.ЗАВЕРШЁН,
+            }
+            or (
+                operational_order.состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+                and order.состояние is not СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+                and self.хранилище.получить_выдачу_заказа(
+                    event.источник, event.заказ_id,
+                ) is None
+            )
+        ):
+            self._перевести_или_потерять(self._на_проверку(event))
+            return "требуется_проверка"
+        if order.состояние not in {
+            СостояниеЗаказа.ОПЛАЧЕН,
+            СостояниеЗаказа.В_ОБРАБОТКЕ,
+            СостояниеЗаказа.РЕЗЕРВ_СОЗДАН,
+            СостояниеЗаказа.ВЫДАЁТСЯ,
+        }:
+            self._перевести_или_потерять(self._на_проверку(event))
+            return "требуется_проверка"
         try:
             reserve = self.хранилище.получить_резерв_заказа(order.площадка, order.идентификатор)
             if reserve is not None and reserve.состояние.value == "released":
-                self._на_проверку(event)
+                self._перевести_или_потерять(self._на_проверку(event))
                 return "требуется_проверка"
             if reserve is None:
                 reserve = self.хранилище.создать(order, order.количество)
         except НедостаточноЕдиниц:
-            self._отложить(event)
+            self._перевести_или_потерять(self._отложить(event))
             return "недостаточно_товара"
         except КонфликтРезервирования:
             # Заказ с уже сохранённым intent нельзя повторно направлять в выдачу.
             existing = self.хранилище.получить_выдачу_заказа(order.площадка, order.идентификатор)
             if existing is not None:
-                self._завершить(event)
+                self._перевести_или_потерять(self._завершить(event))
                 return "повтор_игнорирован"
-            self._на_проверку(event)
+            self._перевести_или_потерять(self._на_проверку(event))
             return "требуется_проверка"
         attempt, should_send = self.хранилище.начать_выдачу(
             order, reserve.идентификатор, event.ключ_идемпотентности
         )
         if not should_send:
-            self._завершить(event)
+            self._перевести_или_потерять(self._завершить(event))
             return "повтор_игнорирован"
         result = self.выдача.выполнить(attempt)
         self.хранилище.зафиксировать_результат_выдачи(result)
-        self._завершить(event)
+        self._перевести_или_потерять(self._завершить(event))
         return result.состояние.value
 
     def _завершить(self, event: ТорговоеСобытие) -> bool:
@@ -165,3 +279,8 @@ class ЛокальныйМагазин:
 
     def _отложить(self, event: ТорговоеСобытие) -> bool:
         return self.очередь.отложить(event)
+
+    @staticmethod
+    def _перевести_или_потерять(успешно: bool) -> None:
+        if not успешно:
+            raise КонфликтРезервирования("Аренда события истекла или передана другому обработчику")
