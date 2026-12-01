@@ -8,8 +8,9 @@
 - `run_bot()` запускает `PlayerokInboxWorker`: он пакетно сверяет durable inbox даже без нового callback, повторяет временные сбои согласно расписанию очереди и останавливается в `finally` при штатном завершении бота.
 - Legacy JSON ledger теперь содержит минимальный атомарный outbox (ID сделки, тип и нормализованный статус); receipt удаляется из outbox только после записи в SQLite inbox. Worker повторяет передачу после сбоя SQLite или ошибки подтверждения JSON, а детерминированный event ID защищает от дублирования.
 - Проверенные terminal-переходы startup recovery (`sent`, `confirmed`, `rolled_back`) добавляются в outbox под тем же ledger lock; worker обновляет read-only snapshot даже без нового callback.
+- Начальная синхронизация (`INITIAL_SYNC`) открытых сделок также попадает в минимальный outbox и read-only snapshot; покупатель не уведомляется, операционный заказ и резерв не создаются.
 - Consumer по-прежнему только сопоставляет событие с legacy-ledger/каталогом и обновляет CAS-снимок SQLite; он не создаёт торговый заказ, резерв, закупку или выдачу. Playerok монитор остаётся read-only, автовыдача выключена.
-- Проверки worker/outbox/recovery охватывают отказ SQLite, сбой сохранения JSON ack и terminal recovery без нового callback; профиль совместимости: 152 passed; полный Python 3.12: 2 038 passed, 2 skipped. Compileall, pyflakes изменённых модулей/тестов и `git diff --check` прошли.
+- Проверки worker/outbox/recovery охватывают отказ SQLite, сбой сохранения JSON ack, terminal recovery и первичную синхронизацию без уведомлений; профиль совместимости: 157 passed; полный Python 3.12: 2 040 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли.
 - Если не удалось записать сам legacy JSON, durable receipt создать невозможно; callback уведомляет администратора и рассчитывает на повторную доставку события площадкой.
 
 ## Повторные и противоречивые строки Steam offer — 2026-12-01

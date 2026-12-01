@@ -39,3 +39,18 @@ def test_playerok_chat_only_and_unknown_callbacks_are_not_order_events():
     assert нормализовать_playerok_событие({
         "deal_id": "deal-17", "event_type": "FUTURE_EVENT", "status": "paid",
     }) is None
+
+
+def test_playerok_initial_sync_becomes_a_minimal_stable_inbox_event():
+    callback = {
+        "deal_id": "deal-18", "event_type": "INITIAL_SYNC", "status": "paid",
+        "item_id": "listing-1", "item_name": "private title", "is_initial_sync": True,
+    }
+
+    event = нормализовать_playerok_событие(callback)
+
+    assert event is not None
+    assert event == нормализовать_playerok_событие(callback.copy())
+    assert event.тип == "initial_sync:paid"
+    assert event.заказ_id == "deal-18"
+    assert "private" not in repr(event)

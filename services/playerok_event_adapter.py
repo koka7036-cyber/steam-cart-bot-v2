@@ -11,7 +11,7 @@ from services.trading_core import ТорговоеСобытие
 _ТИПЫ_СОБЫТИЙ = {
     "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT", "DEAL_CONFIRMED",
     "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK", "DEAL_HAS_PROBLEM",
-    "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED",
+    "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED", "INITIAL_SYNC",
 }
 _СТАТУСЫ = {
     "paid", "pending", "sent", "confirmed", "rolled_back", "problem",

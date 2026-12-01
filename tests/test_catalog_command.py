@@ -411,6 +411,43 @@ def test_playerok_core_outbox_replay_is_idempotent_if_ack_save_fails(monkeypatch
     assert store.получить_резерв_заказа("Playerok", "deal-ack") is None
 
 
+def test_playerok_initial_sync_projects_open_deal_without_buyer_notification(monkeypatch, tmp_path):
+    from playerok_orders import load_orders, save_orders
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+    from services.trading_core import СостояниеЗаказа
+
+    outputs = _prepare(monkeypatch)
+    ledger_path = tmp_path / "playerok_orders.json"
+    core_path = tmp_path / "trading_core.sqlite3"
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    monkeypatch.setattr(bot, "PLAYEROK_ORDERS_FILE", ledger_path)
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(core_path))
+    monkeypatch.setattr(bot, "load_playerok_orders", load_orders)
+    monkeypatch.setattr(bot, "save_playerok_orders", save_orders)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+
+    result = bot.handle_playerok_event({
+        "event_type": "INITIAL_SYNC", "deal_id": "deal-sync", "status": "paid",
+        "item_id": "listing-1", "item_name": "Тестовый лот", "sets": 1,
+        "is_initial_sync": True,
+    })
+
+    store = SQLiteТорговоеХранилище(core_path)
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-sync")
+    assert result is None
+    assert snapshot is not None
+    assert snapshot.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert load_orders(ledger_path)["core_outbox"] == []
+    assert store.забрать_события(1, источник="Playerok") == ()
+    assert store.получить_заказ("Playerok", "deal-sync") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-sync") is None
+    assert not any("Новая сделка Playerok" in message for message in outputs)
+
+
 def test_catalog_quantity_and_price_updates_preserve_both_marketplace_bindings(monkeypatch):
     _prepare(monkeypatch)
     original = Product("p1", "cards", "Card", "local", "src", 10, 20, "RUB", 3,

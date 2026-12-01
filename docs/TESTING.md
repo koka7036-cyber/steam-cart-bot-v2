@@ -2,10 +2,10 @@
 
 ## Фоновая сверка Playerok inbox — 2026-12-01
 
-Worker обрабатывает durable receipts независимо от callback и использует существующие lease/fencing/retry очереди. Минимальный outbox в legacy JSON сохраняет receipt вместе с изменением заказа и очищается только после durable enqueue. Тесты покрывают недоступность SQLite, сбой JSON ack после успешного enqueue, безопасный повтор, отсутствие утечки chat message/trade URL и отсутствие operational order/reservation:
+Worker обрабатывает durable receipts независимо от callback и использует существующие lease/fencing/retry очереди. Минимальный outbox в legacy JSON сохраняет receipt вместе с изменением заказа и очищается только после durable enqueue. Первичная `INITIAL_SYNC` сверка обновляет read-only snapshot без уведомления покупателя и без operational order/reservation. Тесты покрывают недоступность SQLite, сбой JSON ack после успешного enqueue, безопасный повтор и отсутствие утечки chat message/trade URL:
 
 ```powershell
-py -3.12 -m pytest -q tests/test_playerok_orders.py tests/test_catalog_command.py tests/test_playerok_monitor.py tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_updater_deployment_manifest.py
+py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_catalog_command.py tests/test_playerok_monitor.py tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_updater_deployment_manifest.py
 ```
 
 Проверяется и наличие worker в составе обновления. Runtime Playerok/Steam API, Telegram polling и рабочие данные не запускаются.
