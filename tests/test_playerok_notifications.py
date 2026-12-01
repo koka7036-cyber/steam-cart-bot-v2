@@ -122,6 +122,67 @@ def test_notification_backlog_is_bounded_per_dispatch_pass(tmp_path):
     assert len(load_orders(path)["pending_notifications"]) == 15
 
 
+def test_deferred_notification_does_not_block_later_ready_notifications(tmp_path, monkeypatch):
+    from playerok_orders import defer_pending_notification
+
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+    enqueue_pending_notification(
+        ledger, notification_id="a" * 64, chat_id="42", text="Отложенное уведомление",
+    )
+    enqueue_pending_notification(
+        ledger, notification_id="b" * 64, chat_id="42", text="Готовое уведомление",
+    )
+    assert defer_pending_notification(ledger, "a" * 64, retry_after=2000) == 1
+    save_orders(ledger, path)
+    monkeypatch.setattr(time, "time", lambda: 1000)
+    sent = []
+
+    assert drain_pending(
+        path,
+        order_lock=threading.RLock(),
+        inbox_lock=threading.RLock(),
+        handler=lambda _event: True,
+        notification_handler=lambda item: sent.append(item["notification_id"]),
+    ) is True
+
+    assert sent == ["b" * 64]
+    remaining = load_orders(path)["pending_notifications"]
+    assert [item["notification_id"] for item in remaining] == ["a" * 64]
+
+
+def test_failed_notification_attempts_are_bounded_per_dispatch_pass(tmp_path, monkeypatch):
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+    for index in range(25):
+        enqueue_pending_notification(
+            ledger,
+            notification_id=f"{index + 1:064x}",
+            chat_id="42",
+            text=f"Ожидает отправки {index}",
+        )
+    save_orders(ledger, path)
+    monkeypatch.setattr(time, "time", lambda: 1000)
+    attempts = []
+
+    def fail(notification):
+        attempts.append(notification["notification_id"])
+        return False
+
+    assert drain_pending(
+        path,
+        order_lock=threading.RLock(),
+        inbox_lock=threading.RLock(),
+        handler=lambda _event: True,
+        notification_handler=fail,
+    ) is True
+
+    remaining = load_orders(path)["pending_notifications"]
+    assert len(attempts) == 10
+    assert len(remaining) == 25
+    assert all(item["retry_after"] == 1005 for item in remaining[:10])
+
+
 def test_notification_retry_delay_grows_and_has_a_fixed_cap():
     from playerok_inbox import _notification_retry_delay
 

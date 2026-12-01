@@ -525,6 +525,34 @@ def peek_pending_notification(ledger: dict) -> dict | None:
     return _sanitize_pending_notification(pending[0])
 
 
+def peek_due_pending_notification(ledger: dict, *, now: int) -> dict | None:
+    """Return the first notification whose persisted retry time has arrived."""
+    if not isinstance(now, int) or isinstance(now, bool) or now < 0:
+        raise ValueError("Invalid Playerok notification clock")
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    for entry in pending:
+        safe_entry = _sanitize_pending_notification(entry)
+        if safe_entry["retry_after"] <= now:
+            return safe_entry
+    return None
+
+
+def get_pending_notification(ledger: dict, notification_id: Any) -> dict | None:
+    """Return one queued notification by stable ID, regardless of FIFO position."""
+    if not isinstance(notification_id, str) or not re.fullmatch(r"[0-9a-f]{64}", notification_id):
+        raise ValueError("Invalid Playerok notification ID")
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    for entry in pending:
+        safe_entry = _sanitize_pending_notification(entry)
+        if safe_entry["notification_id"] == notification_id:
+            return safe_entry
+    return None
+
+
 def acknowledge_pending_notification(ledger: dict, notification_id: Any) -> bool:
     if not isinstance(notification_id, str) or not re.fullmatch(r"[0-9a-f]{64}", notification_id):
         raise ValueError("Invalid Playerok notification ID")

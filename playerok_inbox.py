@@ -11,9 +11,10 @@ from playerok_orders import (
     acknowledge_pending_event,
     enqueue_pending_event,
     defer_pending_notification,
+    get_pending_notification,
     load_orders,
+    peek_due_pending_notification,
     peek_pending_event,
-    peek_pending_notification,
     save_orders,
 )
 
@@ -61,18 +62,16 @@ def _drain_locked(
                 return False
             save_orders(ledger, path)
 
-    notifications_sent = 0
+    notifications_processed = 0
     while True:
         with order_lock:
             ledger = load_orders(path)
-            pending = peek_pending_notification(ledger)
+            pending = peek_due_pending_notification(ledger, now=int(time.time()))
         if pending is None:
             return True
         if notification_handler is None:
             return False
-        if pending["retry_after"] > int(time.time()):
-            return True
-        if notifications_sent >= MAX_NOTIFICATIONS_PER_PASS:
+        if notifications_processed >= MAX_NOTIFICATIONS_PER_PASS:
             logging.info(
                 "Очередь уведомлений Playerok превышает лимит обработки за проход; остаток сохранён"
             )
@@ -90,7 +89,7 @@ def _drain_locked(
             delay = _notification_retry_delay(attempts)
             with order_lock:
                 ledger = load_orders(path)
-                current = peek_pending_notification(ledger)
+                current = get_pending_notification(ledger, pending["notification_id"])
                 if current is None or current["notification_id"] != pending["notification_id"]:
                     return False
                 if defer_pending_notification(
@@ -105,17 +104,18 @@ def _drain_locked(
                 delivery_error,
                 delay,
             )
-            return True
+            notifications_processed += 1
+            continue
 
         with order_lock:
             ledger = load_orders(path)
-            current = peek_pending_notification(ledger)
+            current = get_pending_notification(ledger, pending["notification_id"])
             if current is None or current["notification_id"] != pending["notification_id"]:
                 return False
             if not acknowledge_pending_notification(ledger, pending["notification_id"]):
                 return False
             save_orders(ledger, path)
-        notifications_sent += 1
+        notifications_processed += 1
 
 
 def drain_pending(
