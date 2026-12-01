@@ -24,8 +24,8 @@
 - [x] Убедиться, что новые тесты падают на старой реализации: первичный RED-запуск завершился ошибкой импорта отсутствовавшего `acknowledge_pending_event`.
 - [x] Добавить строгие pure-функции очереди в `playerok_orders.py` и orchestrator `playerok_inbox.py`.
 - [x] Подключить callback к очереди, сохранить существующий `handle_playerok_event` как идемпотентный обработчик, выполнять drain перед запуском монитора.
-- [x] Обновить русскую документацию об at-least-once обработке, fail-closed и остаточном окне до первой durable записи.
+- [x] Обновить русскую документацию об at-least-once обработке, fail-closed и остаточном окне до первой надёжной записи.
 - [x] Завершить проверки перед публикацией. Playerok-профиль вместе с preflight: 249 passed. Полный набор на исходном Playerok checkout: 730 passed, 6 FAIL в несвязанных AST-тестах, которым не хватает test-only зависимостей (`load_verified_inventory_cache`, `build_admin_start_text`). Эти тесты и соответствующий production-код оставлены без изменений согласно Issue #72. `compileall`, `git diff --check` и pyflakes новых файлов/модуля очереди прошли; в `bot.py` остаются прежние предупреждения.
-- [ ] Commit/push в существующую Playerok-ветку, проверить GitHub Actions, обновить Draft PR #176.
+- [x] Выполнить commit/push в существующую Playerok-ветку и обновить Draft PR #176. На SHA `680cee2` GitHub Actions: Playerok SDK smoke и PowerShell syntax прошли; полный regression job завершился FAIL на 6 тестах вне Playerok scope, которые не изменялись согласно Issue #72.
 
 **Review focus:** crash после enqueue / после обработки / до ack; конкурирующие процессы; дубликаты статусов и сообщений; битый/неизвестный queue schema; переполнение; raw URL/текст/cookie; старт бота до завершения replay.
