@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from services.legacy_migration_audit import проверить_структуры
+from services.legacy_migration_audit import проверить_playerok_структуру, проверить_структуры
 
 
 def _заказы(*, состояние="completed", резерв=None, **поля):
@@ -252,6 +252,94 @@ def test_cli_выводит_агрегаты_и_контрольные_сумм�
     assert "private-path-sentinel" not in вывод
     assert путь_заказов.read_bytes() == байты_заказов
     assert путь_инвентаря.read_bytes() == байты_инвентаря
+
+
+def _playerok_ledger():
+    return {
+        "orders": {
+            "deal-private": {
+                "deal_id": "deal-private", "platform_status": "paid",
+                "fulfillment_status": "awaiting_trade_url", "item_id": "listing-1",
+                "item_name": "Товар", "chat_id": "private-chat", "sets": 1,
+                "trade_url_received": False, "created_at": 10, "updated_at": 11,
+            },
+        },
+        "core_outbox": [{"deal_id": "deal-private", "event_type": "ITEM_PAID", "status": "paid"}],
+    }
+
+
+def test_playerok_preflight_проверяет_агрегаты_и_не_разрешает_import():
+    отчет = проверить_playerok_структуру(_playerok_ledger())
+
+    assert отчет.всего_заказов == 1
+    assert отчет.ожидающих_receipt == 1
+    assert отчет.готово_к_импорту is False
+    assert "импорт_в_sqlite_не_реализован" in отчет.препятствия
+
+
+def test_playerok_preflight_блокирует_outbox_без_соответствующей_сделки():
+    ledger = _playerok_ledger()
+    ledger["core_outbox"][0]["deal_id"] = "orphan-deal"
+
+    отчет = проверить_playerok_структуру(ledger)
+
+    assert "playerok_outbox_без_сделки" in отчет.препятствия
+    assert отчет.готово_к_импорту is False
+
+
+def test_playerok_preflight_fail_closed_на_unknown_и_приватных_полях():
+    ledger = _playerok_ledger()
+    ledger["orders"]["deal-private"]["platform_status"] = "UNEXPECTED_PRIVATE_STATUS"
+    ledger["orders"]["deal-private"]["buyer_note"] = "BUYER_PRIVATE_SENTINEL"
+
+    отчет = проверить_playerok_структуру(ledger)
+    сериализовано = json.dumps(asdict(отчет), ensure_ascii=False)
+
+    assert отчет.готово_к_импорту is False
+    assert "playerok_ledger_требует_нормализации" in отчет.препятствия
+    assert "BUYER_PRIVATE_SENTINEL" not in сериализовано
+    assert "deal-private" not in сериализовано
+
+
+def test_cli_опционально_проверяет_playerok_ledger_и_hash_исходных_байтов(tmp_path, monkeypatch, capsys):
+    from scripts.audit_legacy_migration import main
+
+    orders = tmp_path / "orders.json"
+    inventory = tmp_path / "inventory.json"
+    playerok = tmp_path / "playerok-orders.json"
+    orders.write_text(json.dumps({"orders": {}}, ensure_ascii=False), encoding="utf-8")
+    inventory.write_text(json.dumps(_инвентарь(), ensure_ascii=False), encoding="utf-8")
+    playerok_bytes = json.dumps(_playerok_ledger(), ensure_ascii=False).encode()
+    playerok.write_bytes(playerok_bytes)
+    monkeypatch.setattr(sys, "argv", [
+        "audit_legacy_migration", "--orders", str(orders), "--inventory", str(inventory),
+        "--playerok-orders", str(playerok),
+    ])
+
+    assert main() == 0
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report["playerok"]["всего_заказов"] == 1
+    assert report["источники"]["playerok_orders"]["sha256"] == hashlib.sha256(playerok_bytes).hexdigest()
+    assert "deal-private" not in output
+    assert playerok.read_bytes() == playerok_bytes
+
+
+def test_cli_не_считает_пустой_playerok_путь_как_отсутствующий(tmp_path, monkeypatch, capsys):
+    from scripts.audit_legacy_migration import main
+
+    orders = tmp_path / "orders.json"
+    inventory = tmp_path / "inventory.json"
+    orders.write_text(json.dumps({"orders": {}}), encoding="utf-8")
+    inventory.write_text(json.dumps(_инвентарь()), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "audit_legacy_migration", "--orders", str(orders), "--inventory", str(inventory),
+        "--playerok-orders", "",
+    ])
+
+    assert main() == 2
+    output = capsys.readouterr()
+    assert "ошибка" in json.loads(output.err)
 
 
 def test_cli_скрывает_содержимое_ошибочного_json(tmp_path, monkeypatch, capsys):

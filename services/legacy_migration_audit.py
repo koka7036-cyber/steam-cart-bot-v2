@@ -55,6 +55,16 @@ class ОтчётПредварительнойПроверки:
     препятствия: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ОтчётPlayerok:
+    """Безопасные агрегаты read-only проверки Playerok ledger."""
+
+    готово_к_импорту: bool
+    всего_заказов: int
+    ожидающих_receipt: int
+    препятствия: tuple[str, ...]
+
+
 def _объект_json_без_дублей(пары: list[tuple[str, Any]]) -> dict[str, Any]:
     объект: dict[str, Any] = {}
     for ключ, значение in пары:
@@ -82,7 +92,7 @@ def прочитать_json_источник(
     путь: str | Path, роль: str,
 ) -> tuple[Any, МетаданныеИсточника]:
     """Прочитать один явно заданный файл и вернуть digest именно разобранных байтов."""
-    if роль not in {"orders", "inventory"}:
+    if роль not in {"orders", "inventory", "playerok_orders"}:
         raise ОшибкаИсточникаМиграции("Неизвестная роль источника")
     try:
         источник = Path(путь).expanduser()
@@ -132,6 +142,49 @@ def прочитать_json_источник(
         sha256=hashlib.sha256(содержимое).hexdigest(),
     )
     return документ, метаданные
+
+
+def проверить_playerok_структуру(ledger: object) -> ОтчётPlayerok:
+    """Проверить форму Playerok JSON без изменения данных или импорта.
+
+    Используется тот же allowlist-нормализатор, что и legacy ledger loader.
+    Любая нормализация означает, что источник требует отдельного разбора.
+    Даже каноничная структура не подтверждает product mapping или source of
+    truth и потому никогда не открывает gate миграции.
+    """
+    from playerok_orders import _sanitize_ledger
+
+    if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
+        return ОтчётPlayerok(
+            False, 0, 0,
+            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
+        )
+    orders = ledger["orders"]
+    try:
+        normalized = _sanitize_ledger(ledger)
+    except (TypeError, ValueError, OverflowError):
+        return ОтчётPlayerok(
+            False, len(orders), 0,
+            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
+        )
+
+    blockers: list[str] = []
+    if normalized != ledger:
+        blockers.append("playerok_ledger_требует_нормализации")
+    if any(receipt["deal_id"] not in orders for receipt in normalized["core_outbox"]):
+        blockers.append("playerok_outbox_без_сделки")
+    if orders:
+        blockers.append("идентичность_playerok_товара_не_подтверждена")
+    blockers.extend((
+        "источник_playerok_ledger_не_подтверждён",
+        "импорт_в_sqlite_не_реализован",
+    ))
+    return ОтчётPlayerok(
+        готово_к_импорту=False,
+        всего_заказов=len(orders),
+        ожидающих_receipt=len(normalized["core_outbox"]),
+        препятствия=tuple(dict.fromkeys(blockers)),
+    )
 
 
 def _идентификатор_актива(значение: Any) -> str | None:
