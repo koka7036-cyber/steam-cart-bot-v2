@@ -25,7 +25,7 @@
 - [x] Добавить строгие pure-функции очереди в `playerok_orders.py` и orchestrator `playerok_inbox.py`.
 - [x] Подключить callback к очереди, сохранить существующий `handle_playerok_event` как идемпотентный обработчик, выполнять drain перед запуском монитора.
 - [x] Обновить русскую документацию об at-least-once обработке, fail-closed и остаточном окне до первой durable записи.
-- [x] Завершить проверки перед публикацией. Playerok-профиль вместе с preflight: 249 passed. Полный набор: 730 passed, 6 FAIL в независимых тестах FunPay/доставки и Telegram bootstrap из-за отсутствующих зависимостей в AST-тестовых контекстах (`load_verified_inventory_cache`, `build_admin_start_text`). `compileall`, `git diff --check` и pyflakes новых файлов/модуля очереди прошли; в `bot.py` остаются прежние предупреждения.
+- [x] Завершить проверки перед публикацией. Playerok-профиль вместе с preflight: 249 passed. После исправления двух AST-тестовых фикстур (добавлены только недостающие mock-зависимости; production-код не менялся) полный набор прошёл: 736 passed. `compileall`, `git diff --check` и pyflakes новых файлов/модуля очереди прошли; в `bot.py` остаются прежние предупреждения.
 - [ ] Commit/push в существующую Playerok-ветку, проверить GitHub Actions, обновить Draft PR #176.
 
 **Review focus:** crash после enqueue / после обработки / до ack; конкурирующие процессы; дубликаты статусов и сообщений; битый/неизвестный queue schema; переполнение; raw URL/текст/cookie; старт бота до завершения replay.
