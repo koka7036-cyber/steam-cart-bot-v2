@@ -74,6 +74,39 @@ def test_pending_queue_overflow_fails_without_discarding_existing_event():
     assert len(ledger["pending_events"]) == 1
 
 
+def test_history_capacity_failure_keeps_message_event_durable(tmp_path, monkeypatch):
+    import playerok_orders
+
+    target = tmp_path / "playerok_orders.json"
+    order_lock = threading.RLock()
+    inbox_lock = threading.RLock()
+    monkeypatch.setattr(playerok_orders, "MAX_UNMATCHED_TRADE_MESSAGES", 0)
+
+    def handle_message(event):
+        ledger = load_orders(target)
+        try:
+            playerok_orders.remember_unmatched_trade_message(
+                ledger, chat_id=event["chat_id"], message_id=event["message_id"],
+            )
+        except ValueError:
+            return False
+        save_orders(ledger, target)
+        return True
+
+    event = _event(deal_id=None)
+    assert enqueue_and_drain(
+        event,
+        target,
+        order_lock=order_lock,
+        inbox_lock=inbox_lock,
+        handler=handle_message,
+    ) is False
+
+    restored = load_orders(target)
+    assert len(restored["pending_events"]) == 1
+    assert restored.get("unmatched_trade_messages", []) == []
+
+
 def test_corrupt_pending_event_is_not_normalized_or_overwritten(tmp_path):
     target = tmp_path / "playerok_orders.json"
     original = json.dumps({

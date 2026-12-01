@@ -22,6 +22,9 @@ CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "pro
 MAX_PENDING_EVENTS = 1000
 MAX_PENDING_NOTIFICATIONS = 1000
 MAX_PENDING_NOTIFICATION_TEXT = 3500
+MAX_UNMATCHED_TRADE_MESSAGES = 10000
+MAX_TRADE_MESSAGE_IDS_PER_DEAL = 1000
+MAX_CONFLICTING_CHAT_IDS_PER_DEAL = 100
 _PLAYEROK_EVENT_TYPES = {
     "INITIAL_SYNC", "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT",
     "DEAL_CONFIRMED", "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK",
@@ -185,7 +188,11 @@ def upsert_deal(
         changed = True
     elif safe_chat_id and previous_chat_id != safe_chat_id:
         conflicting_chats = record.setdefault("conflicting_chat_ids", [])
+        if not isinstance(conflicting_chats, list):
+            raise ValueError("Invalid Playerok chat conflict history")
         if safe_chat_id not in conflicting_chats:
+            if len(conflicting_chats) >= MAX_CONFLICTING_CHAT_IDS_PER_DEAL:
+                raise ValueError("Playerok conflicting chat history is at capacity")
             conflicting_chats.append(safe_chat_id)
             changed = True
         if record.get("mapping_conflict") is not True:
@@ -311,6 +318,11 @@ def mark_trade_url_received(
     record = matches[0]
     if deal_id is not None and _safe_id(deal_id) != record.get("deal_id"):
         return None, "unmatched"
+    message_ids = record.get("trade_message_ids", [])
+    if not isinstance(message_ids, list):
+        raise ValueError("Invalid Playerok trade message history")
+    if safe_message_id and len(message_ids) >= MAX_TRADE_MESSAGE_IDS_PER_DEAL:
+        raise ValueError("Playerok trade message history is at capacity")
     now = int(time.time())
     changed = not bool(record.get("trade_url_received"))
     if safe_message_id:
@@ -331,7 +343,15 @@ def remember_unmatched_trade_message(ledger: dict, *, chat_id: Any, message_id: 
     safe_message_id = _safe_id(message_id)
     if not safe_chat_id or not safe_message_id:
         raise ValueError("Invalid Playerok unmatched message identity")
-    ledger.setdefault("unmatched_trade_messages", []).append({
+    unmatched = ledger.setdefault("unmatched_trade_messages", [])
+    if not isinstance(unmatched, list):
+        raise ValueError("Invalid Playerok unmatched message history")
+    if any(entry.get("chat_id") == safe_chat_id and entry.get("message_id") == safe_message_id
+           for entry in unmatched if isinstance(entry, dict)):
+        return
+    if len(unmatched) >= MAX_UNMATCHED_TRADE_MESSAGES:
+        raise ValueError("Playerok unmatched message history is at capacity")
+    unmatched.append({
         "chat_id": safe_chat_id,
         "message_id": safe_message_id,
     })
@@ -717,6 +737,7 @@ def _sanitize_record(record: Any, fallback_id: Any = None) -> dict | None:
         if (
             not isinstance(message_ids, list)
             or not message_ids
+            or len(message_ids) > MAX_TRADE_MESSAGE_IDS_PER_DEAL
             or not safe_record["chat_id"]
             or not safe_record["trade_url_received"]
             or any(not isinstance(message_id, str) or _safe_id(message_id) != message_id for message_id in message_ids)
@@ -729,6 +750,7 @@ def _sanitize_record(record: Any, fallback_id: Any = None) -> dict | None:
         if (
             not isinstance(conflicting_chats, list)
             or not conflicting_chats
+            or len(conflicting_chats) > MAX_CONFLICTING_CHAT_IDS_PER_DEAL
             or record.get("mapping_conflict") is not True
             or any(not isinstance(chat_id, str) or _safe_id(chat_id) != chat_id for chat_id in conflicting_chats)
             or len(set(conflicting_chats)) != len(conflicting_chats)
@@ -756,7 +778,7 @@ def _sanitize_ledger(data: Any) -> dict:
     safe_data = {"orders": safe_orders}
     if "unmatched_trade_messages" in data:
         unmatched = data["unmatched_trade_messages"]
-        if not isinstance(unmatched, list):
+        if not isinstance(unmatched, list) or len(unmatched) > MAX_UNMATCHED_TRADE_MESSAGES:
             raise ValueError("Invalid Playerok unmatched messages")
         for entry in unmatched:
             if (

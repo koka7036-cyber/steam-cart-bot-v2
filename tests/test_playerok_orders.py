@@ -1810,3 +1810,44 @@ def test_unmatched_message_write_failure_preserves_ledger_and_can_be_retried(tmp
     assert save.call_count == 2
     assert bot.send_message.call_count == 1
     assert len(load_orders(target)["pending_notifications"]) == 1
+
+
+def test_unmatched_trade_message_history_fails_closed_at_capacity(monkeypatch):
+    import playerok_orders
+
+    monkeypatch.setattr(playerok_orders, "MAX_UNMATCHED_TRADE_MESSAGES", 1)
+    ledger = {"orders": {}}
+    playerok_orders.remember_unmatched_trade_message(ledger, chat_id="c", message_id="m1")
+
+    with pytest.raises(ValueError, match="capacity"):
+        playerok_orders.remember_unmatched_trade_message(ledger, chat_id="c", message_id="m2")
+
+    assert ledger["unmatched_trade_messages"] == [{"chat_id": "c", "message_id": "m1"}]
+
+
+def test_trade_message_deduplication_history_fails_closed_at_capacity(monkeypatch):
+    import playerok_orders
+
+    monkeypatch.setattr(playerok_orders, "MAX_TRADE_MESSAGE_IDS_PER_DEAL", 1)
+    orders = {}
+    upsert_deal(orders, deal_id="d", status="PAID", chat_id="c", sets=1)
+    assert mark_trade_url_received(orders, chat_id="c", message_id="m1")[1] == "recorded"
+
+    with pytest.raises(ValueError, match="capacity"):
+        mark_trade_url_received(orders, chat_id="c", message_id="m2")
+
+    assert orders["d"]["trade_message_ids"] == ["m1"]
+
+
+def test_conflicting_chat_history_fails_closed_at_capacity(monkeypatch):
+    import playerok_orders
+
+    monkeypatch.setattr(playerok_orders, "MAX_CONFLICTING_CHAT_IDS_PER_DEAL", 1)
+    orders = {}
+    upsert_deal(orders, deal_id="d", status="PAID", chat_id="c1", sets=1)
+    upsert_deal(orders, deal_id="d", status="PAID", chat_id="c2", sets=1)
+
+    with pytest.raises(ValueError, match="capacity"):
+        upsert_deal(orders, deal_id="d", status="PAID", chat_id="c3", sets=1)
+
+    assert orders["d"]["conflicting_chat_ids"] == ["c2"]
