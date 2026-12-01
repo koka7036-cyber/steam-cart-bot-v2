@@ -7,6 +7,7 @@ import pytest
 from supplier_purchase import СостояниеЗакупки, собрать_план_закупки
 from supplier_purchase_journal import (
     КонфликтЗакупки,
+    ОжиданиеИнтервалаПовтора,
     SQLiteЖурналЗакупок,
     СостояниеЖурналаЗакупок,
     действие_восстановления_из_журнала,
@@ -25,6 +26,50 @@ def plan(**changes):
     }
     values.update(changes)
     return собрать_план_закупки(**values)
+
+
+
+def create_v1_journal(path, *, state="recovering", updated_at=100.0):
+    request = plan()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """CREATE TABLE supplier_purchase_operations (
+                idempotency_key TEXT PRIMARY KEY,
+                product_id INTEGER NOT NULL CHECK(product_id > 0),
+                quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 100),
+                unit_price_kopeks INTEGER NOT NULL CHECK(unit_price_kopeks > 0),
+                max_total_kopeks INTEGER NOT NULL CHECK(max_total_kopeks BETWEEN 1 AND 100000000),
+                quoted_total_kopeks INTEGER NOT NULL CHECK(quoted_total_kopeks BETWEEN 1 AND 100000000),
+                client_order_id TEXT,
+                provider_order_id TEXT UNIQUE,
+                state TEXT NOT NULL CHECK(state IN (
+                    'prepared', 'processing', 'recovering', 'delivered', 'failed', 'refunded'
+                )),
+                updated_at REAL NOT NULL
+            )"""
+        )
+        connection.execute(
+            """INSERT INTO supplier_purchase_operations (
+                idempotency_key, product_id, quantity, unit_price_kopeks,
+                max_total_kopeks, quoted_total_kopeks, client_order_id,
+                provider_order_id, state, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                request.ключ_идемпотентности,
+                request.товар_id,
+                request.количество,
+                request.цена_единицы_коп,
+                request.максимум_итого_коп,
+                request.итого_по_снимку_коп,
+                request.тело_для_запроса()["client_order_id"],
+                "LF-ORDER-1",
+                state,
+                updated_at,
+            ),
+        )
+        connection.execute("PRAGMA user_version = 1")
+    return request
+
 
 
 def test_journal_persists_exact_operation_before_network_and_recovers_after_restart(tmp_path):
@@ -228,3 +273,128 @@ def test_v1_journal_migrates_without_losing_operation_state(tmp_path):
     assert saved.последний_запрос_в is None
     token = reopened.занять_попытку(request.ключ_идемпотентности, минимальный_интервал_сек=5)
     reopened.освободить_попытку(request.ключ_идемпотентности, token)
+
+
+def test_recovery_attempt_gate_persists_cooldown_across_reopen(tmp_path):
+    now = [100.0]
+    path = tmp_path / "rate-limited.sqlite"
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    request = plan()
+    journal.зарегистрировать(request)
+
+    first = journal.начать_попытку(request.ключ_идемпотентности)
+
+    assert first.метод == "POST"
+    assert journal.получить(request.ключ_идемпотентности).состояние is СостояниеЖурналаЗакупок.ОБРАБАТЫВАЕТСЯ
+    with pytest.raises(ОжиданиеИнтервалаПовтора) as early:
+        SQLiteЖурналЗакупок(path, clock=lambda: now[0]).начать_попытку(
+            request.ключ_идемпотентности,
+        )
+    assert early.value.повторить_через_секунд == pytest.approx(5.0)
+
+    now[0] = 104.9
+    with pytest.raises(ОжиданиеИнтервалаПовтора) as nearly_ready:
+        SQLiteЖурналЗакупок(path, clock=lambda: now[0]).начать_попытку(
+            request.ключ_идемпотентности,
+        )
+    assert nearly_ready.value.повторить_через_секунд == pytest.approx(0.1)
+
+    now[0] = 105.0
+    retry = SQLiteЖурналЗакупок(path, clock=lambda: now[0]).начать_попытку(
+        request.ключ_идемпотентности,
+    )
+    assert (retry.метод, retry.ключ_идемпотентности, retry.тело) == (
+        "POST", request.ключ_идемпотентности, request.тело,
+    )
+
+
+
+
+def test_v1_active_operation_migrates_conservatively_and_keeps_cooldown(tmp_path):
+    now = [104.9]
+    path = tmp_path / "legacy-v1.sqlite"
+    request = create_v1_journal(path, updated_at=100.0)
+
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+
+    assert journal.получить(request.ключ_идемпотентности).состояние is СостояниеЖурналаЗакупок.ВОССТАНАВЛИВАЕТСЯ
+    assert journal.получить_план(request.ключ_идемпотентности) == request
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    with pytest.raises(ОжиданиеИнтервалаПовтора) as early:
+        journal.начать_попытку(request.ключ_идемпотентности)
+    assert early.value.повторить_через_секунд == pytest.approx(0.1)
+
+    now[0] = 105.0
+    action = journal.начать_попытку(request.ключ_идемпотентности)
+    assert (action.метод, action.заказ_id) == ("GET", "LF-ORDER-1")
+
+
+
+
+def test_concurrent_recovery_attempts_claim_one_rate_limit_slot(tmp_path):
+    now = [100.0]
+    path = tmp_path / "concurrent-recovery.sqlite"
+    journals = [
+        SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+        for _ in range(2)
+    ]
+    request = plan()
+    journals[0].зарегистрировать(request)
+    journals[0].начать_попытку(request.ключ_идемпотентности)
+    journals[0].обновить(
+        request.ключ_идемпотентности,
+        состояние=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
+        заказ_id="LF-ORDER-1",
+    )
+    now[0] = 105.0
+    barrier = threading.Barrier(2)
+    actions = []
+    errors = []
+
+    def claim(journal):
+        try:
+            barrier.wait(timeout=2)
+            actions.append(journal.начать_попытку(request.ключ_идемпотентности))
+        except Exception as exc:  # captured for assertion in the parent test
+            errors.append(exc)
+
+    workers = [threading.Thread(target=claim, args=(journal,)) for journal in journals]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=5)
+
+    assert all(not worker.is_alive() for worker in workers)
+    assert len(actions) == 1
+    assert (actions[0].метод, actions[0].заказ_id) == ("GET", "LF-ORDER-1")
+    assert len(errors) == 1 and isinstance(errors[0], ОжиданиеИнтервалаПовтора)
+
+
+
+
+def test_terminal_delivery_verification_uses_same_durable_get_cooldown(tmp_path):
+    now = [100.0]
+    path = tmp_path / "terminal-verification.sqlite"
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    request = plan()
+    journal.зарегистрировать(request)
+    journal.начать_попытку(request.ключ_идемпотентности)
+    journal.обновить(
+        request.ключ_идемпотентности,
+        состояние=СостояниеЗакупки.ВЫДАН,
+        заказ_id="LF-ORDER-1",
+    )
+
+    with pytest.raises(КонфликтЗакупки, match="восстановление не требуется"):
+        journal.начать_попытку(request.ключ_идемпотентности)
+    with pytest.raises(ОжиданиеИнтервалаПовтора):
+        journal.начать_попытку(
+            request.ключ_идемпотентности, проверка_выданного=True,
+        )
+
+    now[0] = 105.0
+    action = journal.начать_попытку(
+        request.ключ_идемпотентности, проверка_выданного=True,
+    )
+    assert (action.метод, action.заказ_id) == ("GET", "LF-ORDER-1")
