@@ -201,11 +201,6 @@ class PlayerokMonitor:
             deal_id = snapshot["deal_id"]
             # Only a valid no-op or a successful write permits the list fallback.
             blocked_ids.add(deal_id)
-            try:
-                with lock:
-                    before_get = path.stat()
-            except OSError:
-                return "RecoveryLedgerReadFailed"
             # The SDK can raise a plain Exception on transport failure. Keep that
             # outcome local to the GET and never expose its exception text.
             (deal,) = await asyncio.gather(
@@ -260,12 +255,7 @@ class PlayerokMonitor:
                 with lock:
                     ledger = load_orders(path, migrate=False)
                     current = ledger["orders"].get(deal_id)
-                    after_get = path.stat()
-                    if (
-                        current is None or current != snapshot
-                        or not os.path.samestat(before_get, after_get)
-                        or before_get.st_mtime_ns != after_get.st_mtime_ns
-                    ):
+                    if current is None or current != snapshot:
                         issue = "RecoveryRecordChanged"
                         continue
                     current["platform_status"] = target

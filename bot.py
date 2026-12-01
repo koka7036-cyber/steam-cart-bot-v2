@@ -3843,7 +3843,8 @@ def handle_playerok_event(event):
                 )
             except Exception:
                 logging.exception("Не удалось уведомить администратора об ошибке inbox Playerok")
-        return False
+        # Receipt is durable in the legacy JSON outbox; the worker retries it.
+        return True
 
     try:
         reconciliation = _process_playerok_core_inbox(1)

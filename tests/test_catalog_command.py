@@ -294,7 +294,7 @@ def test_playerok_core_inbox_is_idempotent_and_does_not_reserve(monkeypatch, tmp
     assert store.получить_резерв_заказа("Playerok", "deal-56") is None
 
 
-def test_playerok_core_inbox_failure_is_not_acknowledged_after_legacy_save(monkeypatch):
+def test_playerok_core_outbox_is_acknowledged_after_durable_legacy_save(monkeypatch):
     outputs = _prepare(monkeypatch)
     ledger = {"orders": {}}
     saved = []
@@ -310,7 +310,7 @@ def test_playerok_core_inbox_failure_is_not_acknowledged_after_legacy_save(monke
         "item_id": "listing-1", "sets": 1,
     })
 
-    assert result is False
+    assert result is True
     assert len(saved) == 1
     assert saved[0][0]["core_outbox"] == [{
         "deal_id": "deal-57", "event_type": "ITEM_PAID", "status": "paid",
@@ -351,7 +351,7 @@ def test_playerok_core_outbox_recovers_inbox_write_after_legacy_save(monkeypatch
         "item_id": "listing-1", "sets": 1,
     }
 
-    assert bot.handle_playerok_event(event) is False
+    assert bot.handle_playerok_event(event) is True
     saved = load_orders(ledger_path)
     assert saved["core_outbox"] == [{
         "deal_id": "deal-outbox", "event_type": "ITEM_PAID", "status": "paid",
@@ -402,7 +402,7 @@ def test_playerok_core_outbox_replay_is_idempotent_if_ack_save_fails(monkeypatch
         "item_id": "listing-1", "sets": 1,
     }
 
-    assert bot.handle_playerok_event(event) is False
+    assert bot.handle_playerok_event(event) is True
     assert load_orders(ledger_path)["core_outbox"]
     assert bot._process_playerok_core_inbox(1).завершено == 1
 

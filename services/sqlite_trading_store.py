@@ -1313,6 +1313,7 @@ class SQLiteТорговоеХранилище:
         заказ: Заказ,
         *,
         ожидаемая_ревизия: int | None,
+        подтверждение_площадки: bool = False,
     ) -> bool:
         transitions = {
             СостояниеЗаказа.НОВЫЙ: {СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, СостояниеЗаказа.ОПЛАЧЕН},
@@ -1326,6 +1327,9 @@ class SQLiteТорговоеХранилище:
             СостояниеЗаказа.ВЫДАЁТСЯ: {СостояниеЗаказа.ВЫДАН},
             СостояниеЗаказа.ВЫДАН: {СостояниеЗаказа.ЗАВЕРШЁН},
         }
+        if подтверждение_площадки:
+            transitions[СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ].add(СостояниеЗаказа.ЗАВЕРШЁН)
+            transitions[СостояниеЗаказа.ОПЛАЧЕН].add(СостояниеЗаказа.ЗАВЕРШЁН)
         row = connection.execute(
             "SELECT * FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?",
             (заказ.площадка, заказ.идентификатор),
@@ -1406,11 +1410,30 @@ class SQLiteТорговоеХранилище:
             raise ValueError("Ожидаемая ревизия должна быть положительным целым числом или None")
 
         paid_events = {"item_paid:paid", "new_deal:paid", "deal_status_changed:paid"}
-        terminal_events = {
+        rollback_events = {
             "deal_rolled_back:rolled_back", "deal_status_changed:rolled_back",
+        }
+        confirmation_events = {
+            "deal_confirmed:confirmed", "deal_confirmed_automatically:confirmed",
+            "deal_status_changed:confirmed",
+        }
+        problem_events = {
             "deal_has_problem:problem", "deal_problem_resolved:problem_resolved",
             "deal_status_changed:problem", "deal_status_changed:problem_resolved",
         }
+        event_states = {
+            **{event: {СостояниеЗаказа.ОПЛАЧЕН} for event in paid_events},
+            "item_sent:sent": {СостояниеЗаказа.ВЫДАН},
+            "deal_status_changed:sent": {СостояниеЗаказа.ВЫДАН},
+            "deal_confirmed:confirmed": {СостояниеЗаказа.ЗАВЕРШЁН},
+            "deal_confirmed_automatically:confirmed": {СостояниеЗаказа.ЗАВЕРШЁН},
+            "deal_status_changed:confirmed": {СостояниеЗаказа.ЗАВЕРШЁН},
+            **{event: {СостояниеЗаказа.ОТМЕНЁН, СостояниеЗаказа.ВОЗВРАТ}
+               for event in rollback_events},
+            **{event: {СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА} for event in problem_events},
+        }
+        if событие.тип in event_states and заказ.состояние not in event_states[событие.тип]:
+            raise КонфликтРезервирования("Тип события Playerok не совпадает с состоянием заказа")
         with self._транзакция(запись=True) as connection:
             now = self._текущее_время()
             claim = connection.execute(
@@ -1445,6 +1468,7 @@ class SQLiteТорговоеХранилище:
                 return False
             if not self._сохранить_снимок_заказа_в_транзакции(
                 connection, заказ, ожидаемая_ревизия=ожидаемая_ревизия,
+                подтверждение_площадки=событие.тип in confirmation_events,
             ):
                 return False
 
@@ -1452,17 +1476,37 @@ class SQLiteТорговоеХранилище:
                 return True
             if событие.тип in paid_events and заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН:
                 self._принять_оплаченный_заказ_в_транзакции(connection, заказ)
-            elif событие.тип in terminal_events and заказ.состояние in {
+            elif событие.тип in rollback_events and заказ.состояние in {
                 СостояниеЗаказа.ОТМЕНЁН,
                 СостояниеЗаказа.ВОЗВРАТ,
-                СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА,
             }:
                 if заказ.состояние is СостояниеЗаказа.ВОЗВРАТ:
                     reserve = connection.execute(
-                        "SELECT reservation_id FROM reservations WHERE order_platform = ? AND order_id = ?",
+                        """SELECT reservation_id, product_id, quantity, order_platform, order_id
+                           FROM reservations WHERE order_platform = ? AND order_id = ?""",
                         (заказ.площадка, заказ.идентификатор),
                     ).fetchone()
                     if reserve is not None:
+                        operational = connection.execute(
+                            """SELECT product_id, quantity, idempotency_key FROM orders
+                               WHERE platform = ? AND order_id = ?""",
+                            (заказ.площадка, заказ.идентификатор),
+                        ).fetchone()
+                        expected_identity = (
+                            заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности,
+                        )
+                        if (
+                            reserve["order_platform"] != заказ.площадка
+                            or reserve["order_id"] != заказ.идентификатор
+                            or (reserve["product_id"], reserve["quantity"])
+                            != expected_identity[:2]
+                            or operational is None
+                            or (operational["product_id"], operational["quantity"],
+                                operational["idempotency_key"]) != expected_identity
+                        ):
+                            raise КонфликтРезервирования(
+                                "Резерв не совпадает с идентичностью отменяемого заказа"
+                            )
                         self._освободить_резерв_в_транзакции(
                             connection, reserve["reservation_id"], заказ.состояние,
                         )
@@ -1470,6 +1514,8 @@ class SQLiteТорговоеХранилище:
                         self._синхронизировать_терминальный_статус_в_транзакции(connection, заказ)
                 else:
                     self._синхронизировать_терминальный_статус_в_транзакции(connection, заказ)
+            elif событие.тип in problem_events and заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА:
+                self._синхронизировать_терминальный_статус_в_транзакции(connection, заказ)
             return True
 
     def зарезервировать(self, заказ: Заказ, резерв_id: str, количество_единиц: int) -> Резерв:

@@ -104,6 +104,12 @@ class PlayerokInboxConsumer:
                     else:
                         deferred += 1
                     continue
+                if not self._событие_совместимо_с_проекцией(event.тип, projection.заказ.состояние):
+                    if self._очередь.отправить_на_проверку(event):
+                        manual += 1
+                    else:
+                        deferred += 1
+                    continue
                 требует_ручной_проверки = (
                     projection.заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
                 )
@@ -162,6 +168,34 @@ class PlayerokInboxConsumer:
                 self._очередь.отложить(event)
                 deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
+
+    @staticmethod
+    def _событие_совместимо_с_проекцией(
+        event_type: str, state: СостояниеЗаказа,
+    ) -> bool:
+        """Не применять сохранённый статус, противоречащий типу receipt."""
+        expected = {
+            "item_paid:paid": {СостояниеЗаказа.ОПЛАЧЕН},
+            "new_deal:paid": {СостояниеЗаказа.ОПЛАЧЕН},
+            "deal_status_changed:paid": {СостояниеЗаказа.ОПЛАЧЕН},
+            "item_sent:sent": {СостояниеЗаказа.ВЫДАН},
+            "deal_status_changed:sent": {СостояниеЗаказа.ВЫДАН},
+            "deal_confirmed:confirmed": {СостояниеЗаказа.ЗАВЕРШЁН},
+            "deal_confirmed_automatically:confirmed": {СостояниеЗаказа.ЗАВЕРШЁН},
+            "deal_status_changed:confirmed": {СостояниеЗаказа.ЗАВЕРШЁН},
+            "deal_rolled_back:rolled_back": {
+                СостояниеЗаказа.ОТМЕНЁН, СостояниеЗаказа.ВОЗВРАТ,
+            },
+            "deal_status_changed:rolled_back": {
+                СостояниеЗаказа.ОТМЕНЁН, СостояниеЗаказа.ВОЗВРАТ,
+            },
+            "deal_has_problem:problem": {СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА},
+            "deal_status_changed:problem": {СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА},
+            "deal_problem_resolved:problem_resolved": {СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА},
+            "deal_status_changed:problem_resolved": {СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА},
+        }
+        permitted = expected.get(event_type)
+        return permitted is None or state in permitted
 
     @staticmethod
     def _совместимое_состояние(

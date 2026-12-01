@@ -393,6 +393,30 @@ def test_recovery_discards_snapshot_if_ledger_changes_during_get(recovery_ledger
     assert load_orders(path)["orders"]["d"]["platform_status"] == "sent"
 
 
+def test_recovery_allows_outbox_ack_during_get_when_order_is_unchanged(recovery_ledger):
+    monitor, path, lock, seed = recovery_ledger
+    seed("PAID")
+    with lock:
+        ledger = load_orders(path)
+        ledger["core_outbox"] = [{"deal_id": "d", "event_type": "ITEM_PAID", "status": "paid"}]
+        save_orders(ledger, path)
+
+    class Account:
+        async def get_deal(self, deal_id):
+            with lock:
+                ledger = load_orders(path)
+                ledger["core_outbox"] = []
+                save_orders(ledger, path)
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="ROLLED_BACK")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
+    ledger = load_orders(path)
+    assert ledger["orders"]["d"]["platform_status"] == "rolled_back"
+    assert ledger["core_outbox"] == [{
+        "deal_id": "d", "event_type": "DEAL_ROLLED_BACK", "status": "rolled_back",
+    }]
+
+
 def test_recovery_gives_later_candidate_a_chance_on_another_startup(monkeypatch, recovery_ledger):
     _, path, lock, _ = recovery_ledger
     ledger = {"orders": {}}

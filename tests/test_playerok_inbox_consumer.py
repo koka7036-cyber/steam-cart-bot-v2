@@ -225,6 +225,60 @@ def test_consumer_does_not_release_inventory_when_snapshot_cas_loses_race(tmp_pa
     assert store.свободные_единицы("cards-1") == ()
 
 
+def test_problem_receipt_cannot_release_reservation_from_newer_rollback_ledger(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ["unit-1"])
+    paid = Заказ("Playerok", "deal-1", "cards-1", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    reserve = store.зарезервировать(paid, "reserve-1", 1)
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None)
+    _queue(store, event_type="DEAL_HAS_PROBLEM", status="problem")
+    record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_резерв(reserve.идентификатор).состояние.value == "reserved"
+    assert store.свободные_единицы("cards-1") == ()
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+
+
+def test_rollback_does_not_release_reservation_for_different_catalog_product(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("different-card", ["unit-other"])
+    other_order = Заказ(
+        "Playerok", "deal-1", "different-card", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1",
+    )
+    reserve = store.зарезервировать(other_order, "reserve-other", 1)
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.завершено, result.ручная_проверка) == (0, 1)
+    assert store.получить_резерв(reserve.идентификатор).состояние.value == "reserved"
+    assert store.свободные_единицы("different-card") == ()
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+
+
 def test_consumer_retries_rollback_release_after_snapshot_was_saved(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     store.добавить_единицы("cards-1", ["unit-1"])
@@ -288,6 +342,29 @@ def test_consumer_syncs_rollback_to_unreserved_operational_order(tmp_path):
     assert result.завершено == 1
     assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.ВОЗВРАТ
     assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+
+
+def test_consumer_applies_confirmed_recovery_snapshot_after_restart(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    paid = Заказ("Playerok", "deal-1", "cards-1", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None)
+    _queue(store, event_type="DEAL_CONFIRMED", status="confirmed")
+    record = _record("deal-1", fulfillment="confirmed") | {"platform_status": "confirmed"}
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    result = consumer.обработать(1)
+
+    assert result.завершено == 1
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+    assert snapshot.заказ.состояние is СостояниеЗаказа.ЗАВЕРШЁН
+    assert snapshot.ревизия == 2
 
 
 def test_consumer_marks_core_order_for_manual_review_on_playerok_problem(tmp_path):

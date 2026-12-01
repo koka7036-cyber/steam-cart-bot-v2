@@ -77,9 +77,37 @@ def test_playerok_operational_apply_rejects_stale_snapshot_revision(tmp_path):
         ожидаемая_ревизия=1,
         принимать_оплаченные_заказы=True,
     ) is False
-
     assert store.получить_снимок_заказа("Playerok", "deal-race").заказ.состояние is СостояниеЗаказа.ВОЗВРАТ
     assert store.получить_заказ("Playerok", "deal-race") is None
+
+
+def test_playerok_problem_event_cannot_release_reservation_from_rollback_projection(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.добавить_единицы("steam-set", ["unit-1"])
+    paid = Заказ("Playerok", "deal-problem", "steam-set", 1,
+                 СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-problem")
+    reserve = store.зарезервировать(paid, "reserve-problem", 1)
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None)
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-problem", "event_type": "DEAL_HAS_PROBLEM", "status": "problem",
+    })
+    assert event is not None
+    store.принять_событие(event)
+    (claim,) = store.забрать_события(1, источник="Playerok")
+    rollback_projection = Заказ(
+        "Playerok", "deal-problem", "steam-set", 1,
+        СостояниеЗаказа.ВОЗВРАТ, "Playerok:deal-problem",
+    )
+
+    with pytest.raises(КонфликтРезервирования, match="Тип события Playerok"):
+        store.сохранить_снимок_и_применить_playerok_событие(
+            claim, rollback_projection, ожидаемая_ревизия=1,
+            принимать_оплаченные_заказы=True,
+        )
+
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.СОЗДАН
+    assert store.свободные_единицы("steam-set") == ()
+    assert store.получить_снимок_заказа("Playerok", "deal-problem").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
 
 
 def test_playerok_operational_apply_rejects_stale_revision_when_state_already_matches(tmp_path):
@@ -602,6 +630,31 @@ def test_snapshot_rejects_skipped_nonmonotone_transition_without_revision_change
     assert snapshot is not None
     assert snapshot.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
     assert snapshot.ревизия == 1
+
+
+def test_snapshot_accepts_marketplace_confirmation_after_paid_or_payment_pending(tmp_path):
+    for order_id, initial_state in (
+        ("paid-confirmed", СостояниеЗаказа.ОПЛАЧЕН),
+        ("pending-confirmed", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ),
+    ):
+        store = SQLiteТорговоеХранилище(tmp_path / f"{order_id}.sqlite3")
+        initial = Заказ("Playerok", order_id, "cards", 1, initial_state, f"Playerok:{order_id}")
+        completed = Заказ(
+            "Playerok", order_id, "cards", 1, СостояниеЗаказа.ЗАВЕРШЁН, f"Playerok:{order_id}",
+        )
+        event = нормализовать_playerok_событие({
+            "deal_id": order_id, "event_type": "DEAL_CONFIRMED", "status": "confirmed",
+        })
+        assert event is not None
+        assert store.сохранить_снимок_заказа(initial, ожидаемая_ревизия=None)
+        store.принять_событие(event)
+        (claim,) = store.забрать_события(1, источник="Playerok")
+        assert store.сохранить_снимок_и_применить_playerok_событие(
+            claim, completed, ожидаемая_ревизия=1, принимать_оплаченные_заказы=True,
+        ) is True
+        snapshot = store.получить_снимок_заказа("Playerok", order_id)
+        assert snapshot.заказ.состояние is СостояниеЗаказа.ЗАВЕРШЁН
+        assert snapshot.ревизия == 2
 
 
 def _event(source="FunPay", event_id="event-1", kind="paid", key="key-1", order_id="order-1"):
