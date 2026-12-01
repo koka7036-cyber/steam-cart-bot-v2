@@ -1156,6 +1156,48 @@ class SQLiteТорговоеХранилище:
                 row["idempotency_key"],
             )
 
+    def принять_оплаченный_заказ(self, заказ: Заказ) -> bool:
+        """Идемпотентно записать подтверждённую оплату без резерва/выдачи.
+
+        Возвращает True только при создании новой записи. Повтор с той же
+        неизменяемой идентичностью безопасен даже если заказ уже продвинут
+        оператором до другого состояния.
+        """
+        if not isinstance(заказ, Заказ) or заказ.состояние is not СостояниеЗаказа.ОПЛАЧЕН:
+            raise КонфликтРезервирования("В ядро можно принять только нормализованный оплаченный заказ")
+        for value, label, maximum in (
+            (заказ.площадка, "Площадка заказа", 256),
+            (заказ.идентификатор, "Идентификатор заказа", 256),
+            (заказ.товар_id, "Идентификатор товара", 256),
+            (заказ.ключ_идемпотентности, "Ключ идемпотентности", 512),
+        ):
+            _идентификатор(value, label, maximum=maximum)
+        with self._транзакция(запись=True) as connection:
+            existing = connection.execute(
+                "SELECT product_id, quantity, idempotency_key FROM orders "
+                "WHERE platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            identity = (заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности)
+            if existing is not None:
+                if (existing["product_id"], existing["quantity"], existing["idempotency_key"]) != identity:
+                    raise КонфликтРезервирования("Повторный оплаченный заказ расходится с сохранённой идентичностью")
+                return False
+            try:
+                connection.execute(
+                    """INSERT INTO orders(platform, order_id, product_id, quantity, state, idempotency_key)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (заказ.площадка, заказ.идентификатор, заказ.товар_id, заказ.количество,
+                     заказ.состояние.value, заказ.ключ_идемпотентности),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования("Ключ идемпотентности уже связан с другим заказом") from exc
+            self._аудит(
+                connection, заказ.площадка, заказ.идентификатор,
+                "paid_order_ingested", {"product_id": заказ.товар_id, "quantity": заказ.количество},
+            )
+            return True
+
     def получить_снимок_заказа(self, площадка: str, заказ_id: str) -> СнимокЗаказа | None:
         """Возвращает внешний снимок; operational orders и склад не затрагиваются."""
         safe_platform = _идентификатор(площадка, "Площадка")

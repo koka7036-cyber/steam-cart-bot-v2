@@ -23,6 +23,7 @@ class ХранилищеInbox(Protocol):
         self, источник: str, event_id: str, *, claim_token: str,
     ) -> bool: ...
     def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool: ...
+    def принять_оплаченный_заказ(self, заказ: Заказ) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class PlayerokInboxConsumer:
         очередь: ОчередьЗадач | None = None,
         загрузить_ledger: Callable[[], Mapping[str, object]],
         загрузить_каталог: Callable[[], Sequence[Product]],
+        принимать_оплаченные_заказы: bool = False,
     ) -> None:
         self._store = store
         self._очередь = (
@@ -52,8 +54,11 @@ class PlayerokInboxConsumer:
         )
         if self._очередь.namespace != "Playerok":
             raise ValueError("Очередь consumer должна принадлежать Playerok")
+        if not isinstance(принимать_оплаченные_заказы, bool):
+            raise ValueError("Флаг приёма оплаченных заказов должен быть логическим")
         self._загрузить_ledger = загрузить_ledger
         self._загрузить_каталог = загрузить_каталог
+        self._принимать_оплаченные_заказы = принимать_оплаченные_заказы
 
     def обработать(self, limit: int = 10) -> РезультатСверки:
         self._очередь.восстановить_истёкшие()
@@ -110,6 +115,12 @@ class PlayerokInboxConsumer:
                     else:
                         deferred += 1
                     continue
+                if (
+                    self._принимать_оплаченные_заказы
+                    and projection.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+                    and event.тип in {"item_paid:paid", "new_deal:paid", "deal_status_changed:paid"}
+                ):
+                    self._store.принять_оплаченный_заказ(projection.заказ)
                 if not self._store.сохранить_снимок_заказа(
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,

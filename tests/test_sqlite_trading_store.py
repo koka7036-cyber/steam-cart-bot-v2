@@ -26,6 +26,33 @@ def заказ(order_id: str, *, product_id: str = "steam-set", quantity: int = 
     return Заказ("Тест", order_id, product_id, quantity, СостояниеЗаказа.ОПЛАЧЕН, f"test:{order_id}")
 
 
+def test_paid_order_intake_is_idempotent_and_does_not_reserve_inventory(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    paid = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+
+    assert store.принять_оплаченный_заказ(paid) is True
+    assert store.принять_оплаченный_заказ(paid) is False
+    assert store.получить_заказ("Playerok", "deal-1") == paid
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert store.аудит_заказа("Playerok", "deal-1") == ("paid_order_ingested",)
+
+
+def test_paid_order_intake_rejects_non_paid_or_conflicting_identity(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    pending = Заказ(
+        "Playerok", "deal-1", "steam-set", 1,
+        СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, "Playerok:deal-1",
+    )
+    paid = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    conflicting = Заказ("Playerok", "deal-1", "other", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+
+    with pytest.raises(КонфликтРезервирования):
+        store.принять_оплаченный_заказ(pending)
+    assert store.принять_оплаченный_заказ(paid) is True
+    with pytest.raises(КонфликтРезервирования):
+        store.принять_оплаченный_заказ(conflicting)
+
+
 def test_reservation_is_atomic_persistent_and_audited(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)

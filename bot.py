@@ -3948,6 +3948,7 @@ def _process_playerok_core_inbox(limit=1):
         _get_playerok_core_store(),
         загрузить_ledger=load_ledger,
         загрузить_каталог=load_products,
+        принимать_оплаченные_заказы=os.environ.get("PLAYEROK_CORE_PAID_ORDER_INGEST", "").strip() == "1",
     )
     return consumer.обработать(limit)
 

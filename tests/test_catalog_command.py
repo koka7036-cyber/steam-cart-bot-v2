@@ -335,6 +335,7 @@ def test_playerok_core_outbox_recovers_inbox_write_after_legacy_save(monkeypatch
     monkeypatch.setattr(bot, "save_playerok_orders", save_orders)
     monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
     monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setenv("PLAYEROK_CORE_PAID_ORDER_INGEST", "1")
     enqueue = bot._enqueue_playerok_core_event
     attempts = []
 
@@ -363,8 +364,9 @@ def test_playerok_core_outbox_recovers_inbox_write_after_legacy_save(monkeypatch
     store = SQLiteТорговоеХранилище(core_path)
     snapshot = store.получить_снимок_заказа("Playerok", "deal-outbox")
     assert snapshot is not None
-    assert store.получить_заказ("Playerok", "deal-outbox") is None
+    assert store.получить_заказ("Playerok", "deal-outbox").состояние.value == "paid"
     assert store.получить_резерв_заказа("Playerok", "deal-outbox") is None
+    assert store.получить_выдачу_заказа("Playerok", "deal-outbox") is None
     assert len(attempts) == 2
     assert "ожидает синхронизации с очередью ядра" in outputs[-1].lower()
 
@@ -385,6 +387,7 @@ def test_playerok_core_outbox_replay_is_idempotent_if_ack_save_fails(monkeypatch
     monkeypatch.setattr(bot, "load_playerok_orders", load_orders)
     monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
     monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setenv("PLAYEROK_CORE_PAID_ORDER_INGEST", "")
     saves = []
 
     def fail_ack_save_once(ledger, path):
@@ -429,6 +432,7 @@ def test_playerok_initial_sync_projects_open_deal_without_buyer_notification(mon
     monkeypatch.setattr(bot, "save_playerok_orders", save_orders)
     monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
     monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setenv("PLAYEROK_CORE_PAID_ORDER_INGEST", "1")
 
     result = bot.handle_playerok_event({
         "event_type": "INITIAL_SYNC", "deal_id": "deal-sync", "status": "paid",

@@ -62,6 +62,28 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
     ) is False
 
 
+def test_consumer_can_explicitly_ingest_paid_order_without_reserving_or_delivering(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-1": _record()}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+
+    result = consumer.обработать(1)
+
+    assert result.завершено == 1
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert store.получить_выдачу_заказа("Playerok", "deal-1") is None
+    assert store.свободные_единицы("cards-1") == ()
+
+
 def test_consumer_processes_playerok_receipts_through_injected_task_queue(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)
