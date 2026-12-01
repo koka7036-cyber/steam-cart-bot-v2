@@ -4,7 +4,7 @@
 
 - `ЛокальнаяИнтеграцияПоставщика` в тестовом стенде теперь требует внешний vault и явный decoder вместо создания обычных складских ID.
 - Fake-сценарий подтверждает `processing → delivered`, безопасный повтор после сбоя сразу после SQLite commit, отсутствие plaintext в базе и авторизованное чтение только из активной попытки выдачи.
-- Профиль fake-поставки, decoder, vault и SQLite: 92 passed; полный набор Python 3.12: 2 028 passed, 2 skipped. `compileall`, целевой `pyflakes` и `git diff --check` прошли; GitHub Actions для этой ветки ожидаются. Сеть, runtime, production данные и реальные закупки не использовались.
+- Профиль fake-поставки, decoder, vault и SQLite: 92 passed; полный набор Python 3.12: 2 028 passed, 2 skipped. `compileall`, целевой `pyflakes` и `git diff --check` прошли; все проверки GitHub Actions PR #175 прошли на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Сеть, runtime, production данные и реальные закупки не использовались.
 - Откат — вернуть `tests/fakes/supplier_shop.py` и `tests/test_fake_supplier_shop.py` к прежнему синтетическому импорту и удалить эту запись; код продукта и рабочие данные не менялись.
 
 ## 2026-12-01 — Зафиксировать результаты интеграции повторных Steam статусов

@@ -8,7 +8,7 @@
 - Тестовая интеграция поставщика теперь требует отдельный vault и привязанный decoder; она больше не обходит защищённый путь генерацией обычных складских ID.
 - Изолированный сценарий проходит `processing → delivered`, фиксирует импорт, имитирует сбой сразу после commit SQLite, повторно открывает журнал и склад, затем подтверждает идемпотентный импорт одной зашифрованной единицы.
 - Fake-адаптер выдачи получает содержимое только через активный intent, вызывает авторизованное чтение vault и оставляет в аудите только факт доступа. Синтетический код отсутствует в журнале закупок и SQLite.
-- Проверка профиля `test_fake_supplier_shop.py`, LittleFox decoder, vault и SQLite: 92 passed. Полная регрессия Python 3.12: 2 028 passed, 2 skipped; `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions для этой ветки ещё не запускались.
+- Проверка профиля `test_fake_supplier_shop.py`, LittleFox decoder, vault и SQLite: 92 passed. Полная регрессия Python 3.12: 2 028 passed, 2 skipped; `compileall`, целевой `pyflakes` и `git diff --check` прошли. Все GitHub Actions PR #175 прошли на обоих запусках Python checks: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL / Python, Dependency Review и CodeQL.
 - Изменения ограничены тестовым стендом: реальные поставщики, runtime, рабочие данные, закупки и выдача не задействованы; автодоставка не менялась.
 - Ограничения остаются: документирован только одноединичный `delivery_data`; runtime keyring и подключение vault к производственному worker не реализованы.
 

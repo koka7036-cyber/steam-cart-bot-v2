@@ -95,7 +95,7 @@ py -3.12 -m pytest -q tests/test_fake_supplier_shop.py tests/test_supplier_littl
 
 На 2026-12-02: 92 passed. Используются только временная SQLite и фиктивные данные; сеть, runtime, финансовые операции и реальные закупки/выдачи не запускаются.
 
-После изменения полный набор Python 3.12: 2 028 passed, 2 skipped; `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions для соответствующей ветки проверяются через её Draft PR.
+После изменения полный набор Python 3.12: 2 028 passed, 2 skipped; `compileall`, целевой `pyflakes` и `git diff --check` прошли. Все проверки Draft PR #175 прошли: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL / Python, Dependency Review и CodeQL.
 
 - Повтор оплаченного события не создаёт повторную выдачу.
 - Два конкурентных fake-заказа FunPay и Playerok на последнюю единицу общего SKU дают не более одного резерва/вызова fake-выдачи; второе событие откладывается, а SQLite integrity check остаётся успешным.
