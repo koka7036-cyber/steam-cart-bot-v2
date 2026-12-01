@@ -157,3 +157,10 @@ SQLite торгового ядра изолирован и не подключё
 - Fake-тесты неверных supplier ID, product ID и schema ID подтверждают, что decoder не вызывается, а склад остаётся пустым.
 - Полная регрессия после изменения: 2 006 passed, 2 skipped; `git diff --check` прошёл.
 - После объединения PR #159 runs `46654861547` (push) и `46654870626` (pull request) завершились успешно: Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke.
+
+## Восстановление vault после ротации ключа — 2026-12-02
+
+- `tests/test_supplier_delivery_vault.py::test_ciphertext_restores_from_sqlite_backup_when_external_key_is_retained` проверяет ротацию с `test-v1` на `test-v2`, резервирование складских ID, SQLite backup, повторное открытие и расшифрование через внешнее keyring с обеими версиями ключа.
+- `tests/test_catalog_audit.py` проверяет повтор атомарной замены после временного `PermissionError` и fail-closed поведение при постоянной ошибке.
+- Фокусные тесты аудита и vault: 35 passed; полная регрессия Python 3.12: 2 031 passed, 2 skipped.
+- Эти сценарии используют временные файлы и фиктивные ключи; production база, ключи и данные не открываются.

@@ -56,6 +56,29 @@ def test_failed_audit_replace_preserves_existing_history_and_cleans_temp_file(tm
     assert list(tmp_path.glob(".audit.jsonl.*")) == []
 
 
+def test_transient_audit_replace_permission_error_is_retried(tmp_path, monkeypatch):
+    import catalog_audit
+
+    path = tmp_path / "audit.jsonl"
+    original_replace = catalog_audit.os.replace
+    attempts = 0
+
+    def fail_once(source, target):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("temporary Windows sharing violation")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(catalog_audit.os, "replace", fail_once)
+
+    catalog_audit.append_catalog_event(path, "add", "p1")
+
+    assert attempts == 2
+    assert [item["product_id"] for item in load_catalog_events(path)] == ["p1"]
+    assert list(tmp_path.glob(".audit.jsonl.*")) == []
+
+
 def test_catalog_audit_corruption_fails_closed(tmp_path):
     path = tmp_path / "audit.jsonl"
     path.write_text("not-json\n", encoding="utf-8")
