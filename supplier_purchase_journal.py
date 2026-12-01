@@ -28,6 +28,14 @@ class КонфликтЗакупки(ValueError):
     """Операция конфликтует с уже сохранённым состоянием журнала."""
 
 
+class ОжиданиеИнтервалаПовтора(КонфликтЗакупки):
+    """До следующего обращения к поставщику необходимо выдержать интервал."""
+
+    def __init__(self, повторить_через_секунд: float) -> None:
+        self.повторить_через_секунд = max(0.0, float(повторить_через_секунд))
+        super().__init__("Повторное обращение к поставщику пока отложено")
+
+
 class СостояниеЖурналаЗакупок(StrEnum):
     ПОДГОТОВЛЕНА = "prepared"
     ОБРАБАТЫВАЕТСЯ = "processing"
@@ -92,7 +100,7 @@ class SQLiteЖурналЗакупок:
         try:
             connection.execute("BEGIN IMMEDIATE")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version > 1:
+            if version > 2:
                 raise ValueError("Версия журнала закупок новее поддерживаемой")
             if version == 0:
                 tables = {
@@ -115,12 +123,29 @@ class SQLiteЖурналЗакупок:
                         state TEXT NOT NULL CHECK(state IN (
                             'prepared', 'processing', 'recovering', 'delivered', 'failed', 'refunded'
                         )),
-                        updated_at REAL NOT NULL
+                        updated_at REAL NOT NULL,
+                        last_attempt_at REAL
                     )"""
                 )
-                connection.execute("PRAGMA user_version = 1")
-                version = 1
-            if version != 1 or connection.execute(
+                connection.execute("PRAGMA user_version = 2")
+                version = 2
+            if version == 1:
+                columns = {
+                    row["name"] for row in connection.execute(
+                        "PRAGMA table_info(supplier_purchase_operations)"
+                    ).fetchall()
+                }
+                if "last_attempt_at" not in columns:
+                    connection.execute(
+                        "ALTER TABLE supplier_purchase_operations ADD COLUMN last_attempt_at REAL"
+                    )
+                    connection.execute(
+                        """UPDATE supplier_purchase_operations SET last_attempt_at = updated_at
+                           WHERE state IN ('processing', 'recovering')"""
+                    )
+                connection.execute("PRAGMA user_version = 2")
+                version = 2
+            if version != 2 or connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_purchase_operations'"
             ).fetchone() is None:
                 raise ValueError("Схема журнала закупок неполная")
@@ -241,6 +266,82 @@ class SQLiteЖурналЗакупок:
             максимум_итого_коп=record.максимум_итого_коп,
             client_order_id=record.client_order_id,
         )
+
+    def начать_попытку(
+        self, ключ_идемпотентности: str, *, проверка_выданного: bool = False,
+    ) -> ДействиеВосстановления:
+        """Атомарно занять слот поставщика и вернуть разрешённое описание запроса."""
+        if not isinstance(ключ_идемпотентности, str) or not _КЛЮЧ.fullmatch(ключ_идемпотентности):
+            raise ValueError("Некорректный ключ операции закупки")
+        if not isinstance(проверка_выданного, bool):
+            raise ValueError("Флаг проверки выданного заказа должен быть логическим")
+        connection = self._подключиться()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM supplier_purchase_operations WHERE idempotency_key = ?",
+                (ключ_идемпотентности,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Операция закупки не найдена в журнале")
+            try:
+                state = СостояниеЖурналаЗакупок(row["state"])
+            except ValueError:
+                raise КонфликтЗакупки("Состояние журнала неизвестно; операция заблокирована") from None
+            terminal_check = state is СостояниеЖурналаЗакупок.ВЫДАН and проверка_выданного
+            if terminal_check and row["provider_order_id"] is None:
+                raise КонфликтЗакупки("Для проверки выданного заказа недостаточно данных журнала")
+            if state is СостояниеЖурналаЗакупок.ПОДГОТОВЛЕНА:
+                if проверка_выданного:
+                    raise КонфликтЗакупки("Для состояния операции восстановление не требуется")
+            elif state in {
+                СостояниеЖурналаЗакупок.ОБРАБАТЫВАЕТСЯ,
+                СостояниеЖурналаЗакупок.ВОССТАНАВЛИВАЕТСЯ,
+            }:
+                pass
+            elif not terminal_check:
+                raise КонфликтЗакупки("Для состояния операции восстановление не требуется")
+
+            plan = собрать_план_закупки(
+                ключ_идемпотентности=row["idempotency_key"],
+                товар_id=row["product_id"],
+                количество=row["quantity"],
+                цена_единицы_коп=row["unit_price_kopeks"],
+                доступно=None,
+                максимум_итого_коп=row["max_total_kopeks"],
+                client_order_id=row["client_order_id"],
+            )
+            action = действие_восстановления(plan, row["provider_order_id"])
+            now = self._сейчас()
+            last_attempt = row["last_attempt_at"]
+            if last_attempt is None and state in {
+                СостояниеЖурналаЗакупок.ОБРАБАТЫВАЕТСЯ,
+                СостояниеЖурналаЗакупок.ВОССТАНАВЛИВАЕТСЯ,
+            }:
+                last_attempt = row["updated_at"]
+            if last_attempt is not None:
+                remaining = float(last_attempt) + action.минимальный_интервал_сек - now
+                if remaining > 1e-9:
+                    raise ОжиданиеИнтервалаПовтора(remaining)
+            if state is СостояниеЖурналаЗакупок.ПОДГОТОВЛЕНА:
+                connection.execute(
+                    """UPDATE supplier_purchase_operations
+                       SET state = 'processing', updated_at = ?, last_attempt_at = ?
+                       WHERE idempotency_key = ?""",
+                    (now, now, ключ_идемпотентности),
+                )
+            else:
+                connection.execute(
+                    "UPDATE supplier_purchase_operations SET last_attempt_at = ? WHERE idempotency_key = ?",
+                    (now, ключ_идемпотентности),
+                )
+            connection.commit()
+            return action
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def обновить(
         self,

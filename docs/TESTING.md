@@ -29,7 +29,13 @@ git diff --check
 .venv312\Scripts\python.exe -m pytest -q tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py
 ```
 
-Тесты проверяют безопасное тело плана, лимиты API, документированные статусы, redaction `delivery_data`, повторный ключ, конфликт параметров, конкурентную регистрацию и восстановление POST/GET после повторного открытия журнала. Они не создают HTTP-клиент, не обращаются к LittleFox, не сохраняют данные выдачи и не запускают закупки.
+Сквозной профиль synthetic-поставщика, журнала и fake-магазина:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_fake_supplier.py tests/test_fake_supplier_shop.py tests/test_supplier_http.py tests/test_supplier_model.py tests/test_supplier_status.py tests/test_supplier_preview.py
+```
+
+Тесты проверяют безопасное тело плана, лимиты API, документированные статусы, redaction `delivery_data`, повторный ключ, конфликт параметров, конкурентную регистрацию, миграцию журнала v1→v2, персистентный cooldown после reopen, конкурентное занятие одного слота, POST/GET маршрутизацию и cooldown терминального GET. Вызов gate только резервирует локальный слот и возвращает описание запроса; HTTP-клиент покупки не создаётся, LittleFox не вызывается, данные выдачи не сохраняются и закупки не запускаются.
 
 CLI принимает лишь явно заданные `--orders` и `--inventory`. Для ручного запуска используйте временные копии: `python -m scripts.audit_legacy_migration --orders <копия ledger> --inventory <копия inventory cache>`. Код завершения 0 сообщает только о возможности прочитать источники; `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение товарного соответствия отсутствуют. Команда не пишет ни в источники, ни в SQLite. Зарезервированные активы обычно исключены из кэша доступного остатка; именно их повторное присутствие в доступном кэше считается противоречием.
 

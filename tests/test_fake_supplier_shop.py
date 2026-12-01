@@ -53,7 +53,8 @@ def test_processing_supplier_recovery_replenishes_waiting_order_once(tmp_path):
     provider = ЛокальныйПоставщик(
         [товар(доступно=2)], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
     )
-    journal = SQLiteЖурналЗакупок(journal_path)
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     purchase = ЛокальнаяЗакупка(provider, journal)
     request = собрать_план_закупки(
         ключ_идемпотентности="restock-0001",
@@ -67,11 +68,13 @@ def test_processing_supplier_recovery_replenishes_waiting_order_once(tmp_path):
     created = purchase.создать(request)
     assert created.состояние is СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ
     replenishment = ЛокальнаяИнтеграцияПоставщика(purchase, store, "steam-set")
+    now[0] += 5
     processing = replenishment.восстановить_и_пополнить(request.ключ_идемпотентности)
     assert processing.состояние is СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ
     assert store.свободные_единицы("steam-set") == ()
 
     provider.изменить_статус(created.идентификатор, СостояниеЗакупки.ВЫДАН)
+    now[0] += 5
     register_receipt = store.зачислить_поступление
 
     def commit_then_crash(key, sku, unit_ids):
@@ -84,7 +87,8 @@ def test_processing_supplier_recovery_replenishes_waiting_order_once(tmp_path):
     assert store.свободные_единицы("steam-set") == ("fake-supplier:FAKE-ORDER-000001:001",)
 
     restarted_store = SQLiteТорговоеХранилище(shop_path)
-    restarted_journal = SQLiteЖурналЗакупок(journal_path)
+    now[0] += 5
+    restarted_journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     restarted_purchase = ЛокальнаяЗакупка(provider, restarted_journal)
     restarted_replenishment = ЛокальнаяИнтеграцияПоставщика(
         restarted_purchase, restarted_store, "steam-set",
@@ -113,7 +117,8 @@ def test_failed_or_refunded_supplier_order_never_replenishes_stock(tmp_path, ter
     provider = ЛокальныйПоставщик(
         [товар(доступно=2)], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
     )
-    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3")
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3", clock=lambda: now[0])
     purchase = ЛокальнаяЗакупка(provider, journal)
     request = собрать_план_закупки(
         ключ_идемпотентности="supplier-final-0001",
@@ -126,6 +131,7 @@ def test_failed_or_refunded_supplier_order_never_replenishes_stock(tmp_path, ter
     )
     created = purchase.создать(request)
     provider.изменить_статус(created.идентификатор, terminal_state)
+    now[0] += 5
 
     result = ЛокальнаяИнтеграцияПоставщика(
         purchase, store, "steam-set",

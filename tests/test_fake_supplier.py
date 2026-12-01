@@ -35,7 +35,8 @@ def план(*, ключ="fake-order-0001", товар_id=42, количеств
 def test_fake_supplier_replays_accepted_order_after_lost_response_and_journal_restart(tmp_path):
     fake = ЛокальныйПоставщик([товар()])
     journal_path = tmp_path / "purchase.sqlite3"
-    journal = SQLiteЖурналЗакупок(journal_path)
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     request = план()
     initial_flow = ЛокальнаяЗакупка(fake, journal)
     fake.потерять_следующий_ответ()
@@ -44,7 +45,8 @@ def test_fake_supplier_replays_accepted_order_after_lost_response_and_journal_re
         initial_flow.создать(request)
     assert journal.получить(request.ключ_идемпотентности).состояние.value == "recovering"
 
-    reopened = SQLiteЖурналЗакупок(journal_path)
+    now[0] += 5
+    reopened = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     recovery = действие_восстановления_из_журнала(reopened, request.ключ_идемпотентности)
     assert recovery == действие_восстановления(request)
     result = ЛокальнаяЗакупка(fake, reopened).восстановить(request.ключ_идемпотентности)
@@ -136,7 +138,8 @@ def test_fake_supplier_get_returns_existing_order_without_creating_another():
 
 def test_fake_supplier_api_rejection_is_journaled_and_recovered_without_early_stock_change(tmp_path):
     fake = ЛокальныйПоставщик([товар()])
-    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3")
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3", clock=lambda: now[0])
     flow = ЛокальнаяЗакупка(fake, journal)
     request = план()
     fake.отклонить_следующий_заказ()
@@ -148,6 +151,7 @@ def test_fake_supplier_api_rejection_is_journaled_and_recovered_without_early_st
     assert fake.каталог()[0].доступно == 4
     assert journal.получить(request.ключ_идемпотентности).состояние.value == "recovering"
 
+    now[0] += 5
     result = flow.восстановить(request.ключ_идемпотентности)
 
     assert result.состояние is СостояниеЗакупки.ВЫДАН
@@ -174,7 +178,8 @@ def test_local_purchase_flow_uses_get_when_journal_has_provider_order_id(tmp_pat
     request = план()
     accepted = fake.создать_заказ(request)
     order_id = accepted["data"]["id"]
-    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3")
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3", clock=lambda: now[0])
     journal.зарегистрировать(request)
     journal.обновить(
         request.ключ_идемпотентности,
@@ -187,6 +192,7 @@ def test_local_purchase_flow_uses_get_when_journal_has_provider_order_id(tmp_pat
         заказ_id=order_id,
     )
 
+    now[0] += 5
     result = ЛокальнаяЗакупка(fake, journal).восстановить(request.ключ_идемпотентности)
 
     assert result.идентификатор == order_id
@@ -200,7 +206,8 @@ def test_refunded_supplier_order_recovers_as_terminal_without_delivery_or_replay
         [товар()], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
     )
     journal_path = tmp_path / "purchase.sqlite3"
-    journal = SQLiteЖурналЗакупок(journal_path)
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     flow = ЛокальнаяЗакупка(fake, journal)
     request = план()
 
@@ -210,7 +217,8 @@ def test_refunded_supplier_order_recovers_as_terminal_without_delivery_or_replay
     assert order_id == "FAKE-ORDER-000001"
 
     fake.изменить_статус(order_id, СостояниеЗакупки.ВОЗВРАЩЁН)
-    reopened = SQLiteЖурналЗакупок(journal_path)
+    now[0] += 5
+    reopened = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     recovered = ЛокальнаяЗакупка(fake, reopened).восстановить(
         request.ключ_идемпотентности,
     )
@@ -236,7 +244,8 @@ def test_processing_supplier_order_recovers_by_get_without_duplicate_order(tmp_p
         [товар()], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
     )
     journal_path = tmp_path / "purchase.sqlite3"
-    journal = SQLiteЖурналЗакупок(journal_path)
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     flow = ЛокальнаяЗакупка(fake, journal)
     request = план()
 
@@ -248,7 +257,8 @@ def test_processing_supplier_order_recovers_by_get_without_duplicate_order(tmp_p
     assert first_result.данные_выдачи is None
 
     fake.изменить_статус(record.заказ_id, СостояниеЗакупки.ВЫДАН)
-    reopened = SQLiteЖурналЗакупок(journal_path)
+    now[0] += 5
+    reopened = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     result = ЛокальнаяЗакупка(fake, reopened).восстановить(request.ключ_идемпотентности)
 
     assert result.состояние is СостояниеЗакупки.ВЫДАН
