@@ -1004,6 +1004,7 @@ from product_catalog import (
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.playerok_inbox_worker import PlayerokInboxWorker
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from integrations.funpay_cardinal.steam_cart_bridge import (
     preview_catalog_mapping_for_order,
@@ -7660,6 +7661,7 @@ def run_bot():
     deployment_mutex = None
     dashboard_server = None
     dashboard_thread = None
+    playerok_inbox_worker = None
     try:
         try:
             deployment_mutex = acquire_deployment_guard()
@@ -7679,6 +7681,11 @@ def run_bot():
         ).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
         start_playerok_monitor()
+        playerok_inbox_worker = PlayerokInboxWorker(
+            _process_playerok_core_inbox,
+            logger=logging.getLogger(__name__),
+        )
+        playerok_inbox_worker.start()
         try:
             from web_dashboard import запустить_если_включена, запустить_в_потоке
 
@@ -7702,6 +7709,8 @@ def run_bot():
         if restart_requested:
             raise SystemExit(43 if update_restart_requested else 42)
     finally:
+        if playerok_inbox_worker is not None and not playerok_inbox_worker.stop(timeout=3):
+            logging.warning("Фоновая сверка Playerok inbox не остановилась за отведённое время.")
         if dashboard_server is not None:
             try:
                 dashboard_server.shutdown()

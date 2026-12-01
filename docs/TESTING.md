@@ -1,5 +1,15 @@
 # Тестирование Steam Cart Bot
 
+## Фоновая сверка Playerok inbox — 2026-12-01
+
+Worker обрабатывает durable receipts независимо от callback, продолжает после временной ошибки и использует существующие lease/fencing/retry очереди. Интеграционный тест восстанавливает чтение legacy-ledger после первой ошибки и проверяет, что результатом остаётся только read-only snapshot без operational order или reservation:
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_updater_deployment_manifest.py
+```
+
+Результат: 25 passed. Проверяется и наличие worker в составе обновления. Runtime Playerok/Steam API, Telegram polling и рабочие данные не запускаются.
+
 ## GitHub Security CI — 2026-12-01
 
 Для PR #161 фактически прошли проверки CodeQL / Python и Dependency Review. После слияния в интеграционную ветку коммита `1764fa5` успешны runs `46659610682`, `46659610900`, `46659622724`, `46659622850` и `46659622881`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и проверка изменений зависимостей. Это CI-проверки интеграционной ветки; они не означают, что изменения включены в `main` или что расписания уже работают на default branch.
