@@ -162,7 +162,9 @@ class ЛокальныйПоставщик:
             },
         }
         if self._исходный_статус is СостояниеЗакупки.ВЫДАН:
-            response["data"]["delivery_data"] = f"FAKE-DELIVERY-{len(self._заказы_по_id) + 1:06d}"
+            response["data"]["delivery_data"] = self._данные_выдачи(
+                len(self._заказы_по_id) + 1, проверенный.количество,
+            )
         self._заказы_по_id[order_id] = response
         self._заказы_по_ключу[проверенный.ключ_идемпотентности] = (binding, response)
         if stock is not None:
@@ -200,7 +202,10 @@ class ЛокальныйПоставщик:
         data["status"] = статус.value
         if статус is СостояниеЗакупки.ВЫДАН:
             sequence = int(заказ_id.rsplit("-", 1)[-1])
-            data["delivery_data"] = f"FAKE-DELIVERY-{sequence:06d}"
+            quantity = data.get("quantity")
+            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+                raise ValueError("Синтетический заказ содержит недопустимое количество")
+            data["delivery_data"] = self._данные_выдачи(sequence, quantity)
         else:
             data.pop("delivery_data", None)
 
@@ -238,28 +243,18 @@ class ЛокальныйПоставщик:
     def _доступно(self, товар_id: str) -> int | None:
         return self._товары[товар_id].доступно
 
+    @staticmethod
+    def _данные_выдачи(sequence: int, _quantity: int) -> str:
+        """Сохранить прежнюю форму выдачи общего fake-поставщика."""
+        return f"FAKE-DELIVERY-{sequence:06d}"
+
 
 class ЛокальныйМультиЕдиничныйПоставщик(ЛокальныйПоставщик):
     """Явный synthetic provider для тестовой JSON-схемы multi-unit ответа."""
 
-    def создать_заказ(self, план: ПланЗакупки) -> dict[str, object]:
-        response = super().создать_заказ(план)
-        if план.количество > 1:
-            data = response.get("data")
-            if not isinstance(data, dict):
-                raise ValueError("Синтетический ответ заказа повреждён")
-            sequence = int(str(data["id"]).rsplit("-", 1)[-1])
-            data["delivery_data"] = _данные_fake_поставки(sequence, план.количество)
-            order_id = str(data["id"])
-            self._заказы_по_id[order_id] = deepcopy(response)
-            binding, _ = self._заказы_по_ключу[план.ключ_идемпотентности]
-            self._заказы_по_ключу[план.ключ_идемпотентности] = (
-                binding, self._заказы_по_id[order_id],
-            )
-        return response
-
-    def получить_заказ(self, заказ_id: str) -> dict[str, object]:
-        return deepcopy(self._заказы_по_id[заказ_id])
+    @staticmethod
+    def _данные_выдачи(sequence: int, quantity: int) -> str:
+        return _данные_fake_поставки(sequence, quantity)
 
 
 class ЛокальнаяЗакупка:

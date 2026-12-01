@@ -214,7 +214,10 @@ def test_multi_unit_fake_delivery_is_encrypted_and_read_only_through_authorized_
     market = ЛокальнаяПлощадка()
     paid = событие("supplier-multi-unit", quantity=2)
     market.добавить(paid)
-    provider = ЛокальныйМультиЕдиничныйПоставщик([товар(доступно=5, идентификатор="43")])
+    provider = ЛокальныйМультиЕдиничныйПоставщик(
+        [товар(доступно=5, идентификатор="43")],
+        исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
+    )
     now = [100.0]
     journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
     purchase = ЛокальнаяЗакупка(provider, journal)
@@ -228,6 +231,8 @@ def test_multi_unit_fake_delivery_is_encrypted_and_read_only_through_authorized_
         client_order_id="supplier-multi-unit",
     )
     created = purchase.создать(request)
+    assert created.состояние is СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ
+    provider.изменить_статус(created.идентификатор, СостояниеЗакупки.ВЫДАН)
     now[0] += 5
     vault = _vault(store)
     replenishment = ЛокальнаяИнтеграцияПоставщика(
@@ -241,6 +246,7 @@ def test_multi_unit_fake_delivery_is_encrypted_and_read_only_through_authorized_
     recovered = replenishment.восстановить_и_пополнить(request.ключ_идемпотентности)
     assert recovered.состояние is СостояниеЗакупки.ВЫДАН
     assert created.идентификатор == recovered.идентификатор
+    assert provider.чтений_заказа == 1
     assert len(store.свободные_единицы("steam-set")) == 2
 
     delivery = _ВыдачаЧерезVault(vault)
