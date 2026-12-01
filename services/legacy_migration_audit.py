@@ -213,7 +213,11 @@ def сверить_склад_со_sqlite_snapshot(
             continue
         reservation = record.get("reservation")
         if reservation is not None:
-            if not isinstance(reservation, Mapping) or not isinstance(reservation.get("asset_ids"), list):
+            if (
+                not isinstance(reservation, Mapping)
+                or not isinstance(reservation.get("asset_ids"), list)
+                or not reservation["asset_ids"]
+            ):
                 issues += 1
                 blockers.append("повреждённый_резерв_в_legacy")
             else:

@@ -187,6 +187,29 @@ def test_sqlite_inventory_mapping_reports_missing_duplicate_and_wrong_units(tmp_
     ))
 
 
+def test_sqlite_inventory_mapping_rejects_empty_legacy_reservation(tmp_path):
+    import sqlite3
+    from services.legacy_migration_audit import сверить_склад_со_sqlite_snapshot
+
+    path = tmp_path / "snapshot.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE inventory_units(unit_id TEXT, state TEXT, reservation_id TEXT, order_platform TEXT, order_id TEXT);
+        CREATE TABLE reservations(reservation_id TEXT, order_platform TEXT, order_id TEXT);
+        CREATE TABLE reservation_units(reservation_id TEXT, unit_id TEXT);
+    """)
+    connection.commit()
+    connection.close()
+
+    report = сверить_склад_со_sqlite_snapshot(
+        {"orders": {"empty-reservation": {"reservation": {"asset_ids": []}}}},
+        _инвентарь(), {"asset_to_unit": {}}, path,
+    )
+
+    assert report.расхождений_склада > 0
+    assert "повреждённый_резерв_в_legacy" in report.препятствия
+
+
 def test_неизвестное_состояние_заказа_закрывает_проверку():
     отчет = проверить_структуры(_заказы(состояние="unexpected_state"), _инвентарь("12345"))
 
