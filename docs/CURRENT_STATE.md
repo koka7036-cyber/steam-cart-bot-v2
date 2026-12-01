@@ -25,7 +25,7 @@
 
 - Тестовый helper `tests/fakes/supplier_shop.py` связывает восстановление синтетической закупки LittleFox-подобного контракта с временным SQLite-магазином. При `processing` склад остаётся пустым; после смены fake-статуса на `delivered` выполняется GET recovery, вносится только детерминированный synthetic unit ID, затем отложенный оплаченный заказ доставляется один раз fake-адаптером.
 - Тест подтвердил повтор helper-вызова в одном процессе без двойного зачисления и отсутствие `delivery_data` в файлах SQLite-журнала и торгового ядра. Проверен integrity check тестовой базы.
-- Helper существует только в `tests/fakes`, не поддерживает crash-safe запись marker зачисления и не подключён к runtime. Профильный набор поставщика/магазина: 54 passed; полный regression на Python 3.12: 1 910 passed, 2 skipped за 88,66 с; суммарное покрытие 90%. Compileall и `git diff --check` прошли. GitHub Actions для этого изменения ещё не запускался; production данные не менялись.
+- Helper существует только в `tests/fakes`, не поддерживает crash-safe запись marker зачисления и не подключён к runtime. Профильный набор поставщика/магазина: 54 passed; полный regression на Python 3.12: 1 910 passed, 2 skipped за 88,66 с; суммарное покрытие 90%. Compileall, pyflakes новых файлов и `git diff --check` прошли. GitHub Actions run `46593583804` для `fe61b22` прошёл jobs Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke. Production данные не менялись.
 
 ### Durable журнал закупки LittleFox — 2026-12-01
 
