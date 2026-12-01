@@ -37,5 +37,5 @@
 - [x] Добавить программный `stop(timeout)`, отмену активной async-задачи, вызов SDK stop при очистке и безопасную остановку во время backoff.
 - [x] Добавить русские статусы остановки в Telegram-уведомление и Dashboard.
 - [x] Playerok inbox/orders/monitor + production preflight: 256 passed, включая неудачную очистку SDK listener и вызов stop при штатном завершении бота; compileall, pyflakes `playerok_monitor.py`, `playerok_orders.py`, `playerok_inbox.py` и тестового модуля монитора, а также `git diff --check` прошли.
-- [x] Полный локальный набор: 736 passed, 6 failed — те же тесты вне Playerok scope (`load_verified_inventory_cache`, `build_admin_start_text`). Запрещённые тесты и production-код не изменялись.
-- [ ] Commit/push и проверка CI; полный набор также содержит 6 известный несвязанных AST-тестов вне Playerok scope.
+- [x] Полный локальный набор: 737 passed, 6 failed — те же тесты вне Playerok scope (`load_verified_inventory_cache`, `build_admin_start_text`). Запрещённые тесты и production-код не изменялись.
+- [x] Commit/push и проверка CI на SHA `857568c`; PR #176 остаётся Draft. SDK smoke и PowerShell syntax прошли. Regression job: 735 passed, 6 failed, 2 skipped; шесть ошибок остаются в несвязанных AST-тестах вне Playerok scope.
