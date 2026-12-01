@@ -13,7 +13,7 @@ from profit_model import РасходыТовара
 class КандидатПоставщика:
     имя: str
     цена_единицы: Decimal
-    доступно: int
+    доступно: int | None
     срок_часов: Decimal
     успешность: Decimal
     возвраты: Decimal
@@ -36,8 +36,10 @@ class КандидатПоставщика:
             raise ValueError("Числовые поля поставщика должны быть корректными") from None
         if not is_within_monetary_range(цена) or цена < 0:
             raise ValueError("Цена не может быть отрицательной или вне денежного диапазона")
-        if not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0:
-            raise ValueError("Доступное количество должно быть неотрицательным целым числом")
+        if self.доступно is not None and (
+            not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0
+        ):
+            raise ValueError("Доступное количество должно быть null или неотрицательным целым числом")
         if not срок.is_finite() or срок < 0:
             raise ValueError("Срок не может быть отрицательным или нечисловым")
         for name, value in (("успешность", success), ("возвраты", returns), ("риск", risk)):
@@ -86,7 +88,7 @@ def сравнить_поставщиков(
     оценки = []
     calculation_precision = 2 * MAX_SIGNIFICANT_DIGITS + len(str(требуемое_количество)) + 4
     for candidate in кандидаты:
-        if candidate.доступно < требуемое_количество:
+        if candidate.доступно is not None and candidate.доступно < требуемое_количество:
             continue
         with localcontext() as context:
             context.prec = max(context.prec, calculation_precision)
@@ -132,7 +134,7 @@ class ТоварПоставщика:
     название: str
     цена_единицы: Decimal
     валюта: str
-    доступно: int
+    доступно: int | None
 
     def __post_init__(self) -> None:
         for name in ("поставщик", "идентификатор_товара", "название", "валюта"):
@@ -146,8 +148,10 @@ class ТоварПоставщика:
             raise ValueError("Цена товара должна быть числом") from None
         if not is_within_monetary_range(price) or price < 0:
             raise ValueError("Цена товара не может быть отрицательной или вне денежного диапазона")
-        if not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0:
-            raise ValueError("Наличие товара должно быть неотрицательным целым числом")
+        if self.доступно is not None and (
+            not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0
+        ):
+            raise ValueError("Наличие товара должно быть null или неотрицательным целым числом")
         object.__setattr__(self, "цена_единицы", price)
         object.__setattr__(self, "валюта", self.валюта.upper())
 

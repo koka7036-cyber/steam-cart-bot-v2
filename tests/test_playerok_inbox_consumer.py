@@ -1,7 +1,10 @@
 """Read-only reconciliation Playerok inbox against its existing ledger."""
+import pytest
+
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.sqlite_task_queue import SQLiteОчередьЗадач
 from product_model import Product
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 
@@ -31,6 +34,9 @@ def _queue(store, deal_id="deal-1", event_type="ITEM_PAID", status="paid"):
 def _consumer(store, records, products):
     return PlayerokInboxConsumer(
         store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
         загрузить_ledger=lambda: {"orders": records},
         загрузить_каталог=lambda: products,
     )
@@ -54,6 +60,57 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
     assert store.завершить_событие(
         event.источник, event.идентификатор, claim_token="already-processed",
     ) is False
+
+
+def test_consumer_processes_playerok_receipts_through_injected_task_queue(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+
+    class НаблюдаемаяОчередь(SQLiteОчередьЗадач):
+        def __init__(self, storage):
+            super().__init__(storage, namespace="Playerok")
+            self.calls = []
+
+        def восстановить_истёкшие(self):
+            self.calls.append("recovery")
+            return super().восстановить_истёкшие()
+
+        def забрать(self, limit=10, *, lease_seconds=60):
+            self.calls.append("claim")
+            return super().забрать(limit, lease_seconds=lease_seconds)
+
+        def завершить(self, task):
+            self.calls.append("ack")
+            return super().завершить(task)
+
+    queue = НаблюдаемаяОчередь(store)
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=queue,
+        загрузить_ledger=lambda: {"orders": {"deal-1": _record()}},
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    result = consumer.обработать(1)
+
+    assert result.завершено == 1
+    assert store.забрать_события(1, источник="Playerok") == ()
+    assert store.получить_заказ("Playerok", "deal-1") is None
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.товар_id == "cards-1"
+    assert queue.calls == ["recovery", "claim", "ack"]
+
+
+def test_consumer_rejects_queue_for_another_marketplace(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    queue = SQLiteОчередьЗадач(store, namespace="FunPay")
+
+    with pytest.raises(ValueError, match="Playerok"):
+        PlayerokInboxConsumer(
+            store,
+            очередь=queue,
+            загрузить_ledger=lambda: {"orders": {}},
+            загрузить_каталог=lambda: (),
+        )
 
 
 def test_consumer_sends_unknown_or_conflicting_mapping_to_manual_review(tmp_path):
@@ -96,6 +153,9 @@ def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
     _queue(store)
     consumer = PlayerokInboxConsumer(
         store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
         загрузить_ledger=lambda: (_ for _ in ()).throw(OSError("offline")),
         загрузить_каталог=lambda: (_product(),),
     )

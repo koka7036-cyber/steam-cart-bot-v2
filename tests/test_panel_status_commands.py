@@ -223,6 +223,28 @@ def test_status_command_does_not_mark_stock_healthy_from_cache_file_presence(mon
     assert outputs and "Кэш склада: обновлён" in outputs[-1]
 
 
+def test_status_command_reports_existing_playerok_queue_without_opening_store(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42} if filename == bot.DB_FILE else {})
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: None)
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    bot.status_cmd(_message("/status"))
+    assert "Очередь ядра Playerok: не подключена" in outputs[-1]
+
+    class Store:
+        def сводка_очереди(self, source):
+            assert source == "Playerok"
+            return {"готово": 1, "отложено": 2, "обрабатывается": 0, "ручная_проверка": 3}
+        принять_событие = забрать_события = продлить_аренду = завершить_событие = lambda *a, **k: None
+        отложить_событие = отправить_событие_на_проверку = восстановить_прерванные_события = lambda *a, **k: None
+
+    monkeypatch.setattr(bot, "_playerok_core_store", Store())
+    bot.status_cmd(_message("/status"))
+    assert "готово 1, отложено 2, обрабатывается 0, ручная проверка 3" in outputs[-1]
+    assert "event" not in outputs[-1]
+
+
 def test_general_status_button_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):
     import time
 

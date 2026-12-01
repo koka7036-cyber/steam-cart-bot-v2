@@ -81,6 +81,11 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 raise ValueError(f"{field} is outside the allowed range")
             return result
 
+        def parse_availability(value: object) -> int | None:
+            if value is None:
+                return None
+            return parse_count(value, "available", allow_zero=True)
+
         sale_price = Decimal(str(raw[0]["sale_price"]))
         sale_currency = str(raw[0].get("sale_currency", "")).strip().upper()
         if not sale_currency or not sale_price.is_finite() or sale_price < 0:
@@ -96,7 +101,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             parsed.append(КандидатПоставщика(
                 str(item["supplier"]),
                 item["price"],
-                parse_count(item["available"], "available", allow_zero=True),
+                parse_availability(item["available"]),
                 item.get("lead_hours", 0),
                 item.get("success", 0),
                 item.get("returns", 0),
@@ -145,7 +150,9 @@ def build_supplier_catalog_preview(name: str, items: tuple[object, ...] | list[o
         available = getattr(item, "доступно", None)
         if (
             not identifier or not title or not currency or price is None
-            or not isinstance(available, int) or isinstance(available, bool) or available < 0
+            or available is not None and (
+                not isinstance(available, int) or isinstance(available, bool) or available < 0
+            )
         ):
             raise ValueError("supplier item is incomplete")
         try:
@@ -160,7 +167,8 @@ def build_supplier_catalog_preview(name: str, items: tuple[object, ...] | list[o
         ):
             raise ValueError("supplier item price is invalid")
         safe_price = html.escape(format(numeric_price, "f"))
-        line = f"• <b>{html.escape(title)}</b> <code>{html.escape(identifier)}</code> — {safe_price} {html.escape(currency)}, доступно {available}"
+        stock_text = "без ограничений" if available is None else str(available)
+        line = f"• <b>{html.escape(title)}</b> <code>{html.escape(identifier)}</code> — {safe_price} {html.escape(currency)}, доступно {stock_text}"
         if len("\n".join((*lines, line, footer))) > _SUPPLIER_PREVIEW_MAX_CHARS:
             marker = "… каталог обрезан по ограничению размера сообщения."
             while len(lines) > 1 and len("\n".join((*lines, marker, footer))) > _SUPPLIER_PREVIEW_MAX_CHARS:
@@ -209,7 +217,11 @@ def build_supplier_import_preview(
     source_product_id = source_product_id.strip()
     name = name.strip()
     supplier_currency = supplier_currency.strip().upper()
-    if not isinstance(supplier_available, int) or isinstance(supplier_available, bool) or supplier_available < 0:
+    if supplier_available is not None and (
+        not isinstance(supplier_available, int)
+        or isinstance(supplier_available, bool)
+        or supplier_available < 0
+    ):
         raise ValueError("supplier availability is invalid")
     if not isinstance(sale_currency, str) or not sale_currency.strip() or sale_currency.strip().upper() != supplier_currency:
         raise ValueError("sale currency must match supplier currency; convert prices explicitly first")
@@ -237,7 +249,7 @@ def build_supplier_import_preview(
         f"Локальный ID: <code>{html.escape(_preview_field(product.product_id, 100))}</code>; категория: {html.escape(_preview_field(product.category, 80))}",
         f"Источник: {html.escape(_preview_field(product.source, 80))}; ID источника: <code>{html.escape(_preview_field(product.source_product_id, 100))}</code>",
         f"Закупочная цена: {product.purchase_price} {html.escape(redact_text(product.currency))}; цена продажи: {product.sale_price} {html.escape(redact_text(product.currency))}",
-        f"Доступно у поставщика: {supplier_available}; локальный остаток: 0; выдача: {html.escape(_preview_field(product.delivery_method, 80))}; риск: {html.escape(_preview_field(product.risk_level, 40))}",
+        f"Доступно у поставщика: {'без ограничений' if supplier_available is None else supplier_available}; локальный остаток: 0; выдача: {html.escape(_preview_field(product.delivery_method, 80))}; риск: {html.escape(_preview_field(product.risk_level, 40))}",
         "ℹ️ Только dry-run: каталог, склад, цены и лоты не изменены; закупка не выполнялась.",
     ]
     result = "\n".join(lines)

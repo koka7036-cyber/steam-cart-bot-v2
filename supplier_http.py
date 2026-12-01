@@ -93,8 +93,10 @@ def _normalize_item(source: str, raw: dict[str, Any]) -> ТоварПостав�
     if any(not isinstance(raw[key], str) for key in ("id", "name", "currency")):
         raise ValueError("текстовые поля записи каталога должны быть строками")
     available = raw["available"]
-    if not isinstance(available, int) or isinstance(available, bool) or available < 0:
-        raise ValueError("поле available должно быть неотрицательным целым числом")
+    if available is not None and (
+        not isinstance(available, int) or isinstance(available, bool) or available < 0
+    ):
+        raise ValueError("поле available должно быть null или неотрицательным целым числом")
     return ТоварПоставщика(
         source,
         raw["id"].strip(),
@@ -114,6 +116,8 @@ class SupplierCatalogAdapter(Protocol):
 
     def normalize_item(self, source: str, raw: object) -> ТоварПоставщика: ...
 
+    def catalog_page_urls(self, settings: "HTTPНастройкиПоставщика") -> tuple[str, ...]: ...
+
 
 @dataclass(frozen=True)
 class DefaultSupplierAdapter:
@@ -130,6 +134,9 @@ class DefaultSupplierAdapter:
 
     def normalize_item(self, source: str, raw: object) -> ТоварПоставщика:
         return _normalize_item(source, raw)
+
+    def catalog_page_urls(self, settings: "HTTPНастройкиПоставщика") -> tuple[str, ...]:
+        return (settings.url_каталога,)
 
 
 @dataclass(frozen=True)
@@ -193,6 +200,119 @@ class JSONFieldMapSupplierAdapter(DefaultSupplierAdapter):
         return _normalize_item(source, mapped)
 
 
+@dataclass(frozen=True)
+class LittleFoxCatalogAdapter(DefaultSupplierAdapter):
+    """Подтверждённое отображение read-only каталога LittleFox API v1."""
+
+    page_size: int = 100
+    max_pages: int = 100
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.page_size, int) or isinstance(self.page_size, bool) or not 1 <= self.page_size <= 100:
+            raise ValueError("размер страницы LittleFox должен быть от 1 до 100")
+        if not isinstance(self.max_pages, int) or isinstance(self.max_pages, bool) or not 1 <= self.max_pages <= 1000:
+            raise ValueError("лимит страниц LittleFox должен быть от 1 до 1000")
+
+    def catalog_page_urls(self, settings: "HTTPНастройкиПоставщика") -> tuple[str, ...]:
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+        parsed = urlsplit(settings.url_каталога)
+        pairs = parse_qsl(parsed.query, keep_blank_values=True)
+        query = dict(pairs)
+        if len(query) != len(pairs):
+            raise ValueError("LittleFox URL содержит повторяющиеся query-параметры")
+        if "page" not in query:
+            query["page"] = "1"
+        query["limit"] = str(self.page_size)
+        try:
+            start_page = int(query["page"])
+        except ValueError:
+            raise ValueError("LittleFox page должен быть положительным целым числом") from None
+        if start_page != 1:
+            raise ValueError("полная синхронизация LittleFox должна начинаться со страницы 1")
+        urls = []
+        for page in range(start_page, start_page + self.max_pages):
+            query["page"] = str(page)
+            urls.append(urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), "")))
+        return tuple(urls)
+
+    def build_headers(self, settings: "HTTPНастройкиПоставщика") -> dict[str, str]:
+        return {"Authorization": f"Bearer {settings.токен}"} if settings.токен else {}
+
+    def extract_rows(self, payload: object) -> list[object]:
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            raise ValueError("LittleFox вернул ответ без ok=true")
+        data = payload.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ValueError("ответ каталога LittleFox не содержит data.items")
+        if not isinstance(data.get("has_more"), bool):
+            raise ValueError("ответ каталога LittleFox не содержит корректный has_more")
+        return data["items"]
+
+    def has_more(self, payload: object) -> bool:
+        data = payload.get("data") if isinstance(payload, dict) else None
+        return isinstance(data, dict) and data.get("has_more") is True
+
+    def expected_total(self, payload: object) -> int | None:
+        data = payload.get("data") if isinstance(payload, dict) else None
+        total = data.get("total") if isinstance(data, dict) else None
+        if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+            raise ValueError("ответ каталога LittleFox не содержит корректный total")
+        return total
+
+    def expected_pages(self, payload: object) -> int | None:
+        data = payload.get("data") if isinstance(payload, dict) else None
+        pages = data.get("pages") if isinstance(data, dict) else None
+        if not isinstance(pages, int) or isinstance(pages, bool) or pages < 0:
+            raise ValueError("ответ каталога LittleFox не содержит корректный pages")
+        return pages
+
+    def validate_page(self, payload: object, url: str) -> None:
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            raise ValueError("ответ каталога LittleFox не содержит data")
+        from urllib.parse import parse_qs, urlsplit
+
+        query = parse_qs(urlsplit(url).query)
+        page = data.get("page")
+        limit = data.get("limit")
+        if (
+            not isinstance(page, int) or isinstance(page, bool)
+            or not isinstance(limit, int) or isinstance(limit, bool)
+            or page != int(query.get("page", ["1"])[0]) or limit != self.page_size
+        ):
+            raise ValueError("LittleFox вернул страницу или limit, не совпадающие с запросом")
+        total = data.get("total")
+        pages = data.get("pages")
+        if (
+            isinstance(total, int) and not isinstance(total, bool)
+            and isinstance(pages, int) and not isinstance(pages, bool)
+            and pages != (total + self.page_size - 1) // self.page_size
+        ):
+            raise ValueError("LittleFox pages не соответствует total и limit")
+
+    def normalize_item(self, source: str, raw: object) -> ТоварПоставщика:
+        if not isinstance(raw, dict):
+            raise ValueError("товар LittleFox должен быть объектом")
+        unlimited = raw.get("stock_unlimited")
+        if not isinstance(unlimited, bool):
+            raise ValueError("поле LittleFox stock_unlimited должно быть логическим")
+        stock = raw.get("stock")
+        if unlimited:
+            if stock is not None:
+                raise ValueError("неограниченный остаток LittleFox должен быть null")
+            available = None
+        else:
+            available = stock
+        return _normalize_item(source, {
+            "id": str(raw.get("id")) if isinstance(raw.get("id"), int) and not isinstance(raw.get("id"), bool) else raw.get("id"),
+            "name": raw.get("name"),
+            "price": raw.get("price"),
+            "currency": raw.get("currency"),
+            "available": available,
+        })
+
+
 class HTTPПоставщикТолькоЧтение:
     """Получает JSON-каталог методом GET; другие HTTP-операции отсутствуют."""
 
@@ -208,8 +328,8 @@ class HTTPПоставщикТолькоЧтение:
         self._adapter = adapter or DefaultSupplierAdapter()
 
     def каталог_результат(self) -> РезультатКаталога:
-        response = None
         deadline = time.monotonic() + self.настройки.таймаут_сек
+        responses = []
         try:
             headers = self._adapter.build_headers(self.настройки)
             if not isinstance(headers, dict) or any(
@@ -218,24 +338,55 @@ class HTTPПоставщикТолькоЧтение:
                 for name, value in headers.items()
             ):
                 raise ValueError("supplier adapter returned invalid request headers")
-            response = self._get(
-                self.настройки.url_каталога,
-                headers=headers,
-                timeout=(self.настройки.таймаут_сек, min(self.настройки.таймаут_сек, 1.0)),
-                allow_redirects=False,
-                stream=True,
-            )
-            if time.monotonic() >= deadline:
-                raise TimeoutError("supplier catalog total deadline exceeded")
-            response.raise_for_status()
-            if 300 <= response.status_code < 400:
-                raise ValueError("supplier catalog redirect refused")
-            payload = _read_catalog_payload(response, deadline=deadline)
-            rows = self._adapter.extract_rows(payload)
-            if not isinstance(rows, list):
-                raise ValueError("supplier adapter returned invalid rows")
-            if len(rows) > _MAX_CATALOG_ITEMS:
-                raise ValueError("supplier catalog contains too many items")
+            urls = self._adapter.catalog_page_urls(self.настройки)
+            if not urls or len(urls) > 1000:
+                raise ValueError("supplier adapter returned invalid catalog page count")
+            rows = []
+            expected_total = expected_pages = None
+            saw_terminal_page = False
+            for url in urls:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("supplier catalog total deadline exceeded")
+                response = self._get(
+                    url,
+                    headers=headers,
+                    timeout=(self.настройки.таймаут_сек, min(self.настройки.таймаут_сек, 1.0)),
+                    allow_redirects=False,
+                    stream=True,
+                )
+                responses.append(response)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("supplier catalog total deadline exceeded")
+                response.raise_for_status()
+                if 300 <= response.status_code < 400:
+                    raise ValueError("supplier catalog redirect refused")
+                payload = _read_catalog_payload(response, deadline=deadline)
+                page_rows = self._adapter.extract_rows(payload)
+                if not isinstance(page_rows, list):
+                    raise ValueError("supplier adapter returned invalid rows")
+                rows.extend(page_rows)
+                if len(rows) > _MAX_CATALOG_ITEMS:
+                    raise ValueError("supplier catalog contains too many items")
+                has_more = getattr(self._adapter, "has_more", lambda _payload: False)(payload)
+                if hasattr(self._adapter, "expected_total"):
+                    page_total = self._adapter.expected_total(payload)
+                    page_count = self._adapter.expected_pages(payload)
+                    self._adapter.validate_page(payload, url)
+                    if page_total > _MAX_CATALOG_ITEMS or page_count > len(urls):
+                        raise ValueError("LittleFox catalog exceeds configured import-free read limit")
+                    if expected_total is None:
+                        expected_total, expected_pages = page_total, page_count
+                    elif (page_total, page_count) != (expected_total, expected_pages):
+                        raise ValueError("LittleFox catalog changed during pagination")
+                if not has_more:
+                    saw_terminal_page = True
+                    break
+            if not saw_terminal_page:
+                raise ValueError("supplier catalog pagination limit exceeded")
+            if expected_total is not None and len(rows) != expected_total:
+                raise ValueError("LittleFox catalog is incomplete or changed during pagination")
+            if expected_pages is not None and expected_pages > len(responses):
+                raise ValueError("LittleFox catalog is incomplete")
             items = tuple(self._adapter.normalize_item(self.настройки.имя, row) for row in rows)
             if any(not isinstance(item, ТоварПоставщика) for item in items):
                 raise ValueError("supplier adapter returned invalid catalog items")
@@ -246,11 +397,18 @@ class HTTPПоставщикТолькоЧтение:
         except Exception as exc:
             return РезультатКаталога(СостояниеКаталога.ОШИБКА, ошибка=type(exc).__name__)
         finally:
-            if response is not None:
+            for response in responses:
                 try:
                     response.close()
                 except Exception:
                     pass
+
+
+class LittleFoxПоставщикТолькоЧтение(HTTPПоставщикТолькоЧтение):
+    """Одна страница LittleFox API v1; URL задаётся оператором из документации."""
+
+    def __init__(self, settings: HTTPНастройкиПоставщика, *, get=None, adapter=None) -> None:
+        super().__init__(settings, get=get, adapter=adapter or LittleFoxCatalogAdapter())
 
 
 def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTTPНастройкиПоставщика | None:
