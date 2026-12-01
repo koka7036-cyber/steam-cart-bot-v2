@@ -9,7 +9,6 @@ import base64
 import random
 import string
 import tempfile
-import winreg
 import threading
 import uuid
 import urllib.parse
