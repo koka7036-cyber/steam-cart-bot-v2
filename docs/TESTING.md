@@ -89,3 +89,9 @@ py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py tests/test_supplier_
 ## Ограничения
 
 SQLite торгового ядра изолирован и не подключён к существующим runtime обработчикам или production JSON-ledger. Успешные fake-тесты не подтверждают готовность реальной торговли, внешних API, Steam выдачи, резервного расписания или миграции production данных. Автовыдача остаётся выключенной.
+
+## Слияние веб-панели и поставщиков — 2026-12-01
+
+- Профиль SQLite/supplier: 114 passed.
+- Полный набор `py -3.12 -m pytest -q`: 1 989 passed, 2 skipped.
+- `git diff --check`: прошёл; GitHub Actions для обновлённого PR ещё не запускался.

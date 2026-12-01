@@ -10,6 +10,7 @@
 - `runtime/health_service.py` — периодическая запись heartbeat; сервис получает revision через callback и не содержит бизнес-логики.
 - `runtime/process_guards.py` — POSIX file locks для singleton/deployment guard в `bot.py`; Windows сохраняет named mutex. Linux startup/lock acceptance и updater/watchdog для VPS пока не проверены и не считаются готовыми.
 - `runtime/update_service.py` — чистый разбор результата updater и безопасный текст подтверждения обновления.
+- `web_dashboard.py` и `system_status.py` — локальная read-only панель и общий снимок статуса; GET API требует Bearer-токен, не импортирует `bot.py` и не открывает изменяющие маршруты.
 - `services/steam_account_service.py` — валидация и выбор профиля Steam/ASF без секретов.
 - `services/steam_offer_service.py` — чистые правила строгой сверки accepted offer.
 - `services/trading_core.py` — общие неизменяемые контракты заказа, резерва, выдачи, события и интерфейсы хранилища/очереди. Существующие platform ledger остаются источником истины; интеграция выполняется отдельными совместимыми срезами.

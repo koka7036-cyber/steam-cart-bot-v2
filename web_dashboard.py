@@ -1,0 +1,288 @@
+"""Безопасная локальная read-only панель состояния магазина."""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import threading
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable
+from urllib.parse import urlsplit
+
+from system_status import СнимокСостояния
+
+
+_TOKEN_MIN_LENGTH = 32
+_HTML = """<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Состояние магазина</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10141c; color: #eef2f8; }
+    body { max-width: 860px; margin: 3rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .3rem; }
+    p { color: #aeb8c8; }
+    form, .card { background: #1a2230; border: 1px solid #303b4d; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
+    label { display: block; margin-bottom: .4rem; }
+    input { box-sizing: border-box; width: min(100%, 34rem); padding: .7rem; border-radius: 7px; border: 1px solid #526078; background: #10141c; color: inherit; }
+    button { padding: .7rem 1rem; margin-left: .4rem; border: 0; border-radius: 7px; background: #74a7ff; color: #10141c; font-weight: 650; cursor: pointer; }
+    ul { list-style: none; padding: 0; }
+    li { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid #303b4d; }
+    .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
+    #сообщение { min-height: 1.5rem; }
+    @media (max-width: 520px) { body { margin-top: 1rem; } form button { margin: .6rem 0 0; } li { display: block; } }
+  </style>
+</head>
+<body>
+  <h1>Состояние магазина</h1>
+  <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
+  <form id="форма">
+    <label for="токен">Локальный токен доступа</label>
+    <input id="токен" type="password" autocomplete="current-password" required>
+    <button type="submit">Обновить состояние</button>
+  </form>
+  <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
+  <section id="сводка" hidden>
+    <h2>Компоненты</h2>
+    <div class="card">
+      <p>Общий статус: <strong id="общий-статус"></strong></p>
+      <p>Задач в очереди: <strong id="очередь"></strong>; ошибок: <strong id="ошибки"></strong></p>
+      <p id="сводка-очереди">Сводка очереди Playerok: не подтверждена.</p>
+      <p>Доступные полные Steam-сеты: <strong id="доступные-сеты">не подтверждено</strong></p>
+      <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
+      <ul id="компоненты"></ul>
+      <p id="обновлено"></p>
+    </div>
+  </section>
+  <script src="/app.js" defer></script>
+</body>
+</html>
+"""
+_JS = """'use strict';
+const form = document.querySelector('#форма');
+const tokenInput = document.querySelector('#токен');
+const message = document.querySelector('#сообщение');
+const summary = document.querySelector('#сводка');
+tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
+const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const token = tokenInput.value.trim();
+  sessionStorage.setItem('dashboard-token', token);
+  message.textContent = 'Получаю состояние…';
+  try {
+    const response = await fetch('/api/status', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      message.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Состояние временно недоступно.';
+      summary.hidden = true;
+      return;
+    }
+    const data = await response.json();
+    document.querySelector('#общий-статус').textContent = data.состояние;
+    document.querySelector('#очередь').textContent = renderCount(data.очередь);
+    document.querySelector('#ошибки').textContent = renderCount(data.ошибки);
+    document.querySelector('#доступные-сеты').textContent = renderCount(data.доступные_сеты);
+    document.querySelector('#заказы-funpay').textContent = renderCount(data.записи_заказов_funpay);
+    const queue = data.сводка_очереди;
+    document.querySelector('#сводка-очереди').textContent = queue
+      ? `Очередь Playerok: готово ${queue.готово}, отложено ${queue.отложено}, ` +
+        `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}.`
+      : 'Сводка очереди Playerok: не подтверждена.';
+    document.querySelector('#обновлено').textContent = `Обновлено: ${data.обновлено}`;
+    const list = document.querySelector('#компоненты');
+    list.replaceChildren();
+    for (const component of data.компоненты) {
+      const item = document.createElement('li');
+      const name = document.createElement('span');
+      const state = document.createElement('strong');
+      name.textContent = component.имя;
+      state.textContent = component.состояние;
+      state.className = component.состояние;
+      item.append(name, state);
+      list.append(item);
+    }
+    summary.hidden = false;
+    message.textContent = 'Состояние получено.';
+  } catch {
+    summary.hidden = true;
+    message.textContent = 'Не удалось подключиться к локальной панели.';
+  }
+});
+"""
+
+
+def создать_сервер(
+    поставщик_снимка: Callable[[], СнимокСостояния],
+    токен: str,
+    *,
+    адрес: str = "127.0.0.1",
+    порт: int = 8765,
+) -> ThreadingHTTPServer:
+    """Создать сервер, доступный только через IPv4 loopback."""
+    if адрес != "127.0.0.1":
+        raise ValueError("Веб-панель разрешено привязать только к 127.0.0.1")
+    if isinstance(порт, bool) or not isinstance(порт, int) or not 0 <= порт <= 65535:
+        raise ValueError("Порт веб-панели должен быть числом от 0 до 65535")
+    if not isinstance(токен, str) or len(токен.strip()) < _TOKEN_MIN_LENGTH:
+        raise ValueError("Токен веб-панели должен содержать не менее 32 символов")
+    if not токен.isascii() or not all(char.isalnum() or char in "-._~" for char in токен):
+        raise ValueError("Токен веб-панели должен состоять из ASCII-букв, цифр и символов -._~")
+    if not callable(поставщик_снимка):
+        raise ValueError("Для веб-панели нужен источник состояния")
+
+    class _Сервер(ThreadingHTTPServer):
+        daemon_threads = True
+        block_on_close = False
+
+    class _Обработчик(BaseHTTPRequestHandler):
+        server_version = "SteamCartDashboard"
+        sys_version = ""
+
+        def log_message(self, _format: str, *args: object) -> None:
+            # Не записываем заголовки запросов, адреса и возможные данные авторизации.
+            return
+
+        def _заголовки(self, тип: str) -> None:
+            self.send_header("Content-Type", тип)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; connect-src 'self'; script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+            )
+
+        def _ответ(self, код: int, тело: bytes, тип: str) -> None:
+            self.send_response(код)
+            self._заголовки(тип)
+            self.send_header("Content-Length", str(len(тело)))
+            self.end_headers()
+            self.wfile.write(тело)
+
+        def _локальный_host(self) -> bool:
+            host = self.headers.get("Host", "").strip().lower()
+            allowed = {"localhost", "127.0.0.1"}
+            hostname, separator, supplied_port = host.rpartition(":")
+            return bool(
+                separator
+                and hostname in allowed
+                and supplied_port.isdigit()
+                and supplied_port == str(self.server.server_port)
+            )
+
+        def _авторизован(self) -> bool:
+            header = self.headers.get("Authorization", "")
+            scheme, separator, provided = header.partition(" ")
+            if not (separator and scheme.lower() == "bearer" and provided):
+                return False
+            try:
+                return hmac.compare_digest(токен.encode("ascii"), provided.encode("ascii"))
+            except UnicodeEncodeError:
+                return False
+
+        def do_GET(self) -> None:
+            if not self._локальный_host():
+                self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            path = urlsplit(self.path).path
+            if path == "/":
+                self._ответ(200, _HTML.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if path == "/app.js":
+                self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path != "/api/status":
+                self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                return
+            if not self._авторизован():
+                self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            try:
+                snapshot = поставщик_снимка()
+                if not isinstance(snapshot, СнимокСостояния):
+                    raise TypeError("Источник вернул неверный тип состояния")
+                payload = {
+                    "состояние": snapshot.состояние.value,
+                    "очередь": snapshot.очередь,
+                    "ошибки": snapshot.ошибки,
+                    "доступные_сеты": snapshot.доступные_сеты,
+                    "записи_заказов_funpay": snapshot.записи_заказов_funpay,
+                    "сводка_очереди": (
+                        None
+                        if snapshot.сводка_очереди is None
+                        else {
+                            "готово": snapshot.сводка_очереди.готово,
+                            "отложено": snapshot.сводка_очереди.отложено,
+                            "обрабатывается": snapshot.сводка_очереди.обрабатывается,
+                            "ручная_проверка": snapshot.сводка_очереди.ручная_проверка,
+                        }
+                    ),
+                    "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "компоненты": [
+                        {"имя": item.имя, "состояние": item.состояние.value, "задержка_мс": item.задержка_мс}
+                        for item in snapshot.компоненты
+                    ],
+                }
+            except Exception:
+                # Не раскрываем детали исключений, пути и конфигурацию источника.
+                self._ответ(
+                    503,
+                    "Состояние временно недоступно".encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                )
+                return
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self._ответ(200, body, "application/json; charset=utf-8")
+
+        def _метод_запрещён(self) -> None:
+            self.send_response(405)
+            self._заголовки("text/plain; charset=utf-8")
+            self.send_header("Allow", "GET")
+            self.send_header("Connection", "close")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            self.close_connection = True
+
+        do_POST = _метод_запрещён
+        do_PUT = _метод_запрещён
+        do_PATCH = _метод_запрещён
+        do_DELETE = _метод_запрещён
+        do_OPTIONS = _метод_запрещён
+
+    return _Сервер((адрес, порт), _Обработчик)
+
+
+def запустить_если_включена(
+    поставщик_снимка: Callable[[], СнимокСостояния],
+    *,
+    окружение: dict[str, str] | None = None,
+) -> ThreadingHTTPServer | None:
+    """Подготовить выключенную по умолчанию панель из переменных окружения."""
+    env = os.environ if окружение is None else окружение
+    if env.get("DASHBOARD_ENABLED", "").strip() != "1":
+        return None
+    token = env.get("DASHBOARD_TOKEN", "")
+    raw_port = env.get("DASHBOARD_PORT", "8765").strip()
+    if not raw_port.isascii() or not raw_port.isdigit():
+        raise ValueError("DASHBOARD_PORT должен быть целым числом от 1 до 65535")
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        raise ValueError("DASHBOARD_PORT должен быть целым числом от 1 до 65535")
+    return создать_сервер(поставщик_снимка, token, адрес="127.0.0.1", порт=port)
+
+
+def запустить_в_потоке(сервер: ThreadingHTTPServer) -> threading.Thread:
+    """Запустить локальный HTTP-сервер в фоновом daemon-потоке."""
+    поток = threading.Thread(target=сервер.serve_forever, name="dashboard-web", daemon=True)
+    поток.start()
+    return поток
