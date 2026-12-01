@@ -727,41 +727,184 @@ def test_monitor_thread_reports_baseexception_before_terminating(monkeypatch, ca
     assert "synthetic private detail" not in caplog.text
 
 
-def test_repeated_start_and_restart_after_error_use_one_thread(monkeypatch):
+def test_repeated_start_reconnects_after_transient_error_on_one_thread(monkeypatch):
     import threading
+    from operation_guard import OperationBlockedError
 
     monkeypatch.setattr("playerok_monitor.require_production_operation", lambda *_: None)
-    entered = threading.Event()
-    release = threading.Event()
+    delay_entered = threading.Event()
+    release_delay = threading.Event()
+    listener_entered = threading.Event()
+    release_listener = threading.Event()
     calls = []
+    delays = []
 
     async def run():
         calls.append(threading.current_thread())
-        entered.set()
-        if not release.wait(5):
-            raise RuntimeError("test timed out")
-        raise RuntimeError("synthetic")
+        if len(calls) == 1:
+            raise RuntimeError("synthetic private detail")
+        listener_entered.set()
+        if not release_listener.wait(5):
+            raise OperationBlockedError("synthetic stop")
+        raise OperationBlockedError("synthetic stop")
+
+    def wait_before_retry(delay):
+        delays.append(delay)
+        delay_entered.set()
+        release_delay.wait(5)
 
     monitor = PlayerokMonitor(token="synthetic")
     monkeypatch.setattr(monitor, "_run", run)
+    monkeypatch.setattr("playerok_monitor.time.sleep", wait_before_retry)
     assert monitor.start()
-    assert entered.wait(5)
+    assert delay_entered.wait(5)
     first = monitor._thread
     assert monitor.start()
     assert monitor._thread is first
-    release.set()
+    release_delay.set()
+    assert listener_entered.wait(5)
+    assert monitor.start()
+    assert monitor._thread is first
+    release_listener.set()
     first.join(timeout=5)
     assert not first.is_alive()
-    assert monitor.status()["state"] == "error"
-    entered.clear()
-    assert monitor.start()
-    assert entered.wait(5)
-    second = monitor._thread
-    second.join(timeout=5)
-    assert not second.is_alive()
-    assert first is not second
-    assert calls == [first, second]
-    assert monitor.status()["state"] == "error"
+    assert delays == [5]
+    assert calls == [first, first]
+    assert monitor.status()["state"] == "blocked_by_policy"
+
+
+def test_monitor_retries_with_capped_backoff_without_logging_exception_text(monkeypatch, caplog):
+    from operation_guard import OperationBlockedError
+
+    monitor = PlayerokMonitor(token="synthetic")
+    calls = []
+    delays = []
+
+    async def inert():
+        return None
+
+    def run(coro):
+        coro.close()
+        calls.append(True)
+        if len(calls) < 9:
+            raise RuntimeError("token=private-value")
+        raise OperationBlockedError("synthetic stop")
+
+    monkeypatch.setattr(monitor, "_run", inert)
+    monkeypatch.setattr("playerok_monitor.asyncio.run", run)
+    monkeypatch.setattr("playerok_monitor.time.sleep", delays.append)
+
+    monitor._thread_main()
+
+    assert len(calls) == 9
+    assert delays == [5, 10, 20, 40, 80, 160, 300, 300]
+    assert monitor.status()["state"] == "blocked_by_policy"
+    assert "private-value" not in caplog.text
+
+
+def test_stable_playerok_session_resets_reconnect_backoff(monkeypatch):
+    from operation_guard import OperationBlockedError
+
+    monitor = PlayerokMonitor(token="synthetic")
+    calls = []
+    delays = []
+    monotonic_values = iter([100.0, 400.0])
+
+    async def inert():
+        return None
+
+    def run(coro):
+        coro.close()
+        calls.append(True)
+        if len(calls) <= 2:
+            raise RuntimeError("synthetic")
+        if len(calls) == 3:
+            monitor._set_status("listening", username="seller")
+            raise RuntimeError("synthetic")
+        raise OperationBlockedError("synthetic stop")
+
+    monkeypatch.setattr(monitor, "_run", inert)
+    monkeypatch.setattr("playerok_monitor.asyncio.run", run)
+    monkeypatch.setattr("playerok_monitor.time.sleep", delays.append)
+    monkeypatch.setattr("playerok_monitor.time.monotonic", lambda: next(monotonic_values))
+
+    monitor._thread_main()
+
+    assert delays == [5, 10, 5]
+    assert monitor.status()["state"] == "blocked_by_policy"
+
+
+def test_monitor_does_not_retry_missing_optional_sdk(monkeypatch):
+    monitor = PlayerokMonitor(token="synthetic")
+    calls = []
+
+    async def inert():
+        return None
+
+    def run(coro):
+        coro.close()
+        calls.append(True)
+        monitor._set_status("missing_dependency", error="OptionalSdkNotInstalled")
+
+    monkeypatch.setattr(monitor, "_run", inert)
+    monkeypatch.setattr("playerok_monitor.asyncio.run", run)
+    monitor._thread_main()
+    assert calls == [True]
+    assert monitor.status()["state"] == "missing_dependency"
+
+
+def test_monitor_does_not_retry_sdk_authentication_error(monkeypatch):
+    monitor = PlayerokMonitor(token="synthetic")
+    calls = []
+
+    async def inert():
+        return None
+
+    UnauthorizedError = type(
+        "UnauthorizedError",
+        (Exception,),
+        {"__module__": "PyPlayerokAPI.types.exceptions"},
+    )
+
+    def run(coro):
+        coro.close()
+        calls.append(True)
+        raise UnauthorizedError("token=private-value")
+
+    monkeypatch.setattr(monitor, "_run", inert)
+    monkeypatch.setattr("playerok_monitor.asyncio.run", run)
+    monkeypatch.setattr("playerok_monitor.time.sleep", lambda _delay: pytest.fail("must not retry"))
+
+    monitor._thread_main()
+
+    assert calls == [True]
+    assert monitor.status()["state"] == "authentication_error"
+    assert monitor.status()["last_error"] == "UnauthorizedError"
+
+
+def test_unexpected_normal_listener_return_is_retried(monkeypatch):
+    from operation_guard import OperationBlockedError
+
+    monitor = PlayerokMonitor(token="synthetic")
+    calls = []
+    delays = []
+
+    async def inert():
+        return None
+
+    def run(coro):
+        coro.close()
+        calls.append(True)
+        if len(calls) == 1:
+            return None
+        raise OperationBlockedError("synthetic stop")
+
+    monkeypatch.setattr(monitor, "_run", inert)
+    monkeypatch.setattr("playerok_monitor.asyncio.run", run)
+    monkeypatch.setattr("playerok_monitor.time.sleep", delays.append)
+    monitor._thread_main()
+    assert calls == [True, True]
+    assert delays == [5]
 
 
 @pytest.mark.parametrize("event_type, event, expected", [

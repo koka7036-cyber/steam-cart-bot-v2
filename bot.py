@@ -3807,6 +3807,8 @@ def build_playerok_dashboard_text(show_orders=False):
         "stopped": "Остановлен",
         "connecting": "Подключение…",
         "listening": "Авторизация прошла; слушатель запущен",
+        "reconnecting": "Повторное подключение",
+        "authentication_error": "Ошибка авторизации",
         "missing_dependency": "Не установлена дополнительная библиотека",
         "error": "Ошибка подключения",
     }
@@ -3816,6 +3818,9 @@ def build_playerok_dashboard_text(show_orders=False):
         lines.append(f"Аккаунт: <code>{html.escape(str(state['username']))}</code>")
     if state.get("last_error"):
         lines.append(f"Последняя ошибка: <code>{html.escape(str(state['last_error']))}</code>")
+    if state.get("state") == "reconnecting" and state.get("retry_in_seconds") is not None:
+        retry_in = max(0, int(state["retry_in_seconds"]))
+        lines.append(f"Следующая попытка подключения: примерно через <b>{retry_in}</b> сек.")
     if state.get("last_event_error"):
         lines.append(
             "⚠️ Ошибка обработки события: <code>"
@@ -3976,7 +3981,10 @@ def handle_playerok_event(event):
 
 def handle_playerok_monitor_status(status):
     state = status.get("state")
-    if state not in {"listening", "missing_dependency", "error", "blocked_by_policy"}:
+    if state not in {
+        "listening", "reconnecting", "authentication_error",
+        "missing_dependency", "error", "blocked_by_policy",
+    }:
         return
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
@@ -3990,6 +3998,17 @@ def handle_playerok_monitor_status(status):
             + (f"Сверка не завершилась: {status.get('last_sync_error')}. " if status.get("last_sync_error") else "")
             + ("Ошибка обработки события: требуется ручная проверка пропущенных событий. " if status.get("last_event_error") else "")
             + "Сделки только наблюдаются; автовыдача выключена."
+        ),
+        "reconnecting": (
+            "⚠️ Playerok: соединение потеряно ("
+            + html.escape(str(status.get("last_error") or "ошибка подключения"))
+            + "); повторное подключение через "
+            + str(max(0, int(status.get("retry_in_seconds") or 0)))
+            + " сек. Монитор только читает данные; автовыдача выключена."
+        ),
+        "authentication_error": (
+            "🔒 Playerok: авторизация отклонена. Проверьте токен в локальной конфигурации "
+            "и перезапустите бота. Бот не менял токен; автовыдача выключена."
         ),
         "missing_dependency": "⚠️ Playerok: не установлена дополнительная библиотека. Запусти configure_playerok.bat только после прочтения предупреждения о неофициальном API.",
         "error": f"⚠️ Playerok: подключение остановилось ({html.escape(str(status.get('last_error') or 'неизвестная ошибка'))}). Проверь статус вручную; автоматических действий не выполнялось.",

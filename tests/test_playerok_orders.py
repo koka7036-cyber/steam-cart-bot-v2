@@ -5,6 +5,7 @@ These tests intentionally use only synthetic deal data and never contact Playero
 import ast
 import html
 import json
+import logging
 import random
 import string
 import threading
@@ -1286,6 +1287,58 @@ def test_monitor_notification_is_warning_when_processing_incomplete(error_field)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     namespace["handle_playerok_monitor_status"]({"state": "listening", error_field: "TestError"})
     assert bot.send_message.call_args.args[1].startswith("⚠️")
+
+
+@pytest.mark.parametrize(("state", "expected"), [
+    ("reconnecting", "повторное подключение"),
+    ("authentication_error", "проверьте токен"),
+])
+def test_monitor_recovery_states_notify_admin_in_russian(state, expected):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_monitor_status"
+    )
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "html": html, "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["handle_playerok_monitor_status"]({"state": state, "last_error": "UnauthorizedError"})
+
+    message = bot.send_message.call_args.args[1].lower()
+    assert expected in message
+    assert "автовыдача выключена" in message or "не выполняет" in message
+
+
+def test_playerok_dashboard_displays_reconnect_state_and_delay():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    status = {
+        "state": "reconnecting", "last_error": "TimeoutError", "retry_in_seconds": 20,
+        "one_set_mapping_ready": True, "five_set_mapping_ready": True,
+        "mappings_distinct": True,
+    }
+    namespace = {
+        "_get_playerok_monitor_status": lambda: status,
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: {"orders": {}},
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    dashboard = namespace["build_playerok_dashboard_text"]()
+
+    assert "Повторное подключение" in dashboard
+    assert "Следующая попытка подключения: примерно через <b>20</b> сек." in dashboard
 
 
 def test_ledger_commit_survives_notification_failure_but_replay_does_not_notify(tmp_path):

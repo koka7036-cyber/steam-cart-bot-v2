@@ -36,10 +36,21 @@ _DEFAULT_USER_AGENT = (
 _SYNC_INTERVAL_SECONDS = 300
 _SYNC_TIMEOUT_SECONDS = 60
 _LISTENER_CHECK_SECONDS = 30
+_RECONNECT_INITIAL_DELAY_SECONDS = 5
+_RECONNECT_MAX_DELAY_SECONDS = 300
+_RECONNECT_RESET_AFTER_SECONDS = 300
 
 
 class PlayerokListenerStopped(RuntimeError):
     """The SDK stopped one of its event-processing tasks."""
+
+
+def _is_playerok_auth_error(error: Exception) -> bool:
+    error_type = type(error)
+    return (
+        error_type.__name__ == "UnauthorizedError"
+        and error_type.__module__ == "PyPlayerokAPI.types.exceptions"
+    )
 
 
 def _check_listener_tasks(listener: Any) -> None:
@@ -134,6 +145,7 @@ class PlayerokMonitor:
         self._on_status = on_status or (lambda _status: None)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
+        self._listening_since: float | None = None
         self._state = {
             "state": "not_configured" if not self._token else "stopped",
             "username": None,
@@ -143,6 +155,7 @@ class PlayerokMonitor:
             "last_sync_count": 0,
             "last_sync_error": None,
             "last_error": None,
+            "retry_in_seconds": None,
         }
 
     def status(self) -> dict:
@@ -159,13 +172,23 @@ class PlayerokMonitor:
         state["auto_delivery"] = False
         return state
 
-    def _set_status(self, state: str, *, username: str | None = None, error: str | None = None) -> None:
+    def _set_status(
+        self,
+        state: str,
+        *,
+        username: str | None = None,
+        error: str | None = None,
+        retry_in_seconds: int | None = None,
+    ) -> None:
         with self._lock:
             previous = dict(self._state)
             self._state["state"] = state
             if username is not None:
                 self._state["username"] = _safe_label(username, 80)
             self._state["last_error"] = error
+            self._state["retry_in_seconds"] = retry_in_seconds
+            if state == "listening":
+                self._listening_since = time.monotonic()
             current = dict(self._state)
         if previous != current:
             try:
@@ -194,17 +217,54 @@ class PlayerokMonitor:
             return True
 
     def _thread_main(self) -> None:
-        try:
-            asyncio.run(self._run())
-        except Exception as exc:
-            # Do not log the SDK exception text; it can contain request headers
-            # or session data. The exception type is enough for initial diagnosis.
-            self._set_status("error", error=type(exc).__name__)
-            logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
-        except BaseException as exc:
-            # The worker must terminate without exposing exception text in a thread traceback.
-            self._set_status("error", error=type(exc).__name__)
-            logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
+        consecutive_failures = 0
+        while True:
+            try:
+                asyncio.run(self._run())
+            except OperationBlockedError as exc:
+                self._set_status("blocked_by_policy", error=type(exc).__name__)
+                logging.warning("Playerok monitor stopped by operation policy")
+                return
+            except Exception as exc:
+                # SDK exception text may contain response bodies or credentials.
+                error = type(exc).__name__
+                if _is_playerok_auth_error(exc):
+                    self._set_status("authentication_error", error=error)
+                    logging.error("Playerok authentication was rejected")
+                    return
+            except BaseException as exc:
+                # Cancellation and process-level exceptions terminate without retry.
+                self._set_status("error", error=type(exc).__name__)
+                logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
+                return
+            else:
+                state = self.status()["state"]
+                if state in {"missing_dependency", "blocked_by_policy", "authentication_error"}:
+                    return
+                error = "PlayerokListenerStopped"
+
+            with self._lock:
+                listening_since = self._listening_since
+                self._listening_since = None
+            if (
+                listening_since is not None
+                and time.monotonic() - listening_since >= _RECONNECT_RESET_AFTER_SECONDS
+            ):
+                consecutive_failures = 0
+
+            consecutive_failures += 1
+            delay = min(
+                _RECONNECT_INITIAL_DELAY_SECONDS
+                * (2 ** min(consecutive_failures - 1, 6)),
+                _RECONNECT_MAX_DELAY_SECONDS,
+            )
+            self._set_status("reconnecting", error=error, retry_in_seconds=delay)
+            logging.warning(
+                "Playerok monitor failed (%s); retry in %s seconds",
+                error,
+                delay,
+            )
+            time.sleep(delay)
 
     def _invoke_event(self, payload: dict) -> str | None:
         try:
