@@ -1,4 +1,5 @@
 import json
+import threading
 
 import pytest
 
@@ -260,3 +261,62 @@ def test_unknown_order_recovery_post_is_disabled_by_default(tmp_path):
 
     assert calls == []
     assert journal.получить(request.ключ_идемпотентности).состояние.value == "recovering"
+
+
+def test_stale_prepared_snapshot_cannot_bypass_recovery_after_unknown_post(tmp_path):
+    now = [100.0]
+    path = tmp_path / "journal.sqlite"
+    primary_journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    saved_snapshot = threading.Event()
+    continue_registration = threading.Event()
+
+    class DelayedRegistrationJournal(SQLiteЖурналЗакупок):
+        def зарегистрировать(self, request):
+            record = super().зарегистрировать(request)
+            saved_snapshot.set()
+            if not continue_registration.wait(timeout=5):
+                raise TimeoutError("registration barrier timed out")
+            return record
+
+    delayed_journal = DelayedRegistrationJournal(path, clock=lambda: now[0])
+    requests = []
+
+    def first_post(*_args, **_kwargs):
+        requests.append("first")
+        raise TimeoutError("synthetic timeout")
+
+    def second_post(*_args, **_kwargs):
+        requests.append("second")
+        return HTTPResponse(order())
+
+    primary = LittleFoxКлиентЗакупки(
+        "synthetic-api-token", primary_journal,
+        post=first_post,
+        разрешить_закупку=True,
+    )
+    delayed = LittleFoxКлиентЗакупки(
+        "synthetic-api-token", delayed_journal,
+        post=second_post,
+        разрешить_закупку=True,
+    )
+    delayed_errors = []
+
+    def delayed_create():
+        try:
+            delayed.создать(plan())
+        except Exception as exc:
+            delayed_errors.append(exc)
+
+    worker = threading.Thread(target=delayed_create)
+    worker.start()
+    assert saved_snapshot.wait(timeout=2)
+    with pytest.raises(ОшибкаПоставщика):
+        primary.создать(plan())
+    continue_registration.set()
+    worker.join(timeout=3)
+
+    assert not worker.is_alive()
+    assert requests == ["first"]
+    assert len(delayed_errors) == 1
+    assert isinstance(delayed_errors[0], ОшибкаПоставщика)
+    assert primary_journal.получить(plan().ключ_идемпотентности).состояние.value == "recovering"
