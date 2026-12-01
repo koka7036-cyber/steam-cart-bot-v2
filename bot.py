@@ -5115,6 +5115,22 @@ def status_cmd(message):
         # A configured token proves configuration only, not external service availability.
         КомпонентСостояния("внешние API", Состояние.НЕИЗВЕСТНО),
     ])
+    # Do not open the SQLite database here: constructing the store runs migrations.
+    queue_status = "не подключена"
+    if _playerok_core_store is not None:
+        try:
+            from services.sqlite_task_queue import SQLiteОчередьЗадач
+
+            queue_counts = SQLiteОчередьЗадач(
+                _playerok_core_store, namespace="Playerok",
+            ).сводка()
+            queue_status = (
+                f"готово {queue_counts['готово']}, отложено {queue_counts['отложено']}, "
+                f"обрабатывается {queue_counts['обрабатывается']}, "
+                f"ручная проверка {queue_counts['ручная_проверка']}"
+            )
+        except Exception:
+            queue_status = "счётчики недоступны"
     diagnostics = (
         "🔎 <b>Диагностика магазина</b>\n"
         f"Общий статус: <code>{html.escape(status_snapshot.состояние.value)}</code>\n"
@@ -5123,6 +5139,7 @@ def status_cmd(message):
         f"Кэш склада: {cache_status}\n"
         f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; ключ {'настроен' if str(cfg.get('golden_key', '')).strip() else 'не задан'}\n"
         f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}\n"
+        f"Очередь ядра Playerok: {queue_status}\n"
         "ℹ️ Read-only: операции, изменения цен и выдача не выполнялись."
     )
     bot.send_message(message.chat.id, diagnostics, reply_markup=build_admin_keyboard(), parse_mode="HTML")
