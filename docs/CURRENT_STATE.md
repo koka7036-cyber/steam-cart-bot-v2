@@ -10,7 +10,7 @@
 - Добавлен `supplier_purchase.py` без HTTP и файлового IO: построение ограниченного DRY RUN плана, нормализация LittleFox статусов, проверка соответствия ответа плану и чистое описание восстановления прежней операции.
 - Проверяются диапазоны `Idempotency-Key`, товара, quantity, stock и `max_total_kopeks`; delivery data допускаются только при `delivered` и скрыты из `repr`.
 - По официальной документации LittleFox неизвестный ID означает повтор POST с тем же телом и ключом; известный ID — GET не чаще одного раза в 5 секунд. Реальный POST/GET заказа не реализован и не вызывался.
-- Проверки: 23 контрактных теста и deployment manifest включены в профильный набор — 117 passed; полный regression — 1 873 passed, 2 skipped за 74,33 с. Compileall и `git diff --check` прошли. GitHub Actions для этого среза будет указан после фактического запуска.
+- Проверки: 23 контрактных теста и deployment manifest включены в профильный набор — 117 passed; полный regression — 1 873 passed, 2 skipped за 74,33 с. Compileall, `git diff --check` и PowerShell parser прошли. GitHub Actions run `46580186981` для коммита `132a622` завершился успешно: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, проверки репозитория и зависимостей.
 - Ограничения: durable journal, восстановление плана после перезапуска, mock-поставщик в fake-магазине и применение выданных данных к складу остаются следующими задачами. Закупки и runtime не выполнялись.
 
 ### Durable очередь задач — 2026-12-01
