@@ -37,6 +37,14 @@ py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_http.py t
 git diff --check
 ```
 
+Строгая сверка Steam offer проверяет независимого получателя, точное число зарезервированных asset ID и уникальность привязки `steam_trade_offer_id` к одной записи заказа:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_offer_service.py tests/test_steam_offer_status.py
+```
+
+Повторный `offer_id` в двух заказах считается неоднозначным и не подтверждает завершение ни одного из них.
+
 Для проверки изолированного торгового ядра:
 
 ```powershell
