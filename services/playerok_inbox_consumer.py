@@ -100,10 +100,25 @@ class PlayerokInboxConsumer:
                 projection = разрешить_и_проецировать_playerok_заказ(
                     record, self._загрузить_каталог(),
                 )
-                if (
-                    projection.заказ is None
-                    or projection.заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
-                ):
+                if projection.заказ is None:
+                    if self._очередь.отправить_на_проверку(event):
+                        manual += 1
+                    else:
+                        deferred += 1
+                    continue
+                требует_ручной_проверки = (
+                    projection.заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
+                )
+                разрешённая_ручная_сверка = (
+                    self._принимать_оплаченные_заказы
+                    and event.тип in {
+                        "deal_has_problem:problem",
+                        "deal_problem_resolved:problem_resolved",
+                        "deal_status_changed:problem",
+                        "deal_status_changed:problem_resolved",
+                    }
+                )
+                if требует_ручной_проверки and not разрешённая_ручная_сверка:
                     if self._очередь.отправить_на_проверку(event):
                         manual += 1
                     else:
@@ -169,6 +184,12 @@ class PlayerokInboxConsumer:
                         self._store.синхронизировать_терминальный_статус_без_резерва(
                             projection.заказ,
                         )
+                if требует_ручной_проверки:
+                    if self._очередь.отправить_на_проверку(event):
+                        manual += 1
+                    else:
+                        deferred += 1
+                    continue
                 if not self._очередь.завершить(event):
                     deferred += 1
                     continue
