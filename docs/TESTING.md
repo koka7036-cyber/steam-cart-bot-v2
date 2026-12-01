@@ -34,7 +34,7 @@ GitHub Actions workflow `Python checks` дополнительно провер�
 
 На кодовом коммите `1744bf217da98a42d1b0ecbe7156491f3ec720c3` целевые Playerok/preflight-тесты на Python 3.12 прошли: **284 passed**. Исторический полный локальный прогон выявил шесть ошибок fixture; GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) завершился для старого SHA результатом **763 passed, 6 failed, 2 skipped**.
 
-В кодовом коммите `74bd2e62a8e6ffda1502e0d8e95429bd82dd04bf` добавлены отсутствующие безопасные stubs в AST fixtures `tests/test_delivery_lifecycle.py` и `tests/test_telegram_admin_bootstrap.py`. Целевой профиль двух файлов прошёл: **33 passed**; полный Python 3.12 набор: **771 passed**. Для нового SHA GitHub Actions запущен после push; его статус нужно сверить отдельно.
+В кодовом коммите `74bd2e62a8e6ffda1502e0d8e95429bd82dd04bf` добавлены отсутствующие безопасные stubs в AST fixtures `tests/test_delivery_lifecycle.py` и `tests/test_telegram_admin_bootstrap.py`. Целевой профиль двух файлов прошёл: **33 passed**; полный Python 3.12 набор: **771 passed**. GitHub Actions run [46772152800](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46772152800) для HEAD `666a92cf67e7aef604ace13f3dc50ea5b1823662` прошёл regression, PowerShell syntax и Playerok SDK smoke.
 
 ## Ограничения безопасности тестирования
 

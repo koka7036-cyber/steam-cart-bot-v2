@@ -7,6 +7,7 @@
 - Добавлены тестовые stubs для чтения fake inventory cache и текстового ответа Telegram в AST-изолированных обработчиках. Исправление ограничено тестовым harness; production-код не менялся.
 - Ранее тесты падали до проверяемой логики из-за `NameError`, из-за чего concurrent confirmation проверки не достигали mock commit/reconciliation.
 - Целевой набор `tests/test_delivery_lifecycle.py` и `tests/test_telegram_admin_bootstrap.py`: 33 passed; полный Python 3.12 набор: 771 passed. GitHub Actions нового SHA ожидает результата.
+- GitHub Actions run `46772152800` на текущем HEAD `666a92c`: regression, PowerShell syntax и Playerok SDK smoke — PASS.
 - Откат — отменить коммит `74bd2e6`; реальные API, runtime и данные не затронуты.
 
 ## Не выпущено — Playerok inbox и восстановление
