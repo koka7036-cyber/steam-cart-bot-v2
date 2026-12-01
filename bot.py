@@ -3644,7 +3644,7 @@ def build_playerok_dashboard_text(show_orders=False):
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
         if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
             raise ValueError("Playerok ledger shape is invalid")
-            orders = ledger["orders"]
+        orders = ledger["orders"]
     except Exception as exc:
         logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
         orders = {}

@@ -6,6 +6,7 @@ import ast
 import html
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -434,6 +435,41 @@ def test_playerok_callback_signals_ledger_write_failure():
     result = namespace["handle_playerok_event"]({"deal_id": "d", "status": "PAID", "sets": 1})
     assert result is False
     namespace["bot"].send_message.assert_called_once()
+
+
+def test_playerok_dashboard_reads_orders_from_a_valid_ledger():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    ledger = {"orders": {
+        "deal-1": {
+            "deal_id": "deal-1", "platform_status": "paid",
+            "fulfillment_status": "awaiting_trade_url", "sets": 1,
+            "updated_at": 10, "item_name": "Тестовый лот",
+        },
+    }}
+    log = Mock()
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {"state": "listening"},
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda _path: ledger,
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "summarize_orders": summarize_orders,
+        "html": html,
+        "time": time,
+        "logging": log,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    result = namespace["build_playerok_dashboard_text"](show_orders=True)
+
+    assert "Всего: <b>1</b>" in result
+    assert "deal-1" in result
+    assert "Тестовый лот" in result
+    assert "не удалось прочитать журнал" not in result.lower()
+    log.error.assert_not_called()
 
 
 def test_replayed_quantity_conflict_is_idempotent():

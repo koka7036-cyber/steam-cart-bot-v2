@@ -41,6 +41,14 @@ CLI принимает лишь явно заданные `--orders` и `--inven
 
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → `SQLiteОчередьЗадач` → ledger/catalog reconciliation, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 
+Профиль Playerok ledger, мониторинга, inbox, event adapter и mapping команд:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox_consumer.py tests/test_playerok_event_adapter.py tests/test_catalog_command.py
+```
+
+Он включает регрессию Telegram-форматтера: валидный ledger должен отображать счётчик и список сделок без ошибки чтения. Тест использует AST-выделенную функцию из `bot.py` и synthetic данные, поэтому runtime и реальные сделки не запускаются.
+
 ## Сценарии fake-магазина
 
 Синтетический поставщик и локальный тестовый поток в tests/fakes/supplier.py имитируют нормализованный каталог, принятие заказа, GET по ID, точную идемпотентность, отказ API до принятия и потерю ответа после принятия. Поток сначала регистрирует план в отдельном временном SQLite-журнале, затем фиксирует состояние до обращения к fake-поставщику; после reopen возобновляет запрос по журналу через POST с тем же ключом/телом либо GET по сохранённому ID. Проверяется processing→delivered через GET без дублирования заказа. Остатки и выдача синтетические; сетевых вызовов, финансовых операций и подключения к runtime нет. Дополнительный контракт проверяет восстановление `refunded` как терминального состояния после reopen и блокирует повторное чтение/создание заказа. Контрактный профиль `test_supplier_purchase.py`, `test_supplier_purchase_journal.py`, `test_fake_supplier.py` и `test_fake_supplier_shop.py`: 45 passed.
