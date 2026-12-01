@@ -19,7 +19,13 @@ from pathlib import Path
 from typing import AbstractSet, Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from playerok_orders import load_orders, map_item_to_sets, normalize_platform_status, save_orders
+from playerok_orders import (
+    добавить_событие_в_outbox,
+    load_orders,
+    map_item_to_sets,
+    normalize_platform_status,
+    save_orders,
+)
 
 
 _TRADE_URL_RE = re.compile(
@@ -266,6 +272,22 @@ class PlayerokMonitor:
                     if current["fulfillment_status"] not in {"needs_review", "manual_review"}:
                         current["fulfillment_status"] = target
                     current["updated_at"] = int(time.time())
+                    recovery_event_type = {
+                        "sent": "ITEM_SENT",
+                        "confirmed": "DEAL_CONFIRMED",
+                        "rolled_back": "DEAL_ROLLED_BACK",
+                    }.get(target)
+                    if recovery_event_type is None:
+                        issue = "RecoveryDealNeedsReview"
+                        continue
+                    добавить_событие_в_outbox(
+                        ledger,
+                        {
+                            "deal_id": deal_id,
+                            "event_type": recovery_event_type,
+                            "status": target,
+                        },
+                    )
                     save_orders(ledger, path)
             except (OSError, ValueError):
                 return "RecoveryLedgerUpdateFailed"

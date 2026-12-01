@@ -14,6 +14,8 @@ from unittest.mock import Mock
 import pytest
 
 from playerok_orders import (
+    добавить_событие_в_outbox,
+    подтвердить_событие_outbox,
     active_orders_for_chat,
     map_item_to_sets,
     load_orders,
@@ -23,6 +25,25 @@ from playerok_orders import (
     summarize_orders,
     upsert_deal,
 )
+from services.playerok_event_adapter import нормализовать_playerok_событие
+
+
+def _ast_outbox_flusher(load, save, enqueue, lock, path):
+    def flush():
+        while True:
+            with lock:
+                ledger = load(path)
+                pending = ledger.get("core_outbox", [])
+                if not pending:
+                    return
+                receipt = dict(pending[0])
+            if not enqueue(receipt):
+                raise RuntimeError("synthetic inbox rejection")
+            with lock:
+                ledger = load(path)
+                if подтвердить_событие_outbox(ledger, receipt):
+                    save(ledger, path)
+    return flush
 
 
 def test_item_mapping_requires_explicit_unique_listing_ids():
@@ -226,6 +247,54 @@ def test_atomic_ledger_save_strips_unapproved_fields_and_trade_urls(tmp_path):
     assert "session_token" not in saved
 
 
+def test_atomic_ledger_save_preserves_only_minimal_core_outbox_receipts(tmp_path):
+    from playerok_orders import load_orders, save_orders
+
+    target = tmp_path / "playerok_orders.json"
+    event = {
+        "deal_id": "deal-outbox",
+        "event_type": "ITEM_PAID",
+        "status": "paid",
+        "message": "private chat message",
+        "trade_url": "https://example.invalid/?token=private",
+    }
+
+    save_orders({"orders": {}, "core_outbox": [event, event]}, target)
+
+    restored = load_orders(target)
+    assert restored["core_outbox"] == [{
+        "deal_id": "deal-outbox", "event_type": "ITEM_PAID", "status": "paid",
+    }]
+    raw = target.read_text(encoding="utf-8")
+    assert "private chat message" not in raw
+    assert "example.invalid" not in raw
+    assert "private" not in raw
+
+
+@pytest.mark.parametrize(("event_type", "status"), [("UNSUPPORTED", "paid"), ([], "paid"), ("ITEM_PAID", [])])
+def test_atomic_ledger_rejects_malformed_core_outbox_receipts(tmp_path, event_type, status):
+    from playerok_orders import save_orders
+
+    with pytest.raises(ValueError, match="Playerok core outbox"):
+        save_orders({"orders": {}, "core_outbox": [{
+            "deal_id": "deal-outbox", "event_type": event_type, "status": status,
+        }]}, tmp_path / "playerok_orders.json")
+
+
+def test_playerok_core_outbox_receipt_is_idempotent_until_acknowledged():
+    from playerok_orders import добавить_событие_в_outbox, подтвердить_событие_outbox
+
+    ledger = {"orders": {}}
+    receipt = {"deal_id": "deal-outbox", "event_type": "ITEM_PAID", "status": "paid"}
+
+    assert добавить_событие_в_outbox(ledger, receipt) is True
+    assert добавить_событие_в_outbox(ledger, receipt) is False
+    assert ledger["core_outbox"] == [receipt]
+    assert подтвердить_событие_outbox(ledger, receipt) is True
+    assert ledger["core_outbox"] == []
+    assert подтвердить_событие_outbox(ledger, receipt) is False
+
+
 def test_listing_name_redacts_urls_before_persistence():
     orders = {}
     record, _, _ = upsert_deal(
@@ -425,7 +494,10 @@ def test_playerok_callback_signals_ledger_write_failure():
         "playerok_orders_lock": threading.RLock(),
         "load_playerok_orders": lambda *_: {"orders": {}},
         "upsert_deal": upsert_deal,
+        "нормализовать_playerok_событие": нормализовать_playerok_событие,
+        "добавить_событие_playerok_core_outbox": добавить_событие_в_outbox,
         "_enqueue_playerok_core_event": lambda _event: True,
+        "_flush_playerok_core_outbox": lambda: None,
         "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
         "save_playerok_orders": Mock(side_effect=OSError("test failure")),
         "logging": Mock(),
@@ -497,7 +569,11 @@ def test_mapping_conflict_notifies_admin_once():
         "playerok_orders_lock": threading.RLock(),
         "load_playerok_orders": lambda *_: ledger,
         "upsert_deal": upsert_deal,
+        "нормализовать_playerok_событие": нормализовать_playerok_событие,
+        "добавить_событие_playerok_core_outbox": добавить_событие_в_outbox,
+        "подтвердить_событие_playerok_core_outbox": подтвердить_событие_outbox,
         "_enqueue_playerok_core_event": lambda _event: True,
+        "_flush_playerok_core_outbox": lambda: None,
         "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
         "save_playerok_orders": Mock(),
         "logging": Mock(),
@@ -541,7 +617,11 @@ def test_playerok_restart_preserves_state_and_ignores_replay(tmp_path, platform_
             "playerok_orders_lock": threading.RLock(),
             "load_playerok_orders": load_orders,
             "upsert_deal": upsert_deal,
+            "нормализовать_playerok_событие": нормализовать_playerok_событие,
+            "добавить_событие_playerok_core_outbox": добавить_событие_в_outbox,
+            "подтвердить_событие_playerok_core_outbox": подтвердить_событие_outbox,
             "_enqueue_playerok_core_event": lambda _event: True,
+            "_flush_playerok_core_outbox": None,
             "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
             "mark_trade_url_received": mark_trade_url_received,
             "save_playerok_orders": save,
@@ -549,6 +629,11 @@ def test_playerok_restart_preserves_state_and_ignores_replay(tmp_path, platform_
             "html": html,
             "bot": SimpleNamespace(send_message=notify),
         }
+        namespace["_flush_playerok_core_outbox"] = _ast_outbox_flusher(
+            namespace["load_playerok_orders"], namespace["save_playerok_orders"],
+            namespace["_enqueue_playerok_core_event"], namespace["playerok_orders_lock"],
+            namespace["PLAYEROK_ORDERS_FILE"],
+        )
         exec(callback, namespace)
         return namespace["handle_playerok_event"], save, notify
 

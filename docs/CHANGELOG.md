@@ -1,5 +1,14 @@
 # История изменений
 
+## 2026-12-01 — Восстанавливать Playerok receipt из JSON outbox
+
+- Закрыто окно потери между атомарной записью legacy JSON и SQLite inbox: нормализованный receipt хранится в JSON outbox и подтверждается/удаляется только после durable enqueue.
+- Фоновый worker повторяет передачу после ошибки SQLite и после сбоя сохранения JSON ack; повтор детерминированного event ID идемпотентен.
+- Terminal-состояния, проверенные Playerok startup recovery, тоже атомарно попадают в outbox, поэтому не зависят от нового callback для обновления SQLite snapshot.
+- Outbox допускает только deal ID, event type и нормализованный статус; сообщения, trade URL и лишние поля отбрасываются. Legacy JSON остаётся источником истины; snapshot read-only, автовыдачи нет.
+- Сценарии отказа SQLite, JSON ack и startup recovery проверены на fake сервисах и временных файлах. Профиль Playerok/outbox/recovery: 152 passed; полный Python 3.12: 2 038 passed, 2 skipped. Compileall, pyflakes изменённых модулей/тестов и `git diff --check` прошли; CI запускается в Draft PR #174.
+- Откат — вернуть обработчик к прямой записи inbox и убрать `core_outbox` из ledger sanitizer; это возвращает риск потерянного receipt при сбое между JSON и SQLite.
+
 ## 2026-12-01 — Повторно обрабатывать durable Playerok inbox
 
 - Добавлен постоянный фоновый worker, который сверяет события пакетами, повторяет временно отложенные записи после паузы и завершает поток при остановке бота.

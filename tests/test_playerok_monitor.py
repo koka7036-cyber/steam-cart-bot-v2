@@ -244,7 +244,6 @@ def test_live_event_persistence_failure_stops_listener(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda _event: False)
     async def invoke():
-        publish = None
         # Exercise the same fail-closed callback contract directly.
         result = await asyncio.to_thread(monitor._on_event, {"deal_id": "d"})
         if result is False:
@@ -312,9 +311,16 @@ def test_recovery_applies_valid_snapshot_once(recovery_ledger, initial, status, 
     assert record["platform_status"] == expected
     assert record["fulfillment_status"] == (review or expected)
     assert record["trade_url_received"] is bool(review)
+    expected_event_type = {
+        "sent": "ITEM_SENT",
+        "confirmed": "DEAL_CONFIRMED",
+        "rolled_back": "DEAL_ROLLED_BACK",
+    }[expected]
+    expected_receipt = {"deal_id": "d", "event_type": expected_event_type, "status": expected}
+    assert load_orders(path)["core_outbox"] == [expected_receipt]
     file_version = path.stat()
     assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
-    assert load_orders(path) == {"orders": {"d": record}}
+    assert load_orders(path) == {"orders": {"d": record}, "core_outbox": [expected_receipt]}
     assert path.stat().st_mtime_ns == file_version.st_mtime_ns
     assert calls == (["d", "d"] if expected == "sent" else ["d"])
 

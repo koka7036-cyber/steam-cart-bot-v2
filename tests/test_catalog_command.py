@@ -312,7 +312,103 @@ def test_playerok_core_inbox_failure_is_not_acknowledged_after_legacy_save(monke
 
     assert result is False
     assert len(saved) == 1
-    assert "сохранено в журнал Playerok" in outputs[-1]
+    assert saved[0][0]["core_outbox"] == [{
+        "deal_id": "deal-57", "event_type": "ITEM_PAID", "status": "paid",
+    }]
+    assert "сохранено в локальном журнале Playerok" in outputs[-1]
+
+
+def test_playerok_core_outbox_recovers_inbox_write_after_legacy_save(monkeypatch, tmp_path):
+    from playerok_orders import load_orders, save_orders
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+    outputs = _prepare(monkeypatch)
+    ledger_path = tmp_path / "playerok_orders.json"
+    core_path = tmp_path / "trading_core.sqlite3"
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    monkeypatch.setattr(bot, "PLAYEROK_ORDERS_FILE", ledger_path)
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(core_path))
+    monkeypatch.setattr(bot, "load_playerok_orders", load_orders)
+    monkeypatch.setattr(bot, "save_playerok_orders", save_orders)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    enqueue = bot._enqueue_playerok_core_event
+    attempts = []
+
+    def fail_once(event):
+        attempts.append(event)
+        if len(attempts) == 1:
+            raise OSError("synthetic SQLite outage")
+        return enqueue(event)
+
+    monkeypatch.setattr(bot, "_enqueue_playerok_core_event", fail_once)
+    event = {
+        "event_type": "ITEM_PAID", "deal_id": "deal-outbox", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    }
+
+    assert bot.handle_playerok_event(event) is False
+    saved = load_orders(ledger_path)
+    assert saved["core_outbox"] == [{
+        "deal_id": "deal-outbox", "event_type": "ITEM_PAID", "status": "paid",
+    }]
+
+    result = bot._process_playerok_core_inbox(1)
+
+    assert result.завершено == 1
+    assert load_orders(ledger_path)["core_outbox"] == []
+    store = SQLiteТорговоеХранилище(core_path)
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-outbox")
+    assert snapshot is not None
+    assert store.получить_заказ("Playerok", "deal-outbox") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-outbox") is None
+    assert len(attempts) == 2
+    assert "ожидает синхронизации с очередью ядра" in outputs[-1].lower()
+
+
+def test_playerok_core_outbox_replay_is_idempotent_if_ack_save_fails(monkeypatch, tmp_path):
+    from playerok_orders import load_orders, save_orders
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+    _prepare(monkeypatch)
+    ledger_path = tmp_path / "playerok_orders.json"
+    core_path = tmp_path / "trading_core.sqlite3"
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    monkeypatch.setattr(bot, "PLAYEROK_ORDERS_FILE", ledger_path)
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(core_path))
+    monkeypatch.setattr(bot, "load_playerok_orders", load_orders)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    saves = []
+
+    def fail_ack_save_once(ledger, path):
+        saves.append(ledger)
+        if len(saves) == 2:
+            raise OSError("synthetic JSON ack failure")
+        save_orders(ledger, path)
+
+    monkeypatch.setattr(bot, "save_playerok_orders", fail_ack_save_once)
+    event = {
+        "event_type": "ITEM_PAID", "deal_id": "deal-ack", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    }
+
+    assert bot.handle_playerok_event(event) is False
+    assert load_orders(ledger_path)["core_outbox"]
+    assert bot._process_playerok_core_inbox(1).завершено == 1
+
+    store = SQLiteТорговоеХранилище(core_path)
+    assert len(saves) == 3
+    assert load_orders(ledger_path)["core_outbox"] == []
+    assert store.получить_снимок_заказа("Playerok", "deal-ack").ревизия == 1
+    assert store.получить_заказ("Playerok", "deal-ack") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-ack") is None
 
 
 def test_catalog_quantity_and_price_updates_preserve_both_marketplace_bindings(monkeypatch):

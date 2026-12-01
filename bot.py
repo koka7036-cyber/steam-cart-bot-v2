@@ -975,7 +975,9 @@ from sales_analytics import format_sales_summary, summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
     load_orders as load_playerok_orders,
+    добавить_событие_в_outbox as добавить_событие_playerok_core_outbox,
     mark_trade_url_received,
+    подтвердить_событие_outbox as подтвердить_событие_playerok_core_outbox,
     save_orders as save_playerok_orders,
     summarize_orders,
     upsert_deal,
@@ -3782,6 +3784,7 @@ def handle_playerok_event(event):
     record = None
     created = False
     changed = False
+    outbox_changed = False
     conflict_deal_id = None
     try:
         with playerok_orders_lock:
@@ -3809,7 +3812,18 @@ def handle_playerok_event(event):
                 if matched is not None:
                     record = matched
                     changed = changed or trade_link_result == "recorded"
-            if created or changed:
+            normalized_event = нормализовать_playerok_событие(event)
+            if normalized_event is not None and (created or changed):
+                normalized_type, normalized_status = normalized_event.тип.split(":", 1)
+                outbox_changed = добавить_событие_playerok_core_outbox(
+                    ledger,
+                    {
+                        "deal_id": normalized_event.заказ_id,
+                        "event_type": normalized_type.upper(),
+                        "status": normalized_status,
+                    },
+                )
+            if created or changed or outbox_changed:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
@@ -3818,15 +3832,14 @@ def handle_playerok_event(event):
         return False
 
     try:
-        if not _enqueue_playerok_core_event(event):
-            raise RuntimeError("Playerok core inbox rejected the normalized event")
+        _flush_playerok_core_outbox()
     except Exception as exc:
-        logging.error("Событие Playerok сохранено в основном журнале, но не попало во inbox ядра (%s)", type(exc).__name__)
+        logging.error("Не завершена синхронизация Playerok outbox с inbox ядра (%s)", type(exc).__name__)
         if admin_id:
             try:
                 bot.send_message(
                     admin_id,
-                    "⚠️ Событие сохранено в журнал Playerok, но не попало в очередь ядра. Проверь локальную базу и статус повторного мониторинга.",
+                    "⚠️ Событие сохранено в локальном журнале Playerok и ожидает синхронизации с очередью ядра. Повтор будет идемпотентным; торговых действий не выполнялось.",
                 )
             except Exception:
                 logging.exception("Не удалось уведомить администратора об ошибке inbox Playerok")
@@ -3900,8 +3913,29 @@ def _enqueue_playerok_core_event(event):
     return True
 
 
+def _flush_playerok_core_outbox():
+    """Publish persisted minimal receipts, then acknowledge them in the JSON ledger."""
+    published = 0
+    while True:
+        with playerok_orders_lock:
+            ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+            pending = ledger.get("core_outbox", [])
+            if not pending:
+                return published
+            receipt = dict(pending[0])
+        if not _enqueue_playerok_core_event(receipt):
+            raise RuntimeError("Playerok core inbox rejected a persisted receipt")
+        with playerok_orders_lock:
+            ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+            if подтвердить_событие_playerok_core_outbox(ledger, receipt):
+                save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
+        published += 1
+
+
 def _process_playerok_core_inbox(limit=1):
     """Сверить pending Playerok события без записи заказа, резерва или выдачи."""
+    _flush_playerok_core_outbox()
+
     def load_ledger():
         with playerok_orders_lock:
             return load_playerok_orders(PLAYEROK_ORDERS_FILE, migrate=False)
