@@ -11,6 +11,13 @@
 - При явном `--asset-unit-map` дополнительно проверяется полный набор legacy asset IDs против SQLite unit IDs, состояния доступных/списанных единиц и точный состав резервов по заказу; дубликаты/лишние пары и missing units блокируют совпадение. Рабочий mapping отсутствует и не выдумывается.
 - Migration audit + backup/restore + mapping профиль: 63 passed; полная Python 3.12 регрессия на текущем коде: 2 053 passed, 2 skipped. Pyflakes, py_compile и `git diff --check` проверены перед публикацией.
 
+## Fake recovery при timeout после отправки — 2026-12-02
+
+- Добавлен сценарий, где fake-adapter фиксирует удалённое принятие товара, затем теряет ответ по timeout до сохранения результата.
+- При recovery SQLite переводит interrupted intent в `unknown`, сохраняет резерв в ручной проверке, а replay оплаченного события не вызывает fake-adapter повторно.
+- Тест использует временную SQLite и fake service; реальные Steam/ASF не вызываются.
+- Полная Python 3.12 регрессия: 2 054 passed, 2 skipped; `pyflakes tests/test_local_shop.py` и `git diff --check` прошли.
+
 ## Read-only preflight Playerok JSON-ledger — 2026-12-01
 
 - CLI предварительной миграционной проверки принимает необязательный `--playerok-orders`; источник читается только по явно заданному пути, SHA-256 считается для тех же разобранных байтов.

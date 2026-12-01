@@ -263,6 +263,44 @@ def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
     assert restarted_delivery.вызовы == 0
 
 
+def test_timeout_after_fake_external_send_recovers_as_unknown_without_retry(tmp_path):
+    path = tmp_path / "send-timeout.sqlite3"
+    now = [100.0]
+    store, market, _, shop = магазин(path, clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("send-timeout")
+    market.добавить(paid)
+
+    class FakeRemoteAcceptedThenTimedOut:
+        вызовы = 0
+        удалённо_принято = False
+
+        def выполнить(self, _attempt):
+            self.вызовы += 1
+            self.удалённо_принято = True
+            raise TimeoutError("synthetic response lost after remote acceptance")
+
+    uncertain = FakeRemoteAcceptedThenTimedOut()
+    shop.выдача = uncertain
+    with pytest.raises(TimeoutError, match="synthetic response lost"):
+        shop.обработать_следующее()
+
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    assert restarted_store.восстановить_прерванные_выдачи() == 1
+    now[0] += 61
+    assert restarted_store.восстановить_прерванные_события() == 1
+    restarted_market.повторить(paid)
+
+    assert restarted_shop.обработать_следующее() == "требуется_проверка"
+    assert uncertain.удалённо_принято is True
+    assert uncertain.вызовы == 1
+    assert restarted_delivery.вызовы == 0
+    assert restarted_store.получить_выдачу_заказа("FakeMarket", "send-timeout").состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert restarted_store.свободные_единицы("steam-set") == ()
+
+
 def test_confirmed_delivery_is_not_repeated_when_queue_ack_is_lost(tmp_path):
     path = tmp_path / "ack-lost.sqlite3"
     now = [100.0]
