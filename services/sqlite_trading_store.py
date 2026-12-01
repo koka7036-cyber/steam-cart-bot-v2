@@ -8,9 +8,11 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+import hmac
 import json
 import math
 from pathlib import Path
+import re
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator
@@ -29,10 +31,11 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 7
+_ВЕРСИЯ_СХЕМЫ = 8
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
+_ИДЕНТИФИКАТОР_АУДИТОРА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
 _СОСТОЯНИЯ_РЕЗЕРВА = {
     "reserved": СостояниеРезерва.СОЗДАН,
     "released": СостояниеРезерва.ОСВОБОЖДЁН,
@@ -66,6 +69,33 @@ class ОтчётЦелостности:
     здорово: bool
     ошибки: tuple[str, ...]
     версия_схемы: int
+
+
+@dataclass(frozen=True)
+class МатериалПоставкиШифротекст:
+    поставщик_id: str
+    заказ_поставщика_id: str
+    товар_id: str
+    единица_id: str
+    ключ_id: str
+    nonce: bytes
+    ciphertext: bytes
+
+
+@dataclass(frozen=True)
+class МетаданныеЗащищённойПоставки:
+    товар_id: str
+    количество: int
+    ключ_id: str | None
+    material_hmac: bytes | None
+
+
+@dataclass(frozen=True)
+class КонтекстРезерваМатериала:
+    площадка: str
+    заказ_id: str
+    количество: int
+    выдача_активна: bool
 
 
 def _идентификатор(value: str, label: str, *, maximum: int = 256) -> str:
@@ -393,6 +423,51 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 7")
                 version = 7
+            if version < 8:
+                required = {"supplier_inventory_imports", "supplier_inventory_import_units"}
+                tables = {
+                    row["name"]
+                    for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                }
+                if not required.issubset(tables):
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема не готова к созданию защищённого хранилища поставок"
+                    )
+                columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(supplier_inventory_imports)")
+                }
+                if not {"supplier_id", "supplier_order_id", "product_id", "quantity"}.issubset(columns):
+                    raise ОшибкаТорговогоХранилища(
+                        "Журнал поставок неполон; защищённая миграция остановлена"
+                    )
+                connection.execute(
+                    "ALTER TABLE supplier_inventory_imports ADD COLUMN delivery_key_id TEXT"
+                )
+                connection.execute(
+                    "ALTER TABLE supplier_inventory_imports ADD COLUMN delivery_hmac BLOB"
+                )
+                connection.execute(
+                    """CREATE TABLE supplier_delivery_materials (
+                        unit_id TEXT PRIMARY KEY,
+                        ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+                        key_id TEXT NOT NULL,
+                        nonce BLOB NOT NULL CHECK (length(nonce) = 12),
+                        ciphertext BLOB NOT NULL CHECK (length(ciphertext) >= 16),
+                        FOREIGN KEY (unit_id)
+                            REFERENCES supplier_inventory_import_units(unit_id) ON DELETE CASCADE
+                    )"""
+                )
+                connection.execute(
+                    "CREATE UNIQUE INDEX supplier_delivery_nonce_unique "
+                    "ON supplier_delivery_materials(key_id, nonce)"
+                )
+                connection.execute(
+                    """ALTER TABLE delivery_attempts ADD COLUMN material_released INTEGER
+                       NOT NULL DEFAULT 0 CHECK (material_released IN (0, 1))"""
+                )
+                connection.execute("PRAGMA user_version = 8")
+                version = 8
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -411,6 +486,7 @@ class SQLiteТорговоеХранилище:
                     "marketplace_order_snapshots",
                     "supplier_inventory_imports",
                     "supplier_inventory_import_units",
+                    "supplier_delivery_materials",
                 }
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
@@ -425,6 +501,22 @@ class SQLiteТорговоеХранилище:
                 ):
                     raise ОшибкаТорговогоХранилища(
                         "Схема inbox не содержит обязательные поля попытки, fencing или расписания"
+                    )
+                import_columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(supplier_inventory_imports)")
+                }
+                if not {"delivery_key_id", "delivery_hmac"}.issubset(import_columns):
+                    raise ОшибкаТорговогоХранилища(
+                        "Журнал поставок не содержит метаданные защищённого материала"
+                    )
+                delivery_columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(delivery_attempts)")
+                }
+                if "material_released" not in delivery_columns:
+                    raise ОшибкаТорговогоХранилища(
+                        "Попытка выдачи не содержит одноразовый gate защищённого содержимого"
                     )
 
     @staticmethod
@@ -555,6 +647,357 @@ class SQLiteТорговоеХранилище:
                 {"product_id": product_id, "quantity": len(unit_ids)},
             )
             return True
+
+    def импортировать_зашифрованную_поставку(
+        self,
+        поставщик_id: str,
+        заказ_поставщика_id: str,
+        товар_id: str,
+        ключ_id: str,
+        material_hmac: bytes,
+        шифрованные_единицы: Iterable[tuple[str, bytes, bytes]],
+    ) -> bool:
+        """Атомарно добавить непрозрачные ID и AES-GCM данные партии."""
+        supplier_id = _идентификатор(поставщик_id, "Идентификатор поставщика", maximum=128)
+        supplier_order_id = _идентификатор(
+            заказ_поставщика_id, "Идентификатор заказа поставщика", maximum=128,
+        )
+        product_id = _идентификатор(товар_id, "Идентификатор товара")
+        safe_key_id = _идентификатор(ключ_id, "Версия ключа", maximum=128)
+        if not isinstance(material_hmac, bytes) or len(material_hmac) != 32:
+            raise ValueError("HMAC защищённой поставки должен содержать 32 байта")
+        if isinstance(шифрованные_единицы, (str, bytes)):
+            raise ValueError("Шифрованные единицы должны быть отдельными записями")
+        try:
+            iterator = iter(шифрованные_единицы)
+        except TypeError:
+            raise ValueError("Шифрованные единицы должны быть итерируемыми") from None
+        records: list[tuple[str, bytes, bytes]] = []
+        total_bytes = 0
+        for item in iterator:
+            if len(records) >= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+                raise ValueError("Превышен лимит 10 000 единиц на одну поставку")
+            if not isinstance(item, tuple) or len(item) != 3:
+                raise ValueError("Шифрованная единица имеет неверную форму")
+            unit_id, nonce, ciphertext = item
+            safe_unit_id = _идентификатор(unit_id, "Непрозрачный ID складской единицы")
+            if not isinstance(nonce, bytes) or len(nonce) != 12:
+                raise ValueError("Nonce AES-GCM должен содержать 12 байт")
+            if not isinstance(ciphertext, bytes) or not 16 <= len(ciphertext) <= 2 * 1024 * 1024:
+                raise ValueError("Шифротекст AES-GCM имеет недопустимый размер")
+            total_bytes += len(ciphertext)
+            if total_bytes > 2 * 1024 * 1024:
+                raise ValueError("Защищённая поставка превышает лимит 2 МиБ")
+            records.append((safe_unit_id, nonce, ciphertext))
+        if not records:
+            raise ValueError("Защищённая поставка должна содержать хотя бы одну единицу")
+        unit_ids = tuple(row[0] for row in records)
+        if len(unit_ids) != len(set(unit_ids)):
+            raise КонфликтРезервирования("В поставке повторяется непрозрачный ID единицы")
+        unit_digest = _хеш_единиц(unit_ids)
+
+        with self._транзакция(запись=True) as connection:
+            existing = connection.execute(
+                """SELECT product_id, quantity, delivery_key_id, delivery_hmac
+                   FROM supplier_inventory_imports
+                   WHERE supplier_id = ? AND supplier_order_id = ?""",
+                (supplier_id, supplier_order_id),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["product_id"] == product_id
+                    and existing["quantity"] == len(records)
+                    and existing["delivery_key_id"] == safe_key_id
+                    and existing["delivery_hmac"] is not None
+                    and hmac.compare_digest(bytes(existing["delivery_hmac"]), material_hmac)
+                ):
+                    return False
+                raise КонфликтРезервирования(
+                    "Заказ поставщика уже связан с другой складской поставкой"
+                )
+            try:
+                connection.executemany(
+                    "INSERT INTO inventory_units(unit_id, product_id, state) VALUES (?, ?, 'available')",
+                    ((unit_id, product_id) for unit_id in unit_ids),
+                )
+                connection.execute(
+                    """INSERT INTO supplier_inventory_imports(
+                           supplier_id, supplier_order_id, product_id, quantity, units_sha256,
+                           delivery_key_id, delivery_hmac
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        supplier_id, supplier_order_id, product_id, len(records), unit_digest,
+                        safe_key_id, material_hmac,
+                    ),
+                )
+                connection.executemany(
+                    """INSERT INTO supplier_inventory_import_units(
+                           supplier_id, supplier_order_id, unit_id
+                       ) VALUES (?, ?, ?)""",
+                    ((supplier_id, supplier_order_id, unit_id) for unit_id in unit_ids),
+                )
+                connection.executemany(
+                    """INSERT INTO supplier_delivery_materials(
+                           unit_id, ordinal, key_id, nonce, ciphertext
+                       ) VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        (unit_id, ordinal, safe_key_id, nonce, ciphertext)
+                        for ordinal, (unit_id, nonce, ciphertext) in enumerate(records)
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования(
+                    "Защищённая поставка пересекается с существующей единицей; транзакция отменена"
+                ) from exc
+            self._аудит(
+                connection,
+                supplier_id,
+                supplier_order_id,
+                "supplier_delivery_material_imported",
+                {"product_id": product_id, "quantity": len(records)},
+            )
+            return True
+
+    def получить_метаданные_защищённой_поставки(
+        self, поставщик_id: str, заказ_поставщика_id: str,
+    ) -> МетаданныеЗащищённойПоставки | None:
+        supplier_id = _идентификатор(поставщик_id, "Идентификатор поставщика", maximum=128)
+        supplier_order_id = _идентификатор(
+            заказ_поставщика_id, "Идентификатор заказа поставщика", maximum=128,
+        )
+        with self._транзакция() as connection:
+            row = connection.execute(
+                """SELECT product_id, quantity, delivery_key_id, delivery_hmac
+                   FROM supplier_inventory_imports
+                   WHERE supplier_id = ? AND supplier_order_id = ?""",
+                (supplier_id, supplier_order_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return МетаданныеЗащищённойПоставки(
+            row["product_id"], row["quantity"], row["delivery_key_id"],
+            bytes(row["delivery_hmac"]) if row["delivery_hmac"] is not None else None,
+        )
+
+    def записать_аудит_доступа_к_материалу(
+        self, резерв_id: str, actor: str, *, разрешён: bool,
+    ) -> None:
+        safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        if not isinstance(actor, str) or not _ИДЕНТИФИКАТОР_АУДИТОРА.fullmatch(actor):
+            raise ValueError("Субъект чтения должен быть безопасным ID адаптера")
+        safe_actor = actor
+        action = "supplier_delivery_access_allowed" if разрешён else "supplier_delivery_access_denied"
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT order_platform, order_id, quantity FROM reservations WHERE reservation_id = ?",
+                (safe_reserve_id,),
+            ).fetchone()
+            if row is None:
+                raise ОшибкаТорговогоХранилища("Резерв для аудита защищённой поставки не найден")
+            self._аудит(
+                connection, row["order_platform"], row["order_id"], action,
+                {"actor": safe_actor, "quantity": row["quantity"]},
+            )
+
+    def завершить_одноразовое_раскрытие_материала(
+        self, резерв_id: str, actor: str,
+    ) -> bool:
+        """Разрешить одному caller вернуть материал для данного delivery intent."""
+        safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        if not isinstance(actor, str) or not _ИДЕНТИФИКАТОР_АУДИТОРА.fullmatch(actor):
+            raise ValueError("Субъект чтения должен быть безопасным ID адаптера")
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                """SELECT r.order_platform, r.order_id, r.quantity
+                   FROM reservations r
+                   JOIN orders o ON o.platform = r.order_platform AND o.order_id = r.order_id
+                   JOIN delivery_attempts d ON d.reservation_id = r.reservation_id
+                   WHERE r.reservation_id = ? AND r.state = 'reserved'
+                     AND o.state = 'reserved' AND d.state = 'sending'
+                     AND d.material_released = 0""",
+                (safe_reserve_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            update = connection.execute(
+                """UPDATE delivery_attempts SET material_released = 1
+                   WHERE reservation_id = ? AND state = 'sending' AND material_released = 0""",
+                (safe_reserve_id,),
+            )
+            if update.rowcount != 1:
+                return False
+            self._аудит(
+                connection, row["order_platform"], row["order_id"],
+                "supplier_delivery_access_allowed",
+                {"actor": actor, "quantity": row["quantity"]},
+            )
+            return True
+
+    def получить_зашифрованный_материал_для_выдачи(
+        self, резерв_id: str,
+    ) -> tuple[МатериалПоставкиШифротекст, ...]:
+        safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        with self._транзакция() as connection:
+            reserve = connection.execute(
+                """SELECT r.order_platform, r.order_id, r.quantity
+                   FROM reservations r
+                   JOIN orders o ON o.platform = r.order_platform AND o.order_id = r.order_id
+                   JOIN delivery_attempts d ON d.reservation_id = r.reservation_id
+                   WHERE r.reservation_id = ? AND r.state = 'reserved'
+                     AND o.state = 'reserved' AND d.state = 'sending'
+                     AND d.material_released = 0""",
+                (safe_reserve_id,),
+            ).fetchone()
+            if reserve is None:
+                raise ОшибкаТорговогоХранилища(
+                    "Защищённое содержимое доступно только для активной попытки выдачи"
+                )
+            rows = connection.execute(
+                """SELECT receipt.supplier_id, receipt.supplier_order_id, receipt.product_id,
+                          units.unit_id, material.key_id, material.nonce, material.ciphertext,
+                          units.ordinal
+                   FROM reservation_units units
+                   JOIN inventory_units inventory ON inventory.unit_id = units.unit_id
+                   JOIN supplier_inventory_import_units link ON link.unit_id = units.unit_id
+                   JOIN supplier_inventory_imports receipt
+                     ON receipt.supplier_id = link.supplier_id
+                    AND receipt.supplier_order_id = link.supplier_order_id
+                   JOIN supplier_delivery_materials material ON material.unit_id = units.unit_id
+                   JOIN delivery_attempts attempt ON attempt.reservation_id = units.reservation_id
+                   WHERE units.reservation_id = ? AND inventory.state = 'reserved'
+                     AND attempt.state = 'sending' AND attempt.material_released = 0
+                   ORDER BY units.ordinal""",
+                (safe_reserve_id,),
+            ).fetchall()
+        if len(rows) != reserve["quantity"]:
+            raise ОшибкаТорговогоХранилища(
+                "Состав или целостность защищённого материала выдачи не подтверждены"
+            )
+        return tuple(
+            МатериалПоставкиШифротекст(
+                row["supplier_id"], row["supplier_order_id"], row["product_id"],
+                row["unit_id"], row["key_id"], bytes(row["nonce"]), bytes(row["ciphertext"]),
+            )
+            for row in rows
+        )
+
+    def контекст_резерва_материала(self, резерв_id: str) -> КонтекстРезерваМатериала | None:
+        safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        with self._транзакция() as connection:
+            row = connection.execute(
+                """SELECT r.order_platform, r.order_id, r.quantity,
+                          CASE WHEN r.state = 'reserved' AND o.state = 'reserved'
+                                    AND d.state = 'sending' AND d.material_released = 0
+                               THEN 1 ELSE 0 END AS active
+                   FROM reservations r
+                   JOIN orders o ON o.platform = r.order_platform AND o.order_id = r.order_id
+                   LEFT JOIN delivery_attempts d ON d.reservation_id = r.reservation_id
+                   WHERE r.reservation_id = ?""",
+                (safe_reserve_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return КонтекстРезерваМатериала(
+            row["order_platform"], row["order_id"], row["quantity"], bool(row["active"]),
+        )
+
+    def получить_зашифрованные_единицы_поставки(
+        self, поставщик_id: str, заказ_поставщика_id: str,
+    ) -> tuple[МатериалПоставкиШифротекст, ...]:
+        supplier_id = _идентификатор(поставщик_id, "Идентификатор поставщика", maximum=128)
+        supplier_order_id = _идентификатор(
+            заказ_поставщика_id, "Идентификатор заказа поставщика", maximum=128,
+        )
+        with self._транзакция() as connection:
+            rows = connection.execute(
+                """SELECT receipt.supplier_id, receipt.supplier_order_id, receipt.product_id,
+                          material.unit_id, material.key_id, material.nonce, material.ciphertext
+                   FROM supplier_inventory_imports receipt
+                   JOIN supplier_inventory_import_units link
+                     ON link.supplier_id = receipt.supplier_id
+                    AND link.supplier_order_id = receipt.supplier_order_id
+                   JOIN supplier_delivery_materials material ON material.unit_id = link.unit_id
+                   WHERE receipt.supplier_id = ? AND receipt.supplier_order_id = ?
+                   ORDER BY material.ordinal""",
+                (supplier_id, supplier_order_id),
+            ).fetchall()
+            receipt = connection.execute(
+                """SELECT quantity FROM supplier_inventory_imports
+                   WHERE supplier_id = ? AND supplier_order_id = ?""",
+                (supplier_id, supplier_order_id),
+            ).fetchone()
+        if receipt is None:
+            return ()
+        if len(rows) != receipt["quantity"]:
+            raise ОшибкаТорговогоХранилища("Состав защищённой поставки не прошёл проверку целостности")
+        return tuple(
+            МатериалПоставкиШифротекст(
+                row["supplier_id"], row["supplier_order_id"], row["product_id"],
+                row["unit_id"], row["key_id"], bytes(row["nonce"]), bytes(row["ciphertext"]),
+            )
+            for row in rows
+        )
+
+    def ротировать_ключ_поставки(
+        self,
+        поставщик_id: str,
+        заказ_поставщика_id: str,
+        старый_ключ_id: str,
+        новый_ключ_id: str,
+        новый_hmac: bytes,
+        шифрованные_единицы: Iterable[tuple[str, bytes, bytes]],
+    ) -> None:
+        supplier_id = _идентификатор(поставщик_id, "Идентификатор поставщика", maximum=128)
+        supplier_order_id = _идентификатор(
+            заказ_поставщика_id, "Идентификатор заказа поставщика", maximum=128,
+        )
+        old_key_id = _идентификатор(старый_ключ_id, "Старая версия ключа", maximum=128)
+        new_key_id = _идентификатор(новый_ключ_id, "Новая версия ключа", maximum=128)
+        if old_key_id == new_key_id or not isinstance(новый_hmac, bytes) or len(новый_hmac) != 32:
+            raise ValueError("Ротация требует новую версию ключа и HMAC длиной 32 байта")
+        records = tuple(шифрованные_единицы)
+        if not records or any(
+            not isinstance(row, tuple) or len(row) != 3
+            or not isinstance(row[0], str) or not isinstance(row[1], bytes) or len(row[1]) != 12
+            or not isinstance(row[2], bytes) or len(row[2]) < 16
+            for row in records
+        ):
+            raise ValueError("Данные ротации защищённой поставки имеют неверный формат")
+        with self._транзакция(запись=True) as connection:
+            receipt = connection.execute(
+                """SELECT product_id, quantity, delivery_key_id FROM supplier_inventory_imports
+                   WHERE supplier_id = ? AND supplier_order_id = ?""",
+                (supplier_id, supplier_order_id),
+            ).fetchone()
+            if receipt is None or receipt["delivery_key_id"] != old_key_id:
+                raise КонфликтРезервирования("Версия ключа поставки изменилась; ротация остановлена")
+            old_units = connection.execute(
+                """SELECT material.unit_id FROM supplier_delivery_materials material
+                   JOIN supplier_inventory_import_units link ON link.unit_id = material.unit_id
+                   WHERE link.supplier_id = ? AND link.supplier_order_id = ?
+                   ORDER BY material.unit_id""",
+                (supplier_id, supplier_order_id),
+            ).fetchall()
+            new_unit_ids = sorted(_идентификатор(row[0], "Непрозрачный ID единицы") for row in records)
+            if (
+                len(records) != receipt["quantity"]
+                or [row["unit_id"] for row in old_units] != new_unit_ids
+            ):
+                raise КонфликтРезервирования("Состав партии изменился во время ротации ключа")
+            connection.executemany(
+                """UPDATE supplier_delivery_materials
+                   SET key_id = ?, nonce = ?, ciphertext = ? WHERE unit_id = ?""",
+                ((new_key_id, nonce, ciphertext, unit_id) for unit_id, nonce, ciphertext in records),
+            )
+            connection.execute(
+                """UPDATE supplier_inventory_imports SET delivery_key_id = ?, delivery_hmac = ?
+                   WHERE supplier_id = ? AND supplier_order_id = ?""",
+                (new_key_id, новый_hmac, supplier_id, supplier_order_id),
+            )
+            self._аудит(
+                connection, supplier_id, supplier_order_id, "supplier_delivery_key_rotated",
+                {"quantity": receipt["quantity"], "from_key_id": old_key_id, "to_key_id": new_key_id},
+            )
 
     def свободные_единицы(self, товар_id: str) -> tuple[str, ...]:
         product_id = _идентификатор(товар_id, "Идентификатор товара")
@@ -1564,6 +2007,54 @@ class SQLiteТорговоеХранилище:
                     ):
                         errors.append("состав поставки расходится с общим складом")
                         break
+                if connection.execute(
+                    """SELECT 1 FROM supplier_inventory_imports receipt
+                       WHERE (receipt.delivery_key_id IS NULL) != (receipt.delivery_hmac IS NULL)
+                          OR (receipt.delivery_key_id IS NOT NULL AND (
+                              length(receipt.delivery_hmac) != 32
+                              OR (SELECT COUNT(*) FROM supplier_inventory_import_units link
+                                  JOIN supplier_delivery_materials material
+                                    ON material.unit_id = link.unit_id
+                                  WHERE link.supplier_id = receipt.supplier_id
+                                    AND link.supplier_order_id = receipt.supplier_order_id
+                                    AND material.key_id = receipt.delivery_key_id) != receipt.quantity
+                              OR (SELECT COUNT(DISTINCT material.ordinal)
+                                  FROM supplier_inventory_import_units link
+                                  JOIN supplier_delivery_materials material
+                                    ON material.unit_id = link.unit_id
+                                  WHERE link.supplier_id = receipt.supplier_id
+                                    AND link.supplier_order_id = receipt.supplier_order_id) != receipt.quantity
+                              OR (SELECT MIN(material.ordinal)
+                                  FROM supplier_inventory_import_units link
+                                  JOIN supplier_delivery_materials material
+                                    ON material.unit_id = link.unit_id
+                                  WHERE link.supplier_id = receipt.supplier_id
+                                    AND link.supplier_order_id = receipt.supplier_order_id) != 0
+                              OR (SELECT MAX(material.ordinal)
+                                  FROM supplier_inventory_import_units link
+                                  JOIN supplier_delivery_materials material
+                                    ON material.unit_id = link.unit_id
+                                  WHERE link.supplier_id = receipt.supplier_id
+                                    AND link.supplier_order_id = receipt.supplier_order_id) != receipt.quantity - 1
+                          ))
+                          OR (receipt.delivery_key_id IS NULL AND EXISTS(
+                              SELECT 1 FROM supplier_inventory_import_units link
+                              JOIN supplier_delivery_materials material ON material.unit_id = link.unit_id
+                              WHERE link.supplier_id = receipt.supplier_id
+                                AND link.supplier_order_id = receipt.supplier_order_id
+                          )) LIMIT 1"""
+                ).fetchone() is not None:
+                    errors.append("защищённое содержимое поставки неполно или привязано неверно")
+                if connection.execute(
+                    """SELECT 1 FROM supplier_inventory_import_units link
+                       JOIN supplier_inventory_imports receipt
+                         ON receipt.supplier_id = link.supplier_id
+                        AND receipt.supplier_order_id = link.supplier_order_id
+                       LEFT JOIN supplier_delivery_materials material ON material.unit_id = link.unit_id
+                       WHERE receipt.delivery_key_id IS NOT NULL AND material.unit_id IS NULL
+                       LIMIT 1"""
+                ).fetchone() is not None:
+                    errors.append("у защищённой единицы отсутствует зашифрованное содержимое")
         except sqlite3.DatabaseError:
             errors.append("база недоступна или повреждена")
             version = -1
