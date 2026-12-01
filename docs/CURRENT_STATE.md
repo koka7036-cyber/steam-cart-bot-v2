@@ -9,6 +9,7 @@
 - Отсутствие старого ключа проверено fail-closed; ciphertext не содержит фиктивные коды открытым текстом, `integrity_check` восстановленной базы проходит.
 - Профиль vault/import/SQLite: 90 passed за 1,97 с; полный regression Python 3.12: 2 026 passed, 2 skipped за 75,86 с.
 - `compileall`, целевой `pyflakes`, `git diff --check` и аудит отслеживаемых секретов прошли. Проверка не настраивает production env, runtime, управление секретами или резервирование ключей; эти эксплуатационные процедуры остаются незавершёнными.
+- GitHub Actions для SHA `6e7a745267fd59cbdc314c3ec20a158bdaaa5c84` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46668866007`, `46668866034`, `46668881105`, `46668881346`, `46668881430`). Черновой PR #167 открыт в интеграционную ветку; согласно исходному условию Issue #150 он не объединялся.
 
 ## GitHub Security CI — 2026-12-01
 
