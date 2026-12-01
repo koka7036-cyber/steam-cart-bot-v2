@@ -1,0 +1,346 @@
+"""Шифрованное хранение цифрового содержимого поставщика, отключённое от runtime."""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+import hashlib
+import hmac
+import json
+import os
+import re
+import uuid
+from typing import Protocol
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives import hashes
+
+from services.sqlite_trading_store import (
+    SQLiteТорговоеХранилище,
+)
+from supplier_purchase import ОтветЗакупки, СостояниеЗакупки
+
+
+_МАКС_ЕДИНИЦ = 10_000
+_МАКС_МАТЕРИАЛА = 256 * 1024
+_МАКС_ПАРТИИ = 2 * 1024 * 1024
+_ИДЕНТИФИКАТОР_ПРОЦЕССА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
+
+
+class ОшибкаХранилищаВыдачи(RuntimeError):
+    """Безопасная ошибка без сырых данных поставщика или цифрового кода."""
+
+
+class ДекодерПоставки(Protocol):
+    """Доверенный адаптер формата одного товара, не общий JSON/split parser."""
+
+    def декодировать(self, данные: object, количество: int) -> Sequence[str | bytes]: ...
+
+
+@dataclass(frozen=True)
+class ВыдаваемыйМатериал:
+    единица_id: str
+    материал: str | bytes = field(repr=False)
+
+
+class ЗашифрованноеХранилищеВыдачи:
+    """AEAD vault: ключи передаются снаружи, склад хранит только UUID и ciphertext."""
+
+    def __init__(
+        self,
+        хранилище: SQLiteТорговоеХранилище,
+        *,
+        keyring: Mapping[str, bytes],
+        текущий_ключ_id: str,
+        проверить_доступ: Callable[[str, str, str], bool],
+    ) -> None:
+        if not isinstance(хранилище, SQLiteТорговоеХранилище):
+            raise ValueError("Защищённое хранилище требует SQLite торгового ядра")
+        if not isinstance(keyring, Mapping) or not keyring:
+            raise ValueError("Требуется передать внешнее хранилище ключей")
+        keys: dict[str, bytes] = {}
+        for key_id, key in keyring.items():
+            if (
+                not isinstance(key_id, str) or key_id != key_id.strip()
+                or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(key_id)
+            ):
+                raise ValueError("Версия ключа задана некорректно")
+            if not isinstance(key, bytes) or len(key) != 32:
+                raise ValueError("Ключ AES-GCM должен содержать 32 байта")
+            keys[key_id] = bytes(key)
+        if текущий_ключ_id not in keys:
+            raise ValueError("Текущая версия ключа отсутствует во внешнем keyring")
+        if not callable(проверить_доступ):
+            raise ValueError("Для чтения содержимого обязателен внешний контроль доступа")
+        self._хранилище = хранилище
+        self._ключи = keys
+        self._текущий_ключ_id = текущий_ключ_id
+        self._проверить_доступ = проверить_доступ
+
+    def импортировать_поставку(
+        self,
+        поставщик_id: str,
+        ответ: ОтветЗакупки,
+        *,
+        товар_поставщика_id: int,
+        локальный_товар_id: str,
+        декодер: ДекодерПоставки,
+    ) -> bool:
+        """Нормализовать явным decoder, зашифровать и атомарно добавить партию."""
+        if not isinstance(ответ, ОтветЗакупки) or ответ.состояние is not СостояниеЗакупки.ВЫДАН:
+            raise ОшибкаХранилищаВыдачи("Импорт возможен только после подтверждённой выдачи поставщика")
+        if (
+            isinstance(товар_поставщика_id, bool)
+            or not isinstance(товар_поставщика_id, int)
+            or ответ.товар_id != товар_поставщика_id
+        ):
+            raise ОшибкаХранилищаВыдачи("ID выданного товара не совпадает с явной привязкой каталога")
+        safe_supplier_id = self._идентификатор(поставщик_id, "Идентификатор поставщика", 128)
+        safe_order_id = self._идентификатор(ответ.идентификатор, "Идентификатор заказа", 128)
+        safe_product_id = self._идентификатор(локальный_товар_id, "Идентификатор товара", 256)
+        decoder = getattr(декодер, "декодировать", None)
+        if not callable(decoder):
+            raise ОшибкаХранилищаВыдачи("Не задан проверенный форматный декодер поставки")
+        try:
+            decoded = decoder(ответ.данные_выдачи, ответ.количество)
+            materials = self._проверить_материалы(decoded, ответ.количество)
+        except Exception:
+            raise ОшибкаХранилищаВыдачи(
+                "Не удалось безопасно разобрать формат выдачи; склад не изменён"
+            ) from None
+
+        receipt = self._хранилище.получить_метаданные_защищённой_поставки(
+            safe_supplier_id, safe_order_id,
+        )
+        if receipt is not None:
+            if receipt.ключ_id is None or receipt.material_hmac is None:
+                raise ОшибкаХранилищаВыдачи(
+                    "Заказ уже связан с обычным импортом; безопасный повтор заблокирован"
+                )
+            old_master_key = self._ключи.get(receipt.ключ_id)
+            if old_master_key is None:
+                raise ОшибкаХранилищаВыдачи("Ключ версии недоступен; повтор импорта остановлен")
+            _, old_hmac_key = self._derive(old_master_key, receipt.ключ_id)
+            expected = self._digest(old_hmac_key, materials)
+            if (
+                receipt.товар_id == safe_product_id
+                and receipt.количество == len(materials)
+                and hmac.compare_digest(receipt.material_hmac, expected)
+            ):
+                return False
+            raise ОшибкаХранилищаВыдачи("Заказ поставщика уже связан с другими данными")
+
+        master_key = self._ключи[self._текущий_ключ_id]
+        encryption_key, hmac_key = self._derive(master_key, self._текущий_ключ_id)
+        material_hmac = self._digest(hmac_key, materials)
+        encrypted: list[tuple[str, bytes, bytes]] = []
+        for material in materials:
+            unit_id = uuid.uuid4().hex
+            aad = self._aad(safe_supplier_id, safe_order_id, safe_product_id, unit_id)
+            nonce = os.urandom(12)
+            packed = (b"\x00" + material.encode("utf-8")) if isinstance(material, str) else (b"\x01" + material)
+            encrypted.append((unit_id, nonce, AESGCM(encryption_key).encrypt(nonce, packed, aad)))
+        try:
+            return self._хранилище.импортировать_зашифрованную_поставку(
+                safe_supplier_id, safe_order_id, safe_product_id,
+                self._текущий_ключ_id, material_hmac, tuple(encrypted),
+            )
+        except Exception:
+            raise ОшибкаХранилищаВыдачи(
+                "Защищённая поставка не импортирована; транзакция склада отменена"
+            ) from None
+
+    def получить_для_выдачи(
+        self, резерв_id: str, *, actor: str,
+    ) -> tuple[ВыдаваемыйМатериал, ...]:
+        """Вернуть plaintext только после права доступа и активного durable intent."""
+        if not isinstance(actor, str) or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(actor):
+            raise ОшибкаХранилищаВыдачи("Идентификатор адаптера выдачи задан некорректно")
+        context = self._хранилище.контекст_резерва_материала(резерв_id)
+        if context is None:
+            raise ОшибкаХранилищаВыдачи("Резерв для выдачи не найден")
+        allowed = False
+        try:
+            allowed = self._проверить_доступ(actor, context.площадка, context.заказ_id) is True
+        except Exception:
+            allowed = False
+        if not allowed or not context.выдача_активна:
+            self._хранилище.записать_аудит_доступа_к_материалу(
+                резерв_id, actor, разрешён=False,
+            )
+            raise ОшибкаХранилищаВыдачи("Доступ запрещён или нет активной попытки выдачи")
+
+        try:
+            records = self._хранилище.получить_зашифрованный_материал_для_выдачи(резерв_id)
+            result: list[ВыдаваемыйМатериал] = []
+            for record in records:
+                master_key = self._ключи.get(record.ключ_id)
+                if master_key is None:
+                    raise ОшибкаХранилищаВыдачи("Ключ версии недоступен")
+                encryption_key, _ = self._derive(master_key, record.ключ_id)
+                aad = self._aad(
+                    record.поставщик_id, record.заказ_поставщика_id,
+                    record.товар_id, record.единица_id,
+                )
+                try:
+                    packed = AESGCM(encryption_key).decrypt(record.nonce, record.ciphertext, aad)
+                except (InvalidTag, ValueError):
+                    raise ОшибкаХранилищаВыдачи("Целостность не подтверждена") from None
+                if not packed:
+                    raise ОшибкаХранилищаВыдачи("Целостность не подтверждена")
+                if packed[0] == 0:
+                    try:
+                        material: str | bytes = packed[1:].decode("utf-8")
+                    except UnicodeDecodeError:
+                        raise ОшибкаХранилищаВыдачи("Целостность не подтверждена") from None
+                elif packed[0] == 1:
+                    material = packed[1:]
+                else:
+                    raise ОшибкаХранилищаВыдачи("Целостность не подтверждена")
+                result.append(ВыдаваемыйМатериал(record.единица_id, material))
+            if not self._хранилище.завершить_одноразовое_раскрытие_материала(
+                резерв_id, actor,
+            ):
+                raise ОшибкаХранилищаВыдачи(
+                    "Доступ запрещён: материал уже раскрыт или intent выдачи завершён"
+                )
+            return tuple(result)
+        except ОшибкаХранилищаВыдачи:
+            self._хранилище.записать_аудит_доступа_к_материалу(
+                резерв_id, actor, разрешён=False,
+            )
+            raise
+        except Exception:
+            self._хранилище.записать_аудит_доступа_к_материалу(
+                резерв_id, actor, разрешён=False,
+            )
+            raise ОшибкаХранилищаВыдачи("Защищённое содержимое не удалось прочитать") from None
+
+    def ротировать_ключ(self, поставщик_id: str, заказ_поставщика_id: str) -> bool:
+        """Перешифровать партию новой версией ключа без смены складских ID."""
+        receipt = self._хранилище.получить_метаданные_защищённой_поставки(
+            поставщик_id, заказ_поставщика_id,
+        )
+        if receipt is None or receipt.ключ_id is None or receipt.material_hmac is None:
+            raise ОшибкаХранилищаВыдачи("Зашифрованная поставка для ротации не найдена")
+        old_master_key = self._ключи.get(receipt.ключ_id)
+        new_master_key = self._ключи.get(self._текущий_ключ_id)
+        if old_master_key is None:
+            raise ОшибкаХранилищаВыдачи("Старый ключ версии недоступен; ротация остановлена")
+        if new_master_key is None or receipt.ключ_id == self._текущий_ключ_id:
+            raise ОшибкаХранилищаВыдачи("Для ротации требуется новая доступная версия ключа")
+        old_encryption_key, _ = self._derive(old_master_key, receipt.ключ_id)
+        new_encryption_key, new_hmac_key = self._derive(new_master_key, self._текущий_ключ_id)
+        records = self._хранилище.получить_зашифрованные_единицы_поставки(
+            поставщик_id, заказ_поставщика_id,
+        )
+        plaintext: list[tuple[str, bytes]] = []
+        for record in records:
+            if record.ключ_id != receipt.ключ_id:
+                raise ОшибкаХранилищаВыдачи("Версии ключей партии расходятся; ротация остановлена")
+            aad = self._aad(
+                record.поставщик_id, record.заказ_поставщика_id,
+                record.товар_id, record.единица_id,
+            )
+            try:
+                packed = AESGCM(old_encryption_key).decrypt(record.nonce, record.ciphertext, aad)
+            except (InvalidTag, ValueError):
+                raise ОшибкаХранилищаВыдачи("Целостность не подтверждена; ротация остановлена") from None
+            plaintext.append((record.единица_id, packed))
+        materials = tuple(self._unpack(packed) for _, packed in plaintext)
+        material_hmac = self._digest(new_hmac_key, materials)
+        encrypted = []
+        for (unit_id, packed), record in zip(plaintext, records, strict=True):
+            nonce = os.urandom(12)
+            aad = self._aad(
+                record.поставщик_id, record.заказ_поставщика_id,
+                record.товар_id, unit_id,
+            )
+            encrypted.append((unit_id, nonce, AESGCM(new_encryption_key).encrypt(nonce, packed, aad)))
+        try:
+            self._хранилище.ротировать_ключ_поставки(
+                поставщик_id, заказ_поставщика_id, receipt.ключ_id,
+                self._текущий_ключ_id, material_hmac, tuple(encrypted),
+            )
+        except Exception:
+            raise ОшибкаХранилищаВыдачи("Ротация ключа не сохранена; прежняя версия сохранена") from None
+        return True
+
+    @staticmethod
+    def _проверить_материалы(
+        values: object, expected_quantity: int,
+    ) -> tuple[str | bytes, ...]:
+        if not isinstance(values, (tuple, list)) or len(values) != expected_quantity:
+            raise ValueError("Decoder должен вернуть список ровно заданного размера")
+        result: list[str | bytes] = []
+        total = 0
+        for value in values:
+            if isinstance(value, str):
+                raw = value.encode("utf-8")
+            elif isinstance(value, bytes):
+                raw = value
+            else:
+                raise ValueError("Decoder вернул неподдерживаемый тип материала")
+            if not raw or len(raw) > _МАКС_МАТЕРИАЛА:
+                raise ValueError("Decoder вернул пустой или слишком большой материал")
+            total += len(raw)
+            if total > _МАКС_ПАРТИИ:
+                raise ValueError("Материалы превышают допустимый размер партии")
+            result.append(value)
+        if len(result) > _МАКС_ЕДИНИЦ:
+            raise ValueError("Количество материалов превышает безопасный предел")
+        return tuple(result)
+
+    @classmethod
+    def _derive(cls, master_key: bytes, key_id: str) -> tuple[bytes, bytes]:
+        material = HKDF(
+            algorithm=hashes.SHA256(), length=64,
+            salt=hashlib.sha256(key_id.encode("utf-8")).digest(),
+            info=b"SteamCartBot3 supplier delivery vault v1",
+        ).derive(master_key)
+        return material[:32], material[32:]
+
+    @staticmethod
+    def _digest(hmac_key: bytes, materials: Sequence[str | bytes]) -> bytes:
+        digest = hmac.new(hmac_key, digestmod=hashlib.sha256)
+        digest.update(b"SCB3-DELIVERY-MATERIALS-V1\x00")
+        digest.update(len(materials).to_bytes(4, "big"))
+        for material in materials:
+            raw = material.encode("utf-8") if isinstance(material, str) else material
+            digest.update(b"s" if isinstance(material, str) else b"b")
+            digest.update(len(raw).to_bytes(8, "big"))
+            digest.update(raw)
+        return digest.digest()
+
+    @staticmethod
+    def _aad(supplier_id: str, order_id: str, product_id: str, unit_id: str) -> bytes:
+        return json.dumps(
+            [supplier_id, order_id, product_id, unit_id],
+            ensure_ascii=True, separators=(",", ":"),
+        ).encode("ascii")
+
+    @staticmethod
+    def _идентификатор(value: str, label: str, maximum: int) -> str:
+        if not isinstance(value, str):
+            raise ОшибкаХранилищаВыдачи(f"{label} задан некорректно")
+        normalized = value.strip()
+        if (
+            not normalized or len(normalized) > maximum
+            or any(ord(char) < 32 or ord(char) == 127 for char in normalized)
+        ):
+            raise ОшибкаХранилищаВыдачи(f"{label} задан некорректно")
+        return normalized
+
+    @staticmethod
+    def _unpack(packed: bytes) -> str | bytes:
+        if not packed:
+            raise ОшибкаХранилищаВыдачи("Целостность не подтверждена")
+        if packed[0] == 0:
+            try:
+                return packed[1:].decode("utf-8")
+            except UnicodeDecodeError:
+                raise ОшибкаХранилищаВыдачи("Целостность не подтверждена") from None
+        if packed[0] == 1:
+            return packed[1:]
+        raise ОшибкаХранилищаВыдачи("Целостность не подтверждена")
