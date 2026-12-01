@@ -10,7 +10,6 @@ import base64
 import random
 import string
 import tempfile
-import winreg
 import threading
 import uuid
 import urllib.parse
@@ -947,9 +946,11 @@ from sales_analytics import summarize_sales
 from littlefox_supplier import LittleFoxApiError, LittleFoxClient
 from gengine_supplier import GEngineApiError, GEngineClient
 from playerok_orders import (
+    _safe_id as safe_playerok_id,
     active_orders_for_chat,
     load_orders as load_playerok_orders,
     mark_trade_url_received,
+    remember_unmatched_trade_message,
     save_orders as save_playerok_orders,
     summarize_orders,
     upsert_deal,
@@ -4205,15 +4206,17 @@ def build_supplier_dashboard_text():
 
 def _get_playerok_monitor_status():
     if playerok_monitor is None:
+        one_set_id = safe_playerok_id(os.getenv("PLAYEROK_ITEM_1_SET_ID", ""))
+        five_set_id = safe_playerok_id(os.getenv("PLAYEROK_ITEM_5_SET_ID", ""))
         return {
             "state": "not_configured" if not os.getenv("PLAYEROK_TOKEN", "").strip() else "stopped",
             "username": None,
             "last_event_at": None,
             "last_error": None,
             "configured": bool(os.getenv("PLAYEROK_TOKEN", "").strip()),
-            "one_set_mapping_ready": bool(os.getenv("PLAYEROK_ITEM_1_SET_ID", "").strip()),
-            "five_set_mapping_ready": bool(os.getenv("PLAYEROK_ITEM_5_SET_ID", "").strip()),
-            "mappings_distinct": bool(os.getenv("PLAYEROK_ITEM_1_SET_ID", "").strip() and os.getenv("PLAYEROK_ITEM_5_SET_ID", "").strip() and os.getenv("PLAYEROK_ITEM_1_SET_ID") != os.getenv("PLAYEROK_ITEM_5_SET_ID")),
+            "one_set_mapping_ready": bool(one_set_id),
+            "five_set_mapping_ready": bool(five_set_id),
+            "mappings_distinct": bool(one_set_id and five_set_id and one_set_id != five_set_id),
             "auto_delivery": False,
         }
     return playerok_monitor.status()
@@ -4237,6 +4240,8 @@ def build_playerok_dashboard_text(show_orders=False):
         "stopped": "Остановлен",
         "connecting": "Подключение…",
         "listening": "Авторизация прошла; слушатель запущен",
+        "reconnecting": "Повторное подключение",
+        "authentication_error": "Ошибка авторизации",
         "missing_dependency": "Не установлена дополнительная библиотека",
         "error": "Ошибка подключения",
     }
@@ -4246,6 +4251,15 @@ def build_playerok_dashboard_text(show_orders=False):
         lines.append(f"Аккаунт: <code>{html.escape(str(state['username']))}</code>")
     if state.get("last_error"):
         lines.append(f"Последняя ошибка: <code>{html.escape(str(state['last_error']))}</code>")
+    if state.get("state") == "reconnecting" and state.get("retry_in_seconds") is not None:
+        retry_in = max(0, int(state["retry_in_seconds"]))
+        lines.append(f"Следующая попытка подключения: примерно через <b>{retry_in}</b> сек.")
+    if state.get("last_event_error"):
+        lines.append(
+            "⚠️ Ошибка обработки события: <code>"
+            + html.escape(str(state["last_event_error"]))
+            + "</code>. Проверьте пропущенные события вручную."
+        )
     if state.get("last_event_at"):
         lines.append("Последнее событие: <code>" + time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(state["last_event_at"])) + "</code>")
     else:
@@ -4258,7 +4272,7 @@ def build_playerok_dashboard_text(show_orders=False):
         )
     if state.get("last_sync_error"):
         lines.append(
-            "⚠️ Ошибка первой сверки: <code>"
+            "⚠️ Ошибка сверки: <code>"
             + html.escape(str(state["last_sync_error"]))
             + "</code>. Поток событий продолжает работать."
         )
@@ -4315,11 +4329,19 @@ def handle_playerok_event(event):
     record = None
     created = False
     changed = False
+    status_changed = False
+    conflict_deal_id = None
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
             orders = ledger["orders"]
             if deal_id:
+                previous = orders.get(str(deal_id))
+                previous_status = previous.get("platform_status") if isinstance(previous, dict) else None
+                previous_conflicts = {
+                    key for key, value in orders.items()
+                    if isinstance(value, dict) and value.get("mapping_conflict")
+                }
                 record, created, changed = upsert_deal(
                     orders,
                     deal_id=deal_id,
@@ -4330,34 +4352,51 @@ def handle_playerok_event(event):
                     sets=event.get("sets"),
                     event_type=event_type,
                 )
+                status_changed = not created and record.get("platform_status") != previous_status
+                if record.get("mapping_conflict") and record["deal_id"] not in previous_conflicts:
+                    conflict_deal_id = record["deal_id"]
             if event.get("has_trade_url") and event.get("chat_id"):
-                matched, trade_link_result = mark_trade_url_received(orders, chat_id=event["chat_id"])
+                matched, trade_link_result = mark_trade_url_received(
+                    orders, chat_id=event["chat_id"], deal_id=deal_id, message_id=event.get("message_id"),
+                    unmatched_messages=ledger.get("unmatched_trade_messages"),
+                )
                 if matched is not None:
                     record = matched
-                    changed = changed or trade_link_result == "recorded"
+                    changed = changed or trade_link_result in {"recorded", "recorded_repeat"}
+                elif trade_link_result in {"unmatched", "ambiguous"} and event.get("message_id"):
+                    remember_unmatched_trade_message(ledger, chat_id=event["chat_id"], message_id=event["message_id"])
+                    changed = True
             if created or changed:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
         if admin_id:
             bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
-        return
+        return False
 
     if not admin_id:
         return
-    if created and not event.get("is_initial_sync"):
+    if conflict_deal_id:
+        bot.send_message(
+            admin_id,
+            f"⚠️ Конфликт лота, количества или чата в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
+            parse_mode="HTML",
+        )
+    needs_review = record and record.get("fulfillment_status") in {"needs_review", "manual_review", "problem"}
+    if created and (not event.get("is_initial_sync") or needs_review):
         sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
         item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
-        review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
+        review = " Требуется ручная проверка сделки." if needs_review or not record else ""
         bot.send_message(
             admin_id,
             f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
             parse_mode="HTML",
         )
-    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem"}:
+    elif status_changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+        review = " Требуется ручная проверка." if record.get("platform_status") == "problem_resolved" else ""
         bot.send_message(
             admin_id,
-            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.",
+            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.{review}",
             parse_mode="HTML",
         )
     if event.get("has_trade_url") and trade_link_result:
@@ -4375,7 +4414,10 @@ def handle_playerok_event(event):
 
 def handle_playerok_monitor_status(status):
     state = status.get("state")
-    if state not in {"listening", "missing_dependency", "error", "blocked_by_policy"}:
+    if state not in {
+        "listening", "reconnecting", "authentication_error",
+        "missing_dependency", "error", "blocked_by_policy",
+    }:
         return
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
@@ -4383,10 +4425,23 @@ def handle_playerok_monitor_status(status):
         return
     messages = {
         "listening": (
-            "🟢 Playerok: аккаунт авторизован, слушатель событий запущен. "
-            f"При запуске просмотрено открытых сделок: {int(status.get('last_sync_count') or 0)}. "
+            ("⚠️ " if status.get("last_sync_error") or status.get("last_event_error") else "🟢 ")
+            + "Playerok: аккаунт авторизован, слушатель событий запущен. "
+            f"Последняя сверка: просмотрено открытых сделок: {int(status.get('last_sync_count') or 0)}. "
             + (f"Сверка не завершилась: {status.get('last_sync_error')}. " if status.get("last_sync_error") else "")
+            + ("Ошибка обработки события: требуется ручная проверка пропущенных событий. " if status.get("last_event_error") else "")
             + "Сделки только наблюдаются; автовыдача выключена."
+        ),
+        "reconnecting": (
+            "⚠️ Playerok: соединение потеряно ("
+            + html.escape(str(status.get("last_error") or "ошибка подключения"))
+            + "); повторное подключение через "
+            + str(max(0, int(status.get("retry_in_seconds") or 0)))
+            + " сек. Монитор только читает данные; автовыдача выключена."
+        ),
+        "authentication_error": (
+            "🔒 Playerok: авторизация отклонена. Проверьте токен в локальной конфигурации "
+            "и перезапустите бота. Бот не менял токен; автовыдача выключена."
         ),
         "missing_dependency": "⚠️ Playerok: не установлена дополнительная библиотека. Запусти configure_playerok.bat только после прочтения предупреждения о неофициальном API.",
         "error": f"⚠️ Playerok: подключение остановилось ({html.escape(str(status.get('last_error') or 'неизвестная ошибка'))}). Проверь статус вручную; автоматических действий не выполнялось.",
@@ -4409,6 +4464,13 @@ def start_playerok_monitor():
         on_status=handle_playerok_monitor_status,
     )
     if os.getenv("PLAYEROK_TOKEN", "").strip():
+        try:
+            with playerok_orders_lock:
+                load_playerok_orders(PLAYEROK_ORDERS_FILE)
+        except Exception as exc:
+            logging.error("Playerok ledger could not be read before monitor start (%s)", type(exc).__name__)
+            playerok_monitor._set_status("error", error="LedgerUnavailable")
+            return
         playerok_monitor.start()
     else:
         logging.info("Playerok monitor not configured; no Playerok account was accessed.")

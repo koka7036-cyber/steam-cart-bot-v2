@@ -7,19 +7,21 @@ create/delete listings, or execute Steam trades.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import os
 import re
 import threading
 import time
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlparse
 
-from playerok_orders import map_item_to_sets, normalize_platform_status
+from playerok_orders import _safe_id, map_item_to_sets, normalize_platform_status
 from operation_guard import OperationBlockedError, require_production_operation
 
 
 _TRADE_URL_RE = re.compile(
-    r"https?://steamcommunity\.com/tradeoffer/new/\?[^\s<>]+",
+    r"https?://steamcommunity\.com/tradeoffer/new/\?[^\s<>\"'\\]+",
     re.IGNORECASE,
 )
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
@@ -31,6 +33,41 @@ _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 )
+_SYNC_INTERVAL_SECONDS = 300
+_SYNC_TIMEOUT_SECONDS = 60
+_LISTENER_CHECK_SECONDS = 30
+_RECONNECT_INITIAL_DELAY_SECONDS = 5
+_RECONNECT_MAX_DELAY_SECONDS = 300
+_RECONNECT_RESET_AFTER_SECONDS = 300
+
+
+class PlayerokListenerStopped(RuntimeError):
+    """The SDK stopped one of its event-processing tasks."""
+
+
+def _is_playerok_auth_error(error: Exception) -> bool:
+    error_type = type(error)
+    return (
+        error_type.__name__ == "UnauthorizedError"
+        and error_type.__module__ == "PyPlayerokAPI.types.exceptions"
+    )
+
+
+def _check_listener_tasks(listener: Any) -> None:
+    tasks = [
+        _get(listener, "_forward_task"),
+        _get(listener, "_dispatch_task"),
+        _get(_get(listener, "_websocket"), "_task"),
+        _get(_get(listener, "_deal_watcher"), "_task"),
+    ]
+    stopped = False
+    for task in tasks:
+        if task is not None and callable(getattr(task, "done", None)) and task.done():
+            if isinstance(task, asyncio.Task) and not task.cancelled():
+                task.exception()
+            stopped = True
+    if stopped:
+        raise PlayerokListenerStopped("Playerok listener task stopped")
 
 
 def _get(obj: Any, *names: str) -> Any:
@@ -56,6 +93,37 @@ def _safe_label(value: Any, limit: int = 140) -> str | None:
     return result[:limit] or None
 
 
+def _has_trade_url(text: str) -> bool:
+    candidates = set()
+    for candidate in _TRADE_URL_RE.findall(html.unescape(text)):
+        candidate = candidate.rstrip(".,;:!?)]}\"'")
+        parsed = urlparse(candidate)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        partners = query.get("partner", [])
+        tokens = query.get("token", [])
+        if (
+            parsed.scheme.lower() == "https"
+            and parsed.hostname == "steamcommunity.com"
+            and parsed.path.rstrip("/") == "/tradeoffer/new"
+            and len(partners) == 1 and partners[0].isascii() and partners[0].isdigit()
+            and len(tokens) == 1 and tokens[0]
+        ):
+            candidates.add(candidate)
+    return len(candidates) == 1
+
+
+def _deal_status(deal: Any, event_type: str = "") -> str:
+    status = normalize_platform_status(_get(deal, "status"))
+    if status in {"confirmed", "rolled_back"}:
+        return status
+    if _get(deal, "has_problem", "hasProblem") is True:
+        return "problem"
+    event_status = normalize_platform_status(event_type)
+    if event_status in {"problem", "problem_resolved"}:
+        return event_status
+    return status if status != "unknown" else event_status
+
+
 class PlayerokMonitor:
     """Runs an opt-in, read-only event listener on its own asyncio thread."""
 
@@ -66,54 +134,67 @@ class PlayerokMonitor:
         user_agent: str | None = None,
         one_set_item_id: str | None = None,
         five_set_item_id: str | None = None,
-        on_event: Callable[[dict], None] | None = None,
+        on_event: Callable[[dict], bool | None] | None = None,
         on_status: Callable[[dict], None] | None = None,
     ) -> None:
         self._token = (token or "").strip()
         self._user_agent = (user_agent or _DEFAULT_USER_AGENT).strip()
-        self.one_set_item_id = (one_set_item_id or "").strip()
-        self.five_set_item_id = (five_set_item_id or "").strip()
+        self.one_set_item_id = one_set_item_id or ""
+        self.five_set_item_id = five_set_item_id or ""
         self._on_event = on_event or (lambda _event: None)
         self._on_status = on_status or (lambda _status: None)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
+        self._listening_since: float | None = None
         self._state = {
             "state": "not_configured" if not self._token else "stopped",
             "username": None,
             "last_event_at": None,
+            "last_event_error": None,
             "last_sync_at": None,
             "last_sync_count": 0,
             "last_sync_error": None,
             "last_error": None,
+            "retry_in_seconds": None,
         }
 
     def status(self) -> dict:
         with self._lock:
             state = dict(self._state)
         state["configured"] = bool(self._token)
-        state["one_set_mapping_ready"] = bool(self.one_set_item_id)
-        state["five_set_mapping_ready"] = bool(self.five_set_item_id)
+        state["one_set_mapping_ready"] = bool(_safe_id(self.one_set_item_id))
+        state["five_set_mapping_ready"] = bool(_safe_id(self.five_set_item_id))
         state["mappings_distinct"] = bool(
-            self.one_set_item_id
-            and self.five_set_item_id
+            state["one_set_mapping_ready"]
+            and state["five_set_mapping_ready"]
             and self.one_set_item_id != self.five_set_item_id
         )
         state["auto_delivery"] = False
         return state
 
-    def _set_status(self, state: str, *, username: str | None = None, error: str | None = None) -> None:
+    def _set_status(
+        self,
+        state: str,
+        *,
+        username: str | None = None,
+        error: str | None = None,
+        retry_in_seconds: int | None = None,
+    ) -> None:
         with self._lock:
             previous = dict(self._state)
             self._state["state"] = state
             if username is not None:
                 self._state["username"] = _safe_label(username, 80)
             self._state["last_error"] = error
+            self._state["retry_in_seconds"] = retry_in_seconds
+            if state == "listening":
+                self._listening_since = time.monotonic()
             current = dict(self._state)
         if previous != current:
             try:
                 self._on_status(current)
-            except Exception:
-                logging.exception("Playerok status callback failed")
+            except BaseException as exc:
+                logging.error("Playerok status callback failed (%s)", type(exc).__name__)
 
     def start(self) -> bool:
         if not self._token:
@@ -136,15 +217,62 @@ class PlayerokMonitor:
             return True
 
     def _thread_main(self) -> None:
-        try:
-            asyncio.run(self._run())
-        except Exception as exc:
-            # Do not log the SDK exception text; it can contain request headers
-            # or session data. The exception type is enough for initial diagnosis.
-            self._set_status("error", error=type(exc).__name__)
-            logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
+        consecutive_failures = 0
+        while True:
+            try:
+                asyncio.run(self._run())
+            except OperationBlockedError as exc:
+                self._set_status("blocked_by_policy", error=type(exc).__name__)
+                logging.warning("Playerok monitor stopped by operation policy")
+                return
+            except Exception as exc:
+                # SDK exception text may contain response bodies or credentials.
+                error = type(exc).__name__
+                if _is_playerok_auth_error(exc):
+                    self._set_status("authentication_error", error=error)
+                    logging.error("Playerok authentication was rejected")
+                    return
+            except BaseException as exc:
+                # Cancellation and process-level exceptions terminate without retry.
+                self._set_status("error", error=type(exc).__name__)
+                logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
+                return
+            else:
+                state = self.status()["state"]
+                if state in {"missing_dependency", "blocked_by_policy", "authentication_error"}:
+                    return
+                error = "PlayerokListenerStopped"
 
-    async def _sync_open_deals(self, account: Any) -> tuple[int, str | None]:
+            with self._lock:
+                listening_since = self._listening_since
+                self._listening_since = None
+            if (
+                listening_since is not None
+                and time.monotonic() - listening_since >= _RECONNECT_RESET_AFTER_SECONDS
+            ):
+                consecutive_failures = 0
+
+            consecutive_failures += 1
+            delay = min(
+                _RECONNECT_INITIAL_DELAY_SECONDS
+                * (2 ** min(consecutive_failures - 1, 6)),
+                _RECONNECT_MAX_DELAY_SECONDS,
+            )
+            self._set_status("reconnecting", error=error, retry_in_seconds=delay)
+            logging.warning(
+                "Playerok monitor failed (%s); retry in %s seconds",
+                error,
+                delay,
+            )
+            time.sleep(delay)
+
+    def _invoke_event(self, payload: dict) -> str | None:
+        try:
+            return "EventProcessingFailed" if self._on_event(payload) is False else None
+        except BaseException as exc:
+            return type(exc).__name__
+
+    async def _sync_open_deals(self, account: Any, *, is_initial_sync: bool = True) -> tuple[int, str | None]:
         """Reconcile existing paid/pending seller deals without marketplace writes."""
         try:
             from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
@@ -152,6 +280,7 @@ class PlayerokMonitor:
             return 0, "DealStatusTypesUnavailable"
 
         seen_ids = set()
+        seen_cursors = set()
         scanned = 0
         cursor = None
         try:
@@ -164,44 +293,112 @@ class PlayerokMonitor:
                     direction=ItemDealDirections.OUT,
                     after_cursor=cursor,
                 )
-                deals = _get(page, "deals") or []
+                deals = _get(page, "deals")
+                if not isinstance(deals, list):
+                    return scanned, "IncompleteDealPage"
+                incomplete = False
                 for deal in deals:
                     deal_id = _get(deal, "id")
-                    if not deal_id or str(deal_id) in seen_ids:
+                    if not _safe_id(deal_id):
+                        incomplete = True
                         continue
-                    seen_ids.add(str(deal_id))
+                    if deal_id in seen_ids:
+                        incomplete = True
+                        continue
+                    seen_ids.add(deal_id)
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
                     item_id = _get(item, "id")
                     item_name = _safe_label(_get(item, "name") or _get(item, "title"))
                     chat_id = _get(chat, "id")
+                    if any(value is not None and not _safe_id(value) for value in (item_id, chat_id)):
+                        incomplete = True
+                        continue
+                    raw_status = _get(deal, "status")
+                    if raw_status is None or normalize_platform_status(raw_status) == "unknown":
+                        incomplete = True
+                        continue
+                    status = _deal_status(deal)
                     payload = {
                         "event_type": "INITIAL_SYNC",
                         "deal_id": str(deal_id),
-                        "status": normalize_platform_status(_get(deal, "status")),
+                        "status": status,
                         "item_id": str(item_id) if item_id else None,
                         "item_name": item_name,
                         "chat_id": str(chat_id) if chat_id else None,
                         "sets": map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
                         "has_trade_url": False,
-                        "is_initial_sync": True,
+                        "is_initial_sync": is_initial_sync,
                         "seen_at": int(time.time()),
                     }
                     # The callback stores only safe fields and deduplicates by deal ID.
-                    await asyncio.to_thread(self._on_event, payload)
+                    error = await asyncio.to_thread(self._invoke_event, payload)
+                    if error:
+                        self._record_event_error(error, payload["seen_at"])
+                        return scanned, error
                     scanned += 1
 
+                if incomplete:
+                    return scanned, "IncompleteDealPage"
                 page_info = _get(page, "page_info", "pageInfo")
-                if not _get(page_info, "has_next_page", "hasNextPage"):
-                    break
+                has_next = _get(page_info, "has_next_page", "hasNextPage")
+                if not isinstance(has_next, bool):
+                    return scanned, "IncompleteDealPage"
+                if not has_next:
+                    return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
-                if not next_cursor or next_cursor == cursor:
-                    break
+                if not next_cursor or next_cursor in seen_cursors:
+                    return scanned, "IncompletePagination"
+                seen_cursors.add(next_cursor)
                 cursor = next_cursor
-            return scanned, None
+            return scanned, "SyncPageLimitReached"
         except Exception as exc:
             # Keep streaming events even if the initial reconciliation endpoint fails.
             return scanned, type(exc).__name__
+
+    async def _update_sync(self, account: Any, *, is_initial_sync: bool) -> None:
+        try:
+            count, error = await asyncio.wait_for(
+                self._sync_open_deals(account, is_initial_sync=is_initial_sync),
+                timeout=_SYNC_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            count, error = 0, type(exc).__name__
+        with self._lock:
+            previous_error = self._state["last_sync_error"]
+            self._state["last_sync_at"] = int(time.time())
+            self._state["last_sync_count"] = count
+            self._state["last_sync_error"] = error
+            current = dict(self._state)
+        if current["state"] == "listening" and previous_error != error:
+            try:
+                self._on_status(current)
+            except BaseException as exc:
+                logging.error("Playerok status callback failed (%s)", type(exc).__name__)
+
+    def _record_event_error(self, error: str, seen_at: int) -> None:
+        with self._lock:
+            previous_error = self._state["last_event_error"]
+            self._state["last_event_at"] = seen_at
+            self._state["last_event_error"] = error
+            current = dict(self._state)
+        logging.error("Playerok event processing failed (%s)", error)
+        if current["state"] == "listening" and previous_error != error:
+            try:
+                self._on_status(current)
+            except BaseException as exc:
+                logging.error("Playerok status callback failed (%s)", type(exc).__name__)
+
+    async def _dispatch_event(self, payload: dict) -> None:
+        try:
+            error = await asyncio.to_thread(self._invoke_event, payload)
+        except Exception as exc:
+            error = type(exc).__name__
+        if error:
+            self._record_event_error(error, payload["seen_at"])
+        else:
+            with self._lock:
+                self._state["last_event_at"] = payload["seen_at"]
 
     async def _run(self) -> None:
         require_production_operation("Playerok monitor")
@@ -217,17 +414,8 @@ class PlayerokMonitor:
         profile = await account.me
         username = _get(profile, "username")
         account_id = _get(profile, "id")
-        if not username:
+        if not username or not _safe_id(account_id):
             raise RuntimeError("Playerok account profile unavailable")
-
-        try:
-            sync_count, sync_error = await self._sync_open_deals(account)
-        except Exception as exc:
-            sync_count, sync_error = 0, type(exc).__name__
-        with self._lock:
-            self._state["last_sync_at"] = int(time.time())
-            self._state["last_sync_count"] = sync_count
-            self._state["last_sync_error"] = sync_error
 
         listener = PlayerokAccountListener(account)
         # SDK 1.1.5 exposes its router as _router (some releases/documentation
@@ -240,29 +428,74 @@ class PlayerokMonitor:
             deal = _get(event, "deal")
             chat = _get(event, "chat")
             message = _get(event, "message")
+            message_deal = _get(message, "deal")
+            if deal is not None and message_deal is not None:
+                event_deal_id = _get(deal, "id")
+                message_deal_id = _get(message_deal, "id")
+                if not _safe_id(event_deal_id) or not _safe_id(message_deal_id):
+                    self._record_event_error("DealIdUnavailable", int(time.time()))
+                    return
+                if event_deal_id != message_deal_id:
+                    self._record_event_error("DealIdConflict", int(time.time()))
+                    return
             if deal is None and message is not None:
-                deal = _get(message, "deal")
+                deal = message_deal
 
             sender = _get(message, "user")
             sender_id = _get(sender, "id")
-            if event_type == "NEW_MESSAGE" and account_id and sender_id and str(sender_id) == str(account_id):
-                return
+            message_text = _get(message, "text") or ""
+            has_trade_url = _has_trade_url(str(message_text))
+            if event_type == "NEW_MESSAGE":
+                if not _safe_id(account_id) or not _safe_id(sender_id):
+                    if has_trade_url:
+                        self._record_event_error("SenderUnavailable", int(time.time()))
+                    return
+                if str(sender_id) == str(account_id):
+                    return
 
             # Only a boolean leaves this adapter; raw message text and the URL/token
             # are never passed to callbacks or written to logs.
-            message_text = _get(message, "text") or ""
-            has_trade_url = bool(_TRADE_URL_RE.search(str(message_text)))
             deal_id = _get(deal, "id")
-            if not deal_id and event_type != "NEW_MESSAGE":
+            if (deal_id is not None and not _safe_id(deal_id)) or (deal_id is None and event_type != "NEW_MESSAGE"):
+                self._record_event_error("DealIdUnavailable", int(time.time()))
                 return
             item = _get(deal, "item")
             raw_status = _get(deal, "status")
-            status = normalize_platform_status(raw_status)
-            if status == "unknown":
-                status = normalize_platform_status(event_type)
-            item_id = _get(item, "id") or _get(deal, "item_id")
+            if raw_status is not None and normalize_platform_status(raw_status) == "unknown":
+                self._record_event_error("DealStatusUnavailable", int(time.time()))
+                return
+            status = _deal_status(deal, event_type)
+            item_id = _get(item, "id")
+            if item_id is None:
+                item_id = _get(deal, "item_id")
             item_name = _safe_label(_get(item, "name") or _get(item, "title"))
-            chat_id = _get(chat, "id") or _get(_get(deal, "chat"), "id") or _get(_get(message, "chat"), "id")
+            chat_ids = [
+                value for value in (
+                    _get(chat, "id"), _get(_get(deal, "chat"), "id"),
+                    _get(_get(message, "chat"), "id"),
+                ) if value is not None
+            ]
+            if any(not _safe_id(value) for value in chat_ids):
+                self._record_event_error("ChatIdUnavailable", int(time.time()))
+                return
+            if len(set(chat_ids)) > 1:
+                self._record_event_error("ChatIdConflict", int(time.time()))
+                return
+            chat_id = chat_ids[0] if chat_ids else None
+            message_id = _get(message, "id")
+            if item_id is not None and not _safe_id(item_id):
+                self._record_event_error("ItemIdUnavailable", int(time.time()))
+                return
+            if has_trade_url and not chat_id:
+                self._record_event_error("ChatIdUnavailable", int(time.time()))
+                if not deal_id:
+                    return
+                has_trade_url = False
+            if has_trade_url and event_type == "NEW_MESSAGE" and not _safe_id(message_id):
+                self._record_event_error("MessageIdUnavailable", int(time.time()))
+                if not deal_id:
+                    return
+                has_trade_url = False
             sets = map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id)
             payload = {
                 "event_type": event_type,
@@ -271,13 +504,12 @@ class PlayerokMonitor:
                 "item_id": str(item_id) if item_id else None,
                 "item_name": item_name,
                 "chat_id": str(chat_id) if chat_id else None,
+                "message_id": str(message_id) if message_id and has_trade_url else None,
                 "sets": sets,
                 "has_trade_url": has_trade_url,
                 "seen_at": int(time.time()),
             }
-            with self._lock:
-                self._state["last_event_at"] = payload["seen_at"]
-            await asyncio.to_thread(self._on_event, payload)
+            await self._dispatch_event(payload)
 
         event_routes = (
             ("on_item_paid", "ITEM_PAID"),
@@ -306,15 +538,19 @@ class PlayerokMonitor:
             decorate(handler)
             installed += 1
 
-        if installed == 0:
-            raise RuntimeError("Playerok listener exposes no supported event routes")
+        if installed != len(event_routes):
+            raise RuntimeError("Playerok listener exposes incomplete event routes")
 
         # The SDK's start() is async and must be awaited inside this loop.
         await listener.start()
+        await self._update_sync(account, is_initial_sync=True)
+        _check_listener_tasks(listener)
         self._set_status("listening", username=str(username))
-        # The SDK owns reconnects and websocket lifecycle. Keep the event loop alive.
         while True:
-            await asyncio.sleep(30)
+            for _ in range(_SYNC_INTERVAL_SECONDS // _LISTENER_CHECK_SECONDS):
+                await asyncio.sleep(_LISTENER_CHECK_SECONDS)
+                _check_listener_tasks(listener)
+            await self._update_sync(account, is_initial_sync=False)
 
 
 def monitor_enabled_from_environment() -> bool:
