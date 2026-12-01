@@ -980,6 +980,7 @@ from playerok_monitor import PlayerokMonitor
 from system_status import (
     КомпонентСостояния,
     Состояние,
+    СводкаОчереди,
     собрать_снимок,
     собрать_снимок_магазина,
 )
@@ -5085,9 +5086,29 @@ def _collect_store_status_snapshot(*, steam_session_valid=None):
             steam_session.get("steamLoginSecure")
             and _steam_session_cookie_is_valid(steam_session.get("steamLoginSecure"))
         )
+    queue_summary = None
+    queue_errors = None
+    if _playerok_core_store is not None:
+        queue_errors = 0
+        try:
+            from services.sqlite_task_queue import SQLiteОчередьЗадач
+
+            counts = SQLiteОчередьЗадач(
+                _playerok_core_store, namespace="Playerok",
+            ).сводка()
+            queue_summary = СводкаОчереди(
+                готово=counts["готово"],
+                отложено=counts["отложено"],
+                обрабатывается=counts["обрабатывается"],
+                ручная_проверка=counts["ручная_проверка"],
+            )
+        except Exception:
+            queue_errors = 1
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,
+        ошибки=queue_errors,
+        сводка_очереди=queue_summary,
     )
 
 
@@ -5121,22 +5142,17 @@ def status_cmd(message):
     installed_revision = get_installed_revision()
     revision_text = installed_revision[:12] if installed_revision else "не определена"
     status_snapshot = _collect_store_status_snapshot(steam_session_valid=steam_session_valid)
-    # Do not open the SQLite database here: constructing the store runs migrations.
+    # Never construct a store here: construction can run migrations.
     queue_status = "не подключена"
-    if _playerok_core_store is not None:
-        try:
-            from services.sqlite_task_queue import SQLiteОчередьЗадач
-
-            queue_counts = SQLiteОчередьЗадач(
-                _playerok_core_store, namespace="Playerok",
-            ).сводка()
-            queue_status = (
-                f"готово {queue_counts['готово']}, отложено {queue_counts['отложено']}, "
-                f"обрабатывается {queue_counts['обрабатывается']}, "
-                f"ручная проверка {queue_counts['ручная_проверка']}"
-            )
-        except Exception:
-            queue_status = "счётчики недоступны"
+    if status_snapshot.сводка_очереди is not None:
+        queue_counts = status_snapshot.сводка_очереди
+        queue_status = (
+            f"готово {queue_counts.готово}, отложено {queue_counts.отложено}, "
+            f"обрабатывается {queue_counts.обрабатывается}, "
+            f"ручная проверка {queue_counts.ручная_проверка}"
+        )
+    elif status_snapshot.ошибки:
+        queue_status = "счётчики недоступны"
     diagnostics = (
         "🔎 <b>Диагностика магазина</b>\n"
         f"Общий статус: <code>{html.escape(status_snapshot.состояние.value)}</code>\n"
@@ -7360,6 +7376,15 @@ def handle_all_messages(message):
             installed_revision = get_installed_revision()
             revision_text = installed_revision[:12] if installed_revision else "не определена"
             status_snapshot = _collect_store_status_snapshot(steam_session_valid=steam_session_valid)
+            queue_status = "не подключена"
+            if status_snapshot.сводка_очереди is not None:
+                counts = status_snapshot.сводка_очереди
+                queue_status = (
+                    f"готово {counts.готово}, отложено {counts.отложено}, "
+                    f"обрабатывается {counts.обрабатывается}, ручная проверка {counts.ручная_проверка}"
+                )
+            elif status_snapshot.ошибки:
+                queue_status = "счётчики недоступны"
             diagnostics = (
                 "🔎 <b>Диагностика</b>\n"
                 f"Общий статус: <code>{html.escape(status_snapshot.состояние.value)}</code>\n"
@@ -7370,6 +7395,7 @@ def handle_all_messages(message):
                 f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; "
                 f"{'ключ настроен' if str(cfg.get('golden_key', '')).strip() else 'ключ не задан'}\n"
                 f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}\n"
+                f"Очередь ядра Playerok: {queue_status}\n"
                 f"Автозапуск Windows: {'включён' if is_autostart_enabled() else 'выключен'}\n"
                 f"Автоподнятие лотов: {fp_state.get('last_raise', 'Нет данных')}\n"
                 f"Приём Steam trade-ссылок в чате FunPay: {'включён' if cfg.get('allow_chat_trade_url', True) is True else 'выключен'}\n"

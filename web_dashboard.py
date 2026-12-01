@@ -50,6 +50,7 @@ _HTML = """<!doctype html>
     <div class="card">
       <p>Общий статус: <strong id="общий-статус"></strong></p>
       <p>Задач в очереди: <strong id="очередь"></strong>; ошибок: <strong id="ошибки"></strong></p>
+      <p id="сводка-очереди">Сводка очереди Playerok: не подтверждена.</p>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
     </div>
@@ -87,6 +88,11 @@ form.addEventListener('submit', async (event) => {
     document.querySelector('#общий-статус').textContent = data.состояние;
     document.querySelector('#очередь').textContent = renderCount(data.очередь);
     document.querySelector('#ошибки').textContent = renderCount(data.ошибки);
+    const queue = data.сводка_очереди;
+    document.querySelector('#сводка-очереди').textContent = queue
+      ? `Очередь Playerok: готово ${queue.готово}, отложено ${queue.отложено}, ` +
+        `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}.`
+      : 'Сводка очереди Playerok: не подтверждена.';
     document.querySelector('#обновлено').textContent = `Обновлено: ${data.обновлено}`;
     const list = document.querySelector('#компоненты');
     list.replaceChildren();
@@ -205,6 +211,16 @@ def создать_сервер(
                     "состояние": snapshot.состояние.value,
                     "очередь": snapshot.очередь,
                     "ошибки": snapshot.ошибки,
+                    "сводка_очереди": (
+                        None
+                        if snapshot.сводка_очереди is None
+                        else {
+                            "готово": snapshot.сводка_очереди.готово,
+                            "отложено": snapshot.сводка_очереди.отложено,
+                            "обрабатывается": snapshot.сводка_очереди.обрабатывается,
+                            "ручная_проверка": snapshot.сводка_очереди.ручная_проверка,
+                        }
+                    ),
                     "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "компоненты": [
                         {"имя": item.имя, "состояние": item.состояние.value, "задержка_мс": item.задержка_мс}

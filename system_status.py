@@ -31,15 +31,38 @@ class КомпонентСостояния:
 
 
 @dataclass(frozen=True)
+class СводкаОчереди:
+    готово: int
+    отложено: int
+    обрабатывается: int
+    ручная_проверка: int
+
+    def __post_init__(self) -> None:
+        for value in (self.готово, self.отложено, self.обрабатывается, self.ручная_проверка):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("счётчики очереди должны быть неотрицательными целыми")
+
+    @property
+    def всего(self) -> int:
+        return self.готово + self.отложено + self.обрабатывается + self.ручная_проверка
+
+
+@dataclass(frozen=True)
 class СнимокСостояния:
     компоненты: tuple[КомпонентСостояния, ...]
     очередь: int | None = None
     ошибки: int | None = None
+    сводка_очереди: СводкаОчереди | None = None
 
     def __post_init__(self) -> None:
         names = [item.имя for item in self.компоненты]
         if len(names) != len(set(names)):
             raise ValueError("компоненты не должны дублироваться")
+        if self.сводка_очереди is not None:
+            if not isinstance(self.сводка_очереди, СводкаОчереди):
+                raise ValueError("сводка очереди имеет неверный тип")
+            if self.очередь != self.сводка_очереди.всего:
+                raise ValueError("общий счётчик очереди не совпадает со сводкой")
         for field in (self.очередь, self.ошибки):
             if field is None:
                 continue
@@ -63,9 +86,12 @@ def собрать_снимок(
     *,
     очередь: int | None = None,
     ошибки: int | None = None,
+    сводка_очереди: СводкаОчереди | None = None,
 ) -> СнимокСостояния:
     """Собрать snapshot без сетевых запросов и изменения runtime-состояния."""
-    return СнимокСостояния(tuple(компоненты), очередь, ошибки)
+    if сводка_очереди is not None and очередь is None:
+        очередь = сводка_очереди.всего
+    return СнимокСостояния(tuple(компоненты), очередь, ошибки, сводка_очереди)
 
 
 def собрать_снимок_магазина(
@@ -74,6 +100,7 @@ def собрать_снимок_магазина(
     steam_session_valid: bool,
     очередь: int | None = None,
     ошибки: int | None = None,
+    сводка_очереди: СводкаОчереди | None = None,
 ) -> СнимокСостояния:
     """Единообразно собрать read-only статус для Telegram и Web Dashboard.
 
@@ -97,4 +124,5 @@ def собрать_снимок_магазина(
         ],
         очередь=очередь,
         ошибки=ошибки,
+        сводка_очереди=сводка_очереди,
     )

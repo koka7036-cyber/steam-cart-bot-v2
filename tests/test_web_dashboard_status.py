@@ -5,7 +5,7 @@ import urllib.request
 
 import pytest
 
-from system_status import КомпонентСостояния, Состояние, собрать_снимок
+from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер, запустить_если_включена
 
 
@@ -174,3 +174,33 @@ def test_status_endpoint_serializes_unmeasured_counters_as_null():
 
     assert payload["очередь"] is None
     assert payload["ошибки"] is None
+
+
+def test_status_endpoint_serializes_measured_playerok_queue_breakdown():
+    queue = СводкаОчереди(готово=2, отложено=1, обрабатывается=3, ручная_проверка=4)
+    snapshot = собрать_снимок(
+        [КомпонентСостояния("Playerok", Состояние.ОК)],
+        сводка_очереди=queue,
+    )
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["очередь"] == 10
+    assert payload["сводка_очереди"] == {
+        "готово": 2,
+        "отложено": 1,
+        "обрабатывается": 3,
+        "ручная_проверка": 4,
+    }

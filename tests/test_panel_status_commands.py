@@ -250,6 +250,42 @@ def test_status_command_reports_existing_playerok_queue_without_opening_store(mo
     assert "event" not in outputs[-1]
 
 
+def test_shared_status_snapshot_includes_queue_counts_only_from_existing_core_store(monkeypatch):
+    counts = {"готово": 2, "отложено": 1, "обрабатывается": 3, "ручная_проверка": 4}
+    store = SimpleNamespace(сводка_очереди=lambda source: counts)
+    for method in (
+        "принять_событие", "забрать_события", "продлить_аренду", "завершить_событие",
+        "отложить_событие", "отправить_событие_на_проверку", "восстановить_прерванные_события",
+    ):
+        setattr(store, method, lambda *args, **kwargs: None)
+    monkeypatch.setattr(bot, "_playerok_core_store", store)
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+
+    snapshot = bot._collect_store_status_snapshot(steam_session_valid=False)
+
+    assert snapshot.очередь == 10
+    assert snapshot.ошибки == 0
+    assert snapshot.сводка_очереди == bot.СводкаОчереди(**counts)
+
+
+def test_shared_status_snapshot_reports_queue_read_failure_without_opening_database(monkeypatch):
+    store = SimpleNamespace(сводка_очереди=lambda _source: (_ for _ in ()).throw(OSError("db details")))
+    for method in (
+        "принять_событие", "забрать_события", "продлить_аренду", "завершить_событие",
+        "отложить_событие", "отправить_событие_на_проверку", "восстановить_прерванные_события",
+    ):
+        setattr(store, method, lambda *args, **kwargs: None)
+    monkeypatch.setattr(bot, "_playerok_core_store", store)
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+
+    snapshot = bot._collect_store_status_snapshot(steam_session_valid=False)
+
+    assert snapshot.очередь is None
+    assert snapshot.сводка_очереди is None
+    assert snapshot.ошибки == 1
+    assert snapshot.состояние is bot.Состояние.НЕИЗВЕСТНО
+
+
 def test_general_status_button_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):
     import time
 
