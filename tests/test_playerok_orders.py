@@ -150,11 +150,15 @@ def test_missing_ledger_does_not_block_playerok_listener_start(tmp_path, monkeyp
 
 
 def test_pending_event_recovery_failure_blocks_playerok_listener(tmp_path, monkeypatch):
-    from playerok_orders import load_orders
+    from playerok_orders import enqueue_pending_event, load_orders, save_orders
 
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     function = next(node for node in ast.parse(source).body
                     if isinstance(node, ast.FunctionDef) and node.name == "start_playerok_monitor")
+    target = tmp_path / "ledger.json"
+    ledger = {"orders": {}}
+    enqueue_pending_event(ledger, {"event_type": "ITEM_PAID", "deal_id": "pending", "status": "PAID"})
+    save_orders(ledger, target)
     monkeypatch.setenv("PLAYEROK_TOKEN", "synthetic")
 
     class Monitor:
@@ -168,13 +172,48 @@ def test_pending_event_recovery_failure_blocks_playerok_listener(tmp_path, monke
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=False),
         "playerok_orders_lock": threading.RLock(), "load_playerok_orders": load_orders,
-        "PLAYEROK_ORDERS_FILE": tmp_path / "ledger.json", "logging": Mock(),
+        "PLAYEROK_ORDERS_FILE": target, "logging": Mock(),
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     namespace["start_playerok_monitor"]()
     monitor = namespace["playerok_monitor"]
     monitor.start.assert_not_called()
     monitor._set_status.assert_called_once_with("error", error="PendingEventRecoveryFailed")
+
+
+def test_notification_recovery_failure_does_not_block_playerok_listener(tmp_path, monkeypatch):
+    from playerok_orders import enqueue_pending_notification, load_orders, save_orders
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(node for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "start_playerok_monitor")
+    target = tmp_path / "ledger.json"
+    ledger = {"orders": {}}
+    enqueue_pending_notification(
+        ledger, notification_id="d" * 64, chat_id="42", text="Ожидает отправки",
+    )
+    save_orders(ledger, target)
+    monkeypatch.setenv("PLAYEROK_TOKEN", "synthetic")
+
+    class Monitor:
+        def __init__(self, **kwargs):
+            self.start = Mock()
+            self._set_status = Mock()
+
+    namespace = {
+        "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
+        "queue_playerok_event": Mock(),
+        "drain_playerok_pending_events": Mock(return_value=False),
+        "playerok_orders_lock": threading.RLock(), "load_playerok_orders": load_orders,
+        "PLAYEROK_ORDERS_FILE": target, "logging": Mock(),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    namespace["start_playerok_monitor"]()
+
+    monitor = namespace["playerok_monitor"]
+    monitor.start.assert_called_once()
+    monitor._set_status.assert_not_called()
 
 
 def test_duplicate_paid_event_does_not_duplicate_order_or_change_it():
@@ -583,8 +622,8 @@ def test_mapping_conflict_notifies_admin_once():
     event = {"deal_id": "d", "status": "PAID", "item_id": "five", "sets": 5}
     namespace["handle_playerok_event"](event)
     namespace["handle_playerok_event"](event)
-    bot.send_message.assert_called_once()
-    assert "ручн" in bot.send_message.call_args.args[1].lower()
+    assert len(ledger["pending_notifications"]) == 1
+    assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
 
 
 @pytest.mark.parametrize("status", ["SENT", "CONFIRMED", "ROLLED_BACK", "PROBLEM", "PROBLEM_RESOLVED"])
@@ -638,7 +677,48 @@ def test_status_notification_follows_successful_save(tmp_path):
     event = {"deal_id": "d", "status": "SENT", "item_id": "i", "sets": 1}
     namespace["handle_playerok_event"](event)
     namespace["handle_playerok_event"](event)
-    bot.send_message.assert_called_once()
+    restored = load_orders(target)
+    assert restored["orders"]["d"]["platform_status"] == "sent"
+    assert len(restored["pending_notifications"]) == 1
+    bot.send_message.assert_not_called()
+
+
+def test_status_change_and_admin_notification_are_saved_together(tmp_path):
+    from playerok_orders import (
+        enqueue_pending_notification,
+        load_orders,
+        playerok_notification_id,
+        save_orders,
+    )
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(node for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event")
+    target = tmp_path / "ledger.json"
+    orders = {}
+    upsert_deal(orders, deal_id="d", status="PAID", item_id="i", sets=1)
+    save_orders({"orders": orders}, target)
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": target, "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": load_orders, "save_playerok_orders": save_orders,
+        "upsert_deal": upsert_deal, "logging": Mock(), "html": html,
+        "enqueue_pending_notification": enqueue_pending_notification,
+        "playerok_notification_id": playerok_notification_id,
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    event = {"deal_id": "d", "status": "SENT", "item_id": "i", "sets": 1}
+
+    namespace["handle_playerok_event"](event)
+    persisted = load_orders(target)
+    assert persisted["orders"]["d"]["platform_status"] == "sent"
+    assert persisted["pending_notifications"][0]["chat_id"] == "42"
+    assert "sent" in persisted["pending_notifications"][0]["text"]
+
+    namespace["handle_playerok_event"](event)
+    assert len(load_orders(target)["pending_notifications"]) == 1
+    namespace["bot"].send_message.assert_not_called()
 
 
 @pytest.mark.parametrize("message_ids,expected_saves", [(("m", "m"), 1), (("m1", "m2"), 2)])
@@ -680,7 +760,8 @@ def test_concurrent_trade_callbacks_are_serialized(tmp_path, message_ids, expect
     assert set(restored["trade_message_ids"]) == set(message_ids)
     assert restored["fulfillment_status"] == "manual_review"
     assert save.call_count == expected_saves
-    bot.send_message.assert_called_once()
+    assert len(load_orders(target)["pending_notifications"]) == 1
+    bot.send_message.assert_not_called()
 
 
 def test_duplicate_json_keys_cannot_silently_discard_orders(tmp_path):
@@ -1044,8 +1125,8 @@ def test_problem_resolved_notifies_admin_once():
     event = {"deal_id": "d", "status": "PROBLEM_RESOLVED", "sets": 1}
     namespace["handle_playerok_event"](event)
     namespace["handle_playerok_event"](event)
-    bot.send_message.assert_called_once()
-    assert "ручн" in bot.send_message.call_args.args[1].lower()
+    assert len(ledger["pending_notifications"]) == 1
+    assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
 
 
 @pytest.mark.parametrize("sequence,expected", [
@@ -1225,8 +1306,8 @@ def test_initial_sync_notifies_admin_about_new_review_deals(status, sets):
     event = {"deal_id": "d", "status": status, "sets": sets, "is_initial_sync": True}
     namespace["handle_playerok_event"](event)
     namespace["handle_playerok_event"](event)
-    bot.send_message.assert_called_once()
-    assert "ручн" in bot.send_message.call_args.args[1].lower()
+    assert len(ledger["pending_notifications"]) == 1
+    assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
 
 
 @pytest.mark.parametrize("record", [
@@ -1420,7 +1501,7 @@ def test_bot_shutdown_calls_playerok_stop_with_bounded_timeout():
     )
 
 
-def test_ledger_commit_survives_notification_failure_but_replay_does_not_notify(tmp_path):
+def test_ledger_commit_and_notification_outbox_are_idempotent_on_replay(tmp_path):
     from playerok_orders import load_orders, save_orders
 
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
@@ -1430,7 +1511,7 @@ def test_ledger_commit_survives_notification_failure_but_replay_does_not_notify(
         if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
     )
     target = tmp_path / "ledger.json"
-    send_message = Mock(side_effect=[OSError("synthetic delivery failure"), None])
+    send_message = Mock()
     namespace = {
         "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
         "PLAYEROK_ORDERS_FILE": target, "playerok_orders_lock": threading.RLock(),
@@ -1440,14 +1521,15 @@ def test_ledger_commit_survives_notification_failure_but_replay_does_not_notify(
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     event = {"event_type": "ITEM_PAID", "deal_id": "d", "status": "PAID", "sets": 1}
-    with pytest.raises(OSError):
-        namespace["handle_playerok_event"](event)
-    assert load_orders(target)["orders"]["d"]["platform_status"] == "paid"
     namespace["handle_playerok_event"](event)
-    assert send_message.call_count == 1
+    assert load_orders(target)["orders"]["d"]["platform_status"] == "paid"
+    assert len(load_orders(target)["pending_notifications"]) == 1
+    namespace["handle_playerok_event"](event)
+    assert len(load_orders(target)["pending_notifications"]) == 1
+    send_message.assert_not_called()
 
 
-def test_notification_failure_does_not_prevent_later_event(tmp_path):
+def test_admin_notifications_are_staged_for_multiple_events(tmp_path):
     import asyncio
     from playerok_monitor import PlayerokMonitor
     from playerok_orders import load_orders, save_orders
@@ -1456,7 +1538,7 @@ def test_notification_failure_does_not_prevent_later_event(tmp_path):
     function = next(node for node in ast.parse(source).body
                     if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event")
     target = tmp_path / "ledger.json"
-    send = Mock(side_effect=[OSError("synthetic"), None])
+    send = Mock()
     namespace = {
         "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
         "PLAYEROK_ORDERS_FILE": target, "playerok_orders_lock": threading.RLock(),
@@ -1476,8 +1558,9 @@ def test_notification_failure_does_not_prevent_later_event(tmp_path):
 
     asyncio.run(dispatch())
     assert set(load_orders(target)["orders"]) == {"d1", "d2"}
-    assert send.call_count == 2
-    assert monitor.status()["last_event_error"] == "OSError"
+    assert len(load_orders(target)["pending_notifications"]) == 2
+    send.assert_not_called()
+    assert monitor.status()["last_event_error"] is None
     assert monitor.status()["last_event_at"] == 2
 
 
@@ -1558,7 +1641,7 @@ def test_replayed_monitor_message_is_not_bound_to_new_deal_after_restart(tmp_pat
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     message = {"event_type": "NEW_MESSAGE", "chat_id": "c", "message_id": "m1", "has_trade_url": True}
     namespace["handle_playerok_event"](message)
-    assert bot.send_message.call_count == 1
+    assert len(load_orders(target)["pending_notifications"]) == 1
     ledger = load_orders(target)
     upsert_deal(ledger["orders"], deal_id="old", status="CONFIRMED", chat_id="c", sets=1)
     upsert_deal(ledger["orders"], deal_id="new", status="PAID", chat_id="c", sets=1)
@@ -1566,7 +1649,8 @@ def test_replayed_monitor_message_is_not_bound_to_new_deal_after_restart(tmp_pat
     namespace["handle_playerok_event"](message)
     restored = load_orders(target)["orders"]
     assert restored["new"]["trade_url_received"] is False
-    assert bot.send_message.call_count == 1
+    assert len(load_orders(target)["pending_notifications"]) == 1
+    bot.send_message.assert_not_called()
 
 
 @pytest.mark.parametrize("message_ids", [None, [], ["m", "m"], ["https://example.test/secret"]])
@@ -1638,7 +1722,8 @@ def test_unmatched_monitor_event_is_saved_and_deduplicated_after_restart(tmp_pat
     save_orders(ledger, target)
     namespace["handle_playerok_event"](message)
     assert load_orders(target)["orders"]["new"]["trade_url_received"] is False
-    assert bot.send_message.call_count == 1
+    assert len(load_orders(target)["pending_notifications"]) == 1
+    bot.send_message.assert_not_called()
 
 
 @pytest.mark.parametrize("unmatched", [
@@ -1691,4 +1776,5 @@ def test_unmatched_message_write_failure_preserves_ledger_and_can_be_retried(tmp
     assert load_orders(target)["unmatched_trade_messages"] == [{"chat_id": "c", "message_id": "m1"}]
     namespace["handle_playerok_event"](message)
     assert save.call_count == 2
-    assert bot.send_message.call_count == 2
+    assert bot.send_message.call_count == 1
+    assert len(load_orders(target)["pending_notifications"]) == 1

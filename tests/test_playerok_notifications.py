@@ -1,0 +1,255 @@
+"""Synthetic tests for durable Playerok administrator notifications."""
+
+import ast
+import html
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from playerok_inbox import drain_pending, enqueue_and_drain
+from playerok_orders import (
+    acknowledge_pending_notification,
+    enqueue_pending_notification,
+    load_orders,
+    peek_pending_notification,
+    save_orders,
+    upsert_deal,
+    mark_trade_url_received,
+    remember_unmatched_trade_message,
+)
+
+
+def test_notification_outbox_round_trips_redacts_and_deduplicates(tmp_path):
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+
+    added = enqueue_pending_notification(
+        ledger,
+        notification_id="a" * 64,
+        chat_id="42",
+        text="Playerok: токен=private https://example.test/secret",
+    )
+    save_orders(ledger, path)
+    restored = load_orders(path)
+
+    assert added is True
+    assert peek_pending_notification(restored) == {
+        "notification_id": "a" * 64,
+        "chat_id": "42",
+        "text": "Playerok: [секрет скрыт] [URL скрыта]",
+        "attempts": 0,
+        "retry_after": 0,
+    }
+    assert enqueue_pending_notification(
+        restored,
+        notification_id="a" * 64,
+        chat_id="42",
+        text="duplicate",
+    ) is False
+    persisted = path.read_text(encoding="utf-8")
+    assert "private" not in persisted
+    assert "example.test" not in persisted
+
+    assert acknowledge_pending_notification(restored, "a" * 64) is True
+    assert "pending_notifications" not in restored
+
+
+def test_notification_retry_is_backed_off_and_does_not_block_event_recovery(tmp_path, monkeypatch):
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+    enqueue_pending_notification(
+        ledger, notification_id="e" * 64, chat_id="42", text="Ожидает отправки",
+    )
+    save_orders(ledger, path)
+    now = [1000]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    attempts = []
+
+    def send(notification):
+        attempts.append(notification["notification_id"])
+        if len(attempts) == 1:
+            raise OSError("synthetic Telegram outage")
+        return True
+
+    args = {
+        "order_lock": threading.RLock(),
+        "inbox_lock": threading.RLock(),
+        "handler": lambda _event: True,
+        "notification_handler": send,
+    }
+    assert drain_pending(path, **args) is True
+    queued = peek_pending_notification(load_orders(path))
+    assert queued["attempts"] == 1
+    assert queued["retry_after"] == 1005
+
+    assert drain_pending(path, **args) is True
+    assert attempts == ["e" * 64]
+
+    now[0] = 1005
+    assert drain_pending(path, **args) is True
+    assert attempts == ["e" * 64, "e" * 64]
+    assert peek_pending_notification(load_orders(path)) is None
+
+
+def test_notification_backlog_is_bounded_per_dispatch_pass(tmp_path):
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+    for index in range(25):
+        enqueue_pending_notification(
+            ledger,
+            notification_id=f"{index + 1:064x}",
+            chat_id="42",
+            text=f"Ожидает отправки {index}",
+        )
+    save_orders(ledger, path)
+    attempts = []
+
+    def send(notification):
+        attempts.append(notification["notification_id"])
+
+    assert drain_pending(
+        path,
+        order_lock=threading.RLock(),
+        inbox_lock=threading.RLock(),
+        handler=lambda _event: True,
+        notification_handler=send,
+    ) is True
+    assert len(attempts) == 10
+    assert len(load_orders(path)["pending_notifications"]) == 15
+
+
+def test_notification_retry_delay_grows_and_has_a_fixed_cap():
+    from playerok_inbox import _notification_retry_delay
+
+    assert [_notification_retry_delay(attempt) for attempt in range(1, 9)] == [
+        5, 10, 20, 40, 80, 160, 300, 300,
+    ]
+
+
+def test_real_playerok_handler_keeps_notification_durable_after_delivery_failure(tmp_path, monkeypatch):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    path = tmp_path / "playerok.json"
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": path,
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": load_orders,
+        "save_playerok_orders": save_orders,
+        "upsert_deal": upsert_deal,
+        "mark_trade_url_received": mark_trade_url_received,
+        "remember_unmatched_trade_message": remember_unmatched_trade_message,
+        "logging": Mock(),
+        "html": html,
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    handler = namespace["handle_playerok_event"]
+    now = [1000]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    attempts = []
+
+    def send(notification):
+        attempts.append(notification["notification_id"])
+        if len(attempts) == 1:
+            raise OSError("synthetic Telegram outage")
+        return True
+
+    args = {
+        "order_lock": threading.RLock(),
+        "inbox_lock": threading.RLock(),
+        "handler": handler,
+        "notification_handler": send,
+    }
+    event = {"event_type": "ITEM_PAID", "deal_id": "deal-1", "status": "PAID", "sets": 1}
+
+    assert enqueue_and_drain(event, path, **args) is True
+    persisted = load_orders(path)
+    assert persisted["orders"]["deal-1"]["platform_status"] == "paid"
+    assert peek_pending_notification(persisted) is not None
+    assert not persisted.get("pending_events")
+
+    retry_args = {**args, "handler": handler}
+    assert drain_pending(path, **retry_args) is True
+    assert len(attempts) == 1
+    now[0] += 5
+    assert drain_pending(path, **retry_args) is True
+    assert attempts[0] == attempts[1]
+    assert peek_pending_notification(load_orders(path)) is None
+
+
+def test_notification_sender_refuses_to_message_a_former_admin():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "send_playerok_admin_notification"
+    )
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 7},
+        "DB_FILE": "unused",
+        "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    assert namespace["send_playerok_admin_notification"]({
+        "chat_id": "42", "text": "Синтетическое уведомление",
+    }) is False
+    bot.send_message.assert_not_called()
+
+
+def test_bot_event_and_startup_paths_both_dispatch_pending_notifications():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    functions = {
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"queue_playerok_event", "drain_playerok_pending_events"}
+    }
+    queue = next(node for node in functions if node.name == "queue_playerok_event")
+    recovery = next(node for node in functions if node.name == "drain_playerok_pending_events")
+    event_dispatch = Mock(return_value=True)
+    recovery_dispatch = Mock(return_value=True)
+    handler = Mock()
+    notifier = Mock(return_value=True)
+    namespace = {
+        "enqueue_and_drain_playerok_event": event_dispatch,
+        "drain_playerok_pending": recovery_dispatch,
+        "PLAYEROK_ORDERS_FILE": "synthetic-ledger.json",
+        "playerok_orders_lock": object(),
+        "playerok_inbox_lock": object(),
+        "handle_playerok_event": handler,
+        "send_playerok_admin_notification": notifier,
+    }
+    exec(compile(ast.Module(body=[queue, recovery], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["queue_playerok_event"]({"event_type": "ITEM_PAID"})
+    namespace["drain_playerok_pending_events"]()
+
+    assert event_dispatch.call_args.kwargs["notification_handler"] is notifier
+    assert recovery_dispatch.call_args.kwargs["notification_handler"] is notifier
+
+
+@pytest.mark.parametrize("data", [
+    {"orders": {}, "pending_notifications": [{"notification_id": "bad", "chat_id": "42", "text": "x"}]},
+    {"orders": {}, "pending_notifications": [{"notification_id": "c" * 64, "chat_id": "https://bad", "text": "x"}]},
+    {"orders": {}, "pending_notifications": [{"notification_id": "c" * 64, "chat_id": "42", "text": "x", "token": "secret"}]},
+])
+def test_corrupt_notification_outbox_is_rejected_without_rewriting(tmp_path, data):
+    path = tmp_path / "playerok.json"
+    import json
+
+    original = json.dumps(data)
+    path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_orders(path)
+
+    assert path.read_text(encoding="utf-8") == original

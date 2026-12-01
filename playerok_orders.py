@@ -20,13 +20,18 @@ ACTIVE_INPUT_STATUSES = {"awaiting_trade_url", "manual_review", "needs_review"}
 FINAL_PLATFORM_STATUSES = {"confirmed", "rolled_back"}
 CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
 MAX_PENDING_EVENTS = 1000
+MAX_PENDING_NOTIFICATIONS = 1000
+MAX_PENDING_NOTIFICATION_TEXT = 3500
 _PLAYEROK_EVENT_TYPES = {
     "INITIAL_SYNC", "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT",
     "DEAL_CONFIRMED", "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK",
     "DEAL_HAS_PROBLEM", "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED",
 }
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
-_SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
+_SECRET_RE = re.compile(
+    r"\b(?:token|токен|access_token|session|сессия|cookie|куки|jwt)\s*[=:]\s*[^\s&<>]+",
+    re.IGNORECASE,
+)
 _LOCK = RLock()
 
 
@@ -427,6 +432,143 @@ def _pending_event_id(event: dict) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def playerok_notification_id(event: dict, kind: str) -> str:
+    """Return a stable notification identity for one normalized marketplace event."""
+    if not isinstance(kind, str) or not re.fullmatch(r"[a-z0-9_-]{1,64}", kind):
+        raise ValueError("Invalid Playerok notification kind")
+    normalized_event = _normalize_pending_event(event)
+    identity = {"event_id": _pending_event_id(normalized_event), "kind": kind}
+    payload = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _sanitize_pending_notification(entry: Any) -> dict:
+    if not isinstance(entry, dict) or set(entry) != {
+        "notification_id", "chat_id", "text", "attempts", "retry_after",
+    }:
+        raise ValueError("Invalid Playerok pending notification record")
+    notification_id = entry.get("notification_id")
+    chat_id = entry.get("chat_id")
+    text = entry.get("text")
+    attempts = entry.get("attempts")
+    retry_after = entry.get("retry_after")
+    if not isinstance(notification_id, str) or not re.fullmatch(r"[0-9a-f]{64}", notification_id):
+        raise ValueError("Invalid Playerok notification ID")
+    if not isinstance(chat_id, str) or _safe_id(chat_id) != chat_id:
+        raise ValueError("Invalid Playerok notification recipient")
+    if (
+        not isinstance(attempts, int)
+        or isinstance(attempts, bool)
+        or attempts < 0
+        or attempts > 2**31 - 1
+        or not isinstance(retry_after, int)
+        or isinstance(retry_after, bool)
+        or retry_after < 0
+    ):
+        raise ValueError("Invalid Playerok notification retry state")
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or len(text.encode("utf-16-le")) // 2 > MAX_PENDING_NOTIFICATION_TEXT
+        or _URL_RE.search(text)
+        or _SECRET_RE.search(text)
+        or any(ord(char) < 32 and char not in "\n\r\t" for char in text)
+    ):
+        raise ValueError("Invalid or unsafe Playerok notification text")
+    return {
+        "notification_id": notification_id,
+        "chat_id": chat_id,
+        "text": text,
+        "attempts": attempts,
+        "retry_after": retry_after,
+    }
+
+
+def enqueue_pending_notification(
+    ledger: dict,
+    *,
+    notification_id: str,
+    chat_id: str,
+    text: str,
+    max_pending: int = MAX_PENDING_NOTIFICATIONS,
+) -> bool:
+    """Append one redacted, idempotent administrator notification to the ledger."""
+    if not isinstance(text, str):
+        raise ValueError("Invalid Playerok notification text")
+    safe_text = _URL_RE.sub("[URL скрыта]", text)
+    safe_text = _SECRET_RE.sub("[секрет скрыт]", safe_text)
+    entry = _sanitize_pending_notification({
+        "notification_id": notification_id,
+        "chat_id": chat_id,
+        "text": safe_text,
+        "attempts": 0,
+        "retry_after": 0,
+    })
+    pending = ledger.setdefault("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    safe_pending = [_sanitize_pending_notification(item) for item in pending]
+    if any(item["notification_id"] == entry["notification_id"] for item in safe_pending):
+        return False
+    if max_pending <= 0 or len(safe_pending) >= max_pending:
+        raise ValueError("Playerok notification queue is full")
+    pending.append(entry)
+    return True
+
+
+def peek_pending_notification(ledger: dict) -> dict | None:
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    if not pending:
+        return None
+    return _sanitize_pending_notification(pending[0])
+
+
+def acknowledge_pending_notification(ledger: dict, notification_id: Any) -> bool:
+    if not isinstance(notification_id, str) or not re.fullmatch(r"[0-9a-f]{64}", notification_id):
+        raise ValueError("Invalid Playerok notification ID")
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    safe_pending = [_sanitize_pending_notification(item) for item in pending]
+    for index, item in enumerate(safe_pending):
+        if item["notification_id"] == notification_id:
+            del pending[index]
+            if not pending:
+                ledger.pop("pending_notifications", None)
+            return True
+    return False
+
+
+def defer_pending_notification(
+    ledger: dict,
+    notification_id: Any,
+    *,
+    retry_after: int,
+) -> int | None:
+    """Record one failed delivery and its durable retry time; return attempt count."""
+    if (
+        not isinstance(notification_id, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", notification_id)
+        or not isinstance(retry_after, int)
+        or isinstance(retry_after, bool)
+        or retry_after <= 0
+    ):
+        raise ValueError("Invalid Playerok notification retry state")
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    safe_pending = [_sanitize_pending_notification(item) for item in pending]
+    for index, item in enumerate(safe_pending):
+        if item["notification_id"] == notification_id:
+            item["attempts"] += 1
+            item["retry_after"] = retry_after
+            pending[index] = item
+            return item["attempts"]
+    return None
+
+
 def _sanitize_pending_event(entry: Any) -> dict:
     if not isinstance(entry, dict) or set(entry) != {"event_id", "event"}:
         raise ValueError("Invalid Playerok pending event record")
@@ -612,6 +754,15 @@ def _sanitize_ledger(data: Any) -> dict:
         if len(set(event_ids)) != len(event_ids):
             raise ValueError("Duplicate Playerok pending event ID")
         safe_data["pending_events"] = safe_pending
+    if "pending_notifications" in data:
+        pending = data["pending_notifications"]
+        if not isinstance(pending, list) or len(pending) > MAX_PENDING_NOTIFICATIONS:
+            raise ValueError("Invalid or oversized Playerok notification queue")
+        safe_pending = [_sanitize_pending_notification(entry) for entry in pending]
+        notification_ids = [entry["notification_id"] for entry in safe_pending]
+        if len(set(notification_ids)) != len(notification_ids):
+            raise ValueError("Duplicate Playerok notification ID")
+        safe_data["pending_notifications"] = safe_pending
     return safe_data
 
 
@@ -624,7 +775,7 @@ def load_orders(path: str | os.PathLike[str] = "playerok_orders.json") -> dict:
         with target.open("r", encoding="utf-8") as handle:
             data = json.load(handle, object_pairs_hook=_unique_json_object)
         if isinstance(data, dict):
-            if set(data) - {"orders", "unmatched_trade_messages", "pending_events"}:
+            if set(data) - {"orders", "unmatched_trade_messages", "pending_events", "pending_notifications"}:
                 raise ValueError("Unknown Playerok ledger fields")
             orders = data.get("orders")
             if isinstance(orders, dict):

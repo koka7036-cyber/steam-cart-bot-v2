@@ -3894,7 +3894,9 @@ def build_playerok_dashboard_markup():
 
 
 def handle_playerok_event(event):
-    """Persist a redacted Playerok event and notify only the configured admin."""
+    """Persist a Playerok state change and its admin notification atomically."""
+    from playerok_orders import enqueue_pending_notification, playerok_notification_id
+
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
     event_type = str(event.get("event_type") or "UNKNOWN")
@@ -3905,6 +3907,7 @@ def handle_playerok_event(event):
     changed = False
     status_changed = False
     conflict_deal_id = None
+    notification_added = False
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
@@ -3940,50 +3943,76 @@ def handle_playerok_event(event):
                 elif trade_link_result in {"unmatched", "ambiguous"} and event.get("message_id"):
                     remember_unmatched_trade_message(ledger, chat_id=event["chat_id"], message_id=event["message_id"])
                     changed = True
-            if created or changed:
+
+            if admin_id:
+                normalized_event = dict(event)
+                if normalized_event.get("event_type") not in {
+                    "INITIAL_SYNC", "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT",
+                    "DEAL_CONFIRMED", "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK",
+                    "DEAL_HAS_PROBLEM", "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED",
+                }:
+                    normalized_event["event_type"] = "NEW_MESSAGE" if event.get("has_trade_url") else "DEAL_STATUS_CHANGED"
+                normalized_event.setdefault("status", event.get("status") or "unknown")
+                normalized_event.setdefault("is_initial_sync", event.get("is_initial_sync") is True)
+                normalized_event.setdefault("has_trade_url", event.get("has_trade_url") is True)
+
+                def queue_notification(kind, text):
+                    nonlocal notification_added
+                    added = enqueue_pending_notification(
+                        ledger,
+                        notification_id=playerok_notification_id(normalized_event, kind),
+                        chat_id=str(admin_id),
+                        text=text,
+                    )
+                    notification_added = notification_added or added
+
+                if conflict_deal_id:
+                    queue_notification(
+                        "mapping_conflict",
+                        f"⚠️ Конфликт лота, количества или чата в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
+                    )
+                needs_review = record and record.get("fulfillment_status") in {"needs_review", "manual_review", "problem"}
+                if created and (not event.get("is_initial_sync") or needs_review):
+                    sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
+                    item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
+                    review = " Требуется ручная проверка сделки." if needs_review or not record else ""
+                    queue_notification(
+                        "new_deal",
+                        f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
+                    )
+                elif status_changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+                    review = " Требуется ручная проверка." if record.get("platform_status") == "problem_resolved" else ""
+                    queue_notification(
+                        "status_update",
+                        f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.{review}",
+                    )
+                if event.get("has_trade_url") and trade_link_result:
+                    if trade_link_result == "recorded":
+                        queue_notification(
+                            "trade_url_recorded",
+                            f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
+                        )
+                    elif trade_link_result == "ambiguous":
+                        queue_notification(
+                            "trade_url_ambiguous",
+                            "⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.",
+                        )
+                    elif trade_link_result == "unmatched":
+                        queue_notification(
+                            "trade_url_unmatched",
+                            "⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.",
+                        )
+
+            if created or changed or notification_added:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
         if admin_id:
-            bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
+            try:
+                bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
+            except Exception:
+                logging.warning("Playerok ledger failure notification could not be delivered")
         return False
-
-    if not admin_id:
-        return
-    if conflict_deal_id:
-        bot.send_message(
-            admin_id,
-            f"⚠️ Конфликт лота, количества или чата в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
-            parse_mode="HTML",
-        )
-    needs_review = record and record.get("fulfillment_status") in {"needs_review", "manual_review", "problem"}
-    if created and (not event.get("is_initial_sync") or needs_review):
-        sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
-        item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
-        review = " Требуется ручная проверка сделки." if needs_review or not record else ""
-        bot.send_message(
-            admin_id,
-            f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
-            parse_mode="HTML",
-        )
-    elif status_changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
-        review = " Требуется ручная проверка." if record.get("platform_status") == "problem_resolved" else ""
-        bot.send_message(
-            admin_id,
-            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.{review}",
-            parse_mode="HTML",
-        )
-    if event.get("has_trade_url") and trade_link_result:
-        if trade_link_result == "recorded":
-            bot.send_message(
-                admin_id,
-                f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
-                parse_mode="HTML",
-            )
-        elif trade_link_result == "ambiguous":
-            bot.send_message(admin_id, "⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
-        elif trade_link_result == "unmatched":
-            bot.send_message(admin_id, "⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
 
 
 def handle_playerok_monitor_status(status):
@@ -4037,6 +4066,7 @@ def queue_playerok_event(event):
         order_lock=playerok_orders_lock,
         inbox_lock=playerok_inbox_lock,
         handler=handle_playerok_event,
+        notification_handler=send_playerok_admin_notification,
     )
 
 
@@ -4046,7 +4076,21 @@ def drain_playerok_pending_events():
         order_lock=playerok_orders_lock,
         inbox_lock=playerok_inbox_lock,
         handler=handle_playerok_event,
+        notification_handler=send_playerok_admin_notification,
     )
+
+
+def send_playerok_admin_notification(notification):
+    """Deliver one durable Playerok notification; the inbox acknowledges it after success."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if not db.get("admin_id") or str(db["admin_id"]) != notification.get("chat_id"):
+        return False
+    bot.send_message(
+        notification["chat_id"],
+        notification["text"],
+        parse_mode="HTML",
+    )
+    return True
 
 
 def stop_playerok_monitor():
@@ -4081,9 +4125,18 @@ def start_playerok_monitor():
             playerok_monitor._set_status("error", error="LedgerUnavailable")
             return
         if not drain_playerok_pending_events():
-            logging.error("Playerok pending events could not be recovered; monitor was not started")
-            playerok_monitor._set_status("error", error="PendingEventRecoveryFailed")
-            return
+            try:
+                with playerok_orders_lock:
+                    pending_ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+            except Exception as exc:
+                logging.error("Playerok recovery state could not be checked (%s)", type(exc).__name__)
+                playerok_monitor._set_status("error", error="LedgerUnavailable")
+                return
+            if pending_ledger.get("pending_events"):
+                logging.error("Playerok pending events could not be recovered; monitor was not started")
+                playerok_monitor._set_status("error", error="PendingEventRecoveryFailed")
+                return
+            logging.warning("Playerok admin notifications remain queued; monitor will continue and retry them")
         playerok_monitor.start()
     else:
         logging.info("Playerok monitor not configured; no Playerok account was accessed.")
