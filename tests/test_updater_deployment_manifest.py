@@ -163,11 +163,12 @@ def test_updater_deploys_manual_runtime_backup_tool():
     assert "runtime_backup.py" in re.findall(r"'([^']+)'", manifest.group(1))
 
 
-def test_updater_deploys_read_only_supplier_purchase_contract():
+def test_updater_deploys_read_only_supplier_purchase_contract_and_journal():
     source = (ROOT / "update_bot.ps1").read_text(encoding="utf-8-sig")
     manifest = re.search(r"\$ApplicationFiles\s*=\s*@\((.*?)\)", source, re.S)
     assert manifest
     assert "supplier_purchase.py" in re.findall(r"'([^']+)'", manifest.group(1))
+    assert "supplier_purchase_journal.py" in re.findall(r"'([^']+)'", manifest.group(1))
 
 
 def test_updater_deploys_and_requires_runtime_backup_runbook():
