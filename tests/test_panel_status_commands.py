@@ -33,6 +33,19 @@ def _prepare(monkeypatch):
     return outputs
 
 
+def _capture_store_status(monkeypatch):
+    captured = []
+    build_snapshot = bot.собрать_снимок_магазина
+
+    def capture(**kwargs):
+        snapshot = build_snapshot(**kwargs)
+        captured.append(snapshot.компоненты)
+        return snapshot
+
+    monkeypatch.setattr(bot, "собрать_снимок_магазина", capture)
+    return captured
+
+
 def test_supplier_compare_command_renders_read_only_result(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "load_supplier_candidates", lambda path: ("candidate",))
@@ -206,15 +219,7 @@ def test_status_command_does_not_mark_stock_healthy_from_cache_file_presence(mon
     monkeypatch.setattr(bot, "get_installed_revision", lambda: "abc1234567890")
     monkeypatch.setattr(bot.os.path, "exists", lambda _path: True)
     monkeypatch.setattr(bot.os.path, "getmtime", lambda _path: time.time())
-    captured = []
-    build_snapshot = bot.собрать_снимок
-
-    def capture(components):
-        components = tuple(components)
-        captured.append(components)
-        return build_snapshot(components)
-
-    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    captured = _capture_store_status(monkeypatch)
     bot.status_cmd(_message("/status"))
 
     states = {component.имя: component.состояние for component in captured[-1]}
@@ -254,15 +259,7 @@ def test_general_status_button_does_not_mark_stock_healthy_from_cache_file_prese
     monkeypatch.setattr(bot, "is_autostart_enabled", lambda: False)
     monkeypatch.setattr(bot.os.path, "exists", lambda _path: True)
     monkeypatch.setattr(bot.os.path, "getmtime", lambda _path: time.time())
-    captured = []
-    build_snapshot = bot.собрать_снимок
-
-    def capture(components):
-        components = tuple(components)
-        captured.append(components)
-        return build_snapshot(components)
-
-    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    captured = _capture_store_status(monkeypatch)
     bot.handle_all_messages(_message("🔄 Проверить состояние бота"))
 
     states = {component.имя: component.состояние for component in captured[-1]}
@@ -282,15 +279,7 @@ def test_external_api_token_presence_does_not_claim_service_is_healthy(monkeypat
     monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
     monkeypatch.setattr(bot, "get_installed_revision", lambda: None)
     monkeypatch.setattr(bot, "is_autostart_enabled", lambda: False)
-    captured = []
-    build_snapshot = bot.собрать_снимок
-
-    def capture(components):
-        components = tuple(components)
-        captured.append(components)
-        return build_snapshot(components)
-
-    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    captured = _capture_store_status(monkeypatch)
     if entrypoint == "command":
         bot.status_cmd(_message("/status"))
     else:

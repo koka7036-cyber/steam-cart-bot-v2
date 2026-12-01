@@ -1,0 +1,176 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from system_status import КомпонентСостояния, Состояние, собрать_снимок
+from web_dashboard import создать_сервер, запустить_если_включена
+
+
+ТОКЕН = "8f44ec25b90c42d88dc0f9aa2a6d7f01"
+
+
+@pytest.fixture
+def web_server():
+    snapshot = собрать_снимок([
+        КомпонентСостояния("FunPay", Состояние.ОК),
+        КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
+        КомпонентСостояния("поставщик", Состояние.ОШИБКА, ошибка="секретная внутренняя причина"),
+    ], очередь=2, ошибки=1)
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_status_endpoint_requires_bearer_token(web_server):
+    for authorization in (None, "Bearer invalid-token-value-that-is-not-correct"):
+        headers = {} if authorization is None else {"Authorization": authorization}
+        request = urllib.request.Request(f"{web_server}/api/status", headers=headers)
+
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+
+        assert error.value.code == 401
+        assert "секретная внутренняя причина" not in error.value.read().decode("utf-8")
+
+
+def test_status_endpoint_rejects_token_in_url_and_untrusted_host(web_server):
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(f"{web_server}/api/status?token={ТОКЕН}", timeout=2)
+    assert error.value.code == 401
+
+    request = urllib.request.Request(web_server, headers={"Host": "example.invalid:8765"})
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+    assert error.value.code == 421
+
+    actual_port = int(web_server.rsplit(":", 1)[1])
+    request = urllib.request.Request(web_server, headers={"Host": f"localhost:{actual_port + 1}"})
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+    assert error.value.code == 421
+
+
+def test_status_endpoint_returns_shared_snapshot_without_error_details(web_server):
+    request = urllib.request.Request(
+        f"{web_server}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+
+    with urllib.request.urlopen(request, timeout=2) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+        headers = response.headers
+
+    assert payload["состояние"] == "ошибка"
+    assert payload["очередь"] == 2
+    assert [item["имя"] for item in payload["компоненты"]] == ["FunPay", "склад", "поставщик"]
+    assert "секретная внутренняя причина" not in json.dumps(payload, ensure_ascii=False)
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Access-Control-Allow-Origin"] is None
+
+
+def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
+    with urllib.request.urlopen(web_server, timeout=2) as response:
+        page = response.read().decode("utf-8")
+
+    with urllib.request.urlopen(f"{web_server}/app.js", timeout=2) as response:
+        script = response.read().decode("utf-8")
+
+    assert "Состояние магазина" in page
+    assert 'src="/app.js"' in page
+    assert "https://" not in page
+    assert "fetch('/api/status'" in script
+    assert "textContent" in script
+    assert "не подтверждено" in script
+
+
+def test_dashboard_rejects_mutating_http_methods(web_server):
+    request = urllib.request.Request(
+        f"{web_server}/api/status",
+        data=b"{}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+
+    assert error.value.code == 405
+    assert error.value.headers["Allow"] == "GET"
+
+
+def test_dashboard_configuration_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("DASHBOARD_ENABLED", raising=False)
+    monkeypatch.delenv("DASHBOARD_TOKEN", raising=False)
+
+    assert запустить_если_включена(lambda: собрать_снимок([])) is None
+
+
+def test_dashboard_enabled_configuration_requires_long_token_and_loopback(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_ENABLED", "1")
+    monkeypatch.setenv("DASHBOARD_TOKEN", "короткий")
+
+    with pytest.raises(ValueError, match="32"):
+        запустить_если_включена(lambda: собрать_снимок([]))
+
+    with pytest.raises(ValueError, match="127.0.0.1"):
+        создать_сервер(lambda: собрать_снимок([]), ТОКЕН, адрес="0.0.0.0")
+
+    with pytest.raises(ValueError, match="ASCII"):
+        создать_сервер(lambda: собрать_снимок([]), "я" * 32)
+
+
+def test_dashboard_returns_generic_unavailable_when_snapshot_provider_fails():
+    def provider():
+        raise RuntimeError("внутренний токен=не-должен-попасть-в-ответ")
+
+    server = создать_сервер(provider, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        response_body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "Состояние временно недоступно" in response_body
+    assert "внутренний токен" not in response_body
+
+
+def test_status_endpoint_serializes_unmeasured_counters_as_null():
+    snapshot = собрать_снимок(
+        [КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО)],
+    )
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["очередь"] is None
+    assert payload["ошибки"] is None

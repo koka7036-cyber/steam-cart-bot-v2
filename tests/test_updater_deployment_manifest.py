@@ -188,6 +188,13 @@ def test_updater_deploys_and_requires_runtime_backup_runbook():
     assert required and "docs/RUNTIME_BACKUP_RESTORE.md" in required.group(1)
 
 
+def test_updater_deploys_local_web_dashboard_module():
+    source = (ROOT / "update_bot.ps1").read_text(encoding="utf-8-sig")
+    manifest = re.search(r"\$ApplicationFiles\s*=\s*@\((.*?)\)", source, re.S)
+    assert manifest
+    assert "web_dashboard.py" in re.findall(r"'([^']+)'", manifest.group(1))
+
+
 def test_runtime_backup_dependency_is_installed_and_documented_for_existing_windows_setup():
     requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
     requirements_lock = (ROOT / "requirements-lock.txt").read_text(encoding="utf-8")

@@ -1,6 +1,11 @@
 import pytest
 
-from system_status import КомпонентСостояния, Состояние, собрать_снимок
+from system_status import (
+    КомпонентСостояния,
+    Состояние,
+    собрать_снимок,
+    собрать_снимок_магазина,
+)
 
 
 def test_snapshot_aggregates_required_components():
@@ -30,3 +35,44 @@ def test_duplicate_components_are_rejected():
     component = КомпонентСостояния("FunPay", Состояние.ОК)
     with pytest.raises(ValueError):
         собрать_снимок([component, component])
+
+
+def test_store_status_builder_keeps_unverified_inventory_orders_and_apis_unknown():
+    snapshot = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=True,
+    )
+
+    states = {item.имя: item.состояние for item in snapshot.компоненты}
+    assert states == {
+        "FunPay": Состояние.НЕИЗВЕСТНО,
+        "Steam": Состояние.ОК,
+        "Telegram": Состояние.ОК,
+        "склад": Состояние.НЕИЗВЕСТНО,
+        "заказы": Состояние.НЕИЗВЕСТНО,
+        "внешние API": Состояние.НЕИЗВЕСТНО,
+    }
+
+
+def test_store_status_builder_leaves_external_api_unknown_without_live_probe():
+    snapshot = собрать_снимок_магазина(
+        funpay_online=True,
+        steam_session_valid=False,
+        очередь=3,
+    )
+
+    states = {item.имя: item.состояние for item in snapshot.компоненты}
+    assert states["FunPay"] is Состояние.ОК
+    assert states["Steam"] is Состояние.ПРЕДУПРЕЖДЕНИЕ
+    assert states["внешние API"] is Состояние.НЕИЗВЕСТНО
+    assert snapshot.очередь == 3
+
+
+def test_store_status_builder_does_not_claim_unmeasured_queue_or_error_counts_are_zero():
+    snapshot = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=False,
+    )
+
+    assert snapshot.очередь is None
+    assert snapshot.ошибки is None

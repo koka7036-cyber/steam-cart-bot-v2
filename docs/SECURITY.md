@@ -10,6 +10,7 @@
 - Durable inbox сохраняет минимальные нормализованные поля, использует idempotency и fenced lease. Устаревший владелец не подтверждает receipt после reclaim.
 - Supplier HTTP ограничен HTTPS GET каталога. Покупки в API нет.
 - Plugin manifest registry проверяет источник/hash/права, но не исполняет и не изолирует загруженный код.
+- Локальная веб-панель выключена по умолчанию, привязана к `127.0.0.1`, принимает только GET и защищает снимок Bearer-токеном; токен не принимается из URL, а детали исключений не выдаются клиенту.
 
 ## Текущий эксплуатационный gate
 
@@ -23,5 +24,5 @@
 
 - Межузловые часы, network filesystem, VPS/multi-host deployment и production failover не проверялись.
 - Конкретные официальные схемы API G-Engine/LittleFox не подключены.
-- Plugin sandbox, Web Dashboard RBAC и централизованный Security Operations workflow отсутствуют.
+- Plugin sandbox, ролевая модель Web Dashboard и централизованный Security Operations workflow отсутствуют; текущая веб-панель содержит только read-only статус.
 - `docs/CURRENT_STATE.md` — источник фактического состояния, включая доказательства и нерешённые incident gates.

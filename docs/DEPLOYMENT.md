@@ -12,6 +12,24 @@
 
 Ручное резервирование runtime-данных описано в [RUNTIME_BACKUP_RESTORE.md](RUNTIME_BACKUP_RESTORE.md). Backup updater содержит файлы приложения и не заменяет копию runtime-данных. Производственная копия и live restore здесь не выполнялись.
 
+## Локальная веб-панель состояния
+
+В `web_dashboard.py` реализован начальный read-only срез: русская страница и `GET /api/status` получают тот же нормализованный снимок, что и Telegram. Изменяющих HTTP-маршрутов нет. Панель выключена, если `DASHBOARD_ENABLED` не равно `1`; при включении она привязывается только к `127.0.0.1`, требует `DASHBOARD_TOKEN` длиной не менее 32 ASCII-символов и принимает `DASHBOARD_PORT` от 1 до 65535 (по умолчанию `8765`). Токен передаётся только в заголовке `Authorization: Bearer`; он не принимается из URL. Страница загружает только локальный JavaScript, а состояние не кэшируется.
+
+Для разового локального запуска задайте переменные только в текущем PowerShell-сеансе, используя токен из своего менеджера паролей:
+
+```powershell
+$env:DASHBOARD_ENABLED = '1'
+$env:DASHBOARD_PORT = '8765'
+$secureToken = Read-Host 'Введите локальный токен панели' -AsSecureString
+$tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+try { $env:DASHBOARD_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer) }
+.\start.bat
+```
+
+Откройте `http://127.0.0.1:8765` на том же компьютере и введите токен в форму. Не публикуйте порт в Интернет, не передавайте токен через URL и не сохраняйте его в командной строке/репозитории. Чтобы выключить панель, задайте `DASHBOARD_ENABLED = '0'` или запустите бота без этой переменной. Поддержка удалённого доступа, ролей и остальных разделов Dashboard ещё не реализована. Код панели добавлен в updater-манифест, но updater и production-конфигурация этой работой не запускались и не менялись. Откат изменений не требует миграции данных: оставьте панель выключенной или отмените кодовый коммит; runtime-файлы панель не создаёт.
+
 ## Включённые действия и запреты
 
 Автовыдача, реальные Steam Trade Offers, реальные закупки/продажи, внешняя запись в цены/лоты и автоматическое переключение на восстановленную БД не входят в проверенную процедуру развёртывания. Не включать их этим руководством. Известный recipient mismatch и непроверенная FunPay lot identity остаются отдельными блокерами; подробности — в `docs/CURRENT_STATE.md` и `docs/LAUNCH_READINESS_CHECKLIST.md`.

@@ -977,7 +977,12 @@ from playerok_orders import (
     upsert_deal,
 )
 from playerok_monitor import PlayerokMonitor
-from system_status import КомпонентСостояния, Состояние, собрать_снимок
+from system_status import (
+    КомпонентСостояния,
+    Состояние,
+    собрать_снимок,
+    собрать_снимок_магазина,
+)
 from heartbeat import записать_heartbeat
 from runtime.health_service import HeartbeatService
 from runtime.update_service import build_update_available_message, parse_update_status
@@ -5072,6 +5077,20 @@ def faq_preview_cmd(message):
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
+def _collect_store_status_snapshot(*, steam_session_valid=None):
+    """Собрать общий read-only снимок для Telegram и локальной веб-панели."""
+    if steam_session_valid is None:
+        steam_session = load_json(SESSION_FILE, {})
+        steam_session_valid = bool(
+            steam_session.get("steamLoginSecure")
+            and _steam_session_cookie_is_valid(steam_session.get("steamLoginSecure"))
+        )
+    return собрать_снимок_магазина(
+        funpay_online=_funpay_connection_is_fresh(),
+        steam_session_valid=steam_session_valid,
+    )
+
+
 @bot.message_handler(commands=["status"])
 def status_cmd(message):
     """Показать read-only диагностику основных компонентов магазина."""
@@ -5101,16 +5120,7 @@ def status_cmd(message):
     steam_status = "подтверждена сервером" if steam_session_valid else "отсутствует или устарела"
     installed_revision = get_installed_revision()
     revision_text = installed_revision[:12] if installed_revision else "не определена"
-    status_snapshot = собрать_снимок([
-        КомпонентСостояния("FunPay", Состояние.ОК if _funpay_connection_is_fresh() else Состояние.НЕИЗВЕСТНО),
-        КомпонентСостояния("Steam", Состояние.ОК if steam_session_valid else Состояние.ПРЕДУПРЕЖДЕНИЕ),
-        КомпонентСостояния("Telegram", Состояние.ОК),
-        # File presence alone does not prove cache integrity, freshness, or free stock.
-        КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
-        КомпонентСостояния("заказы", Состояние.НЕИЗВЕСТНО),
-        # A configured token proves configuration only, not external service availability.
-        КомпонентСостояния("внешние API", Состояние.НЕИЗВЕСТНО),
-    ])
+    status_snapshot = _collect_store_status_snapshot(steam_session_valid=steam_session_valid)
     # Do not open the SQLite database here: constructing the store runs migrations.
     queue_status = "не подключена"
     if _playerok_core_store is not None:
@@ -7349,16 +7359,7 @@ def handle_all_messages(message):
                 steam_status = "не найдена; нужна авторизация"
             installed_revision = get_installed_revision()
             revision_text = installed_revision[:12] if installed_revision else "не определена"
-            status_snapshot = собрать_снимок([
-                КомпонентСостояния("FunPay", Состояние.ОК if _funpay_connection_is_fresh() else Состояние.НЕИЗВЕСТНО),
-                КомпонентСостояния("Steam", Состояние.ОК if steam_session_valid else Состояние.ПРЕДУПРЕЖДЕНИЕ),
-                КомпонентСостояния("Telegram", Состояние.ОК),
-                # File presence alone does not prove cache integrity, freshness, or free stock.
-                КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
-                КомпонентСостояния("заказы", Состояние.НЕИЗВЕСТНО),
-                # Token presence is not a connectivity check.
-                КомпонентСостояния("внешние API", Состояние.НЕИЗВЕСТНО),
-            ])
+            status_snapshot = _collect_store_status_snapshot(steam_session_valid=steam_session_valid)
             diagnostics = (
                 "🔎 <b>Диагностика</b>\n"
                 f"Общий статус: <code>{html.escape(status_snapshot.состояние.value)}</code>\n"
@@ -7586,6 +7587,8 @@ def run_bot():
         logging.error("Повторный запуск пропущен: уже работает другой экземпляр Telegram-бота.")
         raise SystemExit(23)
     deployment_mutex = None
+    dashboard_server = None
+    dashboard_thread = None
     try:
         try:
             deployment_mutex = acquire_deployment_guard()
@@ -7605,10 +7608,34 @@ def run_bot():
         ).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
         start_playerok_monitor()
+        try:
+            from web_dashboard import запустить_если_включена, запустить_в_потоке
+
+            dashboard_server = запустить_если_включена(_collect_store_status_snapshot)
+            if dashboard_server is not None:
+                dashboard_thread = запустить_в_потоке(dashboard_server)
+                logging.info(
+                    "Локальная веб-панель состояния запущена на http://127.0.0.1:%s",
+                    dashboard_server.server_port,
+                )
+        except Exception as exc:
+            dashboard_server = None
+            logging.error(
+                "Локальная веб-панель не запущена (%s); Telegram-бот продолжает работу.",
+                type(exc).__name__,
+            )
         bot.infinity_polling(timeout=45, skip_pending=False)
         if restart_requested:
             raise SystemExit(43 if update_restart_requested else 42)
     finally:
+        if dashboard_server is not None:
+            try:
+                dashboard_server.shutdown()
+                dashboard_server.server_close()
+                if dashboard_thread is not None:
+                    dashboard_thread.join(timeout=3)
+            except Exception as exc:
+                logging.warning("Не удалось штатно остановить веб-панель (%s).", type(exc).__name__)
         if os.name == "nt":
             import ctypes
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
