@@ -281,7 +281,7 @@ class PlayerokMonitor:
         except ImportError:
             return 0, "DealStatusTypesUnavailable"
 
-        seen_ids = set()
+        seen_deals: dict[str, tuple[Any, ...]] = {}
         scanned = 0
         cursor = None
         try:
@@ -307,22 +307,34 @@ class PlayerokMonitor:
                         missing_id = True
                         continue
                     deal_id = str(deal_id)
-                    if deal_id in blocked_ids or deal_id in seen_ids:
+                    if deal_id in blocked_ids:
                         continue
-                    seen_ids.add(deal_id)
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
                     item_id = _get(item, "id")
                     item_name = _safe_label(_get(item, "name") or _get(item, "title"))
                     chat_id = _get(chat, "id")
+                    deal_snapshot = (
+                        normalize_platform_status(_get(deal, "status")),
+                        str(item_id) if item_id else None,
+                        item_name,
+                        str(chat_id) if chat_id else None,
+                        map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                    )
+                    previous_snapshot = seen_deals.get(deal_id)
+                    if previous_snapshot is not None:
+                        if previous_snapshot != deal_snapshot:
+                            return scanned, "ConflictingDuplicateDeal"
+                        continue
+                    seen_deals[deal_id] = deal_snapshot
                     payload = {
                         "event_type": "INITIAL_SYNC",
                         "deal_id": deal_id,
-                        "status": normalize_platform_status(_get(deal, "status")),
-                        "item_id": str(item_id) if item_id else None,
+                        "status": deal_snapshot[0],
+                        "item_id": deal_snapshot[1],
                         "item_name": item_name,
-                        "chat_id": str(chat_id) if chat_id else None,
-                        "sets": map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                        "chat_id": deal_snapshot[3],
+                        "sets": deal_snapshot[4],
                         "has_trade_url": False,
                         "is_initial_sync": True,
                         "seen_at": int(time.time()),

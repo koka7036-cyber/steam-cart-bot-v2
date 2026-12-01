@@ -231,6 +231,67 @@ def test_sync_reports_missing_deal_id_after_publishing_valid_deals(monkeypatch):
     assert [event["deal_id"] for event in events] == ["valid"]
 
 
+def test_sync_fails_closed_when_duplicate_deal_changes_listing_across_pages(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            if kwargs["after_cursor"] is None:
+                deal = types.SimpleNamespace(
+                    id="duplicate", status="PAID", item=types.SimpleNamespace(id="one"),
+                    chat=types.SimpleNamespace(id="chat-1"),
+                )
+                page = types.SimpleNamespace(has_next_page=True, end_cursor="page-2")
+            else:
+                deal = types.SimpleNamespace(
+                    id="duplicate", status="PAID", item=types.SimpleNamespace(id="five"),
+                    chat=types.SimpleNamespace(id="chat-1"),
+                )
+                page = types.SimpleNamespace(has_next_page=False, end_cursor=None)
+            return types.SimpleNamespace(deals=[deal], page_info=page)
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="one", five_set_item_id="five",
+        on_event=events.append,
+    )
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (1, "ConflictingDuplicateDeal")
+    assert len(events) == 1
+    assert events[0]["item_id"] == "one"
+
+
+def test_sync_deduplicates_identical_deal_repeated_across_pages(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            deal = types.SimpleNamespace(
+                id="duplicate", status="PAID", item=types.SimpleNamespace(id="one"),
+                chat=types.SimpleNamespace(id="chat-1"),
+            )
+            page = types.SimpleNamespace(
+                has_next_page=kwargs["after_cursor"] is None,
+                end_cursor="page-2" if kwargs["after_cursor"] is None else None,
+            )
+            return types.SimpleNamespace(deals=[deal], page_info=page)
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="one", five_set_item_id="five",
+        on_event=events.append,
+    )
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (1, None)
+    assert len(events) == 1
+
+
 def test_live_event_persistence_failure_stops_listener(monkeypatch):
     class Router:
         def on_item_paid(self):
@@ -244,7 +305,6 @@ def test_live_event_persistence_failure_stops_listener(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda _event: False)
     async def invoke():
-        publish = None
         # Exercise the same fail-closed callback contract directly.
         result = await asyncio.to_thread(monitor._on_event, {"deal_id": "d"})
         if result is False:
