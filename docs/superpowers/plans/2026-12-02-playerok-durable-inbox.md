@@ -69,4 +69,4 @@
 - [x] GREEN: `tests/test_playerok_monitor.py` — 82 passed; целевой Playerok-набор с preflight — 282 passed.
 - [x] Полный Python 3.12 набор — 763 passed, 6 failed, 2 warnings. Остались те же четыре AST-теста FunPay и два теста Telegram bootstrap; их код и тесты не изменялись согласно ограничениям Playerok-задачи.
 - [x] `compileall`, pyflakes `playerok_monitor.py` и теста монитора, `git diff --check` прошли.
-- [ ] Обновить GitHub Actions для нового коммита и зафиксировать результат.
+- [x] GitHub Actions run `46757173223` на SHA `61cdeb5`: compile, Playerok SDK smoke и PowerShell syntax прошли; regression — 761 passed, 6 failed, 2 skipped. Шесть ошибок те же: четыре `tests/test_delivery_lifecycle.py`, две `tests/test_telegram_admin_bootstrap.py`, вне Playerok scope.
