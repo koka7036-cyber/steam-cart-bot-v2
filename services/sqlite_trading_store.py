@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -28,7 +29,7 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 6
+_ВЕРСИЯ_СХЕМЫ = 7
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
@@ -353,6 +354,38 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 6")
                 version = 6
+            if version < 7:
+                required_v6_tables = {
+                    "orders",
+                    "inventory_units",
+                    "reservations",
+                    "reservation_units",
+                    "audit_log",
+                    "delivery_attempts",
+                    "marketplace_events",
+                    "marketplace_order_snapshots",
+                }
+                existing_tables = {
+                    row["name"]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if not required_v6_tables.issubset(existing_tables):
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема не готова к миграции журнала поступлений склада"
+                    )
+                connection.execute(
+                    """CREATE TABLE supplier_stock_receipts (
+                        receipt_key TEXT PRIMARY KEY,
+                        product_id TEXT NOT NULL,
+                        unit_count INTEGER NOT NULL CHECK (unit_count > 0),
+                        unit_ids_sha256 TEXT NOT NULL CHECK (length(unit_ids_sha256) = 64),
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 7")
+                version = 7
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -369,6 +402,7 @@ class SQLiteТорговоеХранилище:
                     "delivery_attempts",
                     "marketplace_events",
                     "marketplace_order_snapshots",
+                    "supplier_stock_receipts",
                 }
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
@@ -437,6 +471,84 @@ class SQLiteТорговоеХранилище:
                 "inventory_units_added",
                 {"quantity": len(unit_ids)},
             )
+
+    def зачислить_поступление(
+        self,
+        ключ_поступления: str,
+        товар_id: str,
+        единицы: Iterable[str],
+    ) -> bool:
+        """Атомарно применить складское поступление с долговечной идемпотентностью.
+
+        Возвращает True для нового поступления и False для точного повтора.
+        В receipt сохраняется digest идентификаторов, а не их второй список.
+        """
+        receipt_key = _идентификатор(ключ_поступления, "Ключ поступления", maximum=256)
+        product_id = _идентификатор(товар_id, "Идентификатор товара")
+        if isinstance(единицы, (str, bytes)):
+            raise ValueError("Единицы поступления должны быть отдельными идентификаторами")
+        try:
+            iterator = iter(единицы)
+        except TypeError:
+            raise ValueError("Единицы поступления должны быть итерируемыми") from None
+        collected: list[str] = []
+        for unit in iterator:
+            if len(collected) >= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+                raise ValueError("Превышен лимит 10 000 единиц на одно поступление")
+            collected.append(_идентификатор(unit, "Идентификатор складской единицы"))
+        if not collected:
+            raise ValueError("Нужно передать хотя бы одну единицу поступления")
+        if len(collected) != len(set(collected)):
+            raise КонфликтРезервирования(
+                "В поступлении повторяется идентификатор складской единицы"
+            )
+        unit_ids = tuple(collected)
+        canonical = json.dumps(
+            sorted(unit_ids), ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")
+        digest = hashlib.sha256(canonical).hexdigest()
+
+        with self._транзакция(запись=True) as connection:
+            previous = connection.execute(
+                """SELECT product_id, unit_count, unit_ids_sha256
+                   FROM supplier_stock_receipts WHERE receipt_key = ?""",
+                (receipt_key,),
+            ).fetchone()
+            if previous is not None:
+                if (
+                    previous["product_id"] == product_id
+                    and previous["unit_count"] == len(unit_ids)
+                    and previous["unit_ids_sha256"] == digest
+                ):
+                    return False
+                raise КонфликтРезервирования(
+                    "Ключ поступления уже связан с другими складскими единицами"
+                )
+
+            connection.execute(
+                """INSERT INTO supplier_stock_receipts
+                   (receipt_key, product_id, unit_count, unit_ids_sha256)
+                   VALUES (?, ?, ?, ?)""",
+                (receipt_key, product_id, len(unit_ids), digest),
+            )
+            try:
+                connection.executemany(
+                    "INSERT INTO inventory_units(unit_id, product_id, state) "
+                    "VALUES (?, ?, 'available')",
+                    ((unit_id, product_id) for unit_id in unit_ids),
+                )
+            except sqlite3.IntegrityError:
+                raise КонфликтРезервирования(
+                    "Складская единица уже зарегистрирована; поступление отменено целиком"
+                ) from None
+            self._аудит(
+                connection,
+                "supplier",
+                receipt_key,
+                "supplier_stock_received",
+                {"product_id": product_id, "quantity": len(unit_ids)},
+            )
+        return True
 
     def свободные_единицы(self, товар_id: str) -> tuple[str, ...]:
         product_id = _идентификатор(товар_id, "Идентификатор товара")

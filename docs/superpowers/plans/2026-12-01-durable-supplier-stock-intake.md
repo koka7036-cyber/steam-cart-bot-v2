@@ -1,0 +1,73 @@
+# Долговечное зачисление товара поставщика — план реализации
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Атомарно и идемпотентно зачислять подтверждённые synthetic/normalized поступления в общее SQLite-ядро, включая безопасный повтор после перезапуска.
+
+**Architecture:** Схема v7 хранит квитанцию и digest unit IDs внутри торгового SQLite store; новая операция в одной транзакции создаёт квитанцию, единицы и аудит. Fake-мост сохраняет отдельный purchase journal и при terminal delivered сверяет поставщика GET-ом, используя ключ закупки как ключ квитанции.
+
+**Tech Stack:** Python 3.12, стандартный `sqlite3`, pytest, существующие fake adapters.
+
+**Spec:** `docs/superpowers/specs/2026-12-01-durable-supplier-stock-intake-design.md`
+
+## Global Constraints
+
+- Не подключать fake-код, закупки или новый метод склада к runtime обработчикам.
+- Не выполнять сетевые вызовы, реальные закупки, выдачу, платежи или Steam Trade Offers.
+- Не хранить `delivery_data`, сырой ответ поставщика, секреты или дублирующий список unit IDs в квитанции.
+- Не менять production JSON и не переключать источник истины.
+- Сохранить русский язык человекочитаемых сообщений и текущие совместимые интерфейсы.
+
+## Review Focus
+
+- Повтор одинаковой операции после reopen не создаёт вторые свободные единицы — тест ядра и restart fake-магазина.
+- Повтор ключа с другим SKU/набором единиц конфликтует без побочных записей — тест ядра.
+- Повтор unit ID, уже принадлежащего складу, не оставляет частичную квитанцию — тест rollback.
+- Параллельное поступление одного ключа зачисляет единицы один раз — concurrency test.
+- Статус поставщика не `delivered` не меняет склад — integration test.
+
+---
+
+### Task 1: Durable receipt и атомарное зачисление в SQLite
+
+**Files:**
+- Modify: `services/sqlite_trading_store.py`
+- Test: `tests/test_sqlite_trading_store.py`
+
+**Interfaces:**
+- Produces: `зачислить_поступление(ключ_поступления: str, товар_id: str, единицы: Iterable[str]) -> bool`.
+- `True` означает новое зачисление; точный повтор receipt key/product/canonical unit set возвращает `False`; конфликт идентичности под тем же ключом или чужого unit ID поднимает `КонфликтРезервирования`.
+
+- [ ] Написать тесты: версия схемы 7 и сохранение существующих stock при миграции v6; новая квитанция добавляет все units; exact replay после reopen возвращает `False`; изменённый payload под тем же ключом блокируется; конфликт existing unit полностью откатывает новую квитанцию; два параллельных вызова с одним ключом создают единицы один раз.
+- [ ] Запустить новые тесты и увидеть ожидаемый провал из-за версии схемы/отсутствующей операции.
+- [ ] Добавить transactional migration v6→v7, таблицу `supplier_stock_receipts` и включить её в проверку полноты схемы.
+- [ ] Добавить нормализацию/валидацию и атомарный метод с canonical SHA-256 digest, вставкой receipt, inventory units и audit.
+- [ ] Запустить тесты `tests/test_sqlite_trading_store.py` и соседние queue/core tests.
+- [ ] Обновить схему/миграции в `docs/ARCHITECTURE.md` и дорожной карте; зафиксировать тесты и rollback.
+- [ ] Commit: `Добавить атомарное зачисление поступлений в склад`.
+
+### Task 2: Crash-safe replay в fake-магазине
+
+**Files:**
+- Modify: `tests/fakes/supplier_shop.py`
+- Modify: `tests/test_fake_supplier_shop.py`
+- Modify: `docs/SUPPLIER_SDK.md`, `docs/TESTING.md`, `docs/CURRENT_STATE.md`, `CHANGELOG.md`
+
+**Interfaces:**
+- Consumes: `SQLiteТорговоеХранилище.зачислить_поступление(...)` из Task 1.
+- Fake bridge применяет delivered response через durable receipt. Если purchase journal уже terminal delivered, он выполняет GET по сохранённому provider ID, повторно валидирует ответ сохранённым планом и повторяет receipt application.
+
+- [ ] Написать интеграционный тест: after initial delivered + stock receipt, reopen purchase journal and trading store; новый bridge повторно GET-сверяет заказ; receipt возвращает no-op, склад не дублируется; отложенный paid event вызывает только одну fake-выдачу.
+- [ ] Запустить новый тест и подтвердить сбой из-за terminal journal recovery/текущей in-memory защиты.
+- [ ] Заменить marker в памяти на persisted stock receipt; для terminal delivered читать план и provider ID из journal и делать только fake GET.
+- [ ] Проверить processing/failure статусы не добавляют stock и скрытые delivery данные не попадают в обе SQLite базы.
+- [ ] Запустить профильные тесты и полный набор с coverage; выполнить compileall, pyflakes, safety checks и `git diff --check`.
+- [ ] Документировать фактические результаты, ограничения live-интеграции и безопасный откат.
+- [ ] Commit: `Проверить повтор зачисления поставщика после перезапуска`.
+
+## Завершение
+
+- Весь suite green; coverage не ниже CI floor 75%.
+- `git status` чистый, diff без whitespace errors.
+- Запушить рабочую ветку и обновить открытый Draft PR #146; `main` не менять.
+- Проверить GitHub Actions для итогового head SHA и документировать его фактический результат.
