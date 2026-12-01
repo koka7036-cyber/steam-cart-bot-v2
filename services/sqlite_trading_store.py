@@ -1484,6 +1484,11 @@ class SQLiteТорговоеХранилище:
                 version = int(connection.execute("PRAGMA user_version").fetchone()[0])
                 if version != _ВЕРСИЯ_СХЕМЫ:
                     errors.append("неподдерживаемая версия схемы")
+                if connection.execute(
+                    """SELECT 1 FROM sqlite_master
+                       WHERE type = 'table' AND name = 'supplier_stock_receipts'"""
+                ).fetchone() is None:
+                    errors.append("отсутствует таблица квитанций поступлений")
                 for row in connection.execute("PRAGMA integrity_check").fetchall():
                     if row[0] != "ok":
                         errors.append("ошибка физической целостности SQLite")

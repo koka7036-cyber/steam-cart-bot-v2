@@ -4,14 +4,14 @@
 
 - Добавлена только тестовая связка `tests/fakes/supplier_shop.py`: она сверяет статус fake-закупки по сохранённому журналу, после `delivered` зачисляет в изолированный SQLite-склад детерминированные synthetic ID и позволяет завершить отложенный заказ.
 - Новый тест проверяет `processing → GET recovery → delivered → одна fake-выдача`, а также сбой сразу после durable receipt commit и безопасный GET/no-op после restart. Synthetic `delivery_data` отсутствует в обеих SQLite-базах.
-- Профильный набор — 122 passed; полный regression — 1 917 passed, 2 skipped, покрытие 90%; compileall, pyflakes новых файлов и diff-check прошли. Предыдущий CI run `46593855927` прошёл; текущий итоговый CI проверяется после публикации.
+- Профильный набор — 123 passed; полный regression — 1 918 passed, 2 skipped, покрытие 90%; compileall, pyflakes новых файлов и diff-check прошли. Проверка целостности также обнаруживает отсутствие таблицы поступлений. Итоговый CI для этой версии отражается в открытом Draft PR.
 - Helper остаётся в `tests/fakes`; runtime, updater, внешние API, production склад и реальные закупки не затрагивались.
 
 ## 2026-12-01 — Долговечные квитанции поступлений SQLite
 
 - Схема торгового ядра обновлена до v7. `зачислить_поступление()` транзакционно сохраняет ключ/SKU/количество/digest unit IDs, добавляет склад и записывает аудит.
 - Точный повтор после reopen становится no-op; payload conflict и уже существующая единица блокируют операцию целиком. В квитанции нет повторного списка IDs или `delivery_data`.
-- SQLite store, очередь и fake-магазин: 122 passed; полный regression 1 917 passed, 2 skipped; покрытие 90%. Compileall, pyflakes затронутых файлов и diff-check прошли. Production/runtime хранилища не мигрировались.
+- SQLite store, очередь и fake-магазин: 123 passed; полный regression 1 918 passed, 2 skipped; покрытие 90%. Compileall, pyflakes затронутых файлов и diff-check прошли. Production/runtime хранилища не мигрировались.
 
 ## 2026-11-30 — Playerok inbox reconciliation consumer
 

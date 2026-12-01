@@ -298,6 +298,18 @@ def test_v6_schema_migrates_supplier_receipts_without_losing_stock(tmp_path):
     assert migrated.проверить_целостность().здорово is True
 
 
+def test_integrity_check_detects_missing_supplier_receipt_table(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_stock_receipts")
+
+    report = store.проверить_целостность()
+
+    assert report.здорово is False
+    assert "отсутствует таблица квитанций поступлений" in report.ошибки
+
+
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 301, True])
 def test_invalid_database_timeout_is_rejected(tmp_path, timeout):
     with pytest.raises(ValueError):
