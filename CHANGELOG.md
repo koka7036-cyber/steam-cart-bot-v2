@@ -4,7 +4,8 @@
 
 - Тестовый магазин теперь добавляет данные поставщика в изолированный склад через decoder и шифрованный vault; retry после commit не создаёт вторую партию.
 - Добавлен изолированный synthetic JSON-array контракт только для multi-unit fake-сценария; существующая форма обычного fake-поставщика и LittleFox decoder не изменены. Новый сценарий проходит `processing → delivered`, GET восстановления, две единицы через шифрованный vault и однократное авторизованное чтение с аудитом без содержимого.
-- Профиль fake-поставки и закупок: 39 passed; полный набор Python 3.12: 2 029 passed, 2 skipped; `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions для `30aac68` прошли: Python 3.11/3.12, PowerShell, Playerok SDK, CodeQL и Dependency Review.
+- Проверен и исправлен отказ fake-заказа с неверным количеством без частичного перехода в `delivered`.
+- Профиль fake-поставки и закупок: 40 passed; профиль vault/LittleFox/SQLite: 93 passed; полный набор Python 3.12: 2 030 passed, 2 skipped. `compileall`, целевой `pyflakes` и `git diff --check` прошли; Actions для предыдущего коммита прошли, новый коммит ожидает CI.
 - Runtime, рабочие данные и реальные закупки/выдачи не затрагивались. Откат — вернуть изменения тестового стенда и удалить эту запись.
 
 ## 2026-12-01 — Узкий decoder поставки LittleFox

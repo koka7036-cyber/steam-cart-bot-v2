@@ -5,7 +5,8 @@
 - `ЛокальнаяИнтеграцияПоставщика` в тестовом стенде теперь требует внешний vault и явный decoder вместо создания обычных складских ID.
 - Fake-сценарий подтверждает `processing → delivered`, безопасный повтор после сбоя сразу после SQLite commit, отсутствие plaintext в базе и авторизованное чтение только из активной попытки выдачи.
 - Добавлен отдельный fake-класс с явно синтетической JSON-array схемой; multi-unit сценарий проходит `processing → delivered` через GET-восстановление, импортирует две единицы через vault, затем проверяет авторизованное однократное чтение и отсутствие plaintext. Форма обычного fake-поставщика и LittleFox decoder сохранены.
-- Профиль fake-поставки, decoder, vault, SQLite и закупки: 39 passed; профиль fake/vault/LittleFox/SQLite: 93 passed; полный набор Python 3.12: 2 029 passed, 2 skipped. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions для `30aac68` прошли на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Сеть, runtime, production данные и реальные закупки не использовались.
+- Дополнен отказ fake-заказа: некорректное количество теперь не оставляет частично изменённый `delivered` статус.
+- Профиль fake-поставки и закупок: 40 passed; отдельный профиль vault/LittleFox/SQLite: 93 passed; полный набор Python 3.12: 2 030 passed, 2 skipped. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions предыдущего коммита прошли; новый коммит ожидает CI. Сеть, runtime, production данные и реальные закупки не использовались.
 - Откат — вернуть `tests/fakes/supplier_shop.py` и `tests/test_fake_supplier_shop.py` к прежнему синтетическому импорту и удалить эту запись; код продукта и рабочие данные не менялись.
 
 ## 2026-12-01 — Зафиксировать результаты интеграции повторных Steam статусов

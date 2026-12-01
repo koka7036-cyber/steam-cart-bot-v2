@@ -199,15 +199,18 @@ class ЛокальныйПоставщик:
             raise ValueError("Синтетический заказ содержит неизвестный статус") from None
         if not проверить_переход(previous, статус):
             raise ValueError("Недопустимый переход статуса синтетического заказа")
-        data["status"] = статус.value
+        delivery_data = None
         if статус is СостояниеЗакупки.ВЫДАН:
             sequence = int(заказ_id.rsplit("-", 1)[-1])
             quantity = data.get("quantity")
             if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
                 raise ValueError("Синтетический заказ содержит недопустимое количество")
-            data["delivery_data"] = self._данные_выдачи(sequence, quantity)
-        else:
+            delivery_data = self._данные_выдачи(sequence, quantity)
+        data["status"] = статус.value
+        if delivery_data is None:
             data.pop("delivery_data", None)
+        else:
+            data["delivery_data"] = delivery_data
 
     def _проверить_план(self, план: ПланЗакупки) -> tuple[ТоварПоставщика, ПланЗакупки]:
         if not isinstance(план, ПланЗакупки):
