@@ -17,6 +17,12 @@ git diff --check
 .venv312\Scripts\python.exe -m pytest -q tests/test_sqlite_trading_store.py tests/test_local_shop.py
 ```
 
+Подтверждённый fake-ответ поставщика и импорт складских единиц проверяются отдельным набором; реальные запросы и закупки не выполняются:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_inventory.py tests/test_sqlite_trading_store.py
+```
+
 Предварительная проверка миграции использует только синтетические JSON-файлы в pytest:
 
 ```powershell

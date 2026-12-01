@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -28,7 +29,7 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 6
+_ВЕРСИЯ_СХЕМЫ = 7
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
@@ -78,6 +79,11 @@ def _идентификатор(value: str, label: str, *, maximum: int = 256) -
     ):
         raise ValueError(f"{label} задан некорректно")
     return normalized
+
+
+def _хеш_единиц(unit_ids: Iterable[str]) -> str:
+    payload = json.dumps(sorted(unit_ids), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class SQLiteТорговоеХранилище:
@@ -353,6 +359,40 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 6")
                 version = 6
+            if version < 7:
+                required = {"inventory_units", "audit_log"}
+                tables = {
+                    row["name"]
+                    for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                }
+                if not required.issubset(tables):
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема не готова к созданию журнала импорта поставок"
+                    )
+                connection.execute(
+                    """CREATE TABLE supplier_inventory_imports (
+                        supplier_id TEXT NOT NULL,
+                        supplier_order_id TEXT NOT NULL,
+                        product_id TEXT NOT NULL,
+                        quantity INTEGER NOT NULL CHECK (quantity > 0),
+                        units_sha256 TEXT NOT NULL CHECK (length(units_sha256) = 64),
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        PRIMARY KEY (supplier_id, supplier_order_id)
+                    )"""
+                )
+                connection.execute(
+                    """CREATE TABLE supplier_inventory_import_units (
+                        supplier_id TEXT NOT NULL,
+                        supplier_order_id TEXT NOT NULL,
+                        unit_id TEXT NOT NULL UNIQUE,
+                        PRIMARY KEY (supplier_id, supplier_order_id, unit_id),
+                        FOREIGN KEY (supplier_id, supplier_order_id)
+                            REFERENCES supplier_inventory_imports(supplier_id, supplier_order_id),
+                        FOREIGN KEY (unit_id) REFERENCES inventory_units(unit_id)
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 7")
+                version = 7
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -369,6 +409,8 @@ class SQLiteТорговоеХранилище:
                     "delivery_attempts",
                     "marketplace_events",
                     "marketplace_order_snapshots",
+                    "supplier_inventory_imports",
+                    "supplier_inventory_import_units",
                 }
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
@@ -437,6 +479,82 @@ class SQLiteТорговоеХранилище:
                 "inventory_units_added",
                 {"quantity": len(unit_ids)},
             )
+
+    def импортировать_поставку(
+        self,
+        поставщик_id: str,
+        заказ_поставщика_id: str,
+        товар_id: str,
+        единицы: Iterable[str],
+    ) -> bool:
+        """Атомарно добавить доставленный пакет; точный повтор возвращает False."""
+        supplier_id = _идентификатор(поставщик_id, "Идентификатор поставщика", maximum=128)
+        supplier_order_id = _идентификатор(
+            заказ_поставщика_id, "Идентификатор заказа поставщика", maximum=128,
+        )
+        product_id = _идентификатор(товар_id, "Идентификатор товара")
+        if isinstance(единицы, (str, bytes)):
+            raise ValueError("Единицы поставки должны быть отдельными идентификаторами")
+        try:
+            iterator = iter(единицы)
+        except TypeError:
+            raise ValueError("Единицы поставки должны быть итерируемыми") from None
+        collected: list[str] = []
+        for unit in iterator:
+            if len(collected) >= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+                raise ValueError("Превышен лимит 10 000 единиц на одну поставку")
+            collected.append(_идентификатор(unit, "Идентификатор единицы"))
+        unit_ids = tuple(collected)
+        if not unit_ids:
+            raise ValueError("Поставка должна содержать хотя бы одну складскую единицу")
+        if len(unit_ids) != len(set(unit_ids)):
+            raise КонфликтРезервирования("В поставке повторяется идентификатор складской единицы")
+        digest = _хеш_единиц(unit_ids)
+        with self._транзакция(запись=True) as connection:
+            existing = connection.execute(
+                """SELECT product_id, quantity, units_sha256 FROM supplier_inventory_imports
+                   WHERE supplier_id = ? AND supplier_order_id = ?""",
+                (supplier_id, supplier_order_id),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["product_id"] == product_id
+                    and existing["quantity"] == len(unit_ids)
+                    and existing["units_sha256"] == digest
+                ):
+                    return False
+                raise КонфликтРезервирования(
+                    "Заказ поставщика уже связан с другой складской поставкой"
+                )
+            try:
+                connection.executemany(
+                    "INSERT INTO inventory_units(unit_id, product_id, state) VALUES (?, ?, 'available')",
+                    ((unit_id, product_id) for unit_id in unit_ids),
+                )
+                connection.execute(
+                    """INSERT INTO supplier_inventory_imports(
+                           supplier_id, supplier_order_id, product_id, quantity, units_sha256
+                       ) VALUES (?, ?, ?, ?, ?)""",
+                    (supplier_id, supplier_order_id, product_id, len(unit_ids), digest),
+                )
+                connection.executemany(
+                    """INSERT INTO supplier_inventory_import_units(
+                           supplier_id, supplier_order_id, unit_id
+                       ) VALUES (?, ?, ?)""",
+                    ((supplier_id, supplier_order_id, unit_id) for unit_id in unit_ids),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования(
+                    "Складская единица уже зарегистрирована; поставка не импортирована"
+                ) from exc
+            self._аудит(
+                connection,
+                supplier_id,
+                supplier_order_id,
+                "supplier_delivery_imported",
+                {"product_id": product_id, "quantity": len(unit_ids)},
+            )
+            return True
 
     def свободные_единицы(self, товар_id: str) -> tuple[str, ...]:
         product_id = _идентификатор(товар_id, "Идентификатор товара")
@@ -1425,6 +1543,27 @@ class SQLiteТорговоеХранилище:
                            )) LIMIT 1"""
                 ).fetchone() is not None:
                     errors.append("состояние выдачи расходится с заказом или резервом")
+                imports = connection.execute(
+                    """SELECT supplier_id, supplier_order_id, product_id, quantity, units_sha256
+                       FROM supplier_inventory_imports ORDER BY supplier_id, supplier_order_id"""
+                ).fetchall()
+                for receipt in imports:
+                    units = connection.execute(
+                        """SELECT link.unit_id, inventory.product_id
+                           FROM supplier_inventory_import_units link
+                           LEFT JOIN inventory_units inventory ON inventory.unit_id = link.unit_id
+                           WHERE link.supplier_id = ? AND link.supplier_order_id = ?
+                           ORDER BY link.unit_id""",
+                        (receipt["supplier_id"], receipt["supplier_order_id"]),
+                    ).fetchall()
+                    unit_ids = [row["unit_id"] for row in units]
+                    if (
+                        len(unit_ids) != receipt["quantity"]
+                        or any(row["product_id"] != receipt["product_id"] for row in units)
+                        or _хеш_единиц(unit_ids) != receipt["units_sha256"]
+                    ):
+                        errors.append("состав поставки расходится с общим складом")
+                        break
         except sqlite3.DatabaseError:
             errors.append("база недоступна или повреждена")
             version = -1
