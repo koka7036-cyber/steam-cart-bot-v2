@@ -2,6 +2,10 @@
 
 ## 2026-12-01
 
+- Исправлен Playerok dashboard: корректный журнал заказов больше не приводит к `UnboundLocalError`, а при ошибке первичной сверки интерфейс сообщает об остановленном listener. Уточнён комментарий к fail-closed запуску. Целевой набор Playerok/каталога — 89 passed; полный Python 3.12 набор — 1 841 passed / 2 skipped. Push run `46515685765` и PR run `46515699289` прошли.
+
+## 2026-12-01
+
 - Проверена официальная документация G-Engine v2.1: задокументированы `X-API-Key`, IP allowlist и ключевые endpoints, но также прямо указаны proprietary/internal-only условия и запрет использования вне соглашения. Реальные вызовы и adapter не выполнялись; интеграция поставлена на блокер #153 до подтверждения доступа.
 
 - Добавлен явный загрузчик внешнего keyring из `STEAM_CART_SUPPLIER_VAULT_KEYRING`: ограниченный JSON, строгая проверка повторных полей, ID и Base64 ключей, неизменяемая mapping с `repr=False` и безопасные ошибки. Загрузчик не запускается при import, не генерирует и не записывает ключи и не включён в runtime. Профильный набор vault/импорт/SQLite: 83 passed; полная регрессия Python 3.12: 1 934 passed, 2 skipped за 68,29 с. `pyflakes`, `py_compile` и `git diff --check` прошли. GitHub Actions run [`46633962409`](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46633962409) для `2678be1` завершился успешно: все четыре job прошли.

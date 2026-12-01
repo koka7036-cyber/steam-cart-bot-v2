@@ -3642,7 +3642,7 @@ def build_playerok_dashboard_text(show_orders=False):
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
         if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
             raise ValueError("Playerok ledger shape is invalid")
-            orders = ledger["orders"]
+        orders = ledger["orders"]
     except Exception as exc:
         logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
         orders = {}
@@ -3678,7 +3678,7 @@ def build_playerok_dashboard_text(show_orders=False):
         lines.append(
             "⚠️ Ошибка первой сверки: <code>"
             + html.escape(str(state["last_sync_error"]))
-            + "</code>. Поток событий продолжает работать."
+            + "</code>. Первичная сверка не завершена: слушатель остановлен, поток событий не запущен."
         )
     lines.append(f"Лот на 1 сет: {'✅ ID задан' if state.get('one_set_mapping_ready') else '⚠️ ID не задан'}")
     lines.append(f"Лот на 5 сетов: {'✅ ID задан' if state.get('five_set_mapping_ready') else '⚠️ ID не задан'}")

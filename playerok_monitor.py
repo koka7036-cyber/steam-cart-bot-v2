@@ -346,7 +346,7 @@ class PlayerokMonitor:
                 cursor = next_cursor
             return scanned, "SyncPageLimitReached"
         except Exception as exc:
-            # Keep streaming events even if the initial reconciliation endpoint fails.
+            # Report incomplete reconciliation; _run() must stop before listener.start().
             return scanned, type(exc).__name__
 
     async def _run(self) -> None:
