@@ -1,4 +1,5 @@
 """Безопасное локальное хранение содержимого поставок без внешних запросов."""
+import base64
 import json
 import sqlite3
 import uuid
@@ -9,6 +10,7 @@ import pytest
 
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа
+from services import supplier_delivery_vault as модуль_хранилища
 from services.supplier_delivery_vault import (
     ЗашифрованноеХранилищеВыдачи,
     ОшибкаХранилищаВыдачи,
@@ -19,6 +21,110 @@ from supplier_purchase import ОтветЗакупки, СостояниеЗак
 КЛЮЧ = b"K" * 32
 СЕКРЕТЫ = ("FAKE-CODE-ALPHA-SECRET", "FAKE-CODE-BETA-SECRET")
 СЫРОЙ_ОТВЕТ = '{"codes":["FAKE-CODE-ALPHA-SECRET","FAKE-CODE-BETA-SECRET"]}'
+ПЕРЕМЕННАЯ_KEYRING = "STEAM_CART_SUPPLIER_VAULT_KEYRING"
+
+
+def _конфигурация_keyring(current="vault-v2", keys=None):
+    keys = keys or {
+        "vault-v1": base64.b64encode(bytes(range(32))).decode("ascii"),
+        "vault-v2": base64.b64encode(bytes(range(32, 64))).decode("ascii"),
+    }
+    return json.dumps({"current_key_id": current, "keys": keys})
+
+
+def test_keyring_loads_current_and_previous_keys_without_exposing_values():
+    конфигурация = _конфигурация_keyring()
+    результат = модуль_хранилища.настройка_keyring_из_окружения(
+        {ПЕРЕМЕННАЯ_KEYRING: конфигурация},
+    )
+
+    assert результат.текущий_ключ_id == "vault-v2"
+    assert результат.ключи == {
+        "vault-v1": bytes(range(32)),
+        "vault-v2": bytes(range(32, 64)),
+    }
+    assert конфигурация not in repr(результат)
+    assert all(
+        base64.b64encode(key).decode("ascii") not in repr(результат)
+        and repr(key) not in repr(результат)
+        for key in результат.ключи.values()
+    )
+    with pytest.raises(TypeError):
+        результат.ключи["vault-v3"] = b"N" * 32
+
+
+def test_keyring_snapshot_copies_mutable_input_before_exposing_mapping():
+    исходное = {"vault-v1": b"A" * 32}
+    кольцо = модуль_хранилища.ВнешнееКольцоКлючей(исходное, "vault-v1")
+
+    исходное["vault-v1"] = b"B" * 32
+    assert кольцо.ключи["vault-v1"] == b"A" * 32
+    with pytest.raises(TypeError):
+        кольцо.ключи["vault-v2"] = b"C" * 32
+
+
+def test_keyring_reads_process_environment_only_when_explicitly_called(monkeypatch):
+    monkeypatch.setenv(ПЕРЕМЕННАЯ_KEYRING, _конфигурация_keyring())
+
+    результат = модуль_хранилища.настройка_keyring_из_окружения()
+
+    assert результат.текущий_ключ_id == "vault-v2"
+    assert результат.ключи["vault-v2"] == bytes(range(32, 64))
+
+
+def test_keyring_size_limit_accepts_exact_limit_and_rejects_next_character():
+    configuration = _конфигурация_keyring()
+    at_limit = configuration + " " * (65_536 - len(configuration))
+    over_limit = configuration + " " * (65_537 - len(configuration))
+    assert len(at_limit) == 65_536
+    assert len(over_limit) == 65_537
+
+    результат = модуль_хранилища.настройка_keyring_из_окружения(
+        {ПЕРЕМЕННАЯ_KEYRING: at_limit},
+    )
+    assert результат.текущий_ключ_id == "vault-v2"
+    with pytest.raises(ValueError):
+        модуль_хранилища.настройка_keyring_из_окружения(
+            {ПЕРЕМЕННАЯ_KEYRING: over_limit},
+        )
+
+
+def test_keyring_rejects_missing_active_malformed_and_oversized_config_safely():
+    malformed_values = (
+        {},
+        {ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(current="missing-v3")},
+        {ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(
+            keys={"vault-v2": "PRIVATE-BASE64-SENTINEL"},
+        )},
+        {ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(
+            keys={"vault-v2": base64.b64encode(b"short").decode("ascii")},
+        )},
+    )
+
+    for environment in malformed_values:
+        with pytest.raises(ValueError) as error:
+            модуль_хранилища.настройка_keyring_из_окружения(environment)
+        assert "PRIVATE-BASE64-SENTINEL" not in str(error.value)
+        assert "PRIVATE-BASE64-SENTINEL" not in repr(error.value)
+
+
+def test_keyring_rejects_duplicate_fields_and_invalid_key_ids():
+    key_v1 = base64.b64encode(bytes(range(32))).decode("ascii")
+    key_v2 = base64.b64encode(bytes(range(32, 64))).decode("ascii")
+    configurations = (
+        '{"current_key_id":"vault-v1","current_key_id":"vault-v2",'
+        f'"keys":{{"vault-v1":"{key_v1}","vault-v2":"{key_v2}"}}}}',
+        _конфигурация_keyring(
+            current="vault/v2",
+            keys={"vault/v2": base64.b64encode(bytes(32)).decode("ascii")},
+        ),
+    )
+
+    for configuration in configurations:
+        with pytest.raises(ValueError):
+            модуль_хранилища.настройка_keyring_из_окружения(
+                {ПЕРЕМЕННАЯ_KEYRING: configuration},
+            )
 
 
 class JSONСписокДекодер:
