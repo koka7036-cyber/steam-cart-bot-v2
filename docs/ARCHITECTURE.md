@@ -62,3 +62,38 @@ Playerok callback сначала сохраняется в существующ�
 `bot.py` остаётся крупным orchestration-модулем. Разделение Telegram handlers, доменных сервисов и runtime-контроля следует выполнять постепенно, начиная с новых изменений и сохраняя существующие публичные маршруты.
 
 Первые безопасные срезы уже вынесены: `HeartbeatService`, updater helpers, Steam account, Steam offer и FunPay order services содержат чистую логику без сетевых торговых действий. Совместимые фасады и существующие callbacks сохранены. Критические FunPay/Steam audit-события содержат `order_id` и автоматически создаваемый `correlation_id`.
+
+## Карта структуры и read-only аудит — 2026-12-01
+
+Статический обзор выполнен на интеграционном SHA `71e8530`. AST-проверка 89 исходных Python-модулей без каталога `tests/` нашла 138 связей локальных импортов и 0 циклов; динамическая загрузка и runtime-поведение этим способом не доказываются. Приложение, watchdog, updater, внешние API и рабочие данные во время аудита не запускались и не читались.
+
+```mermaid
+flowchart LR
+    start["start.bat"] --> runner["run_bot.ps1"] --> bot["bot.py: оркестрация"]
+    bot --> legacy["FunPay / Playerok JSON и Steam"]
+    bot --> services["services/: адаптеры и контракты ядра"]
+    bot --> relay["Playerok inbox"] --> consumer["read-only consumer"] --> snapshot["SQLite CAS-снимок заказа"]
+    watchdog["watchdog_runner.py"] --> heartbeat["heartbeat и ограниченный restart"]
+    dashboard["web_dashboard.py"] --> status["system_status.py"]
+    bot -. "передаёт read-only callback" .-> dashboard
+```
+
+- Windows runtime проходит через `start.bat:83` → `run_bot.ps1:54` → `bot.py:7650`. Последний модуль собирает Telegram polling, FunPay worker, опциональный Playerok monitor, Steam/ASF маршруты, heartbeat и веб-панель. `watchdog_runner.py:114,205`, `runtime_backup.py:539` и `scripts/audit_legacy_migration.py:25` — отдельные команды/процессы.
+- Корневые модули содержат текущие платформенные JSON-ledger и доменные модели/предпросмотры; `services/` содержит адаптеры, общие контракты и изолированное SQLite-ядро; `runtime/` — health/update/process helpers; `tests/fakes/` — синтетические сценарии. Общий SQLite-склад не подключён к FunPay/Steam runtime и не заменяет их legacy-ledger.
+- Веб-панель получает статус через предоставленный callback (`bot.py:7683–7687`, `web_dashboard.py:13–14,151`); она не импортирует `bot.py` и не открывает изменяющие маршруты.
+
+### Подтверждённые риски и границы
+
+| Приоритет | Наблюдение | Доказательства и практическое влияние |
+|---|---|---|
+| Высокий | `bot.py` остаётся крупной точкой оркестрации с прямыми зависимостями от 53 локальных модулей. | Области FunPay, Steam, Telegram и запусков находятся в `bot.py:719,2669,3600,7650`. Это повышает стоимость изолированной проверки и риск сцепления новых изменений; постепенное выделение сервисов уже описано выше. |
+| Высокий | Импорт `bot.py` имеет эффекты и требует Telegram-токен. | На уровне импорта вызываются `resolve_runtime_paths()` (`bot.py:55`, `runtime_paths.py:17–22`), проверяется `TG_TOKEN` и создаётся `TeleBot` (`bot.py:131–137`), настраивается файловый логгер (`bot.py:227–239`). Polling при этом ещё не запускается. Прямой импорт для диагностики может создать каталог/лог и изменить глобальный logger. |
+| Высокий | Каталог данных не является самостоятельной границей изоляции копий. | Без `CARDBOT_DATA_DIR` состояние хранится рядом с кодом; относительный заданный путь разрешается от текущего рабочего каталога (`runtime_paths.py:17–22`). `run_bot.ps1:20–54` берёт Telegram/Steam/Playerok-настройки из Windows User environment, а `install_autostart.ps1:7–8,22,28` использует общие имена задач с `-Force`; mutex `Local\CardBotBotSingleInstance` фиксирован (`run_bot.ps1:2`). Разные папки могут всё ещё использовать одну учётную среду или переназначить задачи автозапуска. |
+| Высокий | Запуск launcher из произвольной рабочей копии не является read-only проверкой. | `start.bat:21–24` вызывает updater; `update_bot.ps1:10–12` направлен на GitHub `main` и разворачивает файлы в каталог своего скрипта после проверок безопасности. `repair_updater.bat:12` жёстко указывает `C:\CardBot_repo` и `C:\CardBot`. Не запускать эти сценарии из worktree для диагностики или тестов. |
+| Высокий | Обработка Playerok inbox зависит от поступления callback, отдельный постоянный consumer не запущен. | `bot.py:3774–3835` сначала сохраняет JSON, затем пишет SQLite inbox и синхронно обрабатывает максимум одно событие; `_process_playerok_core_inbox` вызывается только из обработчика события (`bot.py:3902–3924`). Ошибка между двумя сохранениями может оставить событие только в JSON, а отложенный SQLite receipt может ждать нового callback. Legacy-ledger остаётся источником истины; автоматической выдачи consumer не выполняет. |
+| Средний | Startup recovery Playerok меняет JSON отдельным путём и может не обновить read-only SQLite snapshot. | `playerok_monitor.py:244–270` напрямую обновляет legacy запись; затем startup listing запрашивает только PAID/PENDING (`playerok_monitor.py:275–287`). Для terminal-перехода отдельное событие в core inbox этим путём не гарантируется, поэтому snapshot может временно или постоянно отставать до следующего callback. Legacy order/stock этим не заменяются. |
+| Средний | Две операции импорта поставок поддерживают общие таблицы разными методами. | Обычная нормализованная партия (`services/supplier_inventory.py:10–42`) и защищённый decoder/vault (`services/supplier_delivery_vault.py:170–240`) проходят разные ветви `sqlite_trading_store.py:700–885`. Защищённая ветвь намеренно шифрует материал, но общие проверки/идемпотентность нужно удерживать контрактными тестами, чтобы поведение не разошлось. Ни один путь не подключён к runtime. |
+| Средний | Окружения установки и CI используют разные уровни фиксации версий. | `setup_windows.ps1:35–38` ставит незакреплённые версии из `requirements.txt`; CI устанавливает `requirements-lock.txt` (`.github/workflows/python-checks.yml:26–27,63`). Это даёт разные воспроизводимость и риск зависимого от даты поведения при установке. |
+| Низкий | В инструкции FunPay указано имя каталога данных с опечаткой. | `docs/CONNECT_FUNPAY_RU.md:55` пишет `CARD_BOT_DATA_DIR`, тогда как код читает `CARDBOT_DATA_DIR` (`bot.py:55`). Пользователь может сохранить конфигурацию не в том каталоге, который ожидает код. |
+
+Linux/VPS/Azure не считаются принятым deployment (`docs/DEPLOYMENT.md:5`). Выявленные gaps оформлять отдельными задачами; этот аудит не меняет runtime, credentials, updater, scheduled tasks, заказы, склад или конфигурацию продаж.
