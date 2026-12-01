@@ -7,6 +7,7 @@
 
 - Строгая сверка сворачивает идентичные повторные строки `accepted` одного Steam offer в одно подтверждение; если повторные строки расходятся по получателю или количеству активов, offer не подтверждает завершение.
 - До исправления helper возвращал дубликат одной записи заказа при повторной строке и принимал первую из противоречивых строк. После исправления профиль Steam offer — 22 passed; полный набор Python 3.12 — 2 028 passed, 2 skipped за 75,78 с.
+- PR #170 объединён в интеграционную ветку коммитом `11f98ab`; post-merge runs `46675967942` (Python checks) и `46675967953` (CodeQL) прошли. Проверки PR #170 для Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review также прошли.
 - Реальные Steam/FunPay запросы и рабочие данные не затрагивались; автодоставка остаётся выключенной. `compileall`, целевой `pyflakes`, `git diff --check` и аудит секретов выполнены перед публикацией ветки.
 
 ## Неоднозначная привязка Steam offer — 2026-12-01
@@ -23,7 +24,7 @@
 - Post-merge GitHub Actions для `1764fa5` завершились успешно: runs `46659610682`, `46659610900`, `46659622724`, `46659622850` и `46659622881`; проверки Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли.
 - Secret Scanning, push protection и Dependabot security updates включены в настройках репозитория; на момент проверки открытых secret- и Dependabot-alerts не обнаружено. CodeQL и Dependency Review выполняются для PR; расписания CodeQL и Dependabot version updates зависят от нахождения workflow/configuration в default branch.
 - Для `main` настроена защита: изменения только через PR, актуальная ветка и шесть проверок (`tests (3.11)`, `tests (3.12)`, `powershell-syntax`, `playerok-sdk-smoke`, `CodeQL / Python`, `Проверить изменения зависимостей`); force push и удаление запрещены. Правила подтверждены API GitHub и действуют для администратора. Число обязательных одобрений равно нулю.
-- PR #162–#169 объединены в `codex/publish-local-changes-2026-11-30`; актуальный интеграционный SHA — `4a5af23`. Post-merge runs `46673032648`, `46673032808` и `46673032702` завершились успешно. Для PR #132 к `main` все обязательные проверки на этом SHA прошли; PR остаётся Draft. `main` остаётся на `b544c53`.
+- PR #162–#170 объединены в `codex/publish-local-changes-2026-11-30`; актуальный интеграционный SHA — `11f98ab`. Post-merge runs `46675967942` и `46675967953` прошли. PR #132 к `main` остаётся Draft; `main` остаётся на `b544c53`.
 
 ## Разрешения Plugin SDK — 2026-12-01
 
