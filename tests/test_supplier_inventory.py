@@ -1,5 +1,6 @@
 """Идемпотентный импорт подтверждённых поставок в локальный склад."""
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 import sqlite3
 
 import pytest
@@ -9,8 +10,11 @@ from services.sqlite_trading_store import (
     SQLiteТорговоеХранилище,
 )
 from services.supplier_inventory import импортировать_выданную_поставку
-from supplier_purchase import ОтветЗакупки, СостояниеЗакупки
+from supplier_purchase import ОтветЗакупки, СостояниеЗакупки, собрать_план_закупки
 from services.trading_core import Заказ, СостояниеЗаказа
+from supplier_model import ТоварПоставщика
+from supplier_purchase_journal import SQLiteЖурналЗакупок
+from tests.fakes.supplier import ЛокальнаяЗакупка, ЛокальныйПоставщик
 
 
 def ответ(*, status=СостояниеЗакупки.ВЫДАН, order_id="LF-ORDER-1", quantity=2):
@@ -43,6 +47,37 @@ def test_confirmed_supplier_delivery_import_is_atomic_audited_and_idempotent(tmp
     assert "FAKE-KEY" not in details
     assert "delivery_data" not in details
     assert "units_sha256" not in details
+
+
+def test_fake_supplier_delivery_flows_into_the_shared_inventory_once(tmp_path):
+    supplier = ЛокальныйПоставщик([
+        ТоварПоставщика("Локальный поставщик", "42", "Тестовая карта", Decimal("199.00"), "RUB", 3),
+    ])
+    purchase_plan = собрать_план_закупки(
+        ключ_идемпотентности="inventory-flow-0001",
+        товар_id=42,
+        количество=1,
+        цена_единицы_коп=19900,
+        доступно=3,
+        максимум_итого_коп=19900,
+        client_order_id="local-inventory-flow-1",
+    )
+    purchase = ЛокальнаяЗакупка(
+        supplier, SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3"),
+    ).создать(purchase_plan)
+    stock = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    units = purchase.данные_выдачи.splitlines()
+
+    assert импортировать_выданную_поставку(
+        stock, "FakeSupplier", purchase, товар_поставщика_id=42,
+        локальный_товар_id="steam-set", единицы=units,
+    ) is True
+    assert импортировать_выданную_поставку(
+        stock, "FakeSupplier", purchase, товар_поставщика_id=42,
+        локальный_товар_id="steam-set", единицы=units,
+    ) is False
+    assert supplier.количество_заказов == 1
+    assert stock.свободные_единицы("steam-set") == ("FAKE-DELIVERY-000001",)
 
 
 def test_supplier_import_requires_confirmed_delivery_and_exact_unit_count(tmp_path):
