@@ -38,13 +38,13 @@
 - Produces: `зачислить_поступление(ключ_поступления: str, товар_id: str, единицы: Iterable[str]) -> bool`.
 - `True` означает новое зачисление; точный повтор receipt key/product/canonical unit set возвращает `False`; конфликт идентичности под тем же ключом или чужого unit ID поднимает `КонфликтРезервирования`.
 
-- [ ] Написать тесты: версия схемы 7 и сохранение существующих stock при миграции v6; новая квитанция добавляет все units; exact replay после reopen возвращает `False`; изменённый payload под тем же ключом блокируется; конфликт existing unit полностью откатывает новую квитанцию; два параллельных вызова с одним ключом создают единицы один раз.
-- [ ] Запустить новые тесты и увидеть ожидаемый провал из-за версии схемы/отсутствующей операции.
-- [ ] Добавить transactional migration v6→v7, таблицу `supplier_stock_receipts` и включить её в проверку полноты схемы.
-- [ ] Добавить нормализацию/валидацию и атомарный метод с canonical SHA-256 digest, вставкой receipt, inventory units и audit.
-- [ ] Запустить тесты `tests/test_sqlite_trading_store.py` и соседние queue/core tests.
-- [ ] Обновить схему/миграции в `docs/ARCHITECTURE.md` и дорожной карте; зафиксировать тесты и rollback.
-- [ ] Commit: `Добавить атомарное зачисление поступлений в склад`.
+- [x] Написать тесты: версия схемы 7 и сохранение существующих stock при миграции v6; новая квитанция добавляет все units; exact replay после reopen возвращает `False`; изменённый payload под тем же ключом блокируется; конфликт existing unit полностью откатывает новую квитанцию; два параллельных вызова с одним ключом создают единицы один раз.
+- [x] Запустить новые тесты и увидеть ожидаемый провал из-за версии схемы/отсутствующей операции.
+- [x] Добавить transactional migration v6→v7, таблицу `supplier_stock_receipts` и включить её в проверку полноты схемы.
+- [x] Добавить нормализацию/валидацию и атомарный метод с canonical SHA-256 digest, вставкой receipt, inventory units и audit.
+- [x] Запустить тесты `tests/test_sqlite_trading_store.py` и соседние queue/core tests.
+- [x] Обновить схему/миграции в `docs/ARCHITECTURE.md` и дорожной карте; зафиксировать тесты и rollback.
+- [x] Commit: `Добавить атомарное зачисление поступлений в склад` (`8398b8b`).
 
 ### Task 2: Crash-safe replay в fake-магазине
 
@@ -57,17 +57,17 @@
 - Consumes: `SQLiteТорговоеХранилище.зачислить_поступление(...)` из Task 1.
 - Fake bridge применяет delivered response через durable receipt. Если purchase journal уже terminal delivered, он выполняет GET по сохранённому provider ID, повторно валидирует ответ сохранённым планом и повторяет receipt application.
 
-- [ ] Написать интеграционный тест: after initial delivered + stock receipt, reopen purchase journal and trading store; новый bridge повторно GET-сверяет заказ; receipt возвращает no-op, склад не дублируется; отложенный paid event вызывает только одну fake-выдачу.
-- [ ] Запустить новый тест и подтвердить сбой из-за terminal journal recovery/текущей in-memory защиты.
-- [ ] Заменить marker в памяти на persisted stock receipt; для terminal delivered читать план и provider ID из journal и делать только fake GET.
-- [ ] Проверить processing/failure статусы не добавляют stock и скрытые delivery данные не попадают в обе SQLite базы.
-- [ ] Запустить профильные тесты и полный набор с coverage; выполнить compileall, pyflakes, safety checks и `git diff --check`.
-- [ ] Документировать фактические результаты, ограничения live-интеграции и безопасный откат.
+- [x] Написать интеграционный тест: после receipt commit симулировать сбой, открыть purchase journal и trading store заново; новый bridge повторно GET-сверяет заказ; receipt предотвращает дубль; отложенный paid event вызывает одну fake-выдачу.
+- [x] Запустить новый тест и подтвердить сбой из-за terminal journal recovery/текущей in-memory защиты.
+- [x] Заменить marker в памяти на persisted stock receipt; для terminal delivered читать план и provider ID из journal и делать только fake GET.
+- [x] Проверить processing/failed/refunded статусы не добавляют stock и delivery data не попадает в обе SQLite базы.
+- [x] Запустить профильные тесты и полный набор с coverage; выполнить compileall, pyflakes и `git diff --check`.
+- [x] Документировать фактические результаты, ограничения live-интеграции и безопасный откат.
 - [ ] Commit: `Проверить повтор зачисления поставщика после перезапуска`.
 
 ## Завершение
 
-- Весь suite green; coverage не ниже CI floor 75%.
-- `git status` чистый, diff без whitespace errors.
-- Запушить рабочую ветку и обновить открытый Draft PR #146; `main` не менять.
-- Проверить GitHub Actions для итогового head SHA и документировать его фактический результат.
+- [x] Весь suite green: 1 917 passed, 2 skipped; coverage 90% при CI floor 75%.
+- [ ] `git status` чистый, diff без whitespace errors.
+- [ ] Запушить рабочую ветку и обновить открытый Draft PR #146; `main` не менять.
+- [ ] Проверить GitHub Actions для итогового head SHA и документировать его фактический результат.
