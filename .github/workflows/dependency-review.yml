@@ -1,0 +1,24 @@
+name: Проверка новых зависимостей
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "codex/**"
+      - "feature/**"
+      - "fix/**"
+      - "integration/**"
+      - "copilot/**"
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: Проверить изменения зависимостей
+    runs-on: ubuntu-latest
+    steps:
+      - name: Проверить новые уязвимые зависимости
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high

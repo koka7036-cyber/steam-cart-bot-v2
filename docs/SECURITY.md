@@ -20,6 +20,14 @@
 
 Секреты и runtime-файлы проверяются CI; зависимости фиксируются lock-файлом и проверяются `pip-audit`. Политика обновления и восстановления описана в `DEPLOYMENT.md` и `RECOVERY.md`. Не запускайте произвольный плагин в процессе бота: Python-модуль без sandbox наследует полномочия процесса.
 
+## GitHub Security и автоматические обновления
+
+- Для публичного репозитория включены Secret Scanning, push protection и Dependabot security updates. Проверка открытых secret alerts выполнялась только с `hide_secret=true`; значения секретов не запрашивались и не выводились.
+- `.github/workflows/codeql.yml` запускает CodeQL для Python при push/PR в рабочие ветки. Еженедельное расписание начнёт действовать после включения workflow в default branch. У workflow только необходимые права чтения и публикации результатов анализа; проверка пока не является обязательным условием merge.
+- `.github/workflows/dependency-review.yml` проверяет новые зависимости в PR и блокирует добавление с уязвимостью уровня high/critical. Действие не получает право писать комментарии или менять PR.
+- `.github/dependabot.yml` задаёт еженедельные обновления pip и ежемесячные обновления GitHub Actions. Dependabot читает конфигурацию из default branch; расписание версий начнёт действовать после включения файла в `main`. Security updates уже включены в настройках репозитория.
+- CodeQL и Dependency Review проверяются Actions; branch protection для `main` не менялась. Обязательные CI checks будут рассматриваться после успешных запусков новых workflows.
+
 ## Остаточные риски
 
 - Межузловые часы, network filesystem, VPS/multi-host deployment и production failover не проверялись.

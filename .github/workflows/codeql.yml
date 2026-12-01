@@ -1,0 +1,48 @@
+name: Анализ кода CodeQL
+
+on:
+  push:
+    branches:
+      - main
+      - "codex/**"
+      - "feature/**"
+      - "fix/**"
+      - "integration/**"
+      - "copilot/**"
+  pull_request:
+    branches:
+      - main
+      - "codex/**"
+      - "feature/**"
+      - "fix/**"
+      - "integration/**"
+      - "copilot/**"
+  schedule:
+    - cron: "31 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: CodeQL / Python
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v6
+
+      - name: Подготовить анализ Python
+        uses: github/codeql-action/init@v4
+        with:
+          languages: python
+          build-mode: none
+
+      - name: Опубликовать результаты анализа
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:python"
