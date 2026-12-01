@@ -1851,3 +1851,44 @@ def test_conflicting_chat_history_fails_closed_at_capacity(monkeypatch):
         upsert_deal(orders, deal_id="d", status="PAID", chat_id="c3", sets=1)
 
     assert orders["d"]["conflicting_chat_ids"] == ["c2"]
+
+
+@pytest.mark.parametrize("limit_name,data", [
+    (
+        "MAX_UNMATCHED_TRADE_MESSAGES",
+        {"orders": {}, "unmatched_trade_messages": [
+            {"chat_id": "c", "message_id": "m1"},
+            {"chat_id": "c", "message_id": "m2"},
+        ]},
+    ),
+    (
+        "MAX_TRADE_MESSAGE_IDS_PER_DEAL",
+        {"orders": {"d": {
+            "deal_id": "d", "platform_status": "paid", "fulfillment_status": "manual_review",
+            "item_id": "i", "item_name": None, "chat_id": "c", "sets": 1,
+            "trade_url_received": True, "trade_message_ids": ["m1", "m2"],
+            "created_at": 1, "updated_at": 1,
+        }}},
+    ),
+    (
+        "MAX_CONFLICTING_CHAT_IDS_PER_DEAL",
+        {"orders": {"d": {
+            "deal_id": "d", "platform_status": "paid", "fulfillment_status": "needs_review",
+            "item_id": "i", "item_name": None, "chat_id": "c1", "sets": 1,
+            "trade_url_received": False, "mapping_conflict": True,
+            "conflicting_chat_ids": ["c2", "c3"], "created_at": 1, "updated_at": 1,
+        }}},
+    ),
+])
+def test_oversized_persisted_history_is_rejected_without_rewriting(tmp_path, monkeypatch, limit_name, data):
+    import playerok_orders
+
+    monkeypatch.setattr(playerok_orders, limit_name, 1)
+    path = tmp_path / "ledger.json"
+    original = json.dumps(data)
+    path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        playerok_orders.load_orders(path)
+
+    assert path.read_text(encoding="utf-8") == original
