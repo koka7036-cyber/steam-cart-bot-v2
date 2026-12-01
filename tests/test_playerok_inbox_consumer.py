@@ -226,3 +226,20 @@ def test_playerok_sent_then_confirmed_advances_snapshot_through_real_lifecycle(t
 
     assert result.завершено == 1
     assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ЗАВЕРШЁН
+
+
+def test_playerok_stale_paid_event_cannot_regress_confirmed_snapshot(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    confirmed = Заказ(
+        "Playerok", "deal-1", "cards-1", 1,
+        СостояниеЗаказа.ЗАВЕРШЁН, "Playerok:deal-1",
+    )
+    assert store.сохранить_снимок_заказа(confirmed, ожидаемая_ревизия=None)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+    _queue(store, event_type="ITEM_PAID", status="paid")
+
+    result = consumer.обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ЗАВЕРШЁН
+    assert store.забрать_события(1, источник="Playerok") == ()
