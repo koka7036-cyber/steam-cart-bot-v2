@@ -87,8 +87,8 @@ def test_sqlite_snapshot_reports_identity_mismatches_without_exposing_ids(tmp_pa
     connection = sqlite3.connect(path)
     connection.executescript("""
         CREATE TABLE orders(platform TEXT, order_id TEXT);
-        CREATE TABLE reservations(order_platform TEXT, order_id TEXT, quantity INTEGER);
-        CREATE TABLE inventory_units(unit_id TEXT);
+        CREATE TABLE reservations(reservation_id TEXT, order_platform TEXT, order_id TEXT, quantity INTEGER);
+        CREATE TABLE inventory_units(unit_id TEXT, state TEXT);
         INSERT INTO orders VALUES ('FunPay', 'other-private-order');
     """)
     connection.commit()
@@ -116,6 +116,75 @@ def test_sqlite_snapshot_rejects_wal_database_and_invalid_file(tmp_path):
 
     assert report.проверено is False
     assert report.препятствия == ("sqlite_snapshot_сопровождается_wal_или_shm",)
+
+
+def test_sqlite_inventory_mapping_compares_asset_identity_and_reservation_membership(tmp_path):
+    import sqlite3
+    from services.legacy_migration_audit import сверить_склад_со_sqlite_snapshot
+
+    path = tmp_path / "snapshot.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE inventory_units(unit_id TEXT PRIMARY KEY, state TEXT, reservation_id TEXT, order_platform TEXT, order_id TEXT);
+        CREATE TABLE reservations(reservation_id TEXT PRIMARY KEY, order_platform TEXT, order_id TEXT);
+        CREATE TABLE reservation_units(reservation_id TEXT, unit_id TEXT);
+        INSERT INTO inventory_units VALUES ('opaque-free', 'available', NULL, NULL, NULL);
+        INSERT INTO inventory_units VALUES ('opaque-held', 'reserved', 'r1', 'FunPay', 'fp-1');
+        INSERT INTO reservations VALUES ('r1', 'FunPay', 'fp-1');
+        INSERT INTO reservation_units VALUES ('r1', 'opaque-held');
+    """)
+    connection.commit()
+    connection.close()
+    orders = {"orders": {"fp-1": {
+        "status": "reserved", "reservation": {"asset_ids": ["202"]},
+    }}}
+    inventory = _инвентарь("101")
+    mapping = {"asset_to_unit": {"101": "opaque-free", "202": "opaque-held"}}
+
+    report = сверить_склад_со_sqlite_snapshot(orders, inventory, mapping, path)
+
+    assert report.проверено is True
+    assert report.сопоставлено_активов == 2
+    assert report.совпало_резервов_по_единицам == 1
+    assert report.расхождений_склада == 0
+    assert report.препятствия == ()
+
+
+def test_sqlite_inventory_mapping_reports_missing_duplicate_and_wrong_units(tmp_path):
+    import sqlite3
+    from services.legacy_migration_audit import сверить_склад_со_sqlite_snapshot
+
+    path = tmp_path / "snapshot.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE inventory_units(unit_id TEXT PRIMARY KEY, state TEXT, reservation_id TEXT, order_platform TEXT, order_id TEXT);
+        CREATE TABLE reservations(reservation_id TEXT PRIMARY KEY, order_platform TEXT, order_id TEXT);
+        CREATE TABLE reservation_units(reservation_id TEXT, unit_id TEXT);
+        INSERT INTO inventory_units VALUES ('opaque-free', 'reserved', 'r1', 'FunPay', 'fp-1');
+        INSERT INTO inventory_units VALUES ('opaque-held', 'reserved', 'r1', 'FunPay', 'fp-1');
+        INSERT INTO reservations VALUES ('r1', 'FunPay', 'fp-1');
+        INSERT INTO reservation_units VALUES ('r1', 'opaque-held');
+    """)
+    connection.commit()
+    connection.close()
+    orders = {"orders": {"fp-1": {
+        "status": "reserved", "reservation": {"asset_ids": ["202"]},
+    }}}
+    inventory = _инвентарь("101", "303")
+    mapping = {"asset_to_unit": {"101": "opaque-free", "202": "opaque-free", "404": "opaque-held"}}
+
+    report = сверить_склад_со_sqlite_snapshot(orders, inventory, mapping, path)
+
+    assert report.проверено is True
+    assert report.расхождений_склада >= 3
+    assert "mapping_asset_id_не_является_биекцией" in report.препятствия
+    assert "legacy_asset_id_без_mapping" in report.препятствия
+    assert "mapping_содержит_лишний_asset_id" in report.препятствия
+    assert "состав_резерва_по_unit_id_расходится" in report.препятствия
+    serialized = json.dumps(asdict(report), ensure_ascii=False)
+    assert all(value not in serialized for value in (
+        "101", "202", "303", "404", "opaque-free", "opaque-held", "fp-1",
+    ))
 
 
 def test_неизвестное_состояние_заказа_закрывает_проверку():
@@ -420,27 +489,45 @@ def test_cli_добавляет_read_only_sqlite_snapshot_сверку(tmp_path,
     orders = tmp_path / "orders.json"
     inventory = tmp_path / "inventory.json"
     snapshot = tmp_path / "snapshot.sqlite3"
+    asset_map = tmp_path / "asset-unit-map.json"
     orders.write_text(json.dumps({"orders": {"fp-order": {"status": "completed"}}}), encoding="utf-8")
     inventory.write_text(json.dumps(_инвентарь()), encoding="utf-8")
     connection = sqlite3.connect(snapshot)
     connection.executescript("""
         CREATE TABLE orders(platform TEXT, order_id TEXT);
-        CREATE TABLE reservations(order_platform TEXT, order_id TEXT, quantity INTEGER);
-        CREATE TABLE inventory_units(unit_id TEXT);
+        CREATE TABLE reservations(reservation_id TEXT, order_platform TEXT, order_id TEXT, quantity INTEGER);
+        CREATE TABLE inventory_units(unit_id TEXT, state TEXT, reservation_id TEXT, order_platform TEXT, order_id TEXT);
+        CREATE TABLE reservation_units(reservation_id TEXT, unit_id TEXT);
         INSERT INTO orders VALUES ('FunPay', 'fp-order');
     """)
     connection.commit()
     connection.close()
+    asset_map.write_text(json.dumps({"asset_to_unit": {}}), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", [
         "audit_legacy_migration", "--orders", str(orders), "--inventory", str(inventory),
-        "--sqlite-snapshot", str(snapshot),
+        "--sqlite-snapshot", str(snapshot), "--asset-unit-map", str(asset_map),
     ])
 
     assert main() == 0
     report = json.loads(capsys.readouterr().out)
     assert report["sqlite_snapshot"]["проверено"] is True
     assert report["sqlite_snapshot"]["совпало_заказов"] == 1
+    assert report["сверка_склада"]["проверено"] is True, report["сверка_склада"]
+    assert report["сверка_склада"]["расхождений_склада"] == 0
     assert report["готово_к_импорту"] is False
+
+
+def test_cli_rejects_asset_mapping_without_explicit_sqlite_snapshot(monkeypatch, capsys):
+    from scripts.audit_legacy_migration import main
+
+    monkeypatch.setattr(sys, "argv", [
+        "audit_legacy_migration", "--orders", "ignored.json", "--inventory", "ignored.json",
+        "--asset-unit-map", "mapping.json",
+    ])
+
+    assert main() == 2
+    error = json.loads(capsys.readouterr().err)
+    assert "--asset-unit-map" in error["ошибка"]
 
 
 def test_synthetic_backup_restore_сохраняет_источники_для_preflight(tmp_path, monkeypatch, capsys):

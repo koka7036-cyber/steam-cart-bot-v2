@@ -8,7 +8,8 @@
 - CLI получил необязательный `--sqlite-snapshot`: явно указанный закрытый snapshot открывается только `mode=ro, immutable=1`, проверяется `quick_check`, сравниваются точные FunPay order IDs и количество зарезервированных asset IDs с reservation quantity.
 - WAL/SHM sidecars отклоняются, отчёт содержит только агрегаты и безопасные причины; база не мигрируется и не изменяется. Тесты подтверждают байтовую неизменность файла.
 - Внутренние SQLite unit IDs нельзя приравнять к Steam asset IDs без подтверждённого mapping; количество SQLite units выводится только как справочная величина. Импорт и cutover остаются запрещены.
-- Migration audit + backup/restore профиль: 60 passed; полная Python 3.12 регрессия: 2 050 passed, 2 skipped. Также прошли pyflakes затронутых Python-файлов, py_compile и `git diff --check`.
+- При явном `--asset-unit-map` дополнительно проверяется полный набор legacy asset IDs против SQLite unit IDs, состояния доступных/списанных единиц и точный состав резервов по заказу; дубликаты/лишние пары и missing units блокируют совпадение. Рабочий mapping отсутствует и не выдумывается.
+- Migration audit + backup/restore + mapping профиль: 63 passed; полная Python 3.12 регрессия на текущем коде: 2 053 passed, 2 skipped. Pyflakes, py_compile и `git diff --check` проверены перед публикацией.
 
 ## Read-only preflight Playerok JSON-ledger — 2026-12-01
 

@@ -1,5 +1,13 @@
 # История изменений
 
+## 2026-12-02 — Сверять склад по явному asset-to-unit mapping
+
+- Добавлен optional `--asset-unit-map` для read-only сопоставления известных legacy available/reserved/consumed asset IDs с SQLite units. Сверяются состояния доступных и списанных единиц, наличие каждого unit и точный membership активов каждого FunPay резерва.
+- Повторные/лишние mapping пары, отсутствующие units, расхождения состояния и состава резервов закрывают проверку; сами IDs не включаются в отчёт. Mapping требует явного snapshot и читается по безопасному JSON preflight.
+- Обновлены CLI и docs; fake сценарии покрывают совпадение, неправильное соответствие, отсутствие mapping и расхождение состава резерва. Production mapping/source по-прежнему не подтверждён.
+- Локальный профиль migration audit + backup/restore + mapping: 63 passed; полная Python 3.12 регрессия: 2 053 passed, 2 skipped. CI ожидается.
+- Откат — удалить CLI-флаг/функцию, новые тесты и записи документации; существующие SQLite/JSON не изменяются.
+
 ## 2026-12-01 — Сверять FunPay ledger с SQLite snapshot без записи
 
 - CLI получил необязательный `--sqlite-snapshot`: read-only immutable проверяет целостность базы, точные FunPay order IDs и количества резервов; WAL/SHM snapshot закрывается fail-closed.

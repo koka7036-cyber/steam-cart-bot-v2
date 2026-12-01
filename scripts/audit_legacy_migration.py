@@ -12,6 +12,7 @@ from services.legacy_migration_audit import (
     проверить_структуры,
     прочитать_json_источник,
     сверить_со_sqlite_snapshot,
+    сверить_склад_со_sqlite_snapshot,
 )
 
 
@@ -36,11 +37,21 @@ def main() -> int:
     разборщик.add_argument(
         "--sqlite-snapshot", help="Явный путь к закрытой checkpointed SQLite-копии для read-only сверки",
     )
+    разборщик.add_argument(
+        "--asset-unit-map", help="JSON с явным asset_to_unit mapping для полной сверки склада",
+    )
     try:
         аргументы = разборщик.parse_args()
     except ОшибкаАргументовКоманды:
         print(
             json.dumps({"ошибка": "Параметры команды заданы неверно."}, ensure_ascii=False),
+            file=sys.stderr,
+        )
+        return 2
+
+    if аргументы.asset_unit_map is not None and аргументы.sqlite_snapshot is None:
+        print(
+            json.dumps({"ошибка": "--asset-unit-map требует явный --sqlite-snapshot."}, ensure_ascii=False),
             file=sys.stderr,
         )
         return 2
@@ -55,6 +66,13 @@ def main() -> int:
         else:
             playerok = None
             метаданные_playerok = None
+        if аргументы.asset_unit_map is not None:
+            asset_unit_map, метаданные_mapping = прочитать_json_источник(
+                аргументы.asset_unit_map, "asset_unit_map",
+            )
+        else:
+            asset_unit_map = None
+            метаданные_mapping = None
     except ОшибкаИсточникаМиграции:
         print(
             json.dumps(
@@ -80,6 +98,11 @@ def main() -> int:
         отчет["источники"]["playerok_orders"] = asdict(метаданные_playerok)
     if аргументы.sqlite_snapshot is not None:
         отчет["sqlite_snapshot"] = asdict(сверить_со_sqlite_snapshot(заказы, аргументы.sqlite_snapshot))
+    if asset_unit_map is not None:
+        отчет["сверка_склада"] = asdict(сверить_склад_со_sqlite_snapshot(
+            заказы, инвентарь, asset_unit_map, аргументы.sqlite_snapshot,
+        ))
+        отчет["источники"]["asset_unit_map"] = asdict(метаданные_mapping)
     print(json.dumps(отчет, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 
