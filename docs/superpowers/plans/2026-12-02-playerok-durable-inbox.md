@@ -77,4 +77,4 @@
 - [x] Проверено, что оба вызова завершаются успешно, обработчик получает событие ровно один раз, а очередь атомарно очищается.
 - [x] Целевой набор Playerok с preflight — 283 passed; полный Python 3.12 набор — 764 passed, 6 failed, 2 warnings. Шесть прежних ошибок остаются вне Playerok scope.
 - [x] `compileall`, pyflakes `tests/test_playerok_inbox.py` и `playerok_inbox.py`, `git diff --check` прошли.
-- [ ] Опубликовать и проверить GitHub Actions.
+- [x] GitHub Actions run `46758545196` на SHA `5b59ad3`: compile, Playerok SDK smoke и PowerShell syntax прошли; regression — 762 passed, 6 failed, 2 skipped, 2 warnings. Новых ошибок нет; шесть падений — те же тесты FunPay/Telegram вне Playerok scope.
