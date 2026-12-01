@@ -94,6 +94,79 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "не подтверждено" in script
     assert "Доступные полные Steam-сеты" in page
     assert "Записи в журнале заказов FunPay" in page
+    assert "Подключаемые модули" in page
+    assert "item.textContent = `${plugin.название}" in script
+    assert "innerHTML" not in script
+
+
+def test_dashboard_api_shows_read_only_plugin_catalog():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    manifests = ({
+        "название": "catalog",
+        "версия": "1.0.0",
+        "автор_источник": "test",
+        "контрольная_сумма": "a" * 64,
+        "совместимая_версия_проекта": ">=2.0",
+        "права": ["catalog.read"],
+    },)
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_манифестов=lambda: manifests,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["модули"]["доступность"] == "доступна"
+    assert payload["модули"]["манифесты"][0]["название"] == "catalog"
+    assert payload["модули"]["манифесты"][0]["статус"] == "только манифест"
+
+
+def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+
+    def broken_manifest_provider():
+        raise ValueError("secret=must-not-be-shown")
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_манифестов=broken_manifest_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["состояние"] == "ок"
+    assert payload["модули"] == {
+        "доступность": "неизвестна",
+        "манифесты": [],
+        "скрыто": 0,
+    }
+    assert "must-not-be-shown" not in json.dumps(payload)
 
 
 def test_dashboard_rejects_mutating_http_methods(web_server):
