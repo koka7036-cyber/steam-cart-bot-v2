@@ -26,7 +26,12 @@ from tests.fakes.local_shop import (
     ЛокальнаяПлощадка,
     СобытиеЗаказа,
 )
-from tests.fakes.supplier import ЛокальнаяЗакупка, ЛокальныйПоставщик
+from tests.fakes.supplier import (
+    ДекодерЛокальногоПоставщика,
+    ЛокальнаяЗакупка,
+    ЛокальныйМультиЕдиничныйПоставщик,
+    ЛокальныйПоставщик,
+)
 
 
 def _vault(store):
@@ -63,9 +68,9 @@ class _ВыдачаЧерезVault:
         )
 
 
-def событие(order_id: str):
+def событие(order_id: str, *, quantity: int = 1):
     order = Заказ(
-        "FakeMarket", order_id, "steam-set", 1,
+        "FakeMarket", order_id, "steam-set", quantity,
         СостояниеЗаказа.ОПЛАЧЕН, f"order:{order_id}",
     )
     event = ТорговоеСобытие(
@@ -75,9 +80,9 @@ def событие(order_id: str):
     return СобытиеЗаказа(event, order)
 
 
-def товар(*, доступно: int) -> ТоварПоставщика:
+def товар(*, доступно: int, идентификатор: str = "42") -> ТоварПоставщика:
     return ТоварПоставщика(
-        "Локальный поставщик", "42", "Тестовая карта",
+        "Локальный поставщик", идентификатор, "Тестовая карта",
         Decimal("199.00"), "RUB", доступно,
     )
 
@@ -200,3 +205,60 @@ def test_failed_or_refunded_supplier_order_never_replenishes_stock(tmp_path, ter
     assert result.состояние is terminal_state
     assert store.свободные_единицы("steam-set") == ()
     assert store.проверить_целостность().здорово is True
+
+
+def test_multi_unit_fake_delivery_is_encrypted_and_read_only_through_authorized_adapter(tmp_path):
+    shop_path = tmp_path / "shop.sqlite3"
+    journal_path = tmp_path / "purchase.sqlite3"
+    store = SQLiteТорговоеХранилище(shop_path)
+    market = ЛокальнаяПлощадка()
+    paid = событие("supplier-multi-unit", quantity=2)
+    market.добавить(paid)
+    provider = ЛокальныйМультиЕдиничныйПоставщик([товар(доступно=5, идентификатор="43")])
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
+    purchase = ЛокальнаяЗакупка(provider, journal)
+    request = собрать_план_закупки(
+        ключ_идемпотентности="restock-multi-0001",
+        товар_id=43,
+        количество=2,
+        цена_единицы_коп=19900,
+        доступно=5,
+        максимум_итого_коп=39800,
+        client_order_id="supplier-multi-unit",
+    )
+    created = purchase.создать(request)
+    now[0] += 5
+    vault = _vault(store)
+    replenishment = ЛокальнаяИнтеграцияПоставщика(
+        purchase,
+        vault,
+        "steam-set",
+        товар_поставщика_id=43,
+        декодер=ДекодерЛокальногоПоставщика(товар_поставщика_id=43),
+    )
+
+    recovered = replenishment.восстановить_и_пополнить(request.ключ_идемпотентности)
+    assert recovered.состояние is СостояниеЗакупки.ВЫДАН
+    assert created.идентификатор == recovered.идентификатор
+    assert len(store.свободные_единицы("steam-set")) == 2
+
+    delivery = _ВыдачаЧерезVault(vault)
+    shop = ЛокальныйМагазин(store, market, delivery)
+    assert shop.обработать_следующее() == "delivered"
+    assert shop.обработать_следующее() in {"очередь_пуста", "повтор_игнорирован"}
+    expected = (
+        "FAKE-DELIVERY-000001-UNIT-001",
+        "FAKE-DELIVERY-000001-UNIT-002",
+    )
+    assert len(delivery.материалы) == 1
+    assert tuple(sorted(delivery.материалы[0])) == tuple(sorted(expected))
+    assert delivery.вызовы == 1
+    assert provider.количество_заказов == 1
+    assert len(store.свободные_единицы("steam-set")) == 0
+    assert store.проверить_целостность().здорово is True
+    assert all(value.encode() not in shop_path.read_bytes() for value in expected)
+    assert all(value.encode() not in journal_path.read_bytes() for value in expected)
+    audit = store.аудит_заказа("FakeMarket", "supplier-multi-unit")
+    assert audit.count("supplier_delivery_access_allowed") == 1
+    assert all(value not in repr(audit) for value in expected)
