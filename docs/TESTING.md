@@ -1,14 +1,14 @@
 # Тестирование Steam Cart Bot
 
-## Общий read-only статус Telegram и Web
+## Поставщики и каталог
 
-Профиль снимка состояния, локального Web API и Telegram-команды `/status`:
+Профиль поставщиков и каталога, включая нормализацию оптовых ступеней LittleFox:
 
 ```powershell
-.venv312\Scripts\python.exe -m pytest -q tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_panel_status_commands.py
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_http.py tests/test_supplier_preview.py tests/test_supplier_catalog_command.py tests/test_supplier_catalog_menu.py tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_supplier_http_env.py tests/test_fake_supplier.py tests/test_purchase_preview.py tests/test_purchase_preview_text.py tests/test_supplier_status.py tests/test_supplier_status_command.py
 ```
 
-Проверяются сериализация агрегатов, безопасная подпись счётчика FunPay ledger, fail-closed результат для устаревшего склада и русский интерфейс. Текущий результат целевого профиля: 82 passed; полный набор Python 3.12: 1 930 passed, 2 skipped. Проверки используют синтетические данные; production runtime и торговые действия не запускались.
+Результат 2026-12-01: 264 passed; полный набор Python 3.12: 1 908 passed, 2 skipped. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли.
 
 ## Локальный запуск
 
@@ -27,6 +27,12 @@ git diff --check
 .venv312\Scripts\python.exe -m pytest -q tests/test_sqlite_trading_store.py tests/test_local_shop.py
 ```
 
+Подтверждённый fake-ответ поставщика и импорт складских единиц проверяются отдельным набором; реальные запросы и закупки не выполняются:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_inventory.py tests/test_sqlite_trading_store.py
+```
+
 Предварительная проверка миграции использует только синтетические JSON-файлы в pytest:
 
 ```powershell
@@ -36,36 +42,26 @@ git diff --check
 Контракт и durable-журнал закупки LittleFox проверяются только на поддельных ответах и временной SQLite-базе:
 
 ```powershell
-.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py
+.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_supplier_littlefox_http.py
 ```
 
-Сквозной профиль synthetic-поставщика, журнала и fake-магазина:
-
-```powershell
-.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_fake_supplier.py tests/test_fake_supplier_shop.py tests/test_supplier_http.py tests/test_supplier_model.py tests/test_supplier_status.py tests/test_supplier_preview.py
-```
-
-Тесты проверяют безопасное тело плана, лимиты API, документированные статусы, redaction `delivery_data`, повторный ключ, конфликт параметров, конкурентную регистрацию, миграцию журнала v1→v2, персистентный cooldown после reopen, конкурентное занятие одного слота, POST/GET маршрутизацию и cooldown терминального GET. Вызов gate только резервирует локальный слот и возвращает описание запроса; HTTP-клиент покупки не создаётся, LittleFox не вызывается, данные выдачи не сохраняются и закупки не запускаются.
+Тесты проверяют безопасное тело плана, лимиты API, документированные статусы, redaction `delivery_data`, повторный ключ, конфликт параметров, конкурентную регистрацию и восстановление POST/GET после повторного открытия журнала. Fake HTTP-тесты проверяют заголовки/тело, journal-before-POST, timeout/replay, GET rate limit, ошибки с данными заказа, неверный ответ, безопасные ошибки и запрет редиректов. Запускаются только fake функции и временная SQLite; LittleFox не вызывается, реальные закупки не выполняются.
 
 CLI принимает лишь явно заданные `--orders` и `--inventory`. Для ручного запуска используйте временные копии: `python -m scripts.audit_legacy_migration --orders <копия ledger> --inventory <копия inventory cache>`. Код завершения 0 сообщает только о возможности прочитать источники; `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение товарного соответствия отсутствуют. Команда не пишет ни в источники, ни в SQLite. Зарезервированные активы обычно исключены из кэша доступного остатка; именно их повторное присутствие в доступном кэше считается противоречием.
 
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → `SQLiteОчередьЗадач` → ledger/catalog reconciliation, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 
-Профиль Playerok ledger, мониторинга, inbox, event adapter и mapping команд:
+## Защищённое содержимое поставок
+
+`tests/test_supplier_delivery_vault.py` использует только fake JSON decoder и фиктивные секреты. Проверяются точное число единиц, атомарность, случайные opaque UUID, отсутствие plaintext в SQLite, идемпотентность и конкурентный импорт, отказ при потере ключа/повреждении ciphertext/неавторизованном или неактивном чтении, одноразовое раскрытие при повторных callers, журнал доступа без материала, восстановление после открытия новой SQLite-сессии и backup, ротация ключа с сохранением ID и целостность партии. Реальные HTTP-поставщики, runtime keyring и выдача не вызываются.
 
 ```powershell
-.venv312\Scripts\python.exe -m pytest -q tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox_consumer.py tests/test_playerok_event_adapter.py tests/test_catalog_command.py
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py tests/test_supplier_inventory.py tests/test_sqlite_trading_store.py
 ```
-
-Он включает регрессию Telegram-форматтера: валидный ledger должен отображать счётчик и список сделок без ошибки чтения. Тест использует AST-выделенную функцию из `bot.py` и synthetic данные, поэтому runtime и реальные сделки не запускаются.
 
 ## Сценарии fake-магазина
 
-Синтетический поставщик и локальный тестовый поток в tests/fakes/supplier.py имитируют нормализованный каталог, принятие заказа, GET по ID, точную идемпотентность, отказ API до принятия и потерю ответа после принятия. Поток сначала регистрирует план в отдельном временном SQLite-журнале, затем фиксирует состояние до обращения к fake-поставщику; после reopen возобновляет запрос по журналу через POST с тем же ключом/телом либо GET по сохранённому ID. Проверяется processing→delivered через GET без дублирования заказа. Остатки и выдача синтетические; сетевых вызовов, финансовых операций и подключения к runtime нет. Дополнительный контракт проверяет восстановление `refunded` как терминального состояния после reopen и блокирует повторное чтение/создание заказа. Контрактный профиль `test_supplier_purchase.py`, `test_supplier_purchase_journal.py`, `test_fake_supplier.py` и `test_fake_supplier_shop.py`: 45 passed.
-
-`tests/test_fake_supplier_shop.py` соединяет этот поток с `tests/fakes/local_shop.py`: оплаченный заказ откладывается при пустом общем складе, `processing` не пополняет его, затем GET recovery подтверждает `delivered` и атомарно применяет synthetic units через durable receipt. Тест симулирует сбой после commit receipt, переоткрывает обе базы, повторно сверяет terminal заказ только через GET и доказывает отсутствие двойного зачисления; отложенное событие завершается одной fake-выдачей. `delivery_data` отсутствует в файлах обеих баз. Этот сценарий не является live интеграцией поставщика.
-
-Проверка 2026-12-01: профиль поставщика, SQLite и fake-магазина — 123 passed; полный набор на Python 3.12 — 1 918 passed, 2 skipped, покрытие 90%. GitHub Actions run `46597701200` для SHA `d11c7d1366d03142be4945708703196c7ca7dcc2` завершился успешно: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke; проверка зависимостей прошла.
+Синтетический поставщик и локальный тестовый поток в tests/fakes/supplier.py имитируют нормализованный каталог, принятие заказа, GET по ID, точную идемпотентность, отказ API до принятия и потерю ответа после принятия. Поток сначала регистрирует план в отдельном временном SQLite-журнале, затем фиксирует состояние до обращения к fake-поставщику; после reopen возобновляет запрос по журналу через POST с тем же ключом/телом либо GET по сохранённому ID. Проверяется processing→delivered через GET без дублирования заказа. Остатки и выдача синтетические; сетевых вызовов, финансовых операций и подключения к runtime нет.
 
 - Повтор оплаченного события не создаёт повторную выдачу.
 - Два конкурентных fake-заказа FunPay и Playerok на последнюю единицу общего SKU дают не более одного резерва/вызова fake-выдачи; второе событие откладывается, а SQLite integrity check остаётся успешным.
@@ -76,8 +72,7 @@ CLI принимает лишь явно заданные `--orders` и `--inven
 - Таймаут опроса площадки не изменяет заказ или склад.
 - Неизвестный результат и перезапуск не приводят к повторному вызову адаптера.
 - Потеря ACK после сохранённого успешного результата выдачи: после lease recovery и replay сохранённый intent не вызывает fake-адаптер второй раз.
-- Миграции SQLite v1→v2→v3→v4→v5→v6→v7 сохраняют резервы и остатки; v5→v6 делает прежние pending receipts доступными немедленно, а v6→v7 добавляет таблицу квитанций поступлений.
-- Durable зачисление поставщика проверяет exact replay после reopen, несовпадение товара/набора unit IDs, атомарный rollback на повторном unit ID и конкурентные вызовы одного receipt key.
+- Миграции SQLite v1→v2→v3→v4→v5→v6→v7→v8 сохраняют заказы, резервы, обычный импорт поставок и остатки; v5→v6 делает прежние pending receipts доступными немедленно; v7→v8 создаёт таблицу ciphertext без изменения прежних единиц.
 - Durable inbox дедуплицирует точный повтор, отклоняет повтор с изменившимися нормализованными данными и атомарно выдаёт FIFO batch одному consumer.
 - Processing-события возвращаются в очередь после restart только по истёкшему lease. Тестовый clock подтверждает, что действующая аренда переживает recovery, продление меняет deadline, а просроченный token не может ACK/defer/manual-review после reclaim. Недостаток локального товара откладывает событие, а неподдерживаемые/противоречивые события попадают в ручную проверку.
 - `SQLiteОчередьЗадач` сохраняет задачу и расписание повтора после повторного открытия SQLite, дедуплицирует точную повторную постановку, поддерживает claim/ack/defer/manual-review/recovery, экспоненциальный backoff с верхним пределом и отказывает до срока следующей попытки; устаревший fencing token отклоняется. Очередь не исполняет задачу и не хранит произвольный payload.
@@ -94,3 +89,9 @@ CLI принимает лишь явно заданные `--orders` и `--inven
 ## Ограничения
 
 SQLite торгового ядра изолирован и не подключён к существующим runtime обработчикам или production JSON-ledger. Успешные fake-тесты не подтверждают готовность реальной торговли, внешних API, Steam выдачи, резервного расписания или миграции production данных. Автовыдача остаётся выключенной.
+
+## Слияние веб-панели и поставщиков — 2026-12-01
+
+- Профиль SQLite/supplier: 114 passed.
+- Полный набор `py -3.12 -m pytest -q`: 1 989 passed, 2 skipped.
+- `git diff --check`: прошёл; GitHub Actions для обновлённого PR ещё не запускался.

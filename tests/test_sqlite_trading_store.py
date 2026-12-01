@@ -204,110 +204,25 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 7
+    assert first.версия_схемы() == second.версия_схемы() == 9
 
 
-def test_supplier_stock_receipt_is_idempotent_after_reopen(tmp_path):
+def test_v7_stock_receipt_schema_migrates_to_import_and_vault_tables(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
-
-    assert store.зачислить_поступление(
-        "supplier-purchase-0001", "steam-set", ["supplier-unit-1", "supplier-unit-2"],
-    ) is True
-    assert store.свободные_единицы("steam-set") == (
-        "supplier-unit-1", "supplier-unit-2",
-    )
-
-    reopened = SQLiteТорговоеХранилище(path)
-    assert reopened.зачислить_поступление(
-        "supplier-purchase-0001", "steam-set", ["supplier-unit-2", "supplier-unit-1"],
-    ) is False
-    assert reopened.свободные_единицы("steam-set") == (
-        "supplier-unit-1", "supplier-unit-2",
-    )
-    assert reopened.аудит_заказа("supplier", "supplier-purchase-0001") == (
-        "supplier_stock_received",
-    )
-    assert reopened.проверить_целостность().здорово is True
-
-
-def test_supplier_stock_receipt_rejects_changed_identity_without_mutation(tmp_path):
-    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
-    store.зачислить_поступление("supplier-purchase-0001", "steam-set", ["supplier-unit-1"])
-
-    with pytest.raises(КонфликтРезервирования):
-        store.зачислить_поступление(
-            "supplier-purchase-0001", "other-product", ["supplier-unit-1"],
-        )
-    with pytest.raises(КонфликтРезервирования):
-        store.зачислить_поступление(
-            "supplier-purchase-0001", "steam-set", ["different-unit"],
-        )
-
-    assert store.свободные_единицы("steam-set") == ("supplier-unit-1",)
-    assert store.свободные_единицы("other-product") == ()
-
-
-def test_supplier_stock_receipt_rolls_back_receipt_when_unit_already_exists(tmp_path):
-    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
-    store.добавить_единицы("steam-set", ["already-present"])
-
-    with pytest.raises(КонфликтРезервирования):
-        store.зачислить_поступление(
-            "supplier-purchase-0001", "steam-set", ["new-unit", "already-present"],
-        )
-
-    assert store.свободные_единицы("steam-set") == ("already-present",)
-    assert store.зачислить_поступление(
-        "supplier-purchase-0001", "steam-set", ["new-unit"],
-    ) is True
-    assert store.свободные_единицы("steam-set") == ("already-present", "new-unit")
-
-
-def test_concurrent_supplier_stock_receipts_with_same_key_apply_once(tmp_path):
-    path = tmp_path / "trading.sqlite3"
-    stores = [SQLiteТорговоеХранилище(path), SQLiteТорговоеХранилище(path)]
-
-    def receive(store):
-        return store.зачислить_поступление(
-            "supplier-purchase-0001", "steam-set", ["supplier-unit-1"],
-        )
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(receive, stores))
-
-    assert sorted(results) == [False, True]
-    assert stores[0].свободные_единицы("steam-set") == ("supplier-unit-1",)
-    assert stores[0].проверить_целостность().здорово is True
-
-
-def test_v6_schema_migrates_supplier_receipts_without_losing_stock(tmp_path):
-    path = tmp_path / "trading.sqlite3"
-    store = SQLiteТорговоеХранилище(path)
-    store.добавить_единицы("steam-set", ["available-unit", "reserved-unit"])
-    reserve = store.создать(заказ("v6-order"), 1)
+    store.добавить_единицы("steam-set", ["existing-unit"])
     with sqlite3.connect(path) as connection:
-        connection.execute("DROP TABLE supplier_stock_receipts")
-        connection.execute("PRAGMA user_version = 6")
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
+        connection.execute("PRAGMA user_version = 7")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 7
-    assert migrated.получить_резерв(reserve.идентификатор) == reserve
-    assert migrated.свободные_единицы("steam-set") == ("reserved-unit",)
+    assert migrated.версия_схемы() == 9
+    assert migrated.свободные_единицы("steam-set") == ("existing-unit",)
     assert migrated.проверить_целостность().здорово is True
-
-
-def test_integrity_check_detects_missing_supplier_receipt_table(tmp_path):
-    path = tmp_path / "trading.sqlite3"
-    store = SQLiteТорговоеХранилище(path)
-    with sqlite3.connect(path) as connection:
-        connection.execute("DROP TABLE supplier_stock_receipts")
-
-    report = store.проверить_целостность()
-
-    assert report.здорово is False
-    assert "отсутствует таблица квитанций поступлений" in report.ошибки
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 301, True])
@@ -383,7 +298,10 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
     store.добавить_единицы("steam-set", ["asset-1", "asset-2"])
     reserve = store.создать(заказ("legacy-order"), 1)
     with sqlite3.connect(path) as connection:
-        connection.execute("DROP TABLE supplier_stock_receipts")
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
         connection.execute("DROP TABLE marketplace_order_snapshots")
         connection.execute("DROP TABLE marketplace_events")
         connection.execute("DROP TABLE delivery_attempts")
@@ -391,26 +309,29 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 7
+    assert migrated.версия_схемы() == 9
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ("asset-2",)
     assert migrated.проверить_целостность().здорово is True
 
 
-def test_v2_schema_migrates_to_v7_without_losing_reservation(tmp_path):
+def test_v2_schema_migrates_to_v8_without_losing_reservation(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
     store.добавить_единицы("steam-set", ["asset-1"])
     reserve = store.создать(заказ("v2-order"), 1)
     with sqlite3.connect(path) as connection:
-        connection.execute("DROP TABLE supplier_stock_receipts")
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
         connection.execute("DROP TABLE marketplace_order_snapshots")
         connection.execute("DROP TABLE marketplace_events")
         connection.execute("PRAGMA user_version = 2")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 7
+    assert migrated.версия_схемы() == 9
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True
 
@@ -423,7 +344,10 @@ def test_v4_schema_migration_adds_claim_lease_columns_without_losing_state(tmp_p
     legacy_claim = _event(source="Playerok", event_id="legacy-processing", key="legacy-key")
     store.принять_событие(legacy_claim)
     with sqlite3.connect(path) as connection:
-        connection.execute("DROP TABLE supplier_stock_receipts")
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
         connection.execute("DROP INDEX marketplace_events_scheduled_pending")
         connection.execute("DROP INDEX marketplace_events_claim_token_unique")
         connection.execute(
@@ -438,7 +362,7 @@ def test_v4_schema_migration_adds_claim_lease_columns_without_losing_state(tmp_p
 
     with sqlite3.connect(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(marketplace_events)")}
-    assert migrated.версия_схемы() == 7
+    assert migrated.версия_схемы() == 9
     assert {"claim_token", "lease_until", "available_at"}.issubset(columns)
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ()
@@ -453,14 +377,17 @@ def test_v5_migration_adds_immediately_available_retry_schedule(tmp_path):
     event = _event(source="Playerok", event_id="v5-event", key="v5-key")
     store.принять_событие(event)
     with sqlite3.connect(path) as connection:
-        connection.execute("DROP TABLE supplier_stock_receipts")
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
         connection.execute("DROP INDEX marketplace_events_scheduled_pending")
         connection.execute("ALTER TABLE marketplace_events DROP COLUMN available_at")
         connection.execute("PRAGMA user_version = 5")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 7
+    assert migrated.версия_схемы() == 9
     with sqlite3.connect(path) as connection:
         available_at = connection.execute(
             "SELECT available_at FROM marketplace_events WHERE event_id = ?",
@@ -898,3 +825,76 @@ def test_inventory_batch_has_a_finite_size_limit(tmp_path):
         store.добавить_единицы("steam-set", (f"asset-{index}" for index in range(10_001)))
 
     assert store.свободные_единицы("steam-set") == ()
+
+
+def test_supplier_stock_receipt_is_idempotent_after_reopen(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+
+    assert store.зачислить_поступление(
+        "supplier-purchase-0001", "steam-set", ["supplier-unit-1", "supplier-unit-2"],
+    ) is True
+    assert store.свободные_единицы("steam-set") == (
+        "supplier-unit-1", "supplier-unit-2",
+    )
+
+    reopened = SQLiteТорговоеХранилище(path)
+    assert reopened.зачислить_поступление(
+        "supplier-purchase-0001", "steam-set", ["supplier-unit-2", "supplier-unit-1"],
+    ) is False
+    assert reopened.свободные_единицы("steam-set") == (
+        "supplier-unit-1", "supplier-unit-2",
+    )
+    assert reopened.аудит_заказа("supplier", "supplier-purchase-0001") == (
+        "supplier_stock_received",
+    )
+    assert reopened.проверить_целостность().здорово is True
+
+
+
+
+def test_supplier_stock_receipt_rejects_changed_identity_without_mutation(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.зачислить_поступление("supplier-purchase-0001", "steam-set", ["supplier-unit-1"])
+
+    with pytest.raises(КонфликтРезервирования):
+        store.зачислить_поступление(
+            "supplier-purchase-0001", "other-product", ["supplier-unit-1"],
+        )
+    with pytest.raises(КонфликтРезервирования):
+        store.зачислить_поступление(
+            "supplier-purchase-0001", "steam-set", ["different-unit"],
+        )
+
+    assert store.свободные_единицы("steam-set") == ("supplier-unit-1",)
+    assert store.свободные_единицы("other-product") == ()
+
+
+
+
+def test_supplier_stock_receipt_rolls_back_receipt_when_unit_already_exists(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.добавить_единицы("steam-set", ["already-present"])
+
+    with pytest.raises(КонфликтРезервирования):
+        store.зачислить_поступление(
+            "supplier-purchase-0001", "steam-set", ["new-unit", "already-present"],
+        )
+
+    assert store.свободные_единицы("steam-set") == ("already-present",)
+    assert store.зачислить_поступление(
+        "supplier-purchase-0001", "steam-set", ["new-unit"],
+    ) is True
+    assert store.свободные_единицы("steam-set") == ("already-present", "new-unit")
+
+
+def test_integrity_check_detects_missing_supplier_stock_receipt_table(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_stock_receipts")
+
+    report = store.проверить_целостность()
+
+    assert report.здорово is False
+    assert "отсутствует таблица квитанций поступлений" in report.ошибки

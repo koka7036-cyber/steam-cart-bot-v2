@@ -9,6 +9,7 @@ import re
 import sqlite3
 import time
 from typing import Callable
+from uuid import uuid4
 
 from supplier_purchase import (
     ДействиеВосстановления,
@@ -57,6 +58,9 @@ class ЗаписьЖурналаЗакупки:
     заказ_id: str | None = field(repr=False)
     состояние: СостояниеЖурналаЗакупок
     обновлено_в: float
+    последний_запрос_в: float | None
+    аренда_запроса_до: float
+    последняя_попытка_в: float | None = None
 
 
 class SQLiteЖурналЗакупок:
@@ -124,7 +128,10 @@ class SQLiteЖурналЗакупок:
                             'prepared', 'processing', 'recovering', 'delivered', 'failed', 'refunded'
                         )),
                         updated_at REAL NOT NULL,
-                        last_attempt_at REAL
+                        last_attempt_at REAL,
+                        last_request_at REAL,
+                        request_lease_until REAL NOT NULL DEFAULT 0,
+                        request_token TEXT
                     )"""
                 )
                 connection.execute("PRAGMA user_version = 2")
@@ -135,14 +142,22 @@ class SQLiteЖурналЗакупок:
                         "PRAGMA table_info(supplier_purchase_operations)"
                     ).fetchall()
                 }
-                if "last_attempt_at" not in columns:
-                    connection.execute(
-                        "ALTER TABLE supplier_purchase_operations ADD COLUMN last_attempt_at REAL"
-                    )
-                    connection.execute(
-                        """UPDATE supplier_purchase_operations SET last_attempt_at = updated_at
-                           WHERE state IN ('processing', 'recovering')"""
-                    )
+                if not columns:
+                    raise ValueError("Схема журнала закупок неполная")
+                for name, statement in (
+                    ("last_attempt_at", "ADD COLUMN last_attempt_at REAL"),
+                    ("last_request_at", "ADD COLUMN last_request_at REAL"),
+                    ("request_lease_until", "ADD COLUMN request_lease_until REAL NOT NULL DEFAULT 0"),
+                    ("request_token", "ADD COLUMN request_token TEXT"),
+                ):
+                    if name not in columns:
+                        connection.execute(
+                            f"ALTER TABLE supplier_purchase_operations {statement}"
+                        )
+                connection.execute(
+                    "UPDATE supplier_purchase_operations SET last_attempt_at = updated_at "
+                    "WHERE last_attempt_at IS NULL AND state IN ('processing', 'recovering')"
+                )
                 connection.execute("PRAGMA user_version = 2")
                 version = 2
             if version != 2 or connection.execute(
@@ -173,6 +188,7 @@ class SQLiteЖурналЗакупок:
             row["unit_price_kopeks"], row["max_total_kopeks"],
             row["quoted_total_kopeks"], row["client_order_id"],
             row["provider_order_id"], state, row["updated_at"],
+            row["last_request_at"], row["request_lease_until"], row["last_attempt_at"],
         )
 
     def зарегистрировать(self, план: ПланЗакупки) -> ЗаписьЖурналаЗакупки:
@@ -267,6 +283,66 @@ class SQLiteЖурналЗакупок:
             client_order_id=record.client_order_id,
         )
 
+    def обновить(
+        self,
+        ключ_идемпотентности: str,
+        *,
+        состояние: СостояниеЗакупки,
+        заказ_id: str | None = None,
+    ) -> bool:
+        """Сохранить ответ/неопределённость; выдача и её данные сюда не передаются."""
+        if not isinstance(ключ_идемпотентности, str) or not _КЛЮЧ.fullmatch(ключ_идемпотентности):
+            raise ValueError("Некорректный ключ операции закупки")
+        if not isinstance(состояние, СостояниеЗакупки):
+            raise ValueError("Некорректное состояние заказа поставщика")
+        if заказ_id is not None and (
+            not isinstance(заказ_id, str) or not _ИД_ПОСТАВЩИКА.fullmatch(заказ_id)
+        ):
+            raise ValueError("Некорректный ID заказа поставщика")
+
+        connection = self._подключиться()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM supplier_purchase_operations WHERE idempotency_key = ?",
+                (ключ_идемпотентности,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Операция закупки не найдена в журнале")
+            try:
+                previous = СостояниеЖурналаЗакупок(row["state"])
+            except ValueError:
+                raise КонфликтЗакупки("Состояние журнала неизвестно; операция заблокирована") from None
+            previous_api_state = (
+                None if previous is СостояниеЖурналаЗакупок.ПОДГОТОВЛЕНА
+                else СостояниеЗакупки(previous.value)
+            )
+            if previous_api_state is not None and not проверить_переход(previous_api_state, состояние):
+                raise КонфликтЗакупки("Недопустимый переход состояния закупки")
+            current_provider_id = row["provider_order_id"]
+            if current_provider_id is not None and заказ_id is not None and current_provider_id != заказ_id:
+                raise КонфликтЗакупки("ID заказа поставщика уже закреплён за операцией")
+            selected_provider_id = current_provider_id or заказ_id
+            if previous.value == состояние.value and selected_provider_id == current_provider_id:
+                connection.commit()
+                return False
+            try:
+                connection.execute(
+                    """UPDATE supplier_purchase_operations
+                       SET state = ?, provider_order_id = ?, updated_at = ?
+                       WHERE idempotency_key = ?""",
+                    (состояние.value, selected_provider_id, self._сейчас(), ключ_идемпотентности),
+                )
+            except sqlite3.IntegrityError:
+                raise КонфликтЗакупки("ID поставщика уже закреплён за другой операцией") from None
+            connection.commit()
+            return True
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def начать_попытку(
         self, ключ_идемпотентности: str, *, проверка_выданного: bool = False,
     ) -> ДействиеВосстановления:
@@ -343,63 +419,74 @@ class SQLiteЖурналЗакупок:
         finally:
             connection.close()
 
-    def обновить(
+
+    def занять_попытку(
         self,
         ключ_идемпотентности: str,
         *,
-        состояние: СостояниеЗакупки,
-        заказ_id: str | None = None,
-    ) -> bool:
-        """Сохранить ответ/неопределённость; выдача и её данные сюда не передаются."""
+        минимальный_интервал_сек: float,
+        срок_аренды_сек: float = 60.0,
+    ) -> str:
+        """Атомарно ограничить частоту и исключить параллельные API-вызовы."""
         if not isinstance(ключ_идемпотентности, str) or not _КЛЮЧ.fullmatch(ключ_идемпотентности):
             raise ValueError("Некорректный ключ операции закупки")
-        if not isinstance(состояние, СостояниеЗакупки):
-            raise ValueError("Некорректное состояние заказа поставщика")
-        if заказ_id is not None and (
-            not isinstance(заказ_id, str) or not _ИД_ПОСТАВЩИКА.fullmatch(заказ_id)
+        for value, name, maximum in (
+            (минимальный_интервал_сек, "Минимальный интервал", 3600),
+            (срок_аренды_сек, "Срок аренды", 300),
         ):
-            raise ValueError("Некорректный ID заказа поставщика")
+            if (
+                isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0 or value > maximum
+            ):
+                raise ValueError(f"{name} имеет недопустимое значение")
+        if срок_аренды_сек < 5:
+            raise ValueError("Срок аренды должен быть не меньше 5 секунд")
 
         connection = self._подключиться()
+        token = uuid4().hex
         try:
             connection.execute("BEGIN IMMEDIATE")
+            now = self._сейчас()
             row = connection.execute(
-                "SELECT * FROM supplier_purchase_operations WHERE idempotency_key = ?",
+                "SELECT last_request_at, request_lease_until FROM supplier_purchase_operations "
+                "WHERE idempotency_key = ?",
                 (ключ_идемпотентности,),
             ).fetchone()
             if row is None:
                 raise KeyError("Операция закупки не найдена в журнале")
-            try:
-                previous = СостояниеЖурналаЗакупок(row["state"])
-            except ValueError:
-                raise КонфликтЗакупки("Состояние журнала неизвестно; операция заблокирована") from None
-            previous_api_state = (
-                None if previous is СостояниеЖурналаЗакупок.ПОДГОТОВЛЕНА
-                else СостояниеЗакупки(previous.value)
+            if row["request_lease_until"] > now:
+                raise КонфликтЗакупки("Запрос к поставщику уже выполняется")
+            last_request_at = row["last_request_at"]
+            allowed_at = (last_request_at or 0) + float(минимальный_интервал_сек)
+            if last_request_at is not None and now < allowed_at:
+                raise КонфликтЗакупки("Не выдержан минимальный интервал опроса поставщика")
+            connection.execute(
+                "UPDATE supplier_purchase_operations SET last_request_at = ?, "
+                "request_lease_until = ?, request_token = ? WHERE idempotency_key = ?",
+                (now, now + float(срок_аренды_сек), token, ключ_идемпотентности),
             )
-            if previous_api_state is not None and not проверить_переход(previous_api_state, состояние):
-                raise КонфликтЗакупки("Недопустимый переход состояния закупки")
-            current_provider_id = row["provider_order_id"]
-            if current_provider_id is not None and заказ_id is not None and current_provider_id != заказ_id:
-                raise КонфликтЗакупки("ID заказа поставщика уже закреплён за операцией")
-            selected_provider_id = current_provider_id or заказ_id
-            if previous.value == состояние.value and selected_provider_id == current_provider_id:
-                connection.commit()
-                return False
-            try:
-                connection.execute(
-                    """UPDATE supplier_purchase_operations
-                       SET state = ?, provider_order_id = ?, updated_at = ?
-                       WHERE idempotency_key = ?""",
-                    (состояние.value, selected_provider_id, self._сейчас(), ключ_идемпотентности),
-                )
-            except sqlite3.IntegrityError:
-                raise КонфликтЗакупки("ID поставщика уже закреплён за другой операцией") from None
             connection.commit()
-            return True
+            return token
         except Exception:
             connection.rollback()
             raise
+        finally:
+            connection.close()
+
+    def освободить_попытку(self, ключ_идемпотентности: str, token: str) -> bool:
+        """Снять только собственную аренду; устаревший worker не освобождает чужую."""
+        if not isinstance(ключ_идемпотентности, str) or not _КЛЮЧ.fullmatch(ключ_идемпотентности):
+            raise ValueError("Некорректный ключ операции закупки")
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token):
+            raise ValueError("Некорректный token аренды запроса")
+        connection = self._подключиться()
+        try:
+            cursor = connection.execute(
+                "UPDATE supplier_purchase_operations SET request_lease_until = 0, request_token = NULL "
+                "WHERE idempotency_key = ? AND request_token = ?",
+                (ключ_идемпотентности, token),
+            )
+            return cursor.rowcount == 1
         finally:
             connection.close()
 
