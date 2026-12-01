@@ -187,16 +187,21 @@ def test_v6_schema_migration_preserves_inventory_and_creates_import_journal(tmp_
     reserve = store.создать(Заказ("Тест", "v6-order", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН,
                                  "test:v6-order"), 1)
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
         connection.execute("DROP TABLE supplier_inventory_import_units")
         connection.execute("DROP TABLE supplier_inventory_imports")
         connection.execute("PRAGMA user_version = 6")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 7
+    assert migrated.версия_схемы() == 8
     assert migrated.свободные_единицы("steam-set") == ("reserved-asset",)
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True
     with sqlite3.connect(path) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"supplier_inventory_imports", "supplier_inventory_import_units"}.issubset(tables)
+    assert {
+        "supplier_inventory_imports", "supplier_inventory_import_units",
+        "supplier_delivery_materials",
+    }.issubset(tables)
