@@ -24,6 +24,7 @@ class ХранилищеInbox(Protocol):
     ) -> bool: ...
     def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool: ...
     def принять_оплаченный_заказ(self, заказ: Заказ) -> bool: ...
+    def синхронизировать_терминальный_статус_без_резерва(self, заказ: Заказ) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,23 @@ class PlayerokInboxConsumer:
                     and event.тип in {"item_paid:paid", "new_deal:paid", "deal_status_changed:paid"}
                 ):
                     self._store.принять_оплаченный_заказ(projection.заказ)
+                elif (
+                    self._принимать_оплаченные_заказы
+                    and projection.заказ.состояние in {
+                        СостояниеЗаказа.ОТМЕНЁН,
+                        СостояниеЗаказа.ВОЗВРАТ,
+                        СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА,
+                    }
+                    and event.тип in {
+                        "deal_rolled_back:rolled_back",
+                        "deal_status_changed:rolled_back",
+                        "deal_has_problem:problem",
+                        "deal_problem_resolved:problem_resolved",
+                        "deal_status_changed:problem",
+                        "deal_status_changed:problem_resolved",
+                    }
+                ):
+                    self._store.синхронизировать_терминальный_статус_без_резерва(projection.заказ)
                 if not self._store.сохранить_снимок_заказа(
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,

@@ -53,6 +53,30 @@ def test_paid_order_intake_rejects_non_paid_or_conflicting_identity(tmp_path):
         store.принять_оплаченный_заказ(conflicting)
 
 
+def test_terminal_marketplace_status_updates_only_unreserved_order(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    paid = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    refunded = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ВОЗВРАТ, "Playerok:deal-1")
+    assert store.принять_оплаченный_заказ(paid) is True
+
+    assert store.синхронизировать_терминальный_статус_без_резерва(refunded) is True
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert store.синхронизировать_терминальный_статус_без_резерва(refunded) is True
+
+
+def test_terminal_marketplace_status_refuses_order_with_any_reservation(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.добавить_единицы("steam-set", ["asset-1"])
+    paid = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    refunded = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ВОЗВРАТ, "Playerok:deal-1")
+    store.зарезервировать(paid, "reserve-1", 1)
+
+    with pytest.raises(КонфликтРезервирования):
+        store.синхронизировать_терминальный_статус_без_резерва(refunded)
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+    assert store.получить_резерв("reserve-1").состояние is СостояниеРезерва.СОЗДАН
+
+
 def test_reservation_is_atomic_persistent_and_audited(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)

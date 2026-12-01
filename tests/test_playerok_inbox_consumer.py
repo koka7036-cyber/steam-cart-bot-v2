@@ -84,6 +84,54 @@ def test_consumer_can_explicitly_ingest_paid_order_without_reserving_or_deliveri
     assert store.свободные_единицы("cards-1") == ()
 
 
+def test_consumer_syncs_rollback_to_unreserved_operational_order(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    paid = Заказ("Playerok", "deal-1", "cards-1", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    store.принять_оплаченный_заказ(paid)
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+
+    result = consumer.обработать(1)
+
+    assert result.завершено == 1
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+
+
+def test_consumer_sends_rollback_for_reserved_order_to_manual_review(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ["unit-1"])
+    paid = Заказ("Playerok", "deal-1", "cards-1", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    store.зарезервировать(paid, "reserve-1", 1)
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.завершено, result.ручная_проверка) == (0, 1)
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+    assert store.получить_резерв("reserve-1").состояние.value == "reserved"
+    assert store.свободные_единицы("cards-1") == ()
+
+
 def test_consumer_processes_playerok_receipts_through_injected_task_queue(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)

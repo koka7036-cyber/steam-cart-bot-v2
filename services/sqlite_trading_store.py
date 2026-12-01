@@ -1198,6 +1198,60 @@ class SQLiteТорговоеХранилище:
             )
             return True
 
+    def синхронизировать_терминальный_статус_без_резерва(self, заказ: Заказ) -> bool:
+        """Обновить статус принятого заказа только до любого резерва/выдачи."""
+        допустимые = {
+            СостояниеЗаказа.ОТМЕНЁН,
+            СостояниеЗаказа.ВОЗВРАТ,
+            СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА,
+        }
+        if not isinstance(заказ, Заказ) or заказ.состояние not in допустимые:
+            raise КонфликтРезервирования("Для синхронизации разрешён только конечный статус заказа")
+        for value, label, maximum in (
+            (заказ.площадка, "Площадка заказа", 256),
+            (заказ.идентификатор, "Идентификатор заказа", 256),
+            (заказ.товар_id, "Идентификатор товара", 256),
+            (заказ.ключ_идемпотентности, "Ключ идемпотентности", 512),
+        ):
+            _идентификатор(value, label, maximum=maximum)
+        with self._транзакция(запись=True) as connection:
+            existing = connection.execute(
+                "SELECT product_id, quantity, idempotency_key, state FROM orders "
+                "WHERE platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if existing is None:
+                return True
+            if (existing["product_id"], existing["quantity"], existing["idempotency_key"]) != (
+                заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности,
+            ):
+                raise КонфликтРезервирования("Терминальное событие расходится с идентичностью заказа")
+            previous = СостояниеЗаказа(existing["state"])
+            if previous is заказ.состояние:
+                return True
+            if previous is not СостояниеЗаказа.ОПЛАЧЕН:
+                raise КонфликтРезервирования("Изменение статуса разрешено только для ещё не обработанного заказа")
+            reserved = connection.execute(
+                "SELECT 1 FROM reservations WHERE order_platform = ? AND order_id = ? LIMIT 1",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            attempted = connection.execute(
+                "SELECT 1 FROM delivery_attempts WHERE order_platform = ? AND order_id = ? LIMIT 1",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if reserved is not None or attempted is not None:
+                raise КонфликтРезервирования("У заказа уже был резерв или запуск выдачи; нужна ручная проверка")
+            connection.execute(
+                "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
+                (заказ.состояние.value, заказ.площадка, заказ.идентификатор),
+            )
+            self._аудит(
+                connection, заказ.площадка, заказ.идентификатор,
+                "marketplace_terminal_status_synced",
+                {"from": previous.value, "to": заказ.состояние.value},
+            )
+            return True
+
     def получить_снимок_заказа(self, площадка: str, заказ_id: str) -> СнимокЗаказа | None:
         """Возвращает внешний снимок; operational orders и склад не затрагиваются."""
         safe_platform = _идентификатор(площадка, "Площадка")
