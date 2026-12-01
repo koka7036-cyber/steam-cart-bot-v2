@@ -23,4 +23,5 @@
 - [x] Реализовать явную привязку к LittleFox product ID и ID схемы; количество ограничить одной единицей.
 - [x] Проверить профиль decoder/vault/inventory/purchase/HTTP fake: 71 passed.
 - [x] Запустить полный набор: 2 016 passed, 2 skipped; compileall, pyflakes целевых файлов и `git diff --check` прошли.
-- [x] Обновить документацию; осталось создать commit, push и Draft PR в интеграционную ветку.
+- [x] Обновить документацию, создать commit `0d74074`, отправить ветку и открыть Draft PR #159 в интеграционную ветку.
+- [ ] Проверить GitHub Actions для Python 3.11/3.12 и обновить PR после результатов CI.
