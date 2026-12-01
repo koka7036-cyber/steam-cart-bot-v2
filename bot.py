@@ -5104,12 +5104,51 @@ def _collect_store_status_snapshot(*, steam_session_valid=None):
             )
         except Exception:
             queue_errors = 1
+    available_sets, funpay_order_rows = _collect_verified_dashboard_counts()
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,
         ошибки=queue_errors,
         сводка_очереди=queue_summary,
+        доступные_сеты=available_sets,
+        записи_заказов_funpay=funpay_order_rows,
     )
+
+
+def _collect_verified_dashboard_counts():
+    """Вернуть только проверенные агрегаты; повреждённые или устаревшие данные — None."""
+    available_sets = None
+    funpay_order_rows = None
+    ledger = None
+    try:
+        if os.path.isfile(FP_ORDERS_FILE):
+            with funpay_orders_lock:
+                ledger = load_funpay_orders()
+            funpay_order_rows = len(ledger["orders"])
+    except (OSError, TypeError, ValueError, KeyError):
+        ledger = None
+        funpay_order_rows = None
+
+    try:
+        if ledger is None or not os.path.isfile(CACHE_FILE) or not os.path.isfile(DB_FILE):
+            return available_sets, funpay_order_rows
+        cache = load_json(CACHE_FILE, None)
+        if not isinstance(cache, dict) or inventory_cache_freshness_error(cache):
+            return available_sets, funpay_order_rows
+        count_available_sets(cache)  # Reject malformed and duplicate asset IDs before projection.
+        db = load_json_for_update(DB_FILE, None)
+        if not isinstance(db, dict) or not isinstance(db.get("vouchers"), dict):
+            return available_sets, funpay_order_rows
+        filtered = apply_reserved_assets_to_cache(
+            cache,
+            orders=ledger["orders"],
+            vouchers=db["vouchers"],
+            consumed_asset_ids=ledger.get("consumed_asset_ids", []),
+        )
+        available_sets, _details = count_available_sets(filtered)
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        available_sets = None
+    return available_sets, funpay_order_rows
 
 
 @bot.message_handler(commands=["status"])
@@ -5159,6 +5198,8 @@ def status_cmd(message):
         f"Версия программы: <code>{html.escape(revision_text)}</code>\n"
         f"Steam: {steam_status}; логин {'задан' if STEAM_LOGIN else 'не задан'}\n"
         f"Кэш склада: {cache_status}\n"
+        f"Доступные полные Steam-сеты: {status_snapshot.доступные_сеты if status_snapshot.доступные_сеты is not None else 'не подтверждено'}\n"
+        f"Записи в журнале заказов FunPay: {status_snapshot.записи_заказов_funpay if status_snapshot.записи_заказов_funpay is not None else 'не подтверждено'}\n"
         f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; ключ {'настроен' if str(cfg.get('golden_key', '')).strip() else 'не задан'}\n"
         f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}\n"
         f"Очередь ядра Playerok: {queue_status}\n"

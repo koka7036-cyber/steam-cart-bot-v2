@@ -97,3 +97,25 @@ def test_queue_breakdown_rejects_negative_and_boolean_counts():
         СводкаОчереди(готово=0, отложено=-1, обрабатывается=0, ручная_проверка=0)
     with pytest.raises(ValueError):
         СводкаОчереди(готово=True, отложено=0, обрабатывается=0, ручная_проверка=0)
+
+
+@pytest.mark.parametrize("value", [-1, True, 1.5])
+def test_store_status_rejects_invalid_verified_aggregates(value):
+    with pytest.raises(ValueError, match="счётчики магазина"):
+        собрать_снимок_магазина(
+            funpay_online=False,
+            steam_session_valid=False,
+            доступные_сеты=value,
+        )
+
+
+def test_store_status_accepts_explicitly_verified_inventory_and_funpay_ledger_counts():
+    snapshot = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=False,
+        доступные_сеты=5,
+        записи_заказов_funpay=12,
+    )
+
+    assert snapshot.доступные_сеты == 5
+    assert snapshot.записи_заказов_funpay == 12

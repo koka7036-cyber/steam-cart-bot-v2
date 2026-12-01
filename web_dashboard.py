@@ -51,6 +51,8 @@ _HTML = """<!doctype html>
       <p>Общий статус: <strong id="общий-статус"></strong></p>
       <p>Задач в очереди: <strong id="очередь"></strong>; ошибок: <strong id="ошибки"></strong></p>
       <p id="сводка-очереди">Сводка очереди Playerok: не подтверждена.</p>
+      <p>Доступные полные Steam-сеты: <strong id="доступные-сеты">не подтверждено</strong></p>
+      <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
     </div>
@@ -88,6 +90,8 @@ form.addEventListener('submit', async (event) => {
     document.querySelector('#общий-статус').textContent = data.состояние;
     document.querySelector('#очередь').textContent = renderCount(data.очередь);
     document.querySelector('#ошибки').textContent = renderCount(data.ошибки);
+    document.querySelector('#доступные-сеты').textContent = renderCount(data.доступные_сеты);
+    document.querySelector('#заказы-funpay').textContent = renderCount(data.записи_заказов_funpay);
     const queue = data.сводка_очереди;
     document.querySelector('#сводка-очереди').textContent = queue
       ? `Очередь Playerok: готово ${queue.готово}, отложено ${queue.отложено}, ` +
@@ -211,6 +215,8 @@ def создать_сервер(
                     "состояние": snapshot.состояние.value,
                     "очередь": snapshot.очередь,
                     "ошибки": snapshot.ошибки,
+                    "доступные_сеты": snapshot.доступные_сеты,
+                    "записи_заказов_funpay": snapshot.записи_заказов_funpay,
                     "сводка_очереди": (
                         None
                         if snapshot.сводка_очереди is None

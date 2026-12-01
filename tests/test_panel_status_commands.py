@@ -208,6 +208,29 @@ def test_status_command_renders_read_only_diagnostics(monkeypatch):
     bot.status_cmd(_message("/status"))
     assert outputs and "Диагностика магазина" in outputs[-1]
     assert "Read-only" in outputs[-1]
+    assert "Доступные полные Steam-сеты: не подтверждено" in outputs[-1]
+    assert "Записи в журнале заказов FunPay: не подтверждено" in outputs[-1]
+
+
+def test_verified_dashboard_aggregates_require_fresh_valid_sources(monkeypatch):
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: True)
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: {"orders": {"a": {}, "b": {}}, "consumed_asset_ids": []})
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"games": {"fresh": {"card": ["1"]}}})
+    monkeypatch.setattr(bot, "load_json_for_update", lambda filename, default: {"vouchers": {}})
+    monkeypatch.setattr(bot, "inventory_cache_freshness_error", lambda _cache: None)
+    monkeypatch.setattr(bot, "apply_reserved_assets_to_cache", lambda cache, **_kwargs: cache)
+    monkeypatch.setattr(bot, "count_available_sets", lambda _cache: (3, ()))
+
+    assert bot._collect_verified_dashboard_counts() == (3, 2)
+
+
+def test_dashboard_aggregates_fail_closed_for_stale_inventory_but_keep_ledger_count(monkeypatch):
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: True)
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: {"orders": {"a": {}}, "consumed_asset_ids": []})
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"games": {}, "updated_at": 1})
+    monkeypatch.setattr(bot, "inventory_cache_freshness_error", lambda _cache: "устарел")
+
+    assert bot._collect_verified_dashboard_counts() == (None, 1)
 
 
 def test_status_command_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):

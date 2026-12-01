@@ -53,6 +53,8 @@ class СнимокСостояния:
     очередь: int | None = None
     ошибки: int | None = None
     сводка_очереди: СводкаОчереди | None = None
+    доступные_сеты: int | None = None
+    записи_заказов_funpay: int | None = None
 
     def __post_init__(self) -> None:
         names = [item.имя for item in self.компоненты]
@@ -68,6 +70,11 @@ class СнимокСостояния:
                 continue
             if isinstance(field, bool) or not isinstance(field, int) or field < 0:
                 raise ValueError("счётчики должны быть неотрицательными целыми")
+        for field in (self.доступные_сеты, self.записи_заказов_funpay):
+            if field is None:
+                continue
+            if isinstance(field, bool) or not isinstance(field, int) or field < 0:
+                raise ValueError("счётчики магазина должны быть неотрицательными целыми")
 
     @property
     def состояние(self) -> Состояние:
@@ -87,11 +94,16 @@ def собрать_снимок(
     очередь: int | None = None,
     ошибки: int | None = None,
     сводка_очереди: СводкаОчереди | None = None,
+    доступные_сеты: int | None = None,
+    записи_заказов_funpay: int | None = None,
 ) -> СнимокСостояния:
     """Собрать snapshot без сетевых запросов и изменения runtime-состояния."""
     if сводка_очереди is not None and очередь is None:
         очередь = сводка_очереди.всего
-    return СнимокСостояния(tuple(компоненты), очередь, ошибки, сводка_очереди)
+    return СнимокСостояния(
+        tuple(компоненты), очередь, ошибки, сводка_очереди,
+        доступные_сеты, записи_заказов_funpay,
+    )
 
 
 def собрать_снимок_магазина(
@@ -101,6 +113,8 @@ def собрать_снимок_магазина(
     очередь: int | None = None,
     ошибки: int | None = None,
     сводка_очереди: СводкаОчереди | None = None,
+    доступные_сеты: int | None = None,
+    записи_заказов_funpay: int | None = None,
 ) -> СнимокСостояния:
     """Единообразно собрать read-only статус для Telegram и Web Dashboard.
 
@@ -125,4 +139,6 @@ def собрать_снимок_магазина(
         очередь=очередь,
         ошибки=ошибки,
         сводка_очереди=сводка_очереди,
+        доступные_сеты=доступные_сеты,
+        записи_заказов_funpay=записи_заказов_funpay,
     )

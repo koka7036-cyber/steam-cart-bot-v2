@@ -1,5 +1,15 @@
 # Тестирование Steam Cart Bot
 
+## Общий read-only статус Telegram и Web
+
+Профиль снимка состояния, локального Web API и Telegram-команды `/status`:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_panel_status_commands.py
+```
+
+Проверяются сериализация агрегатов, безопасная подпись счётчика FunPay ledger, fail-closed результат для устаревшего склада и русский интерфейс. Текущий результат целевого профиля: 82 passed; полный набор Python 3.12: 1 930 passed, 2 skipped. Проверки используют синтетические данные; production runtime и торговые действия не запускались.
+
 ## Локальный запуск
 
 Используйте Python из локального окружения проекта:
