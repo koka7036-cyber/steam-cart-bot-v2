@@ -3,11 +3,18 @@
 > Актуальный live-срез: 2026-12-01. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
+## GitHub Security CI — 2026-12-01
+
+- PR #161 добавил CodeQL для Python, Dependency Review и расписание обновлений pip/GitHub Actions через Dependabot; изменения объединены в интеграционную ветку коммитом `1764fa5`.
+- Post-merge GitHub Actions для `1764fa5` завершились успешно: runs `46659610682`, `46659610900`, `46659622724`, `46659622850` и `46659622881`; проверки Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+- Secret Scanning, push protection и Dependabot security updates включены в настройках репозитория; на момент проверки открытых secret- и Dependabot-alerts не обнаружено. CodeQL и Dependency Review выполняются для PR; расписания CodeQL и Dependabot version updates зависят от нахождения workflow/configuration в default branch.
+- Изменения находятся в `codex/publish-local-changes-2026-11-30`. PR #132 остаётся Draft к `main`; `main` не изменялась. Branch protection для `main` не настроена, обязательные CI checks не включены.
+
 ## Dashboard + Supplier SDK integration — 2026-12-01
 
 - Read-only web dashboard объединён с Supplier SDK; общий SQLite store имеет схему v9 с обоими видами идемпотентных поступлений, импортом поставок и шифрованным материалом.
 - Проверены переходы от двух вариантов схемы v7. Журнал LittleFox совмещает durable cooldown с арендой запроса и fencing; клиент не подключён к runtime, закупка выключена.
-- Полная локальная регрессия до decoder LittleFox: 2 006 passed, 2 skipped. PR #146, #156 и #159 объединены в `codex/publish-local-changes-2026-11-30`; PR #159 завершился merge commit `90bd3cd`. Post-merge runs 46654861547 и 46654870626 прошли на Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke. `main` не менялась; PR #132 остаётся Draft к `main`.
+- Полная локальная регрессия до decoder LittleFox: 2 006 passed, 2 skipped. PR #146, #156 и #159 объединены в `codex/publish-local-changes-2026-11-30`; PR #159 завершился merge commit `90bd3cd`. Post-merge runs 46654861547 и 46654870626 прошли на Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke.
 - Защищённый decoder сверяет поставщика, внешний товар и ID схемы до разбора. `ДекодерПоставкиLittleFox` сохраняет подтверждённую строку `delivery_data` целиком как одну складскую единицу только при quantity=1. Для quantity > 1 форматное разделение не документировано и импорт отклоняется. Профиль decoder/vault/import/purchase/HTTP fake: 71 passed; полный набор Python 3.12: 2 016 passed, 2 skipped; `compileall`, `pyflakes` и `git diff --check` прошли. Decoder и vault не подключены к runtime.
 - Проверка и восстановление офлайн-копии теперь валидируют SQLite `integrity_check` и `foreign_key_check` до публикации; повреждённый архив не создаёт конечный каталог. Профиль — 15 passed, полный набор Python 3.12 — 2 008 passed, 2 skipped; `compileall`, `pyflakes` и `git diff --check` прошли. Python 3.11 локально недоступен; production-копии не использовались.
 
