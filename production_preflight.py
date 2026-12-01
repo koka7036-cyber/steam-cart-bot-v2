@@ -25,6 +25,7 @@ REQUIRED_RUNTIME_FILES = (
     "offline_recovery.py",
     "operation_guard.py",
     "order_parser.py",
+    "playerok_inbox.py",
     "playerok_monitor.py",
     "playerok_orders.py",
     "production_preflight.py",

@@ -693,6 +693,9 @@ delivery_transport_condition = threading.Condition()
 delivery_transports_stopping = False
 active_delivery_transports = 0
 playerok_orders_lock = SharedThreadLock(SHARED_DATA_LOCK)
+playerok_inbox_lock = InterProcessFileLock(
+    os.path.join(DATA_DIR, ".playerok-inbox.lock"), timeout=15.0
+)
 playerok_monitor = None
 
 def get_fp_session():
@@ -948,6 +951,8 @@ from playerok_orders import (
     upsert_deal,
 )
 from playerok_monitor import PlayerokMonitor
+from playerok_inbox import drain_pending as drain_playerok_pending
+from playerok_inbox import enqueue_and_drain as enqueue_and_drain_playerok_event
 
 
 def load_funpay_orders():
@@ -4020,6 +4025,26 @@ def handle_playerok_monitor_status(status):
         logging.exception("Could not notify admin about Playerok monitor status")
 
 
+def queue_playerok_event(event):
+    """Durably queue each normalized event before passing it to the ledger handler."""
+    return enqueue_and_drain_playerok_event(
+        event,
+        PLAYEROK_ORDERS_FILE,
+        order_lock=playerok_orders_lock,
+        inbox_lock=playerok_inbox_lock,
+        handler=handle_playerok_event,
+    )
+
+
+def drain_playerok_pending_events():
+    return drain_playerok_pending(
+        PLAYEROK_ORDERS_FILE,
+        order_lock=playerok_orders_lock,
+        inbox_lock=playerok_inbox_lock,
+        handler=handle_playerok_event,
+    )
+
+
 def start_playerok_monitor():
     global playerok_monitor
     playerok_monitor = PlayerokMonitor(
@@ -4027,7 +4052,7 @@ def start_playerok_monitor():
         user_agent=os.getenv("PLAYEROK_USER_AGENT", ""),
         one_set_item_id=os.getenv("PLAYEROK_ITEM_1_SET_ID", ""),
         five_set_item_id=os.getenv("PLAYEROK_ITEM_5_SET_ID", ""),
-        on_event=handle_playerok_event,
+        on_event=queue_playerok_event,
         on_status=handle_playerok_monitor_status,
     )
     if os.getenv("PLAYEROK_TOKEN", "").strip():
@@ -4037,6 +4062,10 @@ def start_playerok_monitor():
         except Exception as exc:
             logging.error("Playerok ledger could not be read before monitor start (%s)", type(exc).__name__)
             playerok_monitor._set_status("error", error="LedgerUnavailable")
+            return
+        if not drain_playerok_pending_events():
+            logging.error("Playerok pending events could not be recovered; monitor was not started")
+            playerok_monitor._set_status("error", error="PendingEventRecoveryFailed")
             return
         playerok_monitor.start()
     else:

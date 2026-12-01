@@ -5,6 +5,7 @@ cookies, and buyer credentials must never be written to this ledger.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,12 @@ from typing import Any
 ACTIVE_INPUT_STATUSES = {"awaiting_trade_url", "manual_review", "needs_review"}
 FINAL_PLATFORM_STATUSES = {"confirmed", "rolled_back"}
 CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
+MAX_PENDING_EVENTS = 1000
+_PLAYEROK_EVENT_TYPES = {
+    "INITIAL_SYNC", "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT",
+    "DEAL_CONFIRMED", "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK",
+    "DEAL_HAS_PROBLEM", "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED",
+}
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
 _LOCK = RLock()
@@ -356,6 +363,128 @@ def _safe_timestamp(value: Any) -> int | None:
     return int(numeric)
 
 
+_ALLOWED_PENDING_EVENT_FIELDS = {
+    "event_type", "deal_id", "status", "item_id", "item_name", "chat_id",
+    "message_id", "sets", "has_trade_url", "is_initial_sync", "seen_at",
+}
+
+
+def _normalize_pending_event(event: Any) -> dict:
+    if not isinstance(event, dict) or set(event) - _ALLOWED_PENDING_EVENT_FIELDS:
+        raise ValueError("Invalid Playerok pending event fields")
+    event_type = event.get("event_type")
+    if not isinstance(event_type, str) or event_type not in _PLAYEROK_EVENT_TYPES:
+        raise ValueError("Invalid Playerok pending event type")
+    deal_id = _safe_id(event.get("deal_id"))
+    if event.get("deal_id") is not None and not deal_id:
+        raise ValueError("Invalid Playerok pending deal ID")
+    if event_type != "NEW_MESSAGE" and not deal_id:
+        raise ValueError("Playerok pending event has no deal ID")
+    item_id = _safe_id(event.get("item_id"))
+    chat_id = _safe_id(event.get("chat_id"))
+    message_id = _safe_id(event.get("message_id"))
+    for field, safe_value in (("item_id", item_id), ("chat_id", chat_id), ("message_id", message_id)):
+        if event.get(field) is not None and not safe_value:
+            raise ValueError(f"Invalid Playerok pending {field}")
+    raw_status = event.get("status") or event_type
+    status = normalize_platform_status(raw_status)
+    if status == "unknown" and event_type != "NEW_MESSAGE" and (
+        not isinstance(raw_status, str) or raw_status.strip().lower() != "unknown"
+    ):
+        raise ValueError("Invalid Playerok pending status")
+    sets = event.get("sets")
+    if sets is not None and not (isinstance(sets, int) and not isinstance(sets, bool) and sets in (1, 5)):
+        raise ValueError("Invalid Playerok pending quantity")
+    has_trade_url = event.get("has_trade_url", False)
+    is_initial_sync = event.get("is_initial_sync", False)
+    if not isinstance(has_trade_url, bool) or not isinstance(is_initial_sync, bool):
+        raise ValueError("Invalid Playerok pending event flags")
+    if has_trade_url and (not chat_id or not message_id):
+        raise ValueError("Playerok trade URL event has no message identity")
+    normalized = {
+        "event_type": event_type,
+        "deal_id": deal_id,
+        "status": status,
+        "item_id": item_id,
+        "item_name": _safe_text(event.get("item_name")),
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "sets": sets,
+        "has_trade_url": has_trade_url,
+        "is_initial_sync": is_initial_sync,
+    }
+    if event.get("seen_at") is not None:
+        seen_at = _safe_timestamp(event["seen_at"])
+        if seen_at is None:
+            raise ValueError("Invalid Playerok pending event timestamp")
+        normalized["seen_at"] = seen_at
+    return normalized
+
+
+def _pending_event_id(event: dict) -> str:
+    identity = {key: value for key, value in event.items() if key != "seen_at"}
+    payload = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _sanitize_pending_event(entry: Any) -> dict:
+    if not isinstance(entry, dict) or set(entry) != {"event_id", "event"}:
+        raise ValueError("Invalid Playerok pending event record")
+    event_id = entry.get("event_id")
+    if not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{64}", event_id):
+        raise ValueError("Invalid Playerok pending event ID")
+    event = _normalize_pending_event(entry.get("event"))
+    if event != entry["event"] or _pending_event_id(event) != event_id:
+        raise ValueError("Playerok pending event checksum mismatch")
+    return {"event_id": event_id, "event": event}
+
+
+def enqueue_pending_event(
+    ledger: dict,
+    event: dict,
+    *,
+    max_pending: int = MAX_PENDING_EVENTS,
+) -> tuple[str, bool]:
+    """Append one redacted, idempotent event to the ledger's durable inbox."""
+    normalized = _normalize_pending_event(event)
+    event_id = _pending_event_id(normalized)
+    pending = ledger.setdefault("pending_events", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok pending event queue")
+    safe_pending = [_sanitize_pending_event(entry) for entry in pending]
+    if any(entry["event_id"] == event_id for entry in safe_pending):
+        return event_id, False
+    if max_pending <= 0 or len(safe_pending) >= max_pending:
+        raise ValueError("Playerok pending event queue is full")
+    pending.append({"event_id": event_id, "event": normalized})
+    return event_id, True
+
+
+def peek_pending_event(ledger: dict) -> dict | None:
+    pending = ledger.get("pending_events", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok pending event queue")
+    if not pending:
+        return None
+    return _sanitize_pending_event(pending[0])
+
+
+def acknowledge_pending_event(ledger: dict, event_id: Any) -> bool:
+    if not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{64}", event_id):
+        raise ValueError("Invalid Playerok pending event ID")
+    pending = ledger.get("pending_events", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok pending event queue")
+    safe_pending = [_sanitize_pending_event(entry) for entry in pending]
+    for index, entry in enumerate(safe_pending):
+        if entry["event_id"] == event_id:
+            del pending[index]
+            if not pending:
+                ledger.pop("pending_events", None)
+            return True
+    return False
+
+
 _ALLOWED_FULFILLMENT = {
     "awaiting_trade_url", "manual_review", "needs_review", "awaiting_payment",
     "sent", "confirmed", "rolled_back", "problem", "problem_resolved", "unknown",
@@ -474,6 +603,15 @@ def _sanitize_ledger(data: Any) -> dict:
                 raise ValueError("Duplicate Playerok trade message ID")
             seen_messages.add(message_key)
         safe_data["unmatched_trade_messages"] = [dict(entry) for entry in unmatched]
+    if "pending_events" in data:
+        pending = data["pending_events"]
+        if not isinstance(pending, list) or len(pending) > MAX_PENDING_EVENTS:
+            raise ValueError("Invalid or oversized Playerok pending event queue")
+        safe_pending = [_sanitize_pending_event(entry) for entry in pending]
+        event_ids = [entry["event_id"] for entry in safe_pending]
+        if len(set(event_ids)) != len(event_ids):
+            raise ValueError("Duplicate Playerok pending event ID")
+        safe_data["pending_events"] = safe_pending
     return safe_data
 
 
@@ -486,7 +624,7 @@ def load_orders(path: str | os.PathLike[str] = "playerok_orders.json") -> dict:
         with target.open("r", encoding="utf-8") as handle:
             data = json.load(handle, object_pairs_hook=_unique_json_object)
         if isinstance(data, dict):
-            if set(data) - {"orders", "unmatched_trade_messages"}:
+            if set(data) - {"orders", "unmatched_trade_messages", "pending_events"}:
                 raise ValueError("Unknown Playerok ledger fields")
             orders = data.get("orders")
             if isinstance(orders, dict):
