@@ -36,6 +36,7 @@ _DEFAULT_USER_AGENT = (
 )
 _SYNC_INTERVAL_SECONDS = 300
 _SYNC_TIMEOUT_SECONDS = 60
+_SYNC_PAGE_SIZE = 24
 _LISTENER_CHECK_SECONDS = 30
 _RECONNECT_INITIAL_DELAY_SECONDS = 5
 _RECONNECT_MAX_DELAY_SECONDS = 300
@@ -403,13 +404,15 @@ class PlayerokMonitor:
             # a very old account cannot trigger a large scan during bot startup.
             for _ in range(5):
                 page = await account.get_deals(
-                    count=24,
+                    count=_SYNC_PAGE_SIZE,
                     statuses=[ItemDealStatuses.PAID, ItemDealStatuses.PENDING],
                     direction=ItemDealDirections.OUT,
                     after_cursor=cursor,
                 )
                 deals = _get(page, "deals")
                 if not isinstance(deals, list):
+                    return scanned, "IncompleteDealPage"
+                if len(deals) > _SYNC_PAGE_SIZE:
                     return scanned, "IncompleteDealPage"
                 incomplete = False
                 for deal in deals:
