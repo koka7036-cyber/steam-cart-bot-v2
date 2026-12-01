@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import inspect
 import logging
 import os
 import re
@@ -145,6 +146,11 @@ class PlayerokMonitor:
         self._on_status = on_status or (lambda _status: None)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._async_loop: asyncio.AbstractEventLoop | None = None
+        self._async_task: asyncio.Task | None = None
+        self._listener: Any = None
+        self._stop_error: str | None = None
         self._listening_since: float | None = None
         self._state = {
             "state": "not_configured" if not self._token else "stopped",
@@ -207,7 +213,9 @@ class PlayerokMonitor:
             return False
         with self._lock:
             if self._thread and self._thread.is_alive():
-                return True
+                return not self._stop_event.is_set()
+            self._stop_event.clear()
+            self._stop_error = None
             self._thread = threading.Thread(
                 target=self._thread_main,
                 name="PlayerokReadOnlyMonitor",
@@ -216,16 +224,102 @@ class PlayerokMonitor:
             self._thread.start()
             return True
 
+    def stop(self, timeout: float | None = 15.0) -> bool:
+        """Stop the listener and wait up to timeout; return false if cleanup is incomplete."""
+        if timeout is not None and timeout < 0:
+            raise ValueError("Stop timeout must not be negative")
+        self._stop_event.set()
+        with self._lock:
+            thread = self._thread
+            loop = self._async_loop
+            task = self._async_task
+        if thread is None or not thread.is_alive():
+            stop_error = self._current_stop_error()
+            if self._token:
+                self._set_status("error" if stop_error else "stopped", error=stop_error)
+            return stop_error is None
+
+        self._set_status("stopping")
+        if loop is not None and task is not None and loop.is_running():
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                # The event loop may have ended between the state snapshot and call.
+                pass
+        if thread is not threading.current_thread():
+            thread.join(timeout=timeout)
+        stopped = not thread.is_alive()
+        if stopped:
+            stop_error = self._current_stop_error()
+            if stop_error:
+                self._set_status("error", error=stop_error)
+            else:
+                self._set_status("stopped")
+        return stopped and self._current_stop_error() is None
+
+    def _current_stop_error(self) -> str | None:
+        with self._lock:
+            return self._stop_error
+
+    def _wait_before_reconnect(self, delay: float) -> bool:
+        """Return true when an explicit stop interrupts reconnect backoff."""
+        return self._stop_event.wait(delay)
+
+    async def _run_managed(self) -> None:
+        """Expose the active task for stop() and close the SDK listener on every exit."""
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        with self._lock:
+            self._async_loop = loop
+            self._async_task = task
+        try:
+            await self._run()
+        finally:
+            with self._lock:
+                listener = self._listener
+                self._listener = None
+            if listener is not None:
+                try:
+                    close_listener = getattr(listener, "stop", None)
+                    if not callable(close_listener):
+                        raise RuntimeError("Playerok SDK listener has no stop method")
+                    result = close_listener()
+                    if inspect.isawaitable(result):
+                        await result
+                except BaseException as exc:
+                    with self._lock:
+                        self._stop_error = "ListenerStopFailed"
+                    logging.error("Playerok listener cleanup failed (%s)", type(exc).__name__)
+            with self._lock:
+                self._async_loop = None
+                self._async_task = None
+
     def _thread_main(self) -> None:
         consecutive_failures = 0
-        while True:
+        while not self._stop_event.is_set():
             try:
-                asyncio.run(self._run())
+                asyncio.run(self._run_managed())
             except OperationBlockedError as exc:
+                stop_error = self._current_stop_error()
+                if stop_error:
+                    self._set_status("error", error=stop_error)
+                    logging.error("Playerok monitor stopped after listener cleanup failure")
+                    return
+                if self._stop_event.is_set():
+                    self._set_status("stopped")
+                    return
                 self._set_status("blocked_by_policy", error=type(exc).__name__)
                 logging.warning("Playerok monitor stopped by operation policy")
                 return
             except Exception as exc:
+                stop_error = self._current_stop_error()
+                if stop_error:
+                    self._set_status("error", error=stop_error)
+                    logging.error("Playerok monitor stopped after listener cleanup failure")
+                    return
+                if self._stop_event.is_set():
+                    self._set_status("stopped")
+                    return
                 # SDK exception text may contain response bodies or credentials.
                 error = type(exc).__name__
                 if _is_playerok_auth_error(exc):
@@ -233,12 +327,28 @@ class PlayerokMonitor:
                     logging.error("Playerok authentication was rejected")
                     return
             except BaseException as exc:
+                stop_error = self._current_stop_error()
+                if stop_error:
+                    self._set_status("error", error=stop_error)
+                    logging.error("Playerok monitor stopped after listener cleanup failure")
+                    return
+                if self._stop_event.is_set():
+                    self._set_status("stopped")
+                    return
                 # Cancellation and process-level exceptions terminate without retry.
                 self._set_status("error", error=type(exc).__name__)
                 logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
                 return
             else:
                 state = self.status()["state"]
+                stop_error = self._current_stop_error()
+                if stop_error:
+                    self._set_status("error", error=stop_error)
+                    logging.error("Playerok monitor stopped after listener cleanup failure")
+                    return
+                if self._stop_event.is_set():
+                    self._set_status("stopped")
+                    return
                 if state in {"missing_dependency", "blocked_by_policy", "authentication_error"}:
                     return
                 error = "PlayerokListenerStopped"
@@ -264,7 +374,10 @@ class PlayerokMonitor:
                 error,
                 delay,
             )
-            time.sleep(delay)
+            if self._wait_before_reconnect(delay):
+                stop_error = self._current_stop_error()
+                self._set_status("error" if stop_error else "stopped", error=stop_error)
+                return
 
     def _invoke_event(self, payload: dict) -> str | None:
         try:
@@ -401,6 +514,9 @@ class PlayerokMonitor:
                 self._state["last_event_at"] = payload["seen_at"]
 
     async def _run(self) -> None:
+        if self._stop_event.is_set():
+            self._set_status("stopped")
+            return
         require_production_operation("Playerok monitor")
         try:
             from PyPlayerokAPI.account import AccountClient
@@ -542,6 +658,8 @@ class PlayerokMonitor:
             raise RuntimeError("Playerok listener exposes incomplete event routes")
 
         # The SDK's start() is async and must be awaited inside this loop.
+        with self._lock:
+            self._listener = listener
         await listener.start()
         await self._update_sync(account, is_initial_sync=True)
         _check_listener_tasks(listener)

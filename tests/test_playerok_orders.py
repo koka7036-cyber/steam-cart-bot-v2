@@ -1324,6 +1324,8 @@ def test_monitor_notification_is_warning_when_processing_incomplete(error_field)
 @pytest.mark.parametrize(("state", "expected"), [
     ("reconnecting", "повторное подключение"),
     ("authentication_error", "проверьте токен"),
+    ("stopping", "останавливаю слушатель"),
+    ("stopped", "слушатель остановлен"),
 ])
 def test_monitor_recovery_states_notify_admin_in_russian(state, expected):
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
@@ -1371,6 +1373,51 @@ def test_playerok_dashboard_displays_reconnect_state_and_delay():
 
     assert "Повторное подключение" in dashboard
     assert "Следующая попытка подключения: примерно через <b>20</b> сек." in dashboard
+
+
+def test_playerok_dashboard_labels_stopping_state_in_russian():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {
+            "state": "stopping", "one_set_mapping_ready": True,
+            "five_set_mapping_ready": True, "mappings_distinct": True,
+        },
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: {"orders": {}},
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    assert "Остановка слушателя" in namespace["build_playerok_dashboard_text"]()
+
+
+def test_bot_shutdown_calls_playerok_stop_with_bounded_timeout():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    shutdown = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "stop_playerok_monitor"
+    )
+    monitor = SimpleNamespace(stop=Mock(return_value=False))
+    namespace = {"playerok_monitor": monitor, "logging": logging}
+    exec(compile(ast.Module(body=[shutdown], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    assert namespace["stop_playerok_monitor"]() is False
+    monitor.stop.assert_called_once_with(timeout=15.0)
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "stop_playerok_monitor"
+        for try_node in ast.walk(module)
+        if isinstance(try_node, ast.Try)
+        for node in ast.walk(ast.Module(body=try_node.finalbody, type_ignores=[]))
+    )
 
 
 def test_ledger_commit_survives_notification_failure_but_replay_does_not_notify(tmp_path):

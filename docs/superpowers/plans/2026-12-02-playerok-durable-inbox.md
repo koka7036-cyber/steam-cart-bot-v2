@@ -29,3 +29,13 @@
 - [x] Выполнить commit/push в существующую Playerok-ветку и обновить Draft PR #176. На SHA `680cee2` GitHub Actions: Playerok SDK smoke и PowerShell syntax прошли; полный regression job завершился FAIL на 6 тестах вне Playerok scope, которые не изменялись согласно Issue #72.
 
 **Review focus:** crash после enqueue / после обработки / до ack; конкурирующие процессы; дубликаты статусов и сообщений; битый/неизвестный queue schema; переполнение; raw URL/текст/cookie; старт бота до завершения replay.
+
+### Задача 2: Управляемая остановка Playerok monitor
+
+- [x] Проверить закреплённый `PyPlayerokAPI==1.1.5` без исполнения пакета: опубликованный wheel содержит async `PlayerokAccountListener.stop()`, останавливающий websocket и watchers.
+- [x] Сначала добавить synthetic-тесты прерывания reconnect backoff и остановки активного listener; RED подтвердил отсутствие `PlayerokMonitor.stop()`.
+- [x] Добавить программный `stop(timeout)`, отмену активной async-задачи, вызов SDK stop при очистке и безопасную остановку во время backoff.
+- [x] Добавить русские статусы остановки в Telegram-уведомление и Dashboard.
+- [x] Playerok inbox/orders/monitor + production preflight: 256 passed, включая неудачную очистку SDK listener и вызов stop при штатном завершении бота; compileall, pyflakes `playerok_monitor.py`, `playerok_orders.py`, `playerok_inbox.py` и тестового модуля монитора, а также `git diff --check` прошли.
+- [x] Полный локальный набор: 736 passed, 6 failed — те же тесты вне Playerok scope (`load_verified_inventory_cache`, `build_admin_start_text`). Запрещённые тесты и production-код не изменялись.
+- [ ] Commit/push и проверка CI; полный набор также содержит 6 известный несвязанных AST-тестов вне Playerok scope.

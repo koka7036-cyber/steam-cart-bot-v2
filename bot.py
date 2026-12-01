@@ -3812,10 +3812,12 @@ def build_playerok_dashboard_text(show_orders=False):
         "stopped": "Остановлен",
         "connecting": "Подключение…",
         "listening": "Авторизация прошла; слушатель запущен",
+        "stopping": "Остановка слушателя",
         "reconnecting": "Повторное подключение",
         "authentication_error": "Ошибка авторизации",
         "missing_dependency": "Не установлена дополнительная библиотека",
         "error": "Ошибка подключения",
+        "blocked_by_policy": "Подключение запрещено безопасным режимом",
     }
     lines = ["<b>🔵 PLAYEROK — ПАНЕЛЬ ПРОДАВЦА</b>"]
     lines.append(f"Подключение: <b>{html.escape(state_labels.get(state.get('state'), str(state.get('state', 'неизвестно'))))}</b>")
@@ -3987,7 +3989,7 @@ def handle_playerok_event(event):
 def handle_playerok_monitor_status(status):
     state = status.get("state")
     if state not in {
-        "listening", "reconnecting", "authentication_error",
+        "listening", "stopping", "stopped", "reconnecting", "authentication_error",
         "missing_dependency", "error", "blocked_by_policy",
     }:
         return
@@ -4004,6 +4006,8 @@ def handle_playerok_monitor_status(status):
             + ("Ошибка обработки события: требуется ручная проверка пропущенных событий. " if status.get("last_event_error") else "")
             + "Сделки только наблюдаются; автовыдача выключена."
         ),
+        "stopping": "⏹️ Playerok: останавливаю слушатель; данные остаются без изменений, автовыдача выключена.",
+        "stopped": "⏹️ Playerok: слушатель остановлен. Автовыдача выключена.",
         "reconnecting": (
             "⚠️ Playerok: соединение потеряно ("
             + html.escape(str(status.get("last_error") or "ошибка подключения"))
@@ -4043,6 +4047,19 @@ def drain_playerok_pending_events():
         inbox_lock=playerok_inbox_lock,
         handler=handle_playerok_event,
     )
+
+
+def stop_playerok_monitor():
+    if playerok_monitor is None:
+        return True
+    try:
+        stopped = playerok_monitor.stop(timeout=15.0)
+    except Exception as exc:
+        logging.error("Playerok monitor could not stop cleanly (%s)", type(exc).__name__)
+        return False
+    if not stopped:
+        logging.error("Playerok monitor did not stop within the shutdown timeout")
+    return stopped
 
 
 def start_playerok_monitor():
@@ -6086,6 +6103,7 @@ try:
     if restart_requested:
         raise SystemExit(43 if update_restart_requested else 42)
 finally:
+    stop_playerok_monitor()
     stop_accepting_delivery_transports()
     wait_for_delivery_transports()
     try:

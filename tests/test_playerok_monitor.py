@@ -755,7 +755,7 @@ def test_repeated_start_reconnects_after_transient_error_on_one_thread(monkeypat
 
     monitor = PlayerokMonitor(token="synthetic")
     monkeypatch.setattr(monitor, "_run", run)
-    monkeypatch.setattr("playerok_monitor.time.sleep", wait_before_retry)
+    monkeypatch.setattr(monitor, "_wait_before_reconnect", wait_before_retry)
     assert monitor.start()
     assert delay_entered.wait(5)
     first = monitor._thread
@@ -771,6 +771,95 @@ def test_repeated_start_reconnects_after_transient_error_on_one_thread(monkeypat
     assert delays == [5]
     assert calls == [first, first]
     assert monitor.status()["state"] == "blocked_by_policy"
+
+
+def test_stop_interrupts_reconnect_backoff_and_joins_worker(monkeypatch):
+    import threading
+
+    monkeypatch.setattr("playerok_monitor.require_production_operation", lambda *_: None)
+    reconnecting = threading.Event()
+    attempts = []
+
+    def on_status(status):
+        if status["state"] == "reconnecting":
+            reconnecting.set()
+
+    async def fail_once():
+        attempts.append(True)
+        raise RuntimeError("synthetic failure")
+
+    monitor = PlayerokMonitor(token="synthetic", on_status=on_status)
+    monitor._run = fail_once
+
+    assert monitor.start()
+    assert reconnecting.wait(5)
+    assert monitor.stop(timeout=2)
+    assert monitor._thread is not None and not monitor._thread.is_alive()
+    assert attempts == [True]
+    assert monitor.status()["state"] == "stopped"
+
+
+@pytest.mark.parametrize("stop_fails", [False, True])
+def test_stop_closes_active_sdk_listener_and_stops_monitor_thread(monkeypatch, stop_fails):
+    import threading
+
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    monkeypatch.setattr("playerok_monitor.require_production_operation", lambda *_: None)
+    listener_started = threading.Event()
+    listener_stopped = threading.Event()
+
+    class Account:
+        def __init__(self, **kwargs):
+            pass
+
+        @property
+        def me(self):
+            async def profile():
+                return types.SimpleNamespace(username="seller", id="seller")
+            return profile()
+
+    class Router:
+        def __getattr__(self, name):
+            if not name.startswith("on_"):
+                raise AttributeError(name)
+            return lambda: lambda callback: callback
+
+    class Listener:
+        def __init__(self, account):
+            self._router = Router()
+
+        async def start(self):
+            listener_started.set()
+
+        async def stop(self):
+            listener_stopped.set()
+            if stop_fails:
+                raise OSError("synthetic cleanup error")
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = Account
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+
+    monitor = PlayerokMonitor(token="synthetic")
+
+    async def sync(*args, **kwargs):
+        return None
+
+    monitor._update_sync = sync
+    assert monitor.start()
+    assert listener_started.wait(5)
+    stopped_cleanly = monitor.stop(timeout=5)
+    assert listener_stopped.wait(1)
+    assert stopped_cleanly is (not stop_fails)
+    assert monitor.status()["state"] == ("error" if stop_fails else "stopped")
+    if stop_fails:
+        assert monitor.status()["last_error"] == "ListenerStopFailed"
 
 
 def test_monitor_retries_with_capped_backoff_without_logging_exception_text(monkeypatch, caplog):
@@ -792,7 +881,7 @@ def test_monitor_retries_with_capped_backoff_without_logging_exception_text(monk
 
     monkeypatch.setattr(monitor, "_run", inert)
     monkeypatch.setattr("playerok_monitor.asyncio.run", run)
-    monkeypatch.setattr("playerok_monitor.time.sleep", delays.append)
+    monkeypatch.setattr(monitor, "_wait_before_reconnect", delays.append)
 
     monitor._thread_main()
 
@@ -825,7 +914,7 @@ def test_stable_playerok_session_resets_reconnect_backoff(monkeypatch):
 
     monkeypatch.setattr(monitor, "_run", inert)
     monkeypatch.setattr("playerok_monitor.asyncio.run", run)
-    monkeypatch.setattr("playerok_monitor.time.sleep", delays.append)
+    monkeypatch.setattr(monitor, "_wait_before_reconnect", delays.append)
     monkeypatch.setattr("playerok_monitor.time.monotonic", lambda: next(monotonic_values))
 
     monitor._thread_main()
@@ -873,7 +962,7 @@ def test_monitor_does_not_retry_sdk_authentication_error(monkeypatch):
 
     monkeypatch.setattr(monitor, "_run", inert)
     monkeypatch.setattr("playerok_monitor.asyncio.run", run)
-    monkeypatch.setattr("playerok_monitor.time.sleep", lambda _delay: pytest.fail("must not retry"))
+    monkeypatch.setattr(monitor, "_wait_before_reconnect", lambda _delay: pytest.fail("must not retry"))
 
     monitor._thread_main()
 
@@ -901,7 +990,7 @@ def test_unexpected_normal_listener_return_is_retried(monkeypatch):
 
     monkeypatch.setattr(monitor, "_run", inert)
     monkeypatch.setattr("playerok_monitor.asyncio.run", run)
-    monkeypatch.setattr("playerok_monitor.time.sleep", delays.append)
+    monkeypatch.setattr(monitor, "_wait_before_reconnect", delays.append)
     monitor._thread_main()
     assert calls == [True, True]
     assert delays == [5]
