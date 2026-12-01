@@ -23,10 +23,10 @@
 ## GitHub Security и автоматические обновления
 
 - Для публичного репозитория включены Secret Scanning, push protection и Dependabot security updates. Проверка открытых secret alerts выполнялась только с `hide_secret=true`; значения секретов не запрашивались и не выводились.
-- `.github/workflows/codeql.yml` запускает CodeQL для Python при push/PR в рабочие ветки. Еженедельное расписание начнёт действовать после включения workflow в default branch. У workflow только необходимые права чтения и публикации результатов анализа; проверка пока не является обязательным условием merge.
-- `.github/workflows/dependency-review.yml` проверяет новые зависимости в PR и блокирует добавление с уязвимостью уровня high/critical. Действие не получает право писать комментарии или менять PR.
+- `.github/workflows/codeql.yml` запускает CodeQL для Python при push/PR в рабочие ветки. Еженедельное расписание начнёт действовать после включения workflow в default branch. У workflow только необходимые права чтения и публикации результатов анализа; `CodeQL / Python` входит в обязательные проверки `main`.
+- `.github/workflows/dependency-review.yml` проверяет новые зависимости в PR и блокирует добавление с уязвимостью уровня high/critical. Действие не получает право писать комментарии или менять PR; `Проверить изменения зависимостей` входит в обязательные проверки `main`.
 - `.github/dependabot.yml` задаёт еженедельные обновления pip и ежемесячные обновления GitHub Actions. Dependabot читает конфигурацию из default branch; расписание версий начнёт действовать после включения файла в `main`. Security updates уже включены в настройках репозитория.
-- CodeQL и Dependency Review проверяются Actions; branch protection для `main` не менялась. Обязательные CI checks будут рассматриваться после успешных запусков новых workflows.
+- Защита `main` настроена через GitHub Branch Protection после успешного выполнения этих проверок на PR #132. Требуется PR, актуальная ветка и успешные `tests (3.11)`, `tests (3.12)`, `powershell-syntax`, `playerok-sdk-smoke`, `CodeQL / Python` и `Проверить изменения зависимостей`. Force push и удаление `main` запрещены; правила действуют и для администратора (`enforce_admins=true`). Количество обязательных одобрений равно нулю: PR обязателен, но отдельный reviewer не блокирует автоматическую интеграцию.
 
 ## Остаточные риски
 
