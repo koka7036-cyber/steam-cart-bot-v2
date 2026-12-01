@@ -1,6 +1,8 @@
 """Шифрованное хранение цифрового содержимого поставщика, отключённое от runtime."""
 from __future__ import annotations
 
+import base64
+import binascii
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import hashlib
@@ -9,6 +11,7 @@ import json
 import os
 import re
 import uuid
+from types import MappingProxyType
 from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
@@ -25,11 +28,93 @@ from supplier_purchase import ОтветЗакупки, СостояниеЗак
 _МАКС_ЕДИНИЦ = 10_000
 _МАКС_МАТЕРИАЛА = 256 * 1024
 _МАКС_ПАРТИИ = 2 * 1024 * 1024
+_МАКС_КОНФИГУРАЦИИ_KEYRING = 65_536
+_ПЕРЕМЕННАЯ_KEYRING = "STEAM_CART_SUPPLIER_VAULT_KEYRING"
 _ИДЕНТИФИКАТОР_ПРОЦЕССА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
 
 
 class ОшибкаХранилищаВыдачи(RuntimeError):
     """Безопасная ошибка без сырых данных поставщика или цифрового кода."""
+
+
+class ОшибкаКонфигурацииКлючей(ValueError):
+    """Безопасная ошибка внешней конфигурации ключей без исходного значения."""
+
+
+@dataclass(frozen=True)
+class ВнешнееКольцоКлючей:
+    """Неизменяемый снимок уже созданных ключей из управляющего окружения."""
+
+    ключи: Mapping[str, bytes] = field(repr=False)
+    текущий_ключ_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "ключи", MappingProxyType(dict(self.ключи)))
+
+
+def настройка_keyring_из_окружения(
+    environment: Mapping[str, str] | None = None,
+) -> ВнешнееКольцоКлючей:
+    """Загрузить строгий keyring по явному вызову, не выводя значения секретов."""
+    if environment is None:
+        environment = os.environ
+    if not isinstance(environment, Mapping):
+        raise ОшибкаКонфигурацииКлючей("Окружение keyring задано некорректно")
+    raw = environment.get(_ПЕРЕМЕННАЯ_KEYRING)
+    if not isinstance(raw, str) or not raw:
+        raise ОшибкаКонфигурацииКлючей(
+            f"Не задана переменная {_ПЕРЕМЕННАЯ_KEYRING}"
+        )
+    if len(raw) > _МАКС_КОНФИГУРАЦИИ_KEYRING:
+        raise ОшибкаКонфигурацииКлючей("Конфигурация keyring превышает допустимый размер")
+
+    def object_without_duplicate_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Повторное поле JSON")
+            result[key] = value
+        return result
+
+    try:
+        config = json.loads(raw, object_pairs_hook=object_without_duplicate_fields)
+    except (ValueError, TypeError, RecursionError):
+        raise ОшибкаКонфигурацииКлючей("Конфигурация keyring содержит некорректный JSON") from None
+
+    if not isinstance(config, dict) or set(config) != {"current_key_id", "keys"}:
+        raise ОшибкаКонфигурацииКлючей("Структура конфигурации keyring задана некорректно")
+    current_key_id = config["current_key_id"]
+    encoded_keys = config["keys"]
+    if (
+        not isinstance(current_key_id, str)
+        or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(current_key_id)
+        or not isinstance(encoded_keys, dict)
+        or not encoded_keys
+    ):
+        raise ОшибкаКонфигурацииКлючей("Идентификаторы или количество ключей заданы некорректно")
+
+    keys: dict[str, bytes] = {}
+    for key_id, encoded_key in encoded_keys.items():
+        if (
+            not isinstance(key_id, str)
+            or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(key_id)
+            or not isinstance(encoded_key, str)
+        ):
+            raise ОшибкаКонфигурацииКлючей("Идентификатор или формат ключа задан некорректно")
+        try:
+            decoded_key = base64.b64decode(encoded_key, validate=True)
+        except (binascii.Error, ValueError):
+            raise ОшибкаКонфигурацииКлючей("Ключ должен быть задан стандартным Base64") from None
+        if (
+            len(decoded_key) != 32
+            or base64.b64encode(decoded_key).decode("ascii") != encoded_key
+        ):
+            raise ОшибкаКонфигурацииКлючей("Ключ должен быть каноническим Base64 ровно 32 байтов")
+        keys[key_id] = decoded_key
+
+    if current_key_id not in keys:
+        raise ОшибкаКонфигурацииКлючей("Активная версия ключа отсутствует в keyring")
+    return ВнешнееКольцоКлючей(keys, current_key_id)
 
 
 class ДекодерПоставки(Protocol):
