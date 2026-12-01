@@ -25,6 +25,11 @@ MAX_PENDING_NOTIFICATION_TEXT = 3500
 MAX_UNMATCHED_TRADE_MESSAGES = 10000
 MAX_TRADE_MESSAGE_IDS_PER_DEAL = 1000
 MAX_CONFLICTING_CHAT_IDS_PER_DEAL = 100
+_HISTORY_NAMES_RU = {
+    "unmatched_trade_messages": "несопоставленных сообщений",
+    "trade_message_ids": "ID трейд-сообщений одной сделки",
+    "conflicting_chat_ids": "конфликтующих чатов одной сделки",
+}
 _PLAYEROK_EVENT_TYPES = {
     "INITIAL_SYNC", "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT",
     "DEAL_CONFIRMED", "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK",
@@ -36,6 +41,19 @@ _SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 _LOCK = RLock()
+
+
+class PlayerokHistoryCapacityError(ValueError):
+    """A durable Playerok history is full; callers must retain the event for review."""
+
+    def __init__(self, history_name: str, *, limit: int) -> None:
+        label = _HISTORY_NAMES_RU.get(history_name)
+        if label is None or not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("Invalid Playerok history capacity")
+        super().__init__(
+            f"Достигнут лимит истории {label} Playerok ({limit}); "
+            "событие сохранено в очереди и требует ручного разбора."
+        )
 
 
 def _safe_text(value: Any, limit: int = 180) -> str | None:
@@ -192,7 +210,9 @@ def upsert_deal(
             raise ValueError("Invalid Playerok chat conflict history")
         if safe_chat_id not in conflicting_chats:
             if len(conflicting_chats) >= MAX_CONFLICTING_CHAT_IDS_PER_DEAL:
-                raise ValueError("Playerok conflicting chat history is at capacity")
+                raise PlayerokHistoryCapacityError(
+                    "conflicting_chat_ids", limit=MAX_CONFLICTING_CHAT_IDS_PER_DEAL,
+                )
             conflicting_chats.append(safe_chat_id)
             changed = True
         if record.get("mapping_conflict") is not True:
@@ -322,7 +342,9 @@ def mark_trade_url_received(
     if not isinstance(message_ids, list):
         raise ValueError("Invalid Playerok trade message history")
     if safe_message_id and len(message_ids) >= MAX_TRADE_MESSAGE_IDS_PER_DEAL:
-        raise ValueError("Playerok trade message history is at capacity")
+        raise PlayerokHistoryCapacityError(
+            "trade_message_ids", limit=MAX_TRADE_MESSAGE_IDS_PER_DEAL,
+        )
     now = int(time.time())
     changed = not bool(record.get("trade_url_received"))
     if safe_message_id:
@@ -350,7 +372,9 @@ def remember_unmatched_trade_message(ledger: dict, *, chat_id: Any, message_id: 
            for entry in unmatched if isinstance(entry, dict)):
         return
     if len(unmatched) >= MAX_UNMATCHED_TRADE_MESSAGES:
-        raise ValueError("Playerok unmatched message history is at capacity")
+        raise PlayerokHistoryCapacityError(
+            "unmatched_trade_messages", limit=MAX_UNMATCHED_TRADE_MESSAGES,
+        )
     unmatched.append({
         "chat_id": safe_chat_id,
         "message_id": safe_message_id,
@@ -734,10 +758,13 @@ def _sanitize_record(record: Any, fallback_id: Any = None) -> dict | None:
         safe_record["mapping_conflict"] = True
     if "trade_message_ids" in record:
         message_ids = record["trade_message_ids"]
+        if isinstance(message_ids, list) and len(message_ids) > MAX_TRADE_MESSAGE_IDS_PER_DEAL:
+            raise PlayerokHistoryCapacityError(
+                "trade_message_ids", limit=MAX_TRADE_MESSAGE_IDS_PER_DEAL,
+            )
         if (
             not isinstance(message_ids, list)
             or not message_ids
-            or len(message_ids) > MAX_TRADE_MESSAGE_IDS_PER_DEAL
             or not safe_record["chat_id"]
             or not safe_record["trade_url_received"]
             or any(not isinstance(message_id, str) or _safe_id(message_id) != message_id for message_id in message_ids)
@@ -747,10 +774,13 @@ def _sanitize_record(record: Any, fallback_id: Any = None) -> dict | None:
         safe_record["trade_message_ids"] = message_ids[:]
     if "conflicting_chat_ids" in record:
         conflicting_chats = record["conflicting_chat_ids"]
+        if isinstance(conflicting_chats, list) and len(conflicting_chats) > MAX_CONFLICTING_CHAT_IDS_PER_DEAL:
+            raise PlayerokHistoryCapacityError(
+                "conflicting_chat_ids", limit=MAX_CONFLICTING_CHAT_IDS_PER_DEAL,
+            )
         if (
             not isinstance(conflicting_chats, list)
             or not conflicting_chats
-            or len(conflicting_chats) > MAX_CONFLICTING_CHAT_IDS_PER_DEAL
             or record.get("mapping_conflict") is not True
             or any(not isinstance(chat_id, str) or _safe_id(chat_id) != chat_id for chat_id in conflicting_chats)
             or len(set(conflicting_chats)) != len(conflicting_chats)
@@ -778,7 +808,11 @@ def _sanitize_ledger(data: Any) -> dict:
     safe_data = {"orders": safe_orders}
     if "unmatched_trade_messages" in data:
         unmatched = data["unmatched_trade_messages"]
-        if not isinstance(unmatched, list) or len(unmatched) > MAX_UNMATCHED_TRADE_MESSAGES:
+        if isinstance(unmatched, list) and len(unmatched) > MAX_UNMATCHED_TRADE_MESSAGES:
+            raise PlayerokHistoryCapacityError(
+                "unmatched_trade_messages", limit=MAX_UNMATCHED_TRADE_MESSAGES,
+            )
+        if not isinstance(unmatched, list):
             raise ValueError("Invalid Playerok unmatched messages")
         for entry in unmatched:
             if (

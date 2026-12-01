@@ -51,8 +51,9 @@
 - [x] Устранить обнаруженный застой outbox при отсутствии открытых сделок: Playerok monitor теперь дренирует очереди после каждой периодической сверки, даже если API вернул пустой список.
 - [x] Устранить блокировку очереди отложенным первым уведомлением; обрабатывать только готовые к повтору записи и считать неудачные попытки в лимите 10 за проход. Документация отмечает, что более новые уведомления могут быть доставлены раньше отложенных.
 - [x] Ограничить долговечные истории unmatched-сообщений (10 000), ID трейд-сообщений на сделку (1000) и конфликтующих чатов на сделку (100); при заполнении не удалять записи, а оставить событие в durable inbox.
+- [x] Добавить ограниченную по словарю ошибку переполнения с человекочитаемым русским логом; проверено, что raw URL и секретоподобный query не попадают в журнал диагностики.
 - [x] Проверить crash/retry, повреждённые записи, повторную обработку, отказ отправки и запрет отправки бывшему администратору только на синтетических данных.
-- [x] Целевой набор с проверкой oversized persisted histories: 279 passed. Полный локальный набор: 760 passed, 6 failed, 2 warnings. Те же шесть ошибок остаются в `tests/test_delivery_lifecycle.py` (4) и `tests/test_telegram_admin_bootstrap.py` (2), вне Playerok scope; некоторые вызваны отсутствующими именами `load_verified_inventory_cache` и `build_admin_start_text`. Эти участки не изменялись.
+- [x] Целевой набор с проверкой oversized persisted histories и диагностики переполнения: 281 passed. Полный локальный набор: 762 passed, 6 failed, 2 warnings. Те же шесть ошибок остаются в `tests/test_delivery_lifecycle.py` (4) и `tests/test_telegram_admin_bootstrap.py` (2), вне Playerok scope; некоторые вызваны отсутствующими именами `load_verified_inventory_cache` и `build_admin_start_text`. Эти участки не изменялись.
 - [x] `compileall` изменённых runtime-модулей и `bot.py`, pyflakes `playerok_orders.py`, `playerok_inbox.py`, `tests/test_playerok_notifications.py`, `git diff --check` прошли.
 - [x] Коммиты `a0dddb1`, `ab22e13`, `b107824`, `e87ef33`, `9976459` и `816f60c` отправлены в `playerok-autonomous-development`; CI проверен, Draft PR #176 обновлён без merge.
 

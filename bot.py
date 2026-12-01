@@ -3895,7 +3895,11 @@ def build_playerok_dashboard_markup():
 
 def handle_playerok_event(event):
     """Persist a Playerok state change and its admin notification atomically."""
-    from playerok_orders import enqueue_pending_notification, playerok_notification_id
+    from playerok_orders import (
+        PlayerokHistoryCapacityError,
+        enqueue_pending_notification,
+        playerok_notification_id,
+    )
 
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
@@ -4006,7 +4010,10 @@ def handle_playerok_event(event):
             if created or changed or notification_added:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
-        logging.error("Playerok event processing failed (%s)", type(exc).__name__)
+        if isinstance(exc, PlayerokHistoryCapacityError):
+            logging.error("Событие Playerok не подтверждено: %s", str(exc))
+        else:
+            logging.error("Playerok event processing failed (%s)", type(exc).__name__)
         if admin_id:
             try:
                 bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")

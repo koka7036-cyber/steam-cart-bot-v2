@@ -1814,12 +1814,13 @@ def test_unmatched_message_write_failure_preserves_ledger_and_can_be_retried(tmp
 
 def test_unmatched_trade_message_history_fails_closed_at_capacity(monkeypatch):
     import playerok_orders
+    from playerok_orders import PlayerokHistoryCapacityError
 
     monkeypatch.setattr(playerok_orders, "MAX_UNMATCHED_TRADE_MESSAGES", 1)
     ledger = {"orders": {}}
     playerok_orders.remember_unmatched_trade_message(ledger, chat_id="c", message_id="m1")
 
-    with pytest.raises(ValueError, match="capacity"):
+    with pytest.raises(PlayerokHistoryCapacityError):
         playerok_orders.remember_unmatched_trade_message(ledger, chat_id="c", message_id="m2")
 
     assert ledger["unmatched_trade_messages"] == [{"chat_id": "c", "message_id": "m1"}]
@@ -1827,13 +1828,14 @@ def test_unmatched_trade_message_history_fails_closed_at_capacity(monkeypatch):
 
 def test_trade_message_deduplication_history_fails_closed_at_capacity(monkeypatch):
     import playerok_orders
+    from playerok_orders import PlayerokHistoryCapacityError
 
     monkeypatch.setattr(playerok_orders, "MAX_TRADE_MESSAGE_IDS_PER_DEAL", 1)
     orders = {}
     upsert_deal(orders, deal_id="d", status="PAID", chat_id="c", sets=1)
     assert mark_trade_url_received(orders, chat_id="c", message_id="m1")[1] == "recorded"
 
-    with pytest.raises(ValueError, match="capacity"):
+    with pytest.raises(PlayerokHistoryCapacityError):
         mark_trade_url_received(orders, chat_id="c", message_id="m2")
 
     assert orders["d"]["trade_message_ids"] == ["m1"]
@@ -1841,13 +1843,14 @@ def test_trade_message_deduplication_history_fails_closed_at_capacity(monkeypatc
 
 def test_conflicting_chat_history_fails_closed_at_capacity(monkeypatch):
     import playerok_orders
+    from playerok_orders import PlayerokHistoryCapacityError
 
     monkeypatch.setattr(playerok_orders, "MAX_CONFLICTING_CHAT_IDS_PER_DEAL", 1)
     orders = {}
     upsert_deal(orders, deal_id="d", status="PAID", chat_id="c1", sets=1)
     upsert_deal(orders, deal_id="d", status="PAID", chat_id="c2", sets=1)
 
-    with pytest.raises(ValueError, match="capacity"):
+    with pytest.raises(PlayerokHistoryCapacityError):
         upsert_deal(orders, deal_id="d", status="PAID", chat_id="c3", sets=1)
 
     assert orders["d"]["conflicting_chat_ids"] == ["c2"]
@@ -1892,3 +1895,51 @@ def test_oversized_persisted_history_is_rejected_without_rewriting(tmp_path, mon
         playerok_orders.load_orders(path)
 
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_history_capacity_error_has_safe_actionable_russian_message():
+    from playerok_orders import PlayerokHistoryCapacityError
+
+    error = PlayerokHistoryCapacityError("unmatched_trade_messages", limit=10)
+
+    assert "несопоставленных сообщений" in str(error)
+    assert "10" in str(error)
+    assert "очереди" in str(error)
+    assert "secret" not in str(error).lower()
+
+
+def test_playerok_handler_logs_history_capacity_reason_without_raw_message(tmp_path, monkeypatch):
+    import playerok_orders
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    monkeypatch.setattr(playerok_orders, "MAX_UNMATCHED_TRADE_MESSAGES", 1)
+    target = tmp_path / "ledger.json"
+    playerok_orders.save_orders({
+        "orders": {}, "unmatched_trade_messages": [{"chat_id": "c", "message_id": "older"}],
+    }, target)
+    log = Mock()
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": target, "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": playerok_orders.load_orders,
+        "save_playerok_orders": playerok_orders.save_orders,
+        "upsert_deal": playerok_orders.upsert_deal,
+        "mark_trade_url_received": playerok_orders.mark_trade_url_received,
+        "remember_unmatched_trade_message": playerok_orders.remember_unmatched_trade_message,
+        "logging": SimpleNamespace(error=log), "html": html,
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    result = namespace["handle_playerok_event"]({
+        "event_type": "NEW_MESSAGE", "chat_id": "c", "message_id": "m",
+        "has_trade_url": True, "text": "https://example.test/secret?token=private",
+    })
+
+    assert result is False
+    assert any("несопоставленных сообщений" in str(call) for call in log.call_args_list)
+    assert all("private" not in str(call) and "example.test" not in str(call) for call in log.call_args_list)
