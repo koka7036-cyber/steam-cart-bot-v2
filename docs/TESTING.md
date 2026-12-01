@@ -79,6 +79,14 @@ py -3.12 -m pytest -q tests/test_steam_offer_service.py tests/test_steam_offer_s
 py -3.12 -m pytest -q tests/test_legacy_migration_audit.py tests/test_playerok_orders.py
 ```
 
+Интеграционный synthetic backup/restore + повторный preflight входит в `tests/test_legacy_migration_audit.py`; связанные проверки архива и восстановления:
+
+```powershell
+py -3.12 -m pytest -q tests/test_legacy_migration_audit.py tests/test_runtime_backup.py
+```
+
+Этот набор использует только временные тестовые файлы. Успех не подтверждает production backup или runtime source of truth.
+
 Контракт и durable-журнал закупки LittleFox проверяются только на поддельных ответах и временной SQLite-базе:
 
 ```powershell

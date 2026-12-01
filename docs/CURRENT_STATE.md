@@ -11,6 +11,12 @@
 - Проверены синтетические каноничный и некорректный ledger, приватность отчёта, digest исходных байтов и неизменность файла. Реальные ledgers и SQLite не читались и не менялись.
 - Migration audit + Playerok ledger profile: 85 passed; полный Python 3.12 набор: 2 045 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли.
 
+## Synthetic backup/restore migration fixture — 2026-12-01
+
+- Временная тестовая папка с FunPay ledger, Steam inventory cache, Playerok ledger и SQLite проходит encrypted backup, проверку архива, restore в новый каталог, SQLite integrity check и повторный preflight.
+- SHA-256 трёх восстановленных JSON файлов совпали с хешами исходных синтетических байтов; исходная и восстановленная папки остались неизменными во время чтения.
+- Профиль migration audit + backup/restore: 56 passed; полный Python 3.12: 2 046 passed, 2 skipped. Это не подтверждает production source of truth или production backup/restore.
+
 ## Постоянная read-only сверка Playerok inbox — 2026-12-01
 
 - `run_bot()` запускает `PlayerokInboxWorker`: он пакетно сверяет durable inbox даже без нового callback, повторяет временные сбои согласно расписанию очереди и останавливается в `finally` при штатном завершении бота.

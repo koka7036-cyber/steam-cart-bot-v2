@@ -8,6 +8,12 @@
 - Профиль migration audit + Playerok ledger: 85 passed; полная Python 3.12 регрессия: 2 045 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли.
 - Откат — удалить параметр CLI и отчёт Playerok, новые тесты и соответствующую документацию.
 
+## 2026-12-01 — Проверить восстановление синтетической migration-копии
+
+- Добавлен сквозной fake-сценарий: зашифрованный backup временных FunPay/Steam/Playerok JSON и SQLite, restore в пустой каталог, SQLite integrity check и повторный preflight с проверкой SHA-256 всех восстановленных источников.
+- Профиль migration audit + backup/restore: 56 passed; полный Python 3.12: 2 046 passed, 2 skipped. Тест не использует рабочие данные и не доказывает production backup/restore.
+- Откат — удалить интеграционный тест и соответствующие записи документации; продуктовый код/runtime не меняются.
+
 ## 2026-12-01 — Восстанавливать Playerok receipt из JSON outbox
 
 - Закрыто окно потери между атомарной записью legacy JSON и SQLite inbox: нормализованный receipt хранится в JSON outbox и подтверждается/удаляется только после durable enqueue.

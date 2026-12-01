@@ -342,6 +342,56 @@ def test_cli_не_считает_пустой_playerok_путь_как_отсу�
     assert "ошибка" in json.loads(output.err)
 
 
+def test_synthetic_backup_restore_сохраняет_источники_для_preflight(tmp_path, monkeypatch, capsys):
+    import runtime_backup
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+    source = tmp_path / "synthetic-source"
+    source.mkdir()
+    source_files = {
+        "funpay_orders.json": json.dumps(_заказы(), ensure_ascii=False).encode(),
+        "inventory_cache.json": json.dumps(_инвентарь("12345"), ensure_ascii=False).encode(),
+        "playerok_orders.json": json.dumps(_playerok_ledger(), ensure_ascii=False).encode(),
+    }
+    for name, content in source_files.items():
+        (source / name).write_bytes(content)
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    backup_file = tmp_path / "synthetic.scbkp"
+    restored = tmp_path / "restored"
+    passphrase = "synthetic-migration-backup-passphrase-012345"
+
+    runtime_backup.create_backup(source, backup_file, passphrase)
+    assert runtime_backup.verify_backup(backup_file, passphrase)["files"] == 4
+    runtime_backup.restore_backup(backup_file, restored, passphrase)
+    recovered_store = SQLiteТорговоеХранилище(restored / "trading_core.sqlite3")
+    assert recovered_store.проверить_целостность().здорово is True
+
+    monkeypatch.setattr(sys, "argv", [
+        "audit_legacy_migration", "--orders", str(restored / "funpay_orders.json"),
+        "--inventory", str(restored / "inventory_cache.json"), "--playerok-orders",
+        str(restored / "playerok_orders.json"),
+    ])
+    from scripts.audit_legacy_migration import main
+    assert main() == 0
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report["готово_к_импорту"] is False
+    assert report["playerok"]["всего_заказов"] == 1
+    assert "restored" not in output
+    assert report["источники"]["orders"]["sha256"] == hashlib.sha256(
+        source_files["funpay_orders.json"]
+    ).hexdigest()
+    assert report["источники"]["inventory"]["sha256"] == hashlib.sha256(
+        source_files["inventory_cache.json"]
+    ).hexdigest()
+    assert report["источники"]["playerok_orders"]["sha256"] == hashlib.sha256(
+        source_files["playerok_orders.json"]
+    ).hexdigest()
+    for name, content in source_files.items():
+        assert (source / name).read_bytes() == content
+        assert (restored / name).read_bytes() == content
+
+
 def test_cli_скрывает_содержимое_ошибочного_json(tmp_path, monkeypatch, capsys):
     from scripts.audit_legacy_migration import main
 
