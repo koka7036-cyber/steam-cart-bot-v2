@@ -9,6 +9,7 @@ from supplier_model import (
     РезультатКаталога,
     ТоварПоставщика,
     СостояниеКаталога,
+    СтупеньОптовойЦены,
     объединить_каталоги,
     получить_каталог_безопасно,
     сравнить_поставщиков,
@@ -137,6 +138,42 @@ def test_supplier_catalog_allows_explicit_unlimited_availability():
     item = ТоварПоставщика("api-a", "product-1", "Card set", "10.50", "RUB", None)
 
     assert item.доступно is None
+
+
+def test_supplier_catalog_selects_the_best_eligible_wholesale_tier():
+    item = ТоварПоставщика(
+        "api", "p1", "Card", "20", "RUB", 20,
+        оптовые_цены=(
+            СтупеньОптовойЦены(5, "18", "rub", 1800),
+            СтупеньОптовойЦены(10, "15", "RUB", 1500),
+        ),
+    )
+
+    assert [tier.минимальное_количество for tier in item.оптовые_цены] == [5, 10]
+    assert item.цена_для_количества(4) == Decimal("20")
+    assert item.цена_для_количества(7) == Decimal("18")
+    assert item.цена_для_количества(10) == Decimal("15")
+
+
+def test_supplier_catalog_rejects_duplicate_wholesale_thresholds_and_mixed_currencies():
+    first = СтупеньОптовойЦены(5, "18", "RUB", 1800)
+    with pytest.raises(ValueError, match="Порог"):
+        ТоварПоставщика("api", "p1", "Card", "20", "RUB", 20, (first, СтупеньОптовойЦены(5, "17", "RUB", 1700)))
+    with pytest.raises(ValueError, match="Валюта"):
+        ТоварПоставщика("api", "p1", "Card", "20", "RUB", 20, (СтупеньОптовойЦены(5, "18", "USD", 1800),))
+
+
+@pytest.mark.parametrize("quantity", [True, 0, -1, 1.5])
+def test_supplier_catalog_rejects_invalid_quantity_for_wholesale_price(quantity):
+    item = ТоварПоставщика("api", "p1", "Card", "20", "RUB", 20)
+
+    with pytest.raises(ValueError, match="Количество"):
+        item.цена_для_количества(quantity)
+
+
+def test_wholesale_tier_rejects_boolean_exact_price():
+    with pytest.raises(ValueError, match="копейках"):
+        СтупеньОптовойЦены(5, "18", "RUB", True)
 
 
 @pytest.mark.parametrize(

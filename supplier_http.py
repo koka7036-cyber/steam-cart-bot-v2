@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Callable, Protocol
 import json
@@ -16,7 +16,12 @@ from urllib.parse import urlparse
 import requests
 
 from log_redaction import redact_text
-from supplier_model import РезультатКаталога, СостояниеКаталога, ТоварПоставщика
+from supplier_model import (
+    РезультатКаталога,
+    СостояниеКаталога,
+    СтупеньОптовойЦены,
+    ТоварПоставщика,
+)
 
 _MAX_CATALOG_RESPONSE_BYTES = 2 * 1024 * 1024
 _MAX_CATALOG_ITEMS = 10_000
@@ -304,13 +309,33 @@ class LittleFoxCatalogAdapter(DefaultSupplierAdapter):
             available = None
         else:
             available = stock
-        return _normalize_item(source, {
+        item = _normalize_item(source, {
             "id": str(raw.get("id")) if isinstance(raw.get("id"), int) and not isinstance(raw.get("id"), bool) else raw.get("id"),
             "name": raw.get("name"),
             "price": raw.get("price"),
             "currency": raw.get("currency"),
             "available": available,
         })
+        raw_tiers = raw.get("wholesale_tiers", [])
+        if not isinstance(raw_tiers, list):
+            raise ValueError("оптовые цены LittleFox должны быть списком")
+        tiers = []
+        for raw_tier in raw_tiers:
+            if not isinstance(raw_tier, dict):
+                raise ValueError("оптовая ступень LittleFox должна быть объектом")
+            required = ("min_quantity", "unit_price", "currency", "unit_price_kopeks")
+            if any(field not in raw_tier for field in required):
+                raise ValueError("оптовая ступень LittleFox содержит неполные поля")
+            tier = СтупеньОптовойЦены(
+                минимальное_количество=raw_tier["min_quantity"],
+                цена_единицы=Decimal(str(raw_tier["unit_price"])),
+                валюта=raw_tier["currency"],
+                цена_в_копейках=raw_tier["unit_price_kopeks"],
+            )
+            if tier.валюта == "RUB" and tier.цена_единицы * Decimal(100) != Decimal(tier.цена_в_копейках):
+                raise ValueError("оптовая цена LittleFox в рублях не совпадает с точной суммой в копейках")
+            tiers.append(tier)
+        return replace(item, оптовые_цены=tuple(tiers))
 
 
 class HTTPПоставщикТолькоЧтение:

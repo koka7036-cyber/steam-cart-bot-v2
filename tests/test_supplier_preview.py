@@ -129,6 +129,19 @@ def test_catalog_preview_labels_unlimited_stock_explicitly():
     assert "доступно без ограничений" in text
 
 
+def test_catalog_preview_shows_documented_wholesale_tiers():
+    from supplier_model import СтупеньОптовойЦены, ТоварПоставщика
+
+    item = ТоварПоставщика(
+        "LittleFox", "42", "Карточка", "199.00", "RUB", 12,
+        (СтупеньОптовойЦены(5, "179.00", "RUB", 17900),),
+    )
+
+    text = build_supplier_catalog_preview("LittleFox", [item])
+
+    assert "от 5 шт.: 179.00 RUB" in text
+
+
 def test_supplier_comparison_accepts_explicit_null_unlimited_availability():
     text = build_supplier_comparison([candidate(available=None)])
 
