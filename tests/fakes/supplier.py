@@ -9,6 +9,7 @@ from supplier_purchase import (
     ОтветЗакупки,
     ПланЗакупки,
     СостояниеЗакупки,
+    проверить_переход,
     разобрать_ответ_закупки,
     собрать_план_закупки,
 )
@@ -22,7 +23,12 @@ from supplier_purchase_journal import (
 class ЛокальныйПоставщик:
     """В памяти имитирует каталог и идемпотентный контракт закупки."""
 
-    def __init__(self, товары: list[ТоварПоставщика] | tuple[ТоварПоставщика, ...]) -> None:
+    def __init__(
+        self,
+        товары: list[ТоварПоставщика] | tuple[ТоварПоставщика, ...],
+        *,
+        исходный_статус: СостояниеЗакупки = СостояниеЗакупки.ВЫДАН,
+    ) -> None:
         if not isinstance(товары, (list, tuple)) or any(
             not isinstance(item, ТоварПоставщика) for item in товары
         ):
@@ -30,6 +36,9 @@ class ЛокальныйПоставщик:
         self._товары = {item.идентификатор_товара: item for item in товары}
         if len(self._товары) != len(товары):
             raise ValueError("Каталог локального поставщика содержит повторяющиеся ID")
+        if not isinstance(исходный_статус, СостояниеЗакупки):
+            raise ValueError("Локальному заказу требуется известный статус поставщика")
+        self._исходный_статус = исходный_статус
         self._заказы_по_ключу: dict[str, tuple[tuple[object, ...], dict[str, object]]] = {}
         self._заказы_по_id: dict[str, dict[str, object]] = {}
         self._потерять_ответ = False
@@ -87,13 +96,16 @@ class ЛокальныйПоставщик:
             "ok": True,
             "data": {
                 "id": order_id,
-                "status": "delivered",
+                "status": self._исходный_статус.value,
                 "product": {"id": проверенный.товар_id},
                 "quantity": проверенный.количество,
                 "total_kopeks": total,
-                "delivery_data": f"FAKE-DELIVERY-{len(self._заказы_по_id) + 1:06d}",
             },
         }
+        if self._исходный_статус is СостояниеЗакупки.ВЫДАН:
+            response["data"]["delivery_data"] = (
+                f"FAKE-DELIVERY-{len(self._заказы_по_id) + 1:06d}"
+            )
         self._заказы_по_id[order_id] = response
         self._заказы_по_ключу[проверенный.ключ_идемпотентности] = (binding, response)
         if stock is not None:
@@ -110,6 +122,29 @@ class ЛокальныйПоставщик:
         if response is None:
             raise KeyError("Заказ локального поставщика не найден")
         return deepcopy(response)
+
+    def изменить_статус(self, заказ_id: str, статус: СостояниеЗакупки) -> None:
+        """Продвинуть синтетический заказ только по допустимому переходу статуса."""
+        if not isinstance(статус, СостояниеЗакупки):
+            raise ValueError("Локальному заказу задан неизвестный статус")
+        response = self._заказы_по_id.get(заказ_id)
+        if response is None:
+            raise KeyError("Заказ локального поставщика не найден")
+        data = response.get("data")
+        if not isinstance(data, dict):
+            raise ValueError("Синтетический ответ заказа повреждён")
+        try:
+            previous = СостояниеЗакупки(data.get("status"))
+        except ValueError:
+            raise ValueError("Синтетический заказ содержит неизвестный статус") from None
+        if not проверить_переход(previous, статус):
+            raise ValueError("Недопустимый переход статуса синтетического заказа")
+        data["status"] = статус.value
+        if статус is СостояниеЗакупки.ВЫДАН:
+            sequence = int(заказ_id.rsplit("-", 1)[-1])
+            data["delivery_data"] = f"FAKE-DELIVERY-{sequence:06d}"
+        else:
+            data.pop("delivery_data", None)
 
     def _проверить_план(self, план: ПланЗакупки) -> tuple[ТоварПоставщика, ПланЗакупки]:
         if not isinstance(план, ПланЗакупки):

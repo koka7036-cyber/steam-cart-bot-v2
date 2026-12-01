@@ -194,3 +194,30 @@ def test_local_purchase_flow_uses_get_when_journal_has_provider_order_id(tmp_pat
     assert fake.количество_заказов == 1
     assert fake.каталог()[0].доступно == 2
     assert journal.получить(request.ключ_идемпотентности).состояние.value == "delivered"
+
+
+def test_processing_supplier_order_recovers_by_get_without_duplicate_order(tmp_path):
+    fake = ЛокальныйПоставщик(
+        [товар()], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
+    )
+    journal_path = tmp_path / "purchase.sqlite3"
+    journal = SQLiteЖурналЗакупок(journal_path)
+    flow = ЛокальнаяЗакупка(fake, journal)
+    request = план()
+
+    first_result = flow.создать(request)
+    record = journal.получить(request.ключ_идемпотентности)
+    assert first_result.состояние is СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ
+    assert record.состояние.value == "processing"
+    assert record.заказ_id == "FAKE-ORDER-000001"
+    assert first_result.данные_выдачи is None
+
+    fake.изменить_статус(record.заказ_id, СостояниеЗакупки.ВЫДАН)
+    reopened = SQLiteЖурналЗакупок(journal_path)
+    result = ЛокальнаяЗакупка(fake, reopened).восстановить(request.ключ_идемпотентности)
+
+    assert result.состояние is СостояниеЗакупки.ВЫДАН
+    assert result.данные_выдачи == "FAKE-DELIVERY-000001"
+    assert fake.количество_заказов == 1
+    assert fake.каталог()[0].доступно == 2
+    assert b"FAKE-DELIVERY-000001" not in journal_path.read_bytes()
