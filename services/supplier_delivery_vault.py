@@ -118,7 +118,11 @@ def настройка_keyring_из_окружения(
 
 
 class ДекодерПоставки(Protocol):
-    """Доверенный адаптер формата одного товара, не общий JSON/split parser."""
+    """Доверенный декодер одной версии схемы конкретного товара поставщика."""
+
+    поставщик_id: str
+    товар_поставщика_id: int
+    схема_id: str
 
     def декодировать(self, данные: object, количество: int) -> Sequence[str | bytes]: ...
 
@@ -184,6 +188,25 @@ class ЗашифрованноеХранилищеВыдачи:
         safe_supplier_id = self._идентификатор(поставщик_id, "Идентификатор поставщика", 128)
         safe_order_id = self._идентификатор(ответ.идентификатор, "Идентификатор заказа", 128)
         safe_product_id = self._идентификатор(локальный_товар_id, "Идентификатор товара", 256)
+        try:
+            decoder_supplier_id = декодер.поставщик_id
+            decoder_supplier_product_id = декодер.товар_поставщика_id
+            decoder_schema_id = декодер.схема_id
+        except Exception:
+            raise ОшибкаХранилищаВыдачи(
+                "Проверенный форматный декодер не привязан к поставщику и товару"
+            ) from None
+        if (
+            decoder_supplier_id != safe_supplier_id
+            or isinstance(decoder_supplier_product_id, bool)
+            or not isinstance(decoder_supplier_product_id, int)
+            or decoder_supplier_product_id != товар_поставщика_id
+            or not isinstance(decoder_schema_id, str)
+            or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(decoder_schema_id)
+        ):
+            raise ОшибкаХранилищаВыдачи(
+                "Проверенный форматный декодер не привязан к поставщику, товару и схеме"
+            )
         decoder = getattr(декодер, "декодировать", None)
         if not callable(decoder):
             raise ОшибкаХранилищаВыдачи("Не задан проверенный форматный декодер поставки")

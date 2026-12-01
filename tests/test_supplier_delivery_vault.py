@@ -130,6 +130,10 @@ def test_keyring_rejects_duplicate_fields_and_invalid_key_ids():
 class JSONСписокДекодер:
     """Тестовый decoder с явной схемой: JSON object.codes — список строк."""
 
+    поставщик_id = "LittleFox"
+    товар_поставщика_id = 42
+    схема_id = "fake-json-codes-v1"
+
     def декодировать(self, данные: object, количество: int) -> tuple[str, ...]:
         значение = json.loads(данные) if isinstance(данные, str) else данные
         if not isinstance(значение, dict) or not isinstance(значение.get("codes"), list):
@@ -212,6 +216,10 @@ def test_vault_rejects_unknown_format_and_wrong_quantity_without_partial_import(
     store_vault = vault(store)
 
     class BrokenDecoder:
+        поставщик_id = "LittleFox"
+        товар_поставщика_id = 42
+        схема_id = "fake-broken-v1"
+
         def декодировать(self, данные, количество):
             raise ValueError("unsupported format with secret FAKE-CODE-ALPHA-SECRET")
 
@@ -238,6 +246,36 @@ def test_vault_rejects_unknown_format_and_wrong_quantity_without_partial_import(
             декодер=JSONСписокДекодер(),
         )
     assert store.свободные_единицы("digital-key") == ()
+
+
+def test_vault_rejects_decoder_not_bound_to_exact_supplier_product_or_schema(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store_vault = vault(store)
+
+    class MisboundDecoder(JSONСписокДекодер):
+        вызван = False
+
+        def декодировать(self, данные, количество):
+            self.вызван = True
+            return super().декодировать(данные, количество)
+
+    decoders = (
+        MisboundDecoder(),
+        MisboundDecoder(),
+        MisboundDecoder(),
+    )
+    decoders[0].поставщик_id = "OtherSupplier"
+    decoders[1].товар_поставщика_id = 43
+    decoders[2].схема_id = ""
+
+    for decoder in decoders:
+        with pytest.raises(ОшибкаХранилищаВыдачи, match="не привязан"):
+            store_vault.импортировать_поставку(
+                "LittleFox", ответ(), товар_поставщика_id=42,
+                локальный_товар_id="digital-key", декодер=decoder,
+            )
+        assert decoder.вызван is False
+        assert store.свободные_единицы("digital-key") == ()
 
 
 def test_changed_material_for_existing_provider_order_is_rejected_without_second_import(tmp_path):
