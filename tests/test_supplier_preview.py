@@ -123,6 +123,19 @@ def test_catalog_preview_shows_ids_and_read_only_notice():
     assert "закупка не выполнялась" in text
 
 
+def test_catalog_preview_labels_unlimited_stock_explicitly():
+    text = build_supplier_catalog_preview("api", [supplier_item(available=None)])
+
+    assert "доступно без ограничений" in text
+
+
+def test_supplier_comparison_accepts_explicit_null_unlimited_availability():
+    text = build_supplier_comparison([candidate(available=None)])
+
+    assert "cheap" in text
+    assert "не доминируется" in text
+
+
 def test_supplier_previews_redact_configured_supplier_token(monkeypatch):
     token = "synthetic-supplier-secret-token"
     monkeypatch.setenv("SUPPLIER_TOKEN", token)

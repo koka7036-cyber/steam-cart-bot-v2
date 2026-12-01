@@ -5,11 +5,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 from services.sqlite_trading_store import КонфликтРезервирования
+from services.sqlite_task_queue import SQLiteОчередьЗадач
 
 from product_model import Product
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
-from services.trading_core import Заказ, ТорговоеСобытие, СостояниеЗаказа
+from services.trading_core import Заказ, ТорговоеСобытие, СостояниеЗаказа, ОчередьЗадач
 
 
 class ХранилищеInbox(Protocol):
@@ -40,32 +41,35 @@ class PlayerokInboxConsumer:
         self,
         store: ХранилищеInbox,
         *,
+        очередь: ОчередьЗадач | None = None,
         загрузить_ledger: Callable[[], Mapping[str, object]],
         загрузить_каталог: Callable[[], Sequence[Product]],
     ) -> None:
         self._store = store
+        self._очередь = (
+            очередь if очередь is not None
+            else SQLiteОчередьЗадач(store, namespace="Playerok")
+        )
+        if self._очередь.namespace != "Playerok":
+            raise ValueError("Очередь consumer должна принадлежать Playerok")
         self._загрузить_ledger = загрузить_ledger
         self._загрузить_каталог = загрузить_каталог
 
     def обработать(self, limit: int = 10) -> РезультатСверки:
-        self._store.восстановить_прерванные_события(источник="Playerok")
-        events = self._store.забрать_события(limit, источник="Playerok")
+        self._очередь.восстановить_истёкшие()
+        events = self._очередь.забрать(limit)
         done = manual = deferred = 0
         orders: list[Заказ] = []
         for event in events:
             try:
                 if not self._валидное_событие(event):
-                    if self._store.отправить_событие_на_проверку(
-                        event.источник, event.идентификатор, claim_token=event.claim_token,
-                    ):
+                    if self._очередь.отправить_на_проверку(event):
                         manual += 1
                     else:
                         deferred += 1
                     continue
                 if event.тип.endswith(":unknown"):
-                    if self._store.отправить_событие_на_проверку(
-                        event.источник, event.идентификатор, claim_token=event.claim_token,
-                    ):
+                    if self._очередь.отправить_на_проверку(event):
                         manual += 1
                     else:
                         deferred += 1
@@ -78,9 +82,7 @@ class PlayerokInboxConsumer:
                     or record.get("deal_id") != event.заказ_id
                     or record.get("mapping_conflict") is True
                 ):
-                    if self._store.отправить_событие_на_проверку(
-                        event.источник, event.идентификатор, claim_token=event.claim_token,
-                    ):
+                    if self._очередь.отправить_на_проверку(event):
                         manual += 1
                     else:
                         deferred += 1
@@ -92,9 +94,7 @@ class PlayerokInboxConsumer:
                     projection.заказ is None
                     or projection.заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
                 ):
-                    if self._store.отправить_событие_на_проверку(
-                        event.источник, event.идентификатор, claim_token=event.claim_token,
-                    ):
+                    if self._очередь.отправить_на_проверку(event):
                         manual += 1
                     else:
                         deferred += 1
@@ -106,29 +106,21 @@ class PlayerokInboxConsumer:
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,
                 ):
-                    self._store.отложить_событие(
-                        event.источник, event.идентификатор, claim_token=event.claim_token,
-                    )
+                    self._очередь.отложить(event)
                     deferred += 1
                     continue
-                if not self._store.завершить_событие(
-                    event.источник, event.идентификатор, claim_token=event.claim_token,
-                ):
+                if not self._очередь.завершить(event):
                     deferred += 1
                     continue
                 orders.append(projection.заказ)
                 done += 1
             except КонфликтРезервирования:
-                if self._store.отправить_событие_на_проверку(
-                    event.источник, event.идентификатор, claim_token=event.claim_token,
-                ):
+                if self._очередь.отправить_на_проверку(event):
                     manual += 1
                 else:
                     deferred += 1
             except (OSError, TypeError, ValueError, KeyError):
-                self._store.отложить_событие(
-                    event.источник, event.идентификатор, claim_token=event.claim_token,
-                )
+                self._очередь.отложить(event)
                 deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
 

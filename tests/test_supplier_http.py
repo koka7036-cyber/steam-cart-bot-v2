@@ -1,7 +1,7 @@
 import json
 from decimal import Decimal
 
-from supplier_http import HTTPНастройкиПоставщика, HTTPПоставщикТолькоЧтение
+from supplier_http import HTTPНастройкиПоставщика, HTTPПоставщикТолькоЧтение, LittleFoxCatalogAdapter, LittleFoxПоставщикТолькоЧтение
 import supplier_http
 from supplier_model import СостояниеКаталога
 import pytest
@@ -48,6 +48,121 @@ def test_http_supplier_normalizes_read_only_catalog():
     assert calls[0][1]["allow_redirects"] is False
     assert calls[0][1]["stream"] is True
     assert calls[0][1]["headers"]["Authorization"] == "Bearer secret"
+
+
+def test_littlefox_catalog_maps_confirmed_read_only_schema_and_auth():
+    calls = []
+    payload = {"ok": True, "data": {"items": [
+        {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB", "stock": 12, "stock_unlimited": False}
+    ], "page": 1, "limit": 100, "total": 1, "pages": 1, "has_more": False}}
+    response = Response(payload)
+
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products?page=1&limit=100&lang=ru&currency=RUB", "synthetic-token"),
+        get=lambda *args, **kwargs: calls.append((args, kwargs)) or response,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    assert result.товары[0].идентификатор_товара == "42"
+    assert result.товары[0].доступно == 12
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer synthetic-token"}
+    assert calls[0][1]["allow_redirects"] is False
+    assert response.closed
+
+
+def test_littlefox_catalog_preserves_documented_unlimited_stock():
+    payload = {"ok": True, "data": {"items": [
+        {"id": 42, "name": "Товар", "price": "1.00", "currency": "RUB", "stock": None, "stock_unlimited": True}
+    ], "page": 1, "limit": 100, "total": 1, "pages": 1, "has_more": False}}
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products"),
+        get=lambda *_args, **_kwargs: Response(payload),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    assert result.товары[0].доступно is None
+
+
+def test_littlefox_catalog_fails_closed_when_more_pages_are_available():
+    payload = {"ok": True, "data": {"items": [], "page": 1, "limit": 100, "total": 1, "pages": 2, "has_more": True}}
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products"),
+        get=lambda *_args, **_kwargs: Response(payload),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert "ValueError" == result.ошибка
+
+
+def test_littlefox_catalog_reads_all_documented_pages_and_checks_snapshot_totals():
+    responses = {
+        1: Response({"ok": True, "data": {"items": [
+            {"id": 42, "name": "Первый", "price": "1.00", "currency": "RUB", "stock": 2, "stock_unlimited": False}
+        ], "page": 1, "limit": 1, "total": 2, "pages": 2, "has_more": True}}),
+        2: Response({"ok": True, "data": {"items": [
+            {"id": 43, "name": "Второй", "price": "2.00", "currency": "RUB", "stock": 3, "stock_unlimited": False}
+        ], "page": 2, "limit": 1, "total": 2, "pages": 2, "has_more": False}}),
+    }
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        page = int(dict(part.split("=") for part in url.split("?")[1].split("&"))["page"])
+        return responses[page]
+
+    adapter = LittleFoxCatalogAdapter(page_size=1, max_pages=3)
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products?lang=ru&currency=RUB"),
+        get=get,
+        adapter=adapter,
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    assert [item.идентификатор_товара for item in result.товары] == ["42", "43"]
+    assert len(calls) == 2
+    assert "page=1" in calls[0] and "limit=1" in calls[0]
+    assert "page=2" in calls[1] and "limit=1" in calls[1]
+    assert all(response.closed for response in responses.values())
+
+
+def test_littlefox_catalog_rejects_page_drift_and_closes_all_responses():
+    first = Response({"ok": True, "data": {"items": [], "page": 1, "limit": 1, "total": 2, "pages": 2, "has_more": True}})
+    second = Response({"ok": True, "data": {"items": [], "page": 2, "limit": 1, "total": 3, "pages": 3, "has_more": True}})
+    calls = iter((first, second))
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products"),
+        get=lambda *_args, **_kwargs: next(calls),
+        adapter=LittleFoxCatalogAdapter(page_size=1, max_pages=3),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert first.closed and second.closed
+
+
+def test_littlefox_catalog_fails_closed_when_pagination_cap_is_reached():
+    response = Response({"ok": True, "data": {"items": [], "page": 1, "limit": 1, "total": 2, "pages": 2, "has_more": True}})
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products"),
+        get=lambda *_args, **_kwargs: response,
+        adapter=LittleFoxCatalogAdapter(page_size=1, max_pages=1),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+    assert response.closed
+
+
+def test_littlefox_page_size_is_within_documented_bounds():
+    with pytest.raises(ValueError):
+        LittleFoxCatalogAdapter(page_size=101)
+
+
+def test_littlefox_complete_catalog_must_start_at_first_page():
+    with pytest.raises(ValueError, match="страницы 1"):
+        LittleFoxCatalogAdapter().catalog_page_urls(
+            HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products?page=2")
+        )
 
 
 def test_http_supplier_errors_are_fail_closed():

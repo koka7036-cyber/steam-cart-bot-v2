@@ -204,7 +204,7 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 5
+    assert first.версия_схемы() == second.версия_схемы() == 8
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 301, True])
@@ -280,6 +280,10 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
     store.добавить_единицы("steam-set", ["asset-1", "asset-2"])
     reserve = store.создать(заказ("legacy-order"), 1)
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
         connection.execute("DROP TABLE marketplace_order_snapshots")
         connection.execute("DROP TABLE marketplace_events")
         connection.execute("DROP TABLE delivery_attempts")
@@ -287,25 +291,29 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 5
+    assert migrated.версия_схемы() == 8
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ("asset-2",)
     assert migrated.проверить_целостность().здорово is True
 
 
-def test_v2_schema_migrates_to_v5_without_losing_reservation(tmp_path):
+def test_v2_schema_migrates_to_v8_without_losing_reservation(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
     store.добавить_единицы("steam-set", ["asset-1"])
     reserve = store.создать(заказ("v2-order"), 1)
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
         connection.execute("DROP TABLE marketplace_order_snapshots")
         connection.execute("DROP TABLE marketplace_events")
         connection.execute("PRAGMA user_version = 2")
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 5
+    assert migrated.версия_схемы() == 8
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True
 
@@ -318,25 +326,58 @@ def test_v4_schema_migration_adds_claim_lease_columns_without_losing_state(tmp_p
     legacy_claim = _event(source="Playerok", event_id="legacy-processing", key="legacy-key")
     store.принять_событие(legacy_claim)
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
+        connection.execute("DROP INDEX marketplace_events_scheduled_pending")
         connection.execute("DROP INDEX marketplace_events_claim_token_unique")
         connection.execute(
             "UPDATE marketplace_events SET state = 'processing' WHERE event_id = 'legacy-processing'"
         )
         connection.execute("ALTER TABLE marketplace_events DROP COLUMN lease_until")
         connection.execute("ALTER TABLE marketplace_events DROP COLUMN claim_token")
+        connection.execute("ALTER TABLE marketplace_events DROP COLUMN available_at")
         connection.execute("PRAGMA user_version = 4")
 
     migrated = SQLiteТорговоеХранилище(path)
 
     with sqlite3.connect(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(marketplace_events)")}
-    assert migrated.версия_схемы() == 5
-    assert {"claim_token", "lease_until"}.issubset(columns)
+    assert migrated.версия_схемы() == 8
+    assert {"claim_token", "lease_until", "available_at"}.issubset(columns)
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ()
     (recovered_claim,) = migrated.забрать_события(1, источник="Playerok")
     assert recovered_claim == legacy_claim
     assert recovered_claim.claim_token
+
+
+def test_v5_migration_adds_immediately_available_retry_schedule(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    event = _event(source="Playerok", event_id="v5-event", key="v5-key")
+    store.принять_событие(event)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("DROP TABLE supplier_inventory_import_units")
+        connection.execute("DROP TABLE supplier_inventory_imports")
+        connection.execute("DROP INDEX marketplace_events_scheduled_pending")
+        connection.execute("ALTER TABLE marketplace_events DROP COLUMN available_at")
+        connection.execute("PRAGMA user_version = 5")
+
+    migrated = SQLiteТорговоеХранилище(path)
+
+    assert migrated.версия_схемы() == 8
+    with sqlite3.connect(path) as connection:
+        available_at = connection.execute(
+            "SELECT available_at FROM marketplace_events WHERE event_id = ?",
+            (event.идентификатор,),
+        ).fetchone()[0]
+    assert available_at == 0
+    (claim,) = migrated.забрать_события(1, источник="Playerok")
+    assert claim.идентификатор == event.идентификатор
 
 
 def test_inbox_lease_expires_and_reclaim_fences_previous_claim(tmp_path):
