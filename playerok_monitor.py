@@ -136,6 +136,7 @@ class PlayerokMonitor:
         one_set_item_id: str | None = None,
         five_set_item_id: str | None = None,
         on_event: Callable[[dict], bool | None] | None = None,
+        on_sync: Callable[[], bool | None] | None = None,
         on_status: Callable[[dict], None] | None = None,
     ) -> None:
         self._token = (token or "").strip()
@@ -143,6 +144,7 @@ class PlayerokMonitor:
         self.one_set_item_id = one_set_item_id or ""
         self.five_set_item_id = five_set_item_id or ""
         self._on_event = on_event or (lambda _event: None)
+        self._on_sync = on_sync
         self._on_status = on_status or (lambda _status: None)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
@@ -488,6 +490,13 @@ class PlayerokMonitor:
                 self._on_status(current)
             except BaseException as exc:
                 logging.error("Playerok status callback failed (%s)", type(exc).__name__)
+        if self._on_sync is not None:
+            try:
+                result = await asyncio.to_thread(self._on_sync)
+                if result is False:
+                    self._record_event_error("PendingQueueRecoveryFailed", int(time.time()))
+            except Exception as exc:
+                self._record_event_error(type(exc).__name__, int(time.time()))
 
     def _record_event_error(self, error: str, seen_at: int) -> None:
         with self._lock:

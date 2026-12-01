@@ -4114,6 +4114,7 @@ def start_playerok_monitor():
         one_set_item_id=os.getenv("PLAYEROK_ITEM_1_SET_ID", ""),
         five_set_item_id=os.getenv("PLAYEROK_ITEM_5_SET_ID", ""),
         on_event=queue_playerok_event,
+        on_sync=drain_playerok_pending_events,
         on_status=handle_playerok_monitor_status,
     )
     if os.getenv("PLAYEROK_TOKEN", "").strip():

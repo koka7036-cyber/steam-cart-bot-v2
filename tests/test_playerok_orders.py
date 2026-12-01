@@ -149,6 +149,38 @@ def test_missing_ledger_does_not_block_playerok_listener_start(tmp_path, monkeyp
     namespace["playerok_monitor"]._set_status.assert_not_called()
 
 
+def test_playerok_monitor_runs_durable_queue_drain_after_periodic_sync(tmp_path, monkeypatch):
+    from playerok_orders import load_orders
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(node for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "start_playerok_monitor")
+    monkeypatch.setenv("PLAYEROK_TOKEN", "synthetic")
+
+    class Monitor:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.start = Mock()
+            self._set_status = Mock()
+
+    drain = Mock(return_value=True)
+    namespace = {
+        "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
+        "queue_playerok_event": Mock(), "drain_playerok_pending_events": drain,
+        "playerok_orders_lock": threading.RLock(), "load_playerok_orders": load_orders,
+        "PLAYEROK_ORDERS_FILE": tmp_path / "ledger.json", "logging": Mock(),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    namespace["start_playerok_monitor"]()
+
+    monitor = namespace["playerok_monitor"]
+    assert monitor.kwargs["on_sync"] is drain
+    drain.reset_mock()
+    monitor.kwargs["on_sync"]()
+    drain.assert_called_once_with()
+
+
 def test_pending_event_recovery_failure_blocks_playerok_listener(tmp_path, monkeypatch):
     from playerok_orders import enqueue_pending_event, load_orders, save_orders
 

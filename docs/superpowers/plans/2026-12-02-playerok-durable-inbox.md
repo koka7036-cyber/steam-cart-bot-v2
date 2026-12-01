@@ -48,8 +48,9 @@
 - [x] Сохранять изменение сделки и сформированные уведомления одной атомарной записью; подтверждать уведомление после успешной отправки, сохранять очередь при отказе Telegram.
 - [x] При отправке повторно проверять текущего администратора, чтобы устаревшая запись не ушла прежнему владельцу.
 - [x] Ограничить отправку десятью уведомлениями за проход и записывать экспоненциальную задержку повторов от 5 до 300 секунд; сбой Telegram не оставляет блокировку inbox на цикле повторов.
+- [x] Устранить обнаруженный застой outbox при отсутствии открытых сделок: Playerok monitor теперь дренирует очереди после каждой периодической сверки, даже если API вернул пустой список.
 - [x] Проверить crash/retry, повреждённые записи, повторную обработку, отказ отправки и запрет отправки бывшему администратору только на синтетических данных.
-- [x] Playerok профиль с preflight и новым тестовым модулем: 268 passed. Полный набор: 749 passed, 6 failed, 2 warnings; ошибки находятся в `tests/test_delivery_lifecycle.py` (4) и `tests/test_telegram_admin_bootstrap.py` (2), за пределами Playerok scope. Ошибки воспроизводятся в текущем checkout; некоторые вызваны отсутствующими именами `load_verified_inventory_cache` и `build_admin_start_text`. Эти файлы/участки не исправлялись в этой задаче.
+- [x] Целевой набор после исправления периодического drain: 270 passed. Полный набор: 751 passed, 6 failed, 2 warnings; ошибки находятся в `tests/test_delivery_lifecycle.py` (4) и `tests/test_telegram_admin_bootstrap.py` (2), за пределами Playerok scope. Ошибки воспроизводятся в текущем checkout; некоторые вызваны отсутствующими именами `load_verified_inventory_cache` и `build_admin_start_text`. Эти файлы/участки не исправлялись в этой задаче.
 - [x] `compileall` изменённых runtime-модулей и `bot.py`, pyflakes `playerok_orders.py`, `playerok_inbox.py`, `tests/test_playerok_notifications.py`, `git diff --check` прошли.
 - [ ] Commit/push в `playerok-autonomous-development`, проверить CI и обновить Draft PR #176 без merge.
 

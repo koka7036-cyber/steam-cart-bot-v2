@@ -674,6 +674,21 @@ def test_sync_timeout_is_visible_to_admin_without_exception_text(monkeypatch):
     assert states[-1]["last_sync_error"] == "TimeoutError"
 
 
+def test_sync_polls_durable_queues_even_when_no_open_deals_exist(monkeypatch):
+    calls = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], page_info=types.SimpleNamespace(has_next_page=False)
+            )
+
+    monitor = PlayerokMonitor(token="test", on_sync=lambda: calls.append("poll"))
+    asyncio.run(monitor._update_sync(Account(), is_initial_sync=False))
+
+    assert calls == ["poll"]
+
+
 @pytest.mark.parametrize("name", ["_forward_task", "_dispatch_task", "_websocket", "_deal_watcher"])
 def test_stopped_sdk_task_is_detected(name):
     from playerok_monitor import PlayerokListenerStopped, _check_listener_tasks
