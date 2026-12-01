@@ -51,6 +51,33 @@ def test_strict_offer_service_requires_partner_and_exact_assets():
     assert найти_строгие_подтверждения(orders, [{"offer_id": "77", "status": "accepted", "partner_id": "999", "asset_count": 2}]) == []
 
 
+def test_strict_offer_service_deduplicates_repeated_accepted_status_rows():
+    orders = {"order": {
+        "status": "offer_sent",
+        "steam_trade_offer_id": "77",
+        "expected_steam_partner_id": "123",
+        "reservation": {"asset_ids": ["a", "b"]},
+    }}
+    accepted = {"offer_id": "77", "status": "accepted", "partner_id": "123", "asset_count": 2}
+
+    assert найти_строгие_подтверждения(orders, [accepted, dict(accepted)]) == [
+        ("order", "offer_sent", "77"),
+    ]
+
+
+def test_strict_offer_service_rejects_conflicting_rows_for_one_offer():
+    orders = {"order": {
+        "status": "offer_sent",
+        "steam_trade_offer_id": "77",
+        "expected_steam_partner_id": "123",
+        "reservation": {"asset_ids": ["a", "b"]},
+    }}
+    accepted = {"offer_id": "77", "status": "accepted", "partner_id": "123", "asset_count": 2}
+    conflicting = {**accepted, "partner_id": "999"}
+
+    assert найти_строгие_подтверждения(orders, [accepted, conflicting]) == []
+
+
 def test_strict_offer_service_rejects_offer_id_shared_by_multiple_orders():
     orders = {
         "order-one": {
