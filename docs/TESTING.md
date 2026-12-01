@@ -1,5 +1,15 @@
 # Тестирование Steam Cart Bot
 
+## Атомарное применение событий Playerok — 2026-12-02
+
+Профиль локальной проверки после объединения snapshot CAS, claim fencing и gated operational записи в одну SQLite write-транзакцию:
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py tests/test_sqlite_trading_store.py tests/test_catalog_command.py tests/test_playerok_orders.py
+```
+
+Профиль из четырёх тестовых файлов: 176 passed. Проверены устаревшая snapshot revision (включая совпадающий статус), истёкший claim, конкурентная гонка paid/refund, полный откат локальной транзакции и повторный callback после `INITIAL_SYNC`. Полная регрессия: `py -3.12 -m pytest -q` — 2 076 passed, 2 skipped. `py -3.12 -m compileall -q .` и `git diff --check` прошли. Точечный pyflakes изменённых service/test файлов прошёл; `bot.py` содержит два предупреждения pyflakes вне изменённых строк. Реальные площадки, Steam, выдача и рабочие данные не использовались.
+
 ## Фоновая сверка Playerok inbox — 2026-12-01
 
 Worker обрабатывает durable receipts независимо от callback и использует существующие lease/fencing/retry очереди. Минимальный outbox в legacy JSON сохраняет receipt вместе с изменением заказа и очищается только после durable enqueue. Первичная `INITIAL_SYNC` сверка обновляет read-only snapshot без уведомления покупателя и без operational order/reservation. Тесты покрывают недоступность SQLite, сбой JSON ack после успешного enqueue, безопасный повтор и отсутствие утечки chat message/trade URL:

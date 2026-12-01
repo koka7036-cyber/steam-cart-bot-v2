@@ -12,6 +12,7 @@ from services.sqlite_trading_store import (
     ОшибкаТорговогоХранилища,
     SQLiteТорговоеХранилище,
 )
+from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.trading_core import (
     Выдача,
     Заказ,
@@ -51,6 +52,97 @@ def test_paid_order_intake_rejects_non_paid_or_conflicting_identity(tmp_path):
     assert store.принять_оплаченный_заказ(paid) is True
     with pytest.raises(КонфликтРезервирования):
         store.принять_оплаченный_заказ(conflicting)
+
+
+def test_playerok_operational_apply_rejects_stale_snapshot_revision(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    paid_event = нормализовать_playerok_событие({
+        "deal_id": "deal-race", "event_type": "ITEM_PAID", "status": "paid",
+    })
+    refund_event = нормализовать_playerok_событие({
+        "deal_id": "deal-race", "event_type": "DEAL_ROLLED_BACK", "status": "rolled_back",
+    })
+    assert paid_event is not None and refund_event is not None
+    store.принять_событие(paid_event)
+    store.принять_событие(refund_event)
+    stale_paid_claim = store.забрать_события(1, источник="Playerok")[0]
+    paid = Заказ("Playerok", "deal-race", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-race")
+    refunded = Заказ("Playerok", "deal-race", "steam-set", 1, СостояниеЗаказа.ВОЗВРАТ, "Playerok:deal-race")
+
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None)
+    assert store.сохранить_снимок_заказа(refunded, ожидаемая_ревизия=1)
+    assert store.сохранить_снимок_и_применить_playerok_событие(
+        stale_paid_claim,
+        paid,
+        ожидаемая_ревизия=1,
+        принимать_оплаченные_заказы=True,
+    ) is False
+
+    assert store.получить_снимок_заказа("Playerok", "deal-race").заказ.состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert store.получить_заказ("Playerok", "deal-race") is None
+
+
+def test_playerok_operational_apply_rejects_stale_revision_when_state_already_matches(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    paid_event = нормализовать_playerok_событие({
+        "deal_id": "deal-same-state", "event_type": "ITEM_PAID", "status": "paid",
+    })
+    sync_event = нормализовать_playerok_событие({
+        "deal_id": "deal-same-state", "event_type": "INITIAL_SYNC", "status": "paid",
+    })
+    assert paid_event is not None and sync_event is not None
+    store.принять_событие(paid_event)
+    store.принять_событие(sync_event)
+    stale_paid_claim = store.забрать_события(1, источник="Playerok")[0]
+    sync_claim = store.забрать_события(1, источник="Playerok")[0]
+    awaiting = Заказ(
+        "Playerok", "deal-same-state", "steam-set", 1,
+        СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, "Playerok:deal-same-state",
+    )
+    paid = Заказ(
+        "Playerok", "deal-same-state", "steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-same-state",
+    )
+    assert store.сохранить_снимок_заказа(awaiting, ожидаемая_ревизия=None)
+
+    assert store.сохранить_снимок_и_применить_playerok_событие(
+        sync_claim,
+        paid,
+        ожидаемая_ревизия=1,
+        принимать_оплаченные_заказы=False,
+    ) is True
+    assert store.сохранить_снимок_и_применить_playerok_событие(
+        stale_paid_claim,
+        paid,
+        ожидаемая_ревизия=1,
+        принимать_оплаченные_заказы=True,
+    ) is False
+
+    assert store.получить_снимок_заказа("Playerok", "deal-same-state").ревизия == 2
+    assert store.получить_заказ("Playerok", "deal-same-state") is None
+
+
+def test_playerok_operational_apply_rejects_expired_inbox_claim(tmp_path):
+    now = [1000.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3", clock=lambda: now[0])
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-expired", "event_type": "ITEM_PAID", "status": "paid",
+    })
+    assert event is not None
+    store.принять_событие(event)
+    claim = store.забрать_события(1, источник="Playerok")[0]
+    now[0] += 61
+    paid = Заказ("Playerok", "deal-expired", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-expired")
+
+    assert store.сохранить_снимок_и_применить_playerok_событие(
+        claim,
+        paid,
+        ожидаемая_ревизия=None,
+        принимать_оплаченные_заказы=True,
+    ) is False
+
+    assert store.получить_снимок_заказа("Playerok", "deal-expired") is None
+    assert store.получить_заказ("Playerok", "deal-expired") is None
 
 
 def test_terminal_marketplace_status_updates_only_unreserved_order(tmp_path):

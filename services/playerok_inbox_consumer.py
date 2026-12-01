@@ -10,7 +10,7 @@ from services.sqlite_task_queue import SQLiteОчередьЗадач
 from product_model import Product
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
-from services.trading_core import Заказ, Резерв, ТорговоеСобытие, СостояниеЗаказа, ОчередьЗадач
+from services.trading_core import Заказ, ТорговоеСобытие, СостояниеЗаказа, ОчередьЗадач
 
 
 class ХранилищеInbox(Protocol):
@@ -23,12 +23,10 @@ class ХранилищеInbox(Protocol):
         self, источник: str, event_id: str, *, claim_token: str,
     ) -> bool: ...
     def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool: ...
-    def принять_оплаченный_заказ(self, заказ: Заказ) -> bool: ...
-    def синхронизировать_терминальный_статус_без_резерва(self, заказ: Заказ) -> bool: ...
-    def получить_резерв_заказа(self, площадка: str, заказ_id: str) -> Резерв | None: ...
-    def освободить_резерв(
-        self, резерв_id: str, *, подтверждённое_состояние: СостояниеЗаказа | None = None,
-    ) -> Резерв: ...
+    def сохранить_снимок_и_применить_playerok_событие(
+        self, событие: ТорговоеСобытие, заказ: Заказ, *,
+        ожидаемая_ревизия: int | None, принимать_оплаченные_заказы: bool,
+    ) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -135,55 +133,15 @@ class PlayerokInboxConsumer:
                     else:
                         deferred += 1
                     continue
-                if not self._store.сохранить_снимок_заказа(
+                if not self._store.сохранить_снимок_и_применить_playerok_событие(
+                    event,
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,
+                    принимать_оплаченные_заказы=self._принимать_оплаченные_заказы,
                 ):
                     self._очередь.отложить(event)
                     deferred += 1
                     continue
-                # External snapshot CAS is the gate for every operational write.
-                # If another event advanced the snapshot, no order/stock mutation
-                # may happen from this stale projection.
-                if (
-                    self._принимать_оплаченные_заказы
-                    and projection.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
-                    and event.тип in {"item_paid:paid", "new_deal:paid", "deal_status_changed:paid"}
-                ):
-                    self._store.принять_оплаченный_заказ(projection.заказ)
-                elif (
-                    self._принимать_оплаченные_заказы
-                    and projection.заказ.состояние in {
-                        СостояниеЗаказа.ОТМЕНЁН,
-                        СостояниеЗаказа.ВОЗВРАТ,
-                        СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА,
-                    }
-                    and event.тип in {
-                        "deal_rolled_back:rolled_back",
-                        "deal_status_changed:rolled_back",
-                        "deal_has_problem:problem",
-                        "deal_problem_resolved:problem_resolved",
-                        "deal_status_changed:problem",
-                        "deal_status_changed:problem_resolved",
-                    }
-                ):
-                    if projection.заказ.состояние is СостояниеЗаказа.ВОЗВРАТ:
-                        reserve = self._store.получить_резерв_заказа(
-                            projection.заказ.площадка, projection.заказ.идентификатор,
-                        )
-                        if reserve is not None:
-                            self._store.освободить_резерв(
-                                reserve.идентификатор,
-                                подтверждённое_состояние=projection.заказ.состояние,
-                            )
-                        else:
-                            self._store.синхронизировать_терминальный_статус_без_резерва(
-                                projection.заказ,
-                            )
-                    else:
-                        self._store.синхронизировать_терминальный_статус_без_резерва(
-                            projection.заказ,
-                        )
                 if требует_ручной_проверки:
                     if self._очередь.отправить_на_проверку(event):
                         manual += 1

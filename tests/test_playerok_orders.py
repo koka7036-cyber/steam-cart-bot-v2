@@ -674,5 +674,8 @@ def test_playerok_restart_preserves_state_and_ignores_replay(tmp_path, platform_
 
     assert load_orders(target) == restored
     assert target.read_bytes() == before_restart
-    save.assert_not_called()
+    # Повторный callback фиксируется в durable outbox, затем очищается после
+    # идемпотентной постановки; итоговый ledger остаётся байтово неизменным.
+    save.assert_called()
+    assert load_orders(target).get("core_outbox") == []
     notify.assert_not_called()

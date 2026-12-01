@@ -3813,7 +3813,7 @@ def handle_playerok_event(event):
                     record = matched
                     changed = changed or trade_link_result == "recorded"
             normalized_event = нормализовать_playerok_событие(event)
-            if normalized_event is not None and (created or changed):
+            if normalized_event is not None:
                 normalized_type, normalized_status = normalized_event.тип.split(":", 1)
                 outbox_changed = добавить_событие_playerok_core_outbox(
                     ledger,

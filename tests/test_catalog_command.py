@@ -452,6 +452,45 @@ def test_playerok_initial_sync_projects_open_deal_without_buyer_notification(mon
     assert not any("Новая сделка Playerok" in message for message in outputs)
 
 
+def test_playerok_explicit_paid_after_initial_sync_enters_core_once(monkeypatch, tmp_path):
+    from playerok_orders import load_orders, save_orders
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+    from services.trading_core import СостояниеЗаказа
+
+    _prepare(monkeypatch)
+    ledger_path = tmp_path / "playerok_orders.json"
+    core_path = tmp_path / "trading_core.sqlite3"
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    monkeypatch.setattr(bot, "PLAYEROK_ORDERS_FILE", ledger_path)
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(core_path))
+    monkeypatch.setattr(bot, "load_playerok_orders", load_orders)
+    monkeypatch.setattr(bot, "save_playerok_orders", save_orders)
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: (product,))
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setenv("PLAYEROK_CORE_PAID_ORDER_INGEST", "1")
+    monkeypatch.setattr(
+        bot,
+        "send_trade_offer",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("Steam POST")),
+    )
+    deal = {
+        "deal_id": "deal-sync-paid", "item_id": "listing-1", "item_name": "Набор",
+        "sets": 1, "status": "paid",
+    }
+
+    bot.handle_playerok_event({"event_type": "INITIAL_SYNC", **deal, "is_initial_sync": True})
+    bot.handle_playerok_event({"event_type": "ITEM_PAID", **deal})
+
+    store = SQLiteТорговоеХранилище(core_path)
+    assert store.получить_заказ("Playerok", "deal-sync-paid").состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.получить_резерв_заказа("Playerok", "deal-sync-paid") is None
+    assert store.получить_выдачу_заказа("Playerok", "deal-sync-paid") is None
+    assert load_orders(ledger_path)["core_outbox"] == []
+
+
 def test_catalog_quantity_and_price_updates_preserve_both_marketplace_bindings(monkeypatch):
     _prepare(monkeypatch)
     original = Product("p1", "cards", "Card", "local", "src", 10, 20, "RUB", 3,

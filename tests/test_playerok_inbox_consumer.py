@@ -1,4 +1,6 @@
 """Read-only reconciliation Playerok inbox against its existing ledger."""
+import threading
+
 import pytest
 
 from services.playerok_event_adapter import нормализовать_playerok_событие
@@ -87,7 +89,7 @@ def test_consumer_can_explicitly_ingest_paid_order_without_reserving_or_deliveri
 def test_consumer_does_not_ingest_core_order_when_snapshot_cas_loses_race(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)
-    store.сохранить_снимок_заказа = lambda *_args, **_kwargs: False
+    store.сохранить_снимок_и_применить_playerok_событие = lambda *_args, **_kwargs: False
     consumer = PlayerokInboxConsumer(
         store,
         очередь=SQLiteОчередьЗадач(
@@ -104,19 +106,76 @@ def test_consumer_does_not_ingest_core_order_when_snapshot_cas_loses_race(tmp_pa
     assert store.получить_заказ("Playerok", "deal-1") is None
 
 
+def test_stale_paid_consumer_cannot_write_after_refund_consumer_wins(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    paid = Заказ("Playerok", "deal-race", "cards-1", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-race")
+    assert store.сохранить_снимок_заказа(paid, ожидаемая_ревизия=None)
+    _queue(store, "deal-race", "ITEM_PAID", "paid")
+    _queue(store, "deal-race", "DEAL_ROLLED_BACK", "rolled_back")
+
+    read_snapshot = store.получить_снимок_заказа
+    stale_read_finished = threading.Event()
+    continue_stale_worker = threading.Event()
+
+    def pause_after_paid_snapshot_read(platform, order_id):
+        snapshot = read_snapshot(platform, order_id)
+        if threading.current_thread().name == "paid-stale-worker":
+            stale_read_finished.set()
+            assert continue_stale_worker.wait(timeout=5)
+        return snapshot
+
+    store.получить_снимок_заказа = pause_after_paid_snapshot_read
+    paid_consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-race": _record("deal-race")}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+    refund_record = _record("deal-race", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+    refund_consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-race": refund_record}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+    result_holder = []
+
+    def process_stale_paid():
+        result_holder.append(paid_consumer.обработать(1))
+
+    worker = threading.Thread(target=process_stale_paid, name="paid-stale-worker")
+    worker.start()
+    assert stale_read_finished.wait(timeout=5)
+    refund_result = refund_consumer.обработать(1)
+    continue_stale_worker.set()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert refund_result.завершено == 1
+    assert (result_holder[0].завершено, result_holder[0].отложено) == (0, 1)
+    assert store.получить_снимок_заказа("Playerok", "deal-race").заказ.состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert store.получить_заказ("Playerok", "deal-race") is None
+
+
 def test_consumer_retries_idempotently_if_paid_order_write_fails_after_snapshot_cas(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)
-    accept_order = store.принять_оплаченный_заказ
+    accept_order = store._принять_оплаченный_заказ_в_транзакции
     attempts = []
 
-    def fail_once(order):
+    def fail_once(connection, order):
         attempts.append(order)
         if len(attempts) == 1:
             raise OSError("synthetic operational order write failure")
-        return accept_order(order)
+        return accept_order(connection, order)
 
-    store.принять_оплаченный_заказ = fail_once
+    store._принять_оплаченный_заказ_в_транзакции = fail_once
     consumer = PlayerokInboxConsumer(
         store,
         очередь=SQLiteОчередьЗадач(
@@ -130,7 +189,7 @@ def test_consumer_retries_idempotently_if_paid_order_write_fails_after_snapshot_
     first = consumer.обработать(1)
 
     assert (first.завершено, first.отложено) == (0, 1)
-    assert store.получить_снимок_заказа("Playerok", "deal-1").ревизия == 1
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
     assert store.получить_заказ("Playerok", "deal-1") is None
 
     second = consumer.обработать(1)
@@ -148,7 +207,7 @@ def test_consumer_does_not_release_inventory_when_snapshot_cas_loses_race(tmp_pa
     reserve = store.зарезервировать(paid, "reserve-1", 1)
     _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
     record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
-    store.сохранить_снимок_заказа = lambda *_args, **_kwargs: False
+    store.сохранить_снимок_и_применить_playerok_событие = lambda *_args, **_kwargs: False
     consumer = PlayerokInboxConsumer(
         store,
         очередь=SQLiteОчередьЗадач(
@@ -173,16 +232,16 @@ def test_consumer_retries_rollback_release_after_snapshot_was_saved(tmp_path):
     reserve = store.зарезервировать(paid, "reserve-1", 1)
     _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
     record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
-    release_reservation = store.освободить_резерв
+    release_reservation = store._освободить_резерв_в_транзакции
     attempts = []
 
-    def fail_once(reservation_id, **kwargs):
+    def fail_once(connection, reservation_id, *args):
         attempts.append(reservation_id)
         if len(attempts) == 1:
             raise OSError("synthetic reservation release failure")
-        return release_reservation(reservation_id, **kwargs)
+        return release_reservation(connection, reservation_id, *args)
 
-    store.освободить_резерв = fail_once
+    store._освободить_резерв_в_транзакции = fail_once
     consumer = PlayerokInboxConsumer(
         store,
         очередь=SQLiteОчередьЗадач(
@@ -196,7 +255,7 @@ def test_consumer_retries_rollback_release_after_snapshot_was_saved(tmp_path):
     first = consumer.обработать(1)
 
     assert (first.завершено, first.отложено) == (0, 1)
-    assert store.получить_снимок_заказа("Playerok", "deal-1").ревизия == 1
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
     assert store.получить_резерв(reserve.идентификатор).состояние.value == "reserved"
 
     second = consumer.обработать(1)
