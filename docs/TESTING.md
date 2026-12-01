@@ -8,7 +8,7 @@
 py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_http.py tests/test_supplier_preview.py tests/test_supplier_catalog_command.py tests/test_supplier_catalog_menu.py tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_supplier_http_env.py tests/test_fake_supplier.py tests/test_purchase_preview.py tests/test_purchase_preview_text.py tests/test_supplier_status.py tests/test_supplier_status_command.py
 ```
 
-Результат 2026-12-01: 260 passed; полный набор Python 3.12: 1 904 passed, 2 skipped. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли.
+Результат 2026-12-01: 264 passed; полный набор Python 3.12: 1 908 passed, 2 skipped. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли.
 
 ## Локальный запуск
 

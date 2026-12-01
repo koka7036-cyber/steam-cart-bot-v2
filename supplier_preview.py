@@ -11,7 +11,7 @@ import unicodedata
 from log_redaction import redact_text
 from profit_model import РасходыТовара
 from product_model import Product
-from supplier_model import КандидатПоставщика, сравнить_поставщиков
+from supplier_model import КандидатПоставщика, СтупеньОптовойЦены, сравнить_поставщиков
 
 _SUPPLIER_PREVIEW_MAX_CHARS = 3500
 _SUPPLIER_CANDIDATES_MAX_BYTES = 1024 * 1024
@@ -86,6 +86,23 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 return None
             return parse_count(value, "available", allow_zero=True)
 
+        def parse_wholesale_tiers(value: object) -> tuple[СтупеньОптовойЦены, ...]:
+            if not isinstance(value, list):
+                raise ValueError("wholesale_tiers must be a list")
+            tiers = []
+            for tier in value:
+                if not isinstance(tier, dict):
+                    raise ValueError("wholesale tier must be an object")
+                if not isinstance(tier.get("currency"), str):
+                    raise ValueError("wholesale currency must be a string")
+                tiers.append(СтупеньОптовойЦены(
+                    минимальное_количество=parse_count(tier.get("min_quantity"), "min_quantity"),
+                    цена_единицы=tier.get("unit_price"),
+                    валюта=tier["currency"],
+                    цена_в_копейках=parse_count(tier.get("unit_price_kopeks"), "unit_price_kopeks", allow_zero=True),
+                ))
+            return tuple(tiers)
+
         sale_price = Decimal(str(raw[0]["sale_price"]))
         sale_currency = str(raw[0].get("sale_currency", "")).strip().upper()
         if not sale_currency or not sale_price.is_finite() or sale_price < 0:
@@ -107,6 +124,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 item.get("returns", 0),
                 item.get("risk", 0),
                 str(item["currency"]),
+                parse_wholesale_tiers(item.get("wholesale_tiers", [])),
             ))
         evaluations = сравнить_поставщиков(parsed, РасходыТовара(0), sale_price, required, sale_currency)
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
@@ -117,8 +135,11 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
     for evaluation in evaluations:
         candidate = evaluation.кандидат
         mark = "отклонён доминируемым" if evaluation.доминируется else "не доминируется"
+        price_text = f"цена {evaluation.применённая_цена} {html.escape(redact_text(candidate.валюта))}"
+        if evaluation.порог_опта is not None:
+            price_text += f" (опт от {evaluation.порог_опта} шт.)"
         lines.append(
-            f"• <b>{html.escape(redact_text(candidate.имя))}</b>: цена {candidate.цена_единицы} {html.escape(redact_text(candidate.валюта))}, "
+            f"• <b>{html.escape(redact_text(candidate.имя))}</b>: {price_text}, "
             f"себестоимость {evaluation.себестоимость}, прибыль {evaluation.прибыль}, "
             f"срок {candidate.срок_часов} ч., {mark}"
         )

@@ -19,6 +19,7 @@ class КандидатПоставщика:
     возвраты: Decimal
     риск: Decimal
     валюта: str
+    оптовые_цены: tuple[СтупеньОптовойЦены, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.имя, str) or not self.имя.strip():
@@ -40,6 +41,17 @@ class КандидатПоставщика:
             not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0
         ):
             raise ValueError("Доступное количество должно быть null или неотрицательным целым числом")
+        try:
+            tiers = tuple(self.оптовые_цены)
+        except TypeError:
+            raise ValueError("Оптовые цены должны быть последовательностью") from None
+        if any(not isinstance(tier, СтупеньОптовойЦены) for tier in tiers):
+            raise ValueError("Кандидат содержит некорректную оптовую ступень")
+        if any(tier.валюта != self.валюта for tier in tiers):
+            raise ValueError("Валюта оптовой ступени должна совпадать с валютой кандидата")
+        thresholds = [tier.минимальное_количество for tier in tiers]
+        if len(thresholds) != len(set(thresholds)):
+            raise ValueError("Пороговые количества оптовых цен не должны повторяться")
         if not срок.is_finite() or срок < 0:
             raise ValueError("Срок не может быть отрицательным или нечисловым")
         for name, value in (("успешность", success), ("возвраты", returns), ("риск", risk)):
@@ -50,6 +62,13 @@ class КандидатПоставщика:
         object.__setattr__(self, "успешность", success)
         object.__setattr__(self, "возвраты", returns)
         object.__setattr__(self, "риск", risk)
+        object.__setattr__(self, "оптовые_цены", tuple(sorted(tiers, key=lambda tier: tier.минимальное_количество)))
+
+    def ступень_для_количества(self, количество: int) -> СтупеньОптовойЦены | None:
+        if not isinstance(количество, int) or isinstance(количество, bool) or количество < 1:
+            raise ValueError("Количество должно быть положительным целым числом")
+        eligible = [tier for tier in self.оптовые_цены if tier.минимальное_количество <= количество]
+        return eligible[-1] if eligible else None
 
 
 @dataclass(frozen=True)
@@ -58,6 +77,8 @@ class ОценкаПоставщика:
     себестоимость: Decimal
     прибыль: Decimal
     доминируется: bool
+    применённая_цена: Decimal | None = None
+    порог_опта: int | None = None
 
 
 def сравнить_поставщиков(
@@ -90,20 +111,28 @@ def сравнить_поставщиков(
     for candidate in кандидаты:
         if candidate.доступно is not None and candidate.доступно < требуемое_количество:
             continue
+        tier = candidate.ступень_для_количества(требуемое_количество)
+        unit_price = tier.цена_единицы if tier is not None else candidate.цена_единицы
         with localcontext() as context:
             context.prec = max(context.prec, calculation_precision)
-            стоимость = другие_расходы.себестоимость + candidate.цена_единицы * требуемое_количество
-            прибыль = другие_расходы.прибыль(цена_продажи) * требуемое_количество - candidate.цена_единицы * требуемое_количество
+            стоимость = другие_расходы.себестоимость + unit_price * требуемое_количество
+            прибыль = другие_расходы.прибыль(цена_продажи) * требуемое_количество - unit_price * требуемое_количество
         if not is_within_monetary_range(стоимость) or not is_within_monetary_range(прибыль):
             raise ValueError("Результат сравнения вне поддерживаемого денежного диапазона")
-        оценки.append(ОценкаПоставщика(candidate, стоимость, прибыль, False))
+        оценки.append(ОценкаПоставщика(
+            candidate, стоимость, прибыль, False,
+            unit_price, tier.минимальное_количество if tier is not None else None,
+        ))
     result = []
     for item in оценки:
         dominated = any(
             other is not item and _доминирует(other, item)
             for other in оценки
         )
-        result.append(ОценкаПоставщика(item.кандидат, item.себестоимость, item.прибыль, dominated))
+        result.append(ОценкаПоставщика(
+            item.кандидат, item.себестоимость, item.прибыль, dominated,
+            item.применённая_цена, item.порог_опта,
+        ))
     return tuple(result)
 
 
@@ -156,8 +185,11 @@ class СтупеньОптовойЦены:
             or not is_within_monetary_range(Decimal(self.цена_в_копейках) / Decimal(100))
         ):
             raise ValueError("Точная оптовая цена в копейках должна быть неотрицательным целым числом")
+        currency = self.валюта.strip().upper()
+        if currency == "RUB" and price * Decimal(100) != Decimal(self.цена_в_копейках):
+            raise ValueError("Оптовая цена в рублях должна совпадать с точной суммой в копейках")
         object.__setattr__(self, "цена_единицы", price)
-        object.__setattr__(self, "валюта", self.валюта.strip().upper())
+        object.__setattr__(self, "валюта", currency)
 
 
 @dataclass(frozen=True)

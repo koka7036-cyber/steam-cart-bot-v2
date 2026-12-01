@@ -3,8 +3,11 @@ import pytest
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 
 
-def candidate(name="cheap", price="10", available=2, lead_hours="1", success="1", returns="0", risk="0", currency="RUB", sale_currency="RUB", sale_price="20", required_quantity=1):
-    return {"supplier": name, "price": price, "available": available, "lead_hours": lead_hours, "success": success, "returns": returns, "risk": risk, "currency": currency, "sale_currency": sale_currency, "sale_price": sale_price, "required_quantity": required_quantity}
+def candidate(name="cheap", price="10", available=2, lead_hours="1", success="1", returns="0", risk="0", currency="RUB", sale_currency="RUB", sale_price="20", required_quantity=1, wholesale_tiers=None):
+    result = {"supplier": name, "price": price, "available": available, "lead_hours": lead_hours, "success": success, "returns": returns, "risk": risk, "currency": currency, "sale_currency": sale_currency, "sale_price": sale_price, "required_quantity": required_quantity}
+    if wholesale_tiers is not None:
+        result["wholesale_tiers"] = wholesale_tiers
+    return result
 
 
 def test_comparison_renders_nondominated_supplier():
@@ -147,6 +150,21 @@ def test_supplier_comparison_accepts_explicit_null_unlimited_availability():
 
     assert "cheap" in text
     assert "не доминируется" in text
+
+
+def test_supplier_comparison_uses_wholesale_tier_in_cost_and_explains_the_tier():
+    item = candidate(
+        required_quantity=5, price="20", sale_price="25", available=10,
+        wholesale_tiers=[{
+            "min_quantity": 5, "unit_price": "15", "unit_price_kopeks": 1500, "currency": "RUB",
+        }],
+    )
+
+    text = build_supplier_comparison([item])
+
+    assert "цена 15 RUB (опт от 5 шт.)" in text
+    assert "себестоимость 75" in text
+    assert "прибыль 50" in text
 
 
 def test_supplier_previews_redact_configured_supplier_token(monkeypatch):

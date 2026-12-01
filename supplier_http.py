@@ -332,8 +332,6 @@ class LittleFoxCatalogAdapter(DefaultSupplierAdapter):
                 валюта=raw_tier["currency"],
                 цена_в_копейках=raw_tier["unit_price_kopeks"],
             )
-            if tier.валюта == "RUB" and tier.цена_единицы * Decimal(100) != Decimal(tier.цена_в_копейках):
-                raise ValueError("оптовая цена LittleFox в рублях не совпадает с точной суммой в копейках")
             tiers.append(tier)
         return replace(item, оптовые_цены=tuple(tiers))
 

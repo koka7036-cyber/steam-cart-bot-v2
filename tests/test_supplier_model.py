@@ -16,8 +16,8 @@ from supplier_model import (
 )
 
 
-def candidate(name, price, available=10, speed="1", success="1", returns="0", risk="0"):
-    return КандидатПоставщика(name, Decimal(price), available, Decimal(speed), Decimal(success), Decimal(returns), Decimal(risk), "RUB")
+def candidate(name, price, available=10, speed="1", success="1", returns="0", risk="0", wholesale_tiers=()):
+    return КандидатПоставщика(name, Decimal(price), available, Decimal(speed), Decimal(success), Decimal(returns), Decimal(risk), "RUB", wholesale_tiers)
 
 
 @pytest.mark.parametrize("name", [None, 7])
@@ -44,6 +44,27 @@ def test_сравнение_считает_прибыль_по_фактичес�
     result = сравнить_поставщиков([candidate("seller", "10")], РасходыТовара(0), Decimal(20), 2, "RUB")
     assert result[0].себестоимость == Decimal(20)
     assert result[0].прибыль == Decimal(20)
+
+
+def test_сравнение_применяет_оптовую_ступень_для_требуемого_количества():
+    tier = СтупеньОптовойЦены(5, "15", "RUB", 1500)
+    result = сравнить_поставщиков(
+        [candidate("seller", "20", wholesale_tiers=(tier,))],
+        РасходыТовара(0), Decimal("25"), 5, "RUB",
+    )
+
+    assert result[0].себестоимость == Decimal("75")
+    assert result[0].прибыль == Decimal("50")
+    assert result[0].применённая_цена == Decimal("15")
+    assert result[0].порог_опта == 5
+
+    below_tier = сравнить_поставщиков(
+        [candidate("seller", "20", wholesale_tiers=(tier,))],
+        РасходыТовара(0), Decimal("25"), 4, "RUB",
+    )
+    assert below_tier[0].себестоимость == Decimal("80")
+    assert below_tier[0].применённая_цена == Decimal("20")
+    assert below_tier[0].порог_опта is None
 
 
 def test_supplier_comparison_is_independent_of_callers_decimal_precision():
@@ -174,6 +195,20 @@ def test_supplier_catalog_rejects_invalid_quantity_for_wholesale_price(quantity)
 def test_wholesale_tier_rejects_boolean_exact_price():
     with pytest.raises(ValueError, match="копейках"):
         СтупеньОптовойЦены(5, "18", "RUB", True)
+
+
+def test_rub_wholesale_tier_requires_display_price_to_match_exact_kopeks():
+    with pytest.raises(ValueError, match="совпадать"):
+        СтупеньОптовойЦены(5, "18.01", "RUB", 1800)
+
+
+def test_supplier_candidate_rejects_duplicate_wholesale_thresholds_and_mixed_currencies():
+    rub_tier = СтупеньОптовойЦены(5, "18", "RUB", 1800)
+    with pytest.raises(ValueError, match="Пороговые количества"):
+        candidate("seller", "20", wholesale_tiers=(rub_tier, rub_tier))
+    usd_tier = СтупеньОптовойЦены(5, "1.8", "USD", 1800)
+    with pytest.raises(ValueError, match="Валюта оптовой ступени"):
+        candidate("seller", "20", wholesale_tiers=(usd_tier,))
 
 
 @pytest.mark.parametrize(
