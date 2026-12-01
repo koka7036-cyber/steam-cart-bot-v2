@@ -95,6 +95,85 @@ def test_notification_retry_is_backed_off_and_does_not_block_event_recovery(tmp_
     assert peek_pending_notification(load_orders(path)) is None
 
 
+def test_slow_notification_send_does_not_block_durable_event_ingest(tmp_path):
+    from shared_storage_lock import InterProcessFileLock, SharedThreadLock
+
+    path = tmp_path / "playerok.json"
+    inbox_lock = InterProcessFileLock(tmp_path / "inbox.lock", timeout=2)
+    notification_lock = InterProcessFileLock(tmp_path / "notifications.lock", timeout=0.05)
+    order_lock = SharedThreadLock(InterProcessFileLock(tmp_path / "orders.lock", timeout=2))
+    ledger = {"orders": {}}
+    enqueue_pending_notification(
+        ledger, notification_id="a" * 64, chat_id="42", text="Synthetic notification",
+    )
+    save_orders(ledger, path)
+    send_started = threading.Event()
+    release_send = threading.Event()
+    notification_calls = []
+    first_result = []
+    second_result = []
+
+    def handle_event(event):
+        with order_lock:
+            current = load_orders(path)
+            upsert_deal(
+                current["orders"], deal_id=event["deal_id"], status=event["status"],
+                item_id=event["item_id"], item_name=event["item_name"],
+                chat_id=event["chat_id"], sets=event["sets"], event_type=event["event_type"],
+            )
+            save_orders(current, path)
+        return True
+
+    def slow_send(_notification):
+        notification_calls.append("started")
+        send_started.set()
+        assert release_send.wait(timeout=3)
+        return True
+
+    def drain_initial_notification():
+        first_result.append(drain_pending(
+            path,
+            order_lock=order_lock,
+            inbox_lock=inbox_lock,
+            notification_lock=notification_lock,
+            handler=handle_event,
+            notification_handler=slow_send,
+        ))
+
+    first = threading.Thread(target=drain_initial_notification)
+    first.start()
+    assert send_started.wait(timeout=2)
+
+    second = threading.Thread(target=lambda: second_result.append(enqueue_and_drain(
+        {
+            "event_type": "ITEM_PAID", "deal_id": "new-deal", "status": "paid",
+            "item_id": "item-1", "item_name": "Synthetic item", "chat_id": "chat-1",
+            "sets": 1, "has_trade_url": False,
+        },
+        path,
+        order_lock=order_lock,
+        inbox_lock=inbox_lock,
+        notification_lock=notification_lock,
+        handler=handle_event,
+        notification_handler=slow_send,
+    )))
+    second.start()
+    second.join(timeout=3)
+
+    try:
+        assert not second.is_alive()
+        assert second_result == [True]
+        assert load_orders(path)["orders"]["new-deal"]["platform_status"] == "paid"
+        assert notification_calls == ["started"]
+    finally:
+        release_send.set()
+        first.join(timeout=3)
+
+    assert not first.is_alive()
+    assert first_result == [True]
+    assert peek_pending_notification(load_orders(path)) is None
+
+
 def test_notification_backlog_is_bounded_per_dispatch_pass(tmp_path):
     path = tmp_path / "playerok.json"
     ledger = {"orders": {}}
@@ -286,6 +365,7 @@ def test_bot_event_and_startup_paths_both_dispatch_pending_notifications():
         "PLAYEROK_ORDERS_FILE": "synthetic-ledger.json",
         "playerok_orders_lock": object(),
         "playerok_inbox_lock": object(),
+        "playerok_notification_lock": object(),
         "handle_playerok_event": handler,
         "send_playerok_admin_notification": notifier,
     }
@@ -296,6 +376,8 @@ def test_bot_event_and_startup_paths_both_dispatch_pending_notifications():
 
     assert event_dispatch.call_args.kwargs["notification_handler"] is notifier
     assert recovery_dispatch.call_args.kwargs["notification_handler"] is notifier
+    assert event_dispatch.call_args.kwargs["notification_lock"] is namespace["playerok_notification_lock"]
+    assert recovery_dispatch.call_args.kwargs["notification_lock"] is namespace["playerok_notification_lock"]
 
 
 @pytest.mark.parametrize("data", [

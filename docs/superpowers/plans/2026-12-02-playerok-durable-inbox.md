@@ -78,3 +78,13 @@
 - [x] Целевой набор Playerok с preflight — 283 passed; полный Python 3.12 набор — 764 passed, 6 failed, 2 warnings. Шесть прежних ошибок остаются вне Playerok scope.
 - [x] `compileall`, pyflakes `tests/test_playerok_inbox.py` и `playerok_inbox.py`, `git diff --check` прошли.
 - [x] GitHub Actions run `46758545196` на SHA `5b59ad3`: compile, Playerok SDK smoke и PowerShell syntax прошли; regression — 762 passed, 6 failed, 2 skipped, 2 warnings. Новых ошибок нет; шесть падений — те же тесты FunPay/Telegram вне Playerok scope.
+
+### Задача 6: не удерживать inbox во время Telegram API
+
+- [x] RED-тест подтвердил отсутствие отдельного `notification_lock`; разбор пути вызова показал, что Telegram-отправка выполнялась при удержанном inbox lock, поэтому callback с новым событием мог завершиться по таймауту до durable enqueue.
+- [x] Разделить сериализацию событий и отправку уведомлений отдельными межпроцессными блокировками; занятый outbox lock оставляет уведомления в durable очереди, но не мешает event ingest.
+- [x] Создать в runtime отдельный `.playerok-notifications.lock` с коротким ожиданием, подключить его в callback и восстановление.
+- [x] Регрессионный тест блокирует synthetic отправку и подтверждает, что следующее событие атомарно записано, обработано и подтверждено до завершения отправки; дубликата уведомления нет.
+- [x] Target Playerok/preflight — 284 passed; полный Python 3.12 набор — 765 passed, 6 failed, 2 warnings. Шесть старых ошибок вне Playerok scope.
+- [x] `compileall`, targeted pyflakes и `git diff --check` прошли локально.
+- [ ] Опубликовать код и проверить GitHub Actions.

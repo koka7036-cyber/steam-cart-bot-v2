@@ -6,6 +6,7 @@ import os
 import time
 from typing import Any, Callable
 
+from shared_storage_lock import SharedDataLockError
 from playerok_orders import (
     acknowledge_pending_notification,
     acknowledge_pending_event,
@@ -29,14 +30,13 @@ def _notification_retry_delay(attempts: int) -> int:
     return min(NOTIFICATION_RETRY_MAX_SECONDS, NOTIFICATION_RETRY_BASE_SECONDS * (2 ** exponent))
 
 
-def _drain_locked(
+def _drain_events_locked(
     path: str | os.PathLike[str],
     *,
     order_lock: Any,
     handler: Callable[[dict], Any],
-    notification_handler: Callable[[dict], Any] | None = None,
 ) -> bool:
-    """Drain while inbox_lock is held; keep the order lock around file access only."""
+    """Drain the event inbox while inbox_lock is held."""
     while True:
         with order_lock:
             ledger = load_orders(path)
@@ -62,6 +62,16 @@ def _drain_locked(
                 return False
             save_orders(ledger, path)
 
+    return True
+
+
+def _drain_notifications_locked(
+    path: str | os.PathLike[str],
+    *,
+    order_lock: Any,
+    notification_handler: Callable[[dict], Any] | None,
+) -> bool:
+    """Drain notifications while the independent notification lock is held."""
     notifications_processed = 0
     while True:
         with order_lock:
@@ -118,23 +128,63 @@ def _drain_locked(
         notifications_processed += 1
 
 
+def _drain_notifications(
+    path: str | os.PathLike[str],
+    *,
+    order_lock: Any,
+    notification_lock: Any,
+    notification_handler: Callable[[dict], Any] | None,
+) -> bool:
+    with order_lock:
+        ledger = load_orders(path)
+        pending = peek_due_pending_notification(ledger, now=int(time.time()))
+    if pending is None:
+        return True
+    if notification_handler is None:
+        return False
+    try:
+        with notification_lock:
+            return _drain_notifications_locked(
+                path,
+                order_lock=order_lock,
+                notification_handler=notification_handler,
+            )
+    except SharedDataLockError:
+        # Another sender may own the lock or the lock may be unavailable. The
+        # durable outbox remains intact; event ingestion must not wait for it.
+        logging.info(
+            "Не удалось занять блокировку отправки уведомлений Playerok; очередь сохранена для повторного прохода"
+        )
+        return True
+
+
 def drain_pending(
     path: str | os.PathLike[str],
     *,
     order_lock: Any,
     inbox_lock: Any,
+    notification_lock: Any | None = None,
     handler: Callable[[dict], Any],
     notification_handler: Callable[[dict], Any] | None = None,
 ) -> bool:
     """Replay all durably queued events, returning False when recovery must retry."""
+    if notification_lock is None:
+        notification_lock = inbox_lock
     try:
         with inbox_lock:
-            return _drain_locked(
+            events_recovered = _drain_events_locked(
                 path,
                 order_lock=order_lock,
                 handler=handler,
-                notification_handler=notification_handler,
             )
+        if not events_recovered:
+            return False
+        return _drain_notifications(
+            path,
+            order_lock=order_lock,
+            notification_lock=notification_lock,
+            notification_handler=notification_handler,
+        )
     except Exception:
         return False
 
@@ -145,21 +195,31 @@ def enqueue_and_drain(
     *,
     order_lock: Any,
     inbox_lock: Any,
+    notification_lock: Any | None = None,
     handler: Callable[[dict], Any],
     notification_handler: Callable[[dict], Any] | None = None,
 ) -> bool:
     """Persist an event before dispatch; failed dispatch leaves it for replay."""
+    if notification_lock is None:
+        notification_lock = inbox_lock
     try:
         with inbox_lock:
             with order_lock:
                 ledger = load_orders(path)
                 enqueue_pending_event(ledger, event)
                 save_orders(ledger, path)
-            return _drain_locked(
+            events_recovered = _drain_events_locked(
                 path,
                 order_lock=order_lock,
                 handler=handler,
-                notification_handler=notification_handler,
             )
+        if not events_recovered:
+            return False
+        return _drain_notifications(
+            path,
+            order_lock=order_lock,
+            notification_lock=notification_lock,
+            notification_handler=notification_handler,
+        )
     except Exception:
         return False

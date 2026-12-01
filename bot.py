@@ -696,6 +696,9 @@ playerok_orders_lock = SharedThreadLock(SHARED_DATA_LOCK)
 playerok_inbox_lock = InterProcessFileLock(
     os.path.join(DATA_DIR, ".playerok-inbox.lock"), timeout=15.0
 )
+playerok_notification_lock = InterProcessFileLock(
+    os.path.join(DATA_DIR, ".playerok-notifications.lock"), timeout=1.0
+)
 playerok_monitor = None
 
 def get_fp_session():
@@ -4072,6 +4075,7 @@ def queue_playerok_event(event):
         PLAYEROK_ORDERS_FILE,
         order_lock=playerok_orders_lock,
         inbox_lock=playerok_inbox_lock,
+        notification_lock=playerok_notification_lock,
         handler=handle_playerok_event,
         notification_handler=send_playerok_admin_notification,
     )
@@ -4082,6 +4086,7 @@ def drain_playerok_pending_events():
         PLAYEROK_ORDERS_FILE,
         order_lock=playerok_orders_lock,
         inbox_lock=playerok_inbox_lock,
+        notification_lock=playerok_notification_lock,
         handler=handle_playerok_event,
         notification_handler=send_playerok_admin_notification,
     )
