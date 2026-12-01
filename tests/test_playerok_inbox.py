@@ -1,6 +1,8 @@
 """Durable Playerok inbox tests using only synthetic event data."""
 import json
+import multiprocessing
 import threading
+import time
 
 import pytest
 
@@ -13,6 +15,24 @@ from playerok_orders import (
     upsert_deal,
 )
 from playerok_inbox import drain_pending, enqueue_and_drain
+
+
+def _drain_worker(path, inbox_lock_path, order_lock_path, calls, results):
+    from shared_storage_lock import InterProcessFileLock, SharedThreadLock
+
+    def handle_event(_event):
+        with calls.get_lock():
+            calls.value += 1
+        time.sleep(0.15)
+        return True
+
+    result = drain_pending(
+        path,
+        order_lock=SharedThreadLock(InterProcessFileLock(order_lock_path)),
+        inbox_lock=InterProcessFileLock(inbox_lock_path),
+        handler=handle_event,
+    )
+    results.put(result)
 
 
 def _event(**overrides):
@@ -163,3 +183,40 @@ def test_pending_event_is_replayed_after_handler_failure_and_acknowledged(tmp_pa
     assert attempts == ["deal-1", "deal-1"]
     assert restored["orders"]["deal-1"]["platform_status"] == "paid"
     assert restored.get("pending_events", []) == []
+
+
+def test_two_processes_drain_one_event_only_once(tmp_path):
+    from shared_storage_lock import InterProcessFileLock, SharedThreadLock
+
+    target = tmp_path / "playerok_orders.json"
+    inbox_lock_path = tmp_path / "playerok_inbox.lock"
+    order_lock_path = tmp_path / "shared_data.lock"
+    save_orders({"orders": {}}, target)
+    with SharedThreadLock(InterProcessFileLock(order_lock_path)):
+        ledger = load_orders(target)
+        enqueue_pending_event(ledger, _event(event_type="ITEM_PAID", has_trade_url=False))
+        save_orders(ledger, target)
+
+    context = multiprocessing.get_context("spawn")
+    calls = context.Value("i", 0)
+    results = context.Queue()
+    workers = [
+        context.Process(
+            target=_drain_worker,
+            args=(str(target), str(inbox_lock_path), str(order_lock_path), calls, results),
+        )
+        for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+    for worker in workers:
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(timeout=2)
+
+    assert [worker.exitcode for worker in workers] == [0, 0]
+    assert [results.get(timeout=1) for _ in workers] == [True, True]
+    assert calls.value == 1
+    assert load_orders(target).get("pending_events", []) == []

@@ -70,3 +70,11 @@
 - [x] Полный Python 3.12 набор — 763 passed, 6 failed, 2 warnings. Остались те же четыре AST-теста FunPay и два теста Telegram bootstrap; их код и тесты не изменялись согласно ограничениям Playerok-задачи.
 - [x] `compileall`, pyflakes `playerok_monitor.py` и теста монитора, `git diff --check` прошли.
 - [x] GitHub Actions run `46757173223` на SHA `61cdeb5`: compile, Playerok SDK smoke и PowerShell syntax прошли; regression — 761 passed, 6 failed, 2 skipped. Шесть ошибок те же: четыре `tests/test_delivery_lifecycle.py`, две `tests/test_telegram_admin_bootstrap.py`, вне Playerok scope.
+
+### Задача 5: конкурентный replay между процессами
+
+- [x] Добавлен Windows-совместимый тест с `spawn`: два процесса одновременно вызывают `drain_pending` с раздельными экземплярами файловых блокировок и одной общей synthetic durable-записью.
+- [x] Проверено, что оба вызова завершаются успешно, обработчик получает событие ровно один раз, а очередь атомарно очищается.
+- [x] Целевой набор Playerok с preflight — 283 passed; полный Python 3.12 набор — 764 passed, 6 failed, 2 warnings. Шесть прежних ошибок остаются вне Playerok scope.
+- [x] `compileall`, pyflakes `tests/test_playerok_inbox.py` и `playerok_inbox.py`, `git diff --check` прошли.
+- [ ] Опубликовать и проверить GitHub Actions.
