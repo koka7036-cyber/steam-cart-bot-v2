@@ -4,7 +4,7 @@
 
 **Goal:** Add a test-only supplier fake that exercises catalog, idempotent order creation, timeout recovery and the durable LittleFox journal without network or financial activity.
 
-**Architecture:** Keep the fake under `tests/fakes/`; reuse `ТоварПоставщика`, `ПланЗакупки`, response parsing and the SQLite journal contracts. The fake owns only synthetic catalog, stock and order state. Tests drive the journal/fake sequence across a simulated restart; no production runtime is connected.
+**Architecture:** Keep the fake and its test-only purchase flow under `tests/fakes/`; reuse `ТоварПоставщика`, `ПланЗакупки`, response parsing and the SQLite journal contracts. The fake owns only synthetic catalog, stock and order state; the flow guarantees journal-before-provider ordering and routes recovery to POST with the saved key/body or GET by saved ID. No production runtime is connected.
 
 **Tech stack:** Python, pytest, existing dataclasses and temporary SQLite.
 
@@ -29,8 +29,9 @@
 
 **Files:** create `tests/fakes/supplier.py`, `tests/test_fake_supplier.py`; update `docs/TESTING.md`, `docs/SUPPLIER_SDK.md`, `docs/ROADMAP.md`, `docs/CURRENT_STATE.md`, `docs/CHANGELOG.md`.
 
-- [ ] Write tests first for catalog lookup, accepted-order timeout/replay, changed-parameter conflict, finite stock, unlimited stock and journal recovery after reopening SQLite.
-- [ ] Run the new tests and confirm they fail because the fake supplier module does not exist.
-- [ ] Implement an in-memory fake with deterministic response data, exact idempotency binding, stock accounting, and a one-shot lost-response fault.
-- [ ] Run the fake supplier tests, related supplier/journal tests and full regression suite.
-- [ ] Check diff, document verified outcomes and limitations, commit, push a `codex/` branch and open a Draft PR stacked on PR #144.
+- [x] Write tests first for catalog lookup, accepted-order timeout/replay, changed-parameter conflict, finite stock, unlimited stock, and journal recovery by POST or known-ID GET after reopening SQLite.
+- [x] Run the new tests and confirm they fail because the fake supplier module does not exist.
+- [x] Implement an in-memory fake with deterministic response data, exact idempotency binding, stock accounting, and one-shot API rejection/lost-response faults.
+- [x] Implement a test-only flow that always registers before provider access, persists processing/recovery/terminal status, and resumes only from the saved journal instruction.
+- [x] Run the fake supplier tests (70 passed), related supplier/journal tests and full regression suite (1,890 passed, 2 skipped).
+- [x] Check diff, document verified outcomes and limitations, commit, push a `codex/` branch and open a Draft PR stacked on PR #144.

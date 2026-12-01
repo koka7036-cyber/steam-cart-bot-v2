@@ -5,15 +5,15 @@ import pytest
 from supplier_purchase import (
     СостояниеЗакупки,
     действие_восстановления,
-    разобрать_ответ_закупки,
     собрать_план_закупки,
 )
 from supplier_purchase_journal import (
+    КонфликтЗакупки,
     SQLiteЖурналЗакупок,
     действие_восстановления_из_журнала,
 )
 from supplier_model import ТоварПоставщика
-from tests.fakes.supplier import ЛокальныйПоставщик
+from tests.fakes.supplier import ЛокальнаяЗакупка, ЛокальныйПоставщик
 
 
 def товар(*, доступно=4):
@@ -37,21 +37,17 @@ def test_fake_supplier_replays_accepted_order_after_lost_response_and_journal_re
     journal_path = tmp_path / "purchase.sqlite3"
     journal = SQLiteЖурналЗакупок(journal_path)
     request = план()
-    journal.зарегистрировать(request)
-    journal.обновить(request.ключ_идемпотентности, состояние=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ)
+    initial_flow = ЛокальнаяЗакупка(fake, journal)
     fake.потерять_следующий_ответ()
 
     with pytest.raises(TimeoutError, match="синтетический таймаут"):
-        fake.создать_заказ(request)
-    journal.обновить(request.ключ_идемпотентности, состояние=СостояниеЗакупки.ВОССТАНАВЛИВАЕТСЯ)
+        initial_flow.создать(request)
+    assert journal.получить(request.ключ_идемпотентности).состояние.value == "recovering"
 
     reopened = SQLiteЖурналЗакупок(journal_path)
     recovery = действие_восстановления_из_журнала(reopened, request.ключ_идемпотентности)
-    restored_plan = reopened.получить_план(request.ключ_идемпотентности)
     assert recovery == действие_восстановления(request)
-    assert restored_plan is not None
-    replayed = fake.создать_заказ(restored_plan)
-    result = разобрать_ответ_закупки(restored_plan, replayed)
+    result = ЛокальнаяЗакупка(fake, reopened).восстановить(request.ключ_идемпотентности)
     assert result.состояние is СостояниеЗакупки.ВЫДАН
     assert result.идентификатор == "FAKE-ORDER-000001"
     assert fake.количество_заказов == 1
@@ -64,6 +60,21 @@ def test_fake_supplier_replays_accepted_order_after_lost_response_and_journal_re
         заказ_id=result.идентификатор,
     )
     assert reopened.получить(request.ключ_идемпотентности).состояние.value == "delivered"
+
+
+def test_local_purchase_flow_registers_before_provider_and_saves_terminal_order(tmp_path):
+    fake = ЛокальныйПоставщик([товар()])
+    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3")
+    flow = ЛокальнаяЗакупка(fake, journal)
+    request = план()
+
+    result = flow.создать(request)
+
+    record = journal.получить(request.ключ_идемпотентности)
+    assert result.состояние is СостояниеЗакупки.ВЫДАН
+    assert record.состояние.value == "delivered"
+    assert record.заказ_id == "FAKE-ORDER-000001"
+    assert fake.количество_заказов == 1
 
 
 def test_fake_supplier_rejects_reuse_of_key_with_changed_request_without_consuming_more_stock():
@@ -123,12 +134,63 @@ def test_fake_supplier_get_returns_existing_order_without_creating_another():
     assert fake.каталог()[0].доступно == 2
 
 
-def test_fake_supplier_api_rejection_leaves_order_and_stock_unchanged():
+def test_fake_supplier_api_rejection_is_journaled_and_recovered_without_early_stock_change(tmp_path):
     fake = ЛокальныйПоставщик([товар()])
+    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3")
+    flow = ЛокальнаяЗакупка(fake, journal)
+    request = план()
     fake.отклонить_следующий_заказ()
 
     with pytest.raises(RuntimeError, match="ошибку API"):
-        fake.создать_заказ(план())
+        flow.создать(request)
 
     assert fake.количество_заказов == 0
     assert fake.каталог()[0].доступно == 4
+    assert journal.получить(request.ключ_идемпотентности).состояние.value == "recovering"
+
+    result = flow.восстановить(request.ключ_идемпотентности)
+
+    assert result.состояние is СостояниеЗакупки.ВЫДАН
+    assert fake.количество_заказов == 1
+    assert fake.каталог()[0].доступно == 2
+
+
+def test_local_purchase_flow_refuses_to_repeat_a_terminal_operation(tmp_path):
+    fake = ЛокальныйПоставщик([товар()])
+    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3")
+    flow = ЛокальнаяЗакупка(fake, journal)
+    request = план()
+    flow.создать(request)
+
+    with pytest.raises(КонфликтЗакупки, match="восстановление"):
+        flow.создать(request)
+
+    assert fake.количество_заказов == 1
+    assert fake.каталог()[0].доступно == 2
+
+
+def test_local_purchase_flow_uses_get_when_journal_has_provider_order_id(tmp_path):
+    fake = ЛокальныйПоставщик([товар()])
+    request = план()
+    accepted = fake.создать_заказ(request)
+    order_id = accepted["data"]["id"]
+    journal = SQLiteЖурналЗакупок(tmp_path / "purchase.sqlite3")
+    journal.зарегистрировать(request)
+    journal.обновить(
+        request.ключ_идемпотентности,
+        состояние=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
+        заказ_id=order_id,
+    )
+    journal.обновить(
+        request.ключ_идемпотентности,
+        состояние=СостояниеЗакупки.ВОССТАНАВЛИВАЕТСЯ,
+        заказ_id=order_id,
+    )
+
+    result = ЛокальнаяЗакупка(fake, journal).восстановить(request.ключ_идемпотентности)
+
+    assert result.идентификатор == order_id
+    assert result.состояние is СостояниеЗакупки.ВЫДАН
+    assert fake.количество_заказов == 1
+    assert fake.каталог()[0].доступно == 2
+    assert journal.получить(request.ключ_идемпотентности).состояние.value == "delivered"
