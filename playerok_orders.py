@@ -533,7 +533,14 @@ def save_orders(data: dict, path: str | os.PathLike[str] = "playerok_orders.json
                 handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temp_name, target)
+            for attempt in range(5):
+                try:
+                    os.replace(temp_name, target)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.01 * (2 ** attempt))
         finally:
             if os.path.exists(temp_name):
                 os.remove(temp_name)

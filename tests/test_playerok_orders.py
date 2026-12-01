@@ -754,6 +754,29 @@ def test_atomic_replace_failure_preserves_previous_ledger(tmp_path, monkeypatch)
     assert list(tmp_path.iterdir()) == [target]
 
 
+def test_transient_ledger_replace_permission_error_is_retried(tmp_path, monkeypatch):
+    import playerok_orders
+
+    target = tmp_path / "ledger.json"
+    original_replace = playerok_orders.os.replace
+    attempts = 0
+
+    def fail_once(source, destination):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("temporary Windows sharing violation")
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(playerok_orders.os, "replace", fail_once)
+
+    playerok_orders.save_orders({"orders": {"d": {"deal_id": "d"}}}, target)
+
+    assert attempts == 2
+    assert list(playerok_orders.load_orders(target)["orders"]) == ["d"]
+    assert list(tmp_path.iterdir()) == [target]
+
+
 @pytest.mark.parametrize("stage", ["create", "write", "flush", "fsync", "replace", "invalid"])
 def test_atomic_write_failures_preserve_previous_ledger(tmp_path, monkeypatch, stage):
     import playerok_orders
