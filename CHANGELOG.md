@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Сквозной fake-сценарий пополнения склада поставщиком
+
+- Добавлена только тестовая связка `tests/fakes/supplier_shop.py`: она сверяет статус fake-закупки по сохранённому журналу, после `delivered` зачисляет в изолированный SQLite-склад детерминированные synthetic ID и позволяет завершить отложенный заказ.
+- Новый тест проверяет `processing → GET recovery → delivered → одна fake-выдача`, повтор зачисления в текущем процессе и отсутствие synthetic `delivery_data` в обеих SQLite-базах.
+- Профильный набор — 54 passed; полный regression — 1 910 passed, 2 skipped, покрытие 90%; compileall и diff-check прошли. CI ещё не выполнялся для этого изменения.
+- Связка не переживает отдельный сбой процесса между зачислением и локальной отметкой helper; это ограничение явно сохранено. Runtime, updater, внешние API, production склад и реальные закупки не затрагивались.
+
 ## 2026-11-30 — Playerok inbox reconciliation consumer
 
 - Monitor callback запускает безопасный consumer одного старейшего pending receipt после durable enqueue.
