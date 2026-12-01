@@ -41,7 +41,7 @@ $ApplicationFiles = @(
     'services/sqlite_task_queue.py', 'services/playerok_inbox_consumer.py',
     'services/steam_account_service.py', 'services/steam_offer_service.py', 'services/steam_service.py',
     'steam_accounts.py', 'steam_asf.py', 'steam_inventory.py', 'stock_model.py',
-    'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py', 'supplier_model.py',
+    'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py', 'supplier_model.py', 'supplier_purchase.py',
     'supplier_preview.py', 'system_status.py', 'telegram_handler_checks.py',
     'watchdog_model.py', 'watchdog_runner.py', 'watchdog_status.py'
 )
