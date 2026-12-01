@@ -16,6 +16,7 @@ import os
 from pathlib import Path, PurePosixPath
 import secrets
 import shutil
+import sqlite3
 import stat
 import tempfile
 import zlib
@@ -398,6 +399,7 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
             actual_total += len(data)
             if len(data) != expected_size or hashlib.sha256(data).hexdigest() != expected_digest:
                 raise RuntimeBackupError("backup file integrity check failed")
+            _validate_sqlite_bytes(data)
             restored.append((relative, data))
         return restored, manifest
 
@@ -442,6 +444,28 @@ def _rename_directory_no_replace(source: Path, destination: Path) -> None:
         if error == errno.EEXIST:
             raise FileExistsError(error, os.strerror(error), str(destination))
         raise OSError(error, os.strerror(error), str(destination))
+
+
+def _validate_sqlite_bytes(data: bytes) -> None:
+    """Проверить SQLite-содержимое архива без открытия БД на запись."""
+    if not data.startswith(b"SQLite format 3\x00"):
+        return
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.deserialize(data)
+        connection.execute("PRAGMA query_only = ON")
+        connection.execute("PRAGMA trusted_schema = OFF")
+        rows = connection.execute("PRAGMA integrity_check").fetchmany(2)
+        if rows != [("ok",)]:
+            raise RuntimeBackupError("restored SQLite database failed integrity checks")
+        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise RuntimeBackupError("restored SQLite database failed integrity checks")
+    except RuntimeBackupError:
+        raise
+    except (sqlite3.Error, ValueError) as exc:
+        raise RuntimeBackupError("restored SQLite database failed integrity checks") from exc
+    finally:
+        connection.close()
 
 
 def restore_backup(
