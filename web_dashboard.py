@@ -7,9 +7,10 @@ import os
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from plugin_preview import build_plugin_catalog
 from system_status import СнимокСостояния
 
 
@@ -55,6 +56,11 @@ _HTML = """<!doctype html>
       <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
+    </div>
+    <h2>Подключаемые модули</h2>
+    <div class="card">
+      <p id="статус-модулей">Список модулей не загружен.</p>
+      <ul id="модули"></ul>
     </div>
   </section>
   <script src="/app.js" defer></script>
@@ -110,6 +116,28 @@ form.addEventListener('submit', async (event) => {
       item.append(name, state);
       list.append(item);
     }
+    const pluginList = document.querySelector('#модули');
+    const pluginStatus = document.querySelector('#статус-модулей');
+    pluginList.replaceChildren();
+    if (!data.модули) {
+      pluginStatus.textContent = 'Каталог модулей не подключён.';
+    } else if (data.модули.доступность !== 'доступна') {
+      pluginStatus.textContent = 'Список модулей временно недоступен.';
+    } else if (data.модули.манифесты.length === 0) {
+      pluginStatus.textContent = 'Манифесты модулей не зарегистрированы.';
+    } else {
+      pluginStatus.textContent = 'Только просмотр манифестов; код не запускается.';
+      for (const plugin of data.модули.манифесты) {
+        const item = document.createElement('li');
+        item.textContent = `${plugin.название} ${plugin.версия} — ${plugin.статус}: ${plugin.детали}`;
+        pluginList.append(item);
+      }
+      if (data.модули.скрыто > 0) {
+        const item = document.createElement('li');
+        item.textContent = `Ещё скрыто записей: ${data.модули.скрыто}`;
+        pluginList.append(item);
+      }
+    }
     summary.hidden = false;
     message.textContent = 'Состояние получено.';
   } catch {
@@ -124,6 +152,7 @@ def создать_сервер(
     поставщик_снимка: Callable[[], СнимокСостояния],
     токен: str,
     *,
+    поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -211,6 +240,16 @@ def создать_сервер(
                 snapshot = поставщик_снимка()
                 if not isinstance(snapshot, СнимокСостояния):
                     raise TypeError("Источник вернул неверный тип состояния")
+                plugin_catalog = None
+                if поставщик_манифестов is not None:
+                    try:
+                        plugin_catalog = build_plugin_catalog(поставщик_манифестов())
+                    except Exception:
+                        plugin_catalog = {
+                            "доступность": "неизвестна",
+                            "манифесты": [],
+                            "скрыто": 0,
+                        }
                 payload = {
                     "состояние": snapshot.состояние.value,
                     "очередь": snapshot.очередь,
@@ -228,6 +267,7 @@ def создать_сервер(
                         }
                     ),
                     "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "модули": plugin_catalog,
                     "компоненты": [
                         {"имя": item.имя, "состояние": item.состояние.value, "задержка_мс": item.задержка_мс}
                         for item in snapshot.компоненты
@@ -265,6 +305,7 @@ def создать_сервер(
 def запустить_если_включена(
     поставщик_снимка: Callable[[], СнимокСостояния],
     *,
+    поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -278,7 +319,13 @@ def запустить_если_включена(
     port = int(raw_port)
     if not 1 <= port <= 65535:
         raise ValueError("DASHBOARD_PORT должен быть целым числом от 1 до 65535")
-    return создать_сервер(поставщик_снимка, token, адрес="127.0.0.1", порт=port)
+    return создать_сервер(
+        поставщик_снимка,
+        token,
+        поставщик_манифестов=поставщик_манифестов,
+        адрес="127.0.0.1",
+        порт=port,
+    )
 
 
 def запустить_в_потоке(сервер: ThreadingHTTPServer) -> threading.Thread:

@@ -22,6 +22,13 @@ def _safe_preview_field(value: object, limit: int) -> str:
     return html.escape(text)
 
 
+def _safe_catalog_field(value: object, limit: int) -> str:
+    text = redact_text(value).strip()
+    if len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text
+
+
 def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -62,6 +69,44 @@ def _manifest(raw: dict[str, Any]) -> МанифестМодуля:
         value = data.get(field, ())
         data[field] = tuple(value) if isinstance(value, list) else value
     return МанифестМодуля(**data)
+
+
+def build_plugin_catalog(
+    raw_manifests: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Вернуть ограниченную read-only сводку без хэшей, источников и журнала."""
+    registry = РеестрМодулей()
+    entries: list[dict[str, str]] = []
+    for raw in raw_manifests[:30]:
+        name = raw.get("название", "неизвестный") if isinstance(raw, dict) else "неизвестный"
+        version = raw.get("версия", "") if isinstance(raw, dict) else ""
+        try:
+            manifest = _manifest(raw)
+            registry.зарегистрировать(manifest)
+            name = manifest.название
+            version = manifest.версия
+            status = "только манифест"
+            details = (
+                f"доверие: {manifest.уровень_риска.value}; "
+                f"права: {', '.join(manifest.права) or 'нет'}; "
+                f"зависимости: {', '.join(manifest.зависимости) or 'нет'}"
+            )
+        except (ОшибкаМодуля, TypeError, ValueError, KeyError) as exc:
+            status = "отклонён"
+            details = str(exc)
+        entries.append(
+            {
+                "название": _safe_catalog_field(name, 96),
+                "версия": _safe_catalog_field(version, 32),
+                "статус": status,
+                "детали": _safe_catalog_field(details, 300),
+            }
+        )
+    return {
+        "доступность": "доступна",
+        "манифесты": entries,
+        "скрыто": max(0, len(raw_manifests) - len(entries)),
+    }
 
 
 def build_plugin_preview(raw_manifests: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> str:

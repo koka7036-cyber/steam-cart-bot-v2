@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+import plugin_preview
 from plugin_preview import build_plugin_preview, load_plugin_manifests
 
 
@@ -21,6 +22,37 @@ def test_preview_shows_safe_manifest_without_execution():
     text = build_plugin_preview([manifest()])
     assert "разрешён только как манифест" in text
     assert "не импортировался" in text
+
+
+def test_catalog_returns_read_only_summary_and_redacts_manifest_fields():
+    from log_redaction import register_secret
+
+    secret = "Synthetic-Web-Plugin-Secret"
+    register_secret("test_web_plugin_catalog_secret", secret)
+    try:
+        build_catalog = getattr(plugin_preview, "build_plugin_catalog", None)
+        assert callable(build_catalog)
+        catalog = build_catalog([
+            manifest(название=f"catalog token={secret}", права=["catalog.read"]),
+            manifest(название="unknown", права=["custom.unknown"]),
+        ])
+    finally:
+        register_secret("test_web_plugin_catalog_secret", "")
+
+    assert catalog["доступность"] == "доступна"
+    assert [item["статус"] for item in catalog["манифесты"]] == ["только манифест", "отклонён"]
+    assert "catalog.read" in catalog["манифесты"][0]["детали"]
+    assert "неподдерживаемые права" in catalog["манифесты"][1]["детали"]
+    assert secret not in json.dumps(catalog, ensure_ascii=False)
+
+
+def test_catalog_caps_list_size_and_reports_hidden_count():
+    catalog = plugin_preview.build_plugin_catalog([
+        manifest(название=f"plugin-{index}") for index in range(35)
+    ])
+
+    assert len(catalog["манифесты"]) == 30
+    assert catalog["скрыто"] == 5
 
 
 def test_preview_rejects_sensitive_permissions():
