@@ -393,6 +393,8 @@ def _reconciliation_namespace(reconcile):
         "load_funpay_orders": lambda: {"orders": {}},
         "load_voucher_reservations": lambda: {},
         "reserved_asset_owners": lambda *_args: {},
+        "load_verified_inventory_cache": lambda: ({}, "cache.json", None),
+        "reservation_matches_cache": lambda *_args: True,
         "reconcile_delivery": reconcile,
         "save_json": Mock(),
         "DeliveryReconciliationError": type("DeliveryReconciliationError", (Exception,), {}),
@@ -497,6 +499,8 @@ def _asset_release_namespace(commit):
         "os": __import__("os"),
         "uuid": __import__("uuid"),
         "reserved_asset_owners": lambda *_args: {},
+        "load_verified_inventory_cache": lambda: ({}, "cache.json", None),
+        "reservation_matches_cache": lambda *_args: True,
         "build_asset_release_updates": Mock(
             return_value=({}, {}, {"transaction_id": "tx", "asset_ids": ["123456"]})
         ),
