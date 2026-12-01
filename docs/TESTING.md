@@ -108,5 +108,11 @@ SQLite торгового ядра изолирован и не подключё
 ## Слияние веб-панели и поставщиков — 2026-12-01
 
 - Профиль SQLite/supplier: 114 passed.
-- Полный набор `py -3.12 -m pytest -q`: 2 005 passed, 2 skipped.
+- Полный набор `py -3.12 -m pytest -q`: 2 006 passed, 2 skipped.
 - `git diff --check`: прошёл; GitHub Actions PR #146 прошли; post-merge CI ветки поставщиков прошёл (run 46646768839).
+
+## Привязка доверенного decoder — 2026-12-01
+
+- `py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py`: 21 passed.
+- Fake-тесты неверных supplier ID, product ID и schema ID подтверждают, что decoder не вызывается, а склад остаётся пустым.
+- Полная регрессия после изменения: 2 006 passed, 2 skipped; `git diff --check` прошёл.
