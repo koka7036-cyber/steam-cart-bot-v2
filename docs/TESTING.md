@@ -2,6 +2,14 @@
 
 ## Поставщики и каталог
 
+Подтверждённый узкий decoder LittleFox проверяется на точное сохранение строки, привязку к product ID, отклонение quantity > 1 и зашифрованный round trip через vault:
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_littlefox_decoder.py
+```
+
+Профиль decoder/vault/import/purchase/HTTP fake: 71 passed. Полная регрессия Python 3.12 после изменения: 2 016 passed, 2 skipped.
+
 Профиль поставщиков и каталога, включая нормализацию оптовых ступеней LittleFox:
 
 ```powershell
