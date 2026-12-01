@@ -133,3 +133,98 @@ def test_concurrent_exact_registration_creates_one_operation(tmp_path):
     assert errors == []
     assert len(results) == 2 and results[0] == results[1]
     assert journals[0].количество() == 1
+
+
+def test_journal_persists_request_interval_and_exclusive_request_lease(tmp_path):
+    now = [100.0]
+    path = tmp_path / "request-lease.sqlite"
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    key = plan().ключ_идемпотентности
+    journal.зарегистрировать(plan())
+
+    token = journal.занять_попытку(key, минимальный_интервал_сек=0)
+    with pytest.raises(КонфликтЗакупки, match="уже выполняется"):
+        SQLiteЖурналЗакупок(path, clock=lambda: now[0]).занять_попытку(
+            key, минимальный_интервал_сек=0,
+        )
+    assert journal.освободить_попытку(key, token)
+
+    with pytest.raises(КонфликтЗакупки, match="интервал"):
+        journal.занять_попытку(key, минимальный_интервал_сек=5)
+    now[0] = 105.0
+    reopened = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    token = reopened.занять_попытку(key, минимальный_интервал_сек=5)
+    reopened.освободить_попытку(key, token)
+
+
+def test_expired_request_lease_can_be_reclaimed_after_restart(tmp_path):
+    now = [100.0]
+    path = tmp_path / "expired-request-lease.sqlite"
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    key = plan().ключ_идемпотентности
+    journal.зарегистрировать(plan())
+    journal.занять_попытку(key, минимальный_интервал_сек=0, срок_аренды_сек=10)
+
+    now[0] = 110.0
+    reopened = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    token = reopened.занять_попытку(key, минимальный_интервал_сек=5, срок_аренды_сек=10)
+    reopened.освободить_попытку(key, token)
+
+
+def test_stale_request_owner_cannot_release_a_reclaimed_lease(tmp_path):
+    now = [100.0]
+    path = tmp_path / "fenced-request-lease.sqlite"
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    key = plan().ключ_идемпотентности
+    journal.зарегистрировать(plan())
+    old_token = journal.занять_попытку(key, минимальный_интервал_сек=0, срок_аренды_сек=5)
+    now[0] = 105.0
+    new_token = journal.занять_попытку(key, минимальный_интервал_сек=5, срок_аренды_сек=10)
+
+    assert journal.освободить_попытку(key, old_token) is False
+    with pytest.raises(КонфликтЗакупки, match="уже выполняется"):
+        journal.занять_попытку(key, минимальный_интервал_сек=5)
+    assert journal.освободить_попытку(key, new_token)
+
+
+def test_v1_journal_migrates_without_losing_operation_state(tmp_path):
+    path = tmp_path / "old-journal.sqlite"
+    request = plan()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """CREATE TABLE supplier_purchase_operations (
+                idempotency_key TEXT PRIMARY KEY,
+                product_id INTEGER NOT NULL,
+                quantity INTEGER NOT NULL,
+                unit_price_kopeks INTEGER NOT NULL,
+                max_total_kopeks INTEGER NOT NULL,
+                quoted_total_kopeks INTEGER NOT NULL,
+                client_order_id TEXT,
+                provider_order_id TEXT UNIQUE,
+                state TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )"""
+        )
+        connection.execute(
+            """INSERT INTO supplier_purchase_operations VALUES
+               (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                request.ключ_идемпотентности, request.товар_id, request.количество,
+                request.цена_единицы_коп, request.максимум_итого_коп,
+                request.итого_по_снимку_коп, "local-0001", "LF-ORDER-1",
+                "processing", 90.0,
+            ),
+        )
+        connection.execute("PRAGMA user_version = 1")
+
+    reopened = SQLiteЖурналЗакупок(path, clock=lambda: 100.0)
+    saved = reopened.получить(request.ключ_идемпотентности)
+    with sqlite3.connect(path) as connection:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+
+    assert version == 2
+    assert saved.состояние is СостояниеЖурналаЗакупок.ОБРАБАТЫВАЕТСЯ
+    assert saved.заказ_id == "LF-ORDER-1"
+    assert saved.последний_запрос_в is None
+    token = reopened.занять_попытку(request.ключ_идемпотентности, минимальный_интервал_сек=5)
+    reopened.освободить_попытку(request.ключ_идемпотентности, token)
