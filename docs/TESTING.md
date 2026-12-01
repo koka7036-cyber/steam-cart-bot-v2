@@ -132,3 +132,4 @@ SQLite торгового ядра изолирован и не подключё
 - `py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py`: 21 passed.
 - Fake-тесты неверных supplier ID, product ID и schema ID подтверждают, что decoder не вызывается, а склад остаётся пустым.
 - Полная регрессия после изменения: 2 006 passed, 2 skipped; `git diff --check` прошёл.
+- После объединения PR #159 runs `46654861547` (push) и `46654870626` (pull request) завершились успешно: Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke.
