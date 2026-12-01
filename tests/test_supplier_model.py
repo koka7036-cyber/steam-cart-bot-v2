@@ -60,6 +60,17 @@ def test_supplier_comparison_is_independent_of_callers_decimal_precision():
     assert actual == expected
 
 
+def test_unlimited_supplier_candidate_is_eligible_for_any_requested_quantity():
+    result = сравнить_поставщиков(
+        [candidate("безлимит", "3.25", available=None)],
+        РасходыТовара(0), Decimal("10"), 500, "RUB",
+    )
+
+    assert len(result) == 1
+    assert result[0].кандидат.доступно is None
+    assert result[0].себестоимость == Decimal("1625.00")
+
+
 @pytest.mark.parametrize("quantity", [True, 1.5, 0, -1])
 def test_сравнение_отклоняет_некорректное_требуемое_количество(quantity):
     with pytest.raises(ValueError, match="количество должно быть положительным"):
@@ -120,6 +131,12 @@ def test_read_only_каталог_нормализует_валюту_и_ище�
     assert catalog.каталог()[0].валюта == "RUB"
     assert catalog.найти("product-1") == (item,)
     assert catalog.найти("missing") == ()
+
+
+def test_supplier_catalog_allows_explicit_unlimited_availability():
+    item = ТоварПоставщика("api-a", "product-1", "Card set", "10.50", "RUB", None)
+
+    assert item.доступно is None
 
 
 @pytest.mark.parametrize(
