@@ -1,4 +1,4 @@
-"""Read-only reconciliation consumer for normalized Playerok inbox events."""
+"""Сверка Playerok inbox; operational writes gated and follow snapshot CAS."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
@@ -41,7 +41,7 @@ class РезультатСверки:
 
 
 class PlayerokInboxConsumer:
-    """Сверяет inbox со старыми источниками и не резервирует склад/выдачу."""
+    """Сверяет inbox; gated intake may record orders/release safe refunds, never deliver."""
 
     def __init__(
         self,
@@ -120,6 +120,16 @@ class PlayerokInboxConsumer:
                     else:
                         deferred += 1
                     continue
+                if not self._store.сохранить_снимок_заказа(
+                    projection.заказ,
+                    ожидаемая_ревизия=current.ревизия if current is not None else None,
+                ):
+                    self._очередь.отложить(event)
+                    deferred += 1
+                    continue
+                # External snapshot CAS is the gate for every operational write.
+                # If another event advanced the snapshot, no order/stock mutation
+                # may happen from this stale projection.
                 if (
                     self._принимать_оплаченные_заказы
                     and projection.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
@@ -159,13 +169,6 @@ class PlayerokInboxConsumer:
                         self._store.синхронизировать_терминальный_статус_без_резерва(
                             projection.заказ,
                         )
-                if not self._store.сохранить_снимок_заказа(
-                    projection.заказ,
-                    ожидаемая_ревизия=current.ревизия if current is not None else None,
-                ):
-                    self._очередь.отложить(event)
-                    deferred += 1
-                    continue
                 if not self._очередь.завершить(event):
                     deferred += 1
                     continue
