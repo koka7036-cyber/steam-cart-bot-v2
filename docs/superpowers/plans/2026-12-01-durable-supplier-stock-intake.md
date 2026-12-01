@@ -76,4 +76,3 @@
 
 - Обнаружено: integrity check не замечал удаление `supplier_stock_receipts`. Исправлено: тест `test_integrity_check_detects_missing_supplier_receipt_table` сначала упал, затем прошёл после проверки наличия таблицы; профиль — 123 passed, полный suite — 1 918 passed, 2 skipped.
 - Проверка выполнена автором: независимый субагент для ревью не использовался.
-
