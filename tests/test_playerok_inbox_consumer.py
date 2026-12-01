@@ -107,11 +107,38 @@ def test_consumer_syncs_rollback_to_unreserved_operational_order(tmp_path):
     assert store.получить_резерв_заказа("Playerok", "deal-1") is None
 
 
-def test_consumer_sends_rollback_for_reserved_order_to_manual_review(tmp_path):
+def test_consumer_releases_reserved_units_after_confirmed_rollback_without_delivery_attempt(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     store.добавить_единицы("cards-1", ["unit-1"])
     paid = Заказ("Playerok", "deal-1", "cards-1", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
     store.зарезервировать(paid, "reserve-1", 1)
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(),),
+        принимать_оплаченные_заказы=True,
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.завершено, result.ручная_проверка) == (1, 0)
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert store.получить_резерв("reserve-1").состояние.value == "released"
+    assert store.свободные_единицы("cards-1") == ("unit-1",)
+
+
+def test_consumer_sends_rollback_with_delivery_intent_to_manual_review(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ["unit-1"])
+    paid = Заказ("Playerok", "deal-1", "cards-1", 1, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+    reserve = store.зарезервировать(paid, "reserve-1", 1)
+    operational_order = store.получить_заказ("Playerok", "deal-1")
+    store.начать_выдачу(operational_order, reserve.идентификатор, "Playerok:deal-1:delivery")
     _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
     record = _record("deal-1", fulfillment="rolled_back") | {"platform_status": "rolled_back"}
     consumer = PlayerokInboxConsumer(

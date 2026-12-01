@@ -10,7 +10,7 @@ from services.sqlite_task_queue import SQLiteОчередьЗадач
 from product_model import Product
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
-from services.trading_core import Заказ, ТорговоеСобытие, СостояниеЗаказа, ОчередьЗадач
+from services.trading_core import Заказ, Резерв, ТорговоеСобытие, СостояниеЗаказа, ОчередьЗадач
 
 
 class ХранилищеInbox(Protocol):
@@ -25,6 +25,10 @@ class ХранилищеInbox(Protocol):
     def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool: ...
     def принять_оплаченный_заказ(self, заказ: Заказ) -> bool: ...
     def синхронизировать_терминальный_статус_без_резерва(self, заказ: Заказ) -> bool: ...
+    def получить_резерв_заказа(self, площадка: str, заказ_id: str) -> Резерв | None: ...
+    def освободить_резерв(
+        self, резерв_id: str, *, подтверждённое_состояние: СостояниеЗаказа | None = None,
+    ) -> Резерв: ...
 
 
 @dataclass(frozen=True)
@@ -138,7 +142,23 @@ class PlayerokInboxConsumer:
                         "deal_status_changed:problem_resolved",
                     }
                 ):
-                    self._store.синхронизировать_терминальный_статус_без_резерва(projection.заказ)
+                    if projection.заказ.состояние is СостояниеЗаказа.ВОЗВРАТ:
+                        reserve = self._store.получить_резерв_заказа(
+                            projection.заказ.площадка, projection.заказ.идентификатор,
+                        )
+                        if reserve is not None:
+                            self._store.освободить_резерв(
+                                reserve.идентификатор,
+                                подтверждённое_состояние=projection.заказ.состояние,
+                            )
+                        else:
+                            self._store.синхронизировать_терминальный_статус_без_резерва(
+                                projection.заказ,
+                            )
+                    else:
+                        self._store.синхронизировать_терминальный_статус_без_резерва(
+                            projection.заказ,
+                        )
                 if not self._store.сохранить_снимок_заказа(
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,
