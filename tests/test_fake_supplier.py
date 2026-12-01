@@ -195,6 +195,41 @@ def test_local_purchase_flow_uses_get_when_journal_has_provider_order_id(tmp_pat
     assert fake.каталог()[0].доступно == 2
     assert journal.получить(request.ключ_идемпотентности).состояние.value == "delivered"
 
+def test_refunded_supplier_order_recovers_as_terminal_without_delivery_or_replay(tmp_path):
+    fake = ЛокальныйПоставщик(
+        [товар()], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
+    )
+    journal_path = tmp_path / "purchase.sqlite3"
+    journal = SQLiteЖурналЗакупок(journal_path)
+    flow = ЛокальнаяЗакупка(fake, journal)
+    request = план()
+
+    pending = flow.создать(request)
+    assert pending.состояние is СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ
+    order_id = journal.получить(request.ключ_идемпотентности).заказ_id
+    assert order_id == "FAKE-ORDER-000001"
+
+    fake.изменить_статус(order_id, СостояниеЗакупки.ВОЗВРАЩЁН)
+    reopened = SQLiteЖурналЗакупок(journal_path)
+    recovered = ЛокальнаяЗакупка(fake, reopened).восстановить(
+        request.ключ_идемпотентности,
+    )
+
+    assert recovered.состояние is СостояниеЗакупки.ВОЗВРАЩЁН
+    assert recovered.данные_выдачи is None
+    assert reopened.получить(request.ключ_идемпотентности).состояние.value == "refunded"
+    assert fake.чтений_заказа == 1
+    assert fake.количество_заказов == 1
+    assert fake.каталог()[0].доступно == 2
+    assert b"FAKE-DELIVERY" not in journal_path.read_bytes()
+
+    with pytest.raises(КонфликтЗакупки, match="восстановление не требуется"):
+        ЛокальнаяЗакупка(fake, reopened).восстановить(
+            request.ключ_идемпотентности,
+        )
+    assert fake.чтений_заказа == 1
+    assert fake.количество_заказов == 1
+
 
 def test_processing_supplier_order_recovers_by_get_without_duplicate_order(tmp_path):
     fake = ЛокальныйПоставщик(

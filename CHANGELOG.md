@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — Fake recovery возврата поставщика
+
+- Проверено восстановление `processing→refunded` через GET по сохранённому provider ID после reopen журнала.
+- `refunded` сохраняется как terminal state без delivery data; последующее восстановление не делает повторный GET/POST.
+- Профиль supplier purchase/journal/fake shop: 45 passed; внешние API и закупки не запускались.
+
 ## 2026-12-01 — Сквозной fake-сценарий пополнения склада поставщиком
 
 - Добавлена только тестовая связка `tests/fakes/supplier_shop.py`: она сверяет статус fake-закупки по сохранённому журналу, после `delivered` зачисляет в изолированный SQLite-склад детерминированные synthetic ID и позволяет завершить отложенный заказ.
