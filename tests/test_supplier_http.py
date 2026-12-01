@@ -70,6 +70,76 @@ def test_littlefox_catalog_maps_confirmed_read_only_schema_and_auth():
     assert response.closed
 
 
+def test_littlefox_catalog_preserves_documented_wholesale_tiers():
+    payload = {"ok": True, "data": {"items": [
+        {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB", "stock": 12,
+         "stock_unlimited": False, "wholesale_tiers": [
+             {"min_quantity": 5, "unit_price": "179.00", "unit_price_kopeks": 17900, "currency": "RUB"},
+         ]}
+    ], "page": 1, "limit": 100, "total": 1, "pages": 1, "has_more": False}}
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products?currency=RUB"),
+        get=lambda *_args, **_kwargs: Response(payload),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.УСПЕХ
+    tier = result.товары[0].оптовые_цены[0]
+    assert tier.минимальное_количество == 5
+    assert tier.цена_единицы == Decimal("179.00")
+    assert tier.валюта == "RUB"
+    assert tier.цена_в_копейках == 17900
+
+
+@pytest.mark.parametrize("tiers", ["invalid", [{"min_quantity": True, "unit_price": "5", "unit_price_kopeks": 500, "currency": "RUB"}]])
+def test_littlefox_catalog_fails_closed_for_invalid_wholesale_tiers(tiers):
+    payload = {"ok": True, "data": {"items": [
+        {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB", "stock": 12,
+         "stock_unlimited": False, "wholesale_tiers": tiers}
+    ], "page": 1, "limit": 100, "total": 1, "pages": 1, "has_more": False}}
+
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products?currency=RUB"),
+        get=lambda *_args, **_kwargs: Response(payload),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+
+
+def test_littlefox_catalog_fails_closed_when_wholesale_tier_currency_differs_from_item():
+    payload = {"ok": True, "data": {"items": [
+        {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB", "stock": 12,
+         "stock_unlimited": False, "wholesale_tiers": [
+             {"min_quantity": 5, "unit_price": "1.79", "unit_price_kopeks": 17900, "currency": "USD"},
+         ]}
+    ], "page": 1, "limit": 100, "total": 1, "pages": 1, "has_more": False}}
+
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products?currency=RUB"),
+        get=lambda *_args, **_kwargs: Response(payload),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+
+
+def test_littlefox_rub_wholesale_price_must_match_exact_kopeks():
+    payload = {"ok": True, "data": {"items": [
+        {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB", "stock": 12,
+         "stock_unlimited": False, "wholesale_tiers": [
+             {"min_quantity": 5, "unit_price": "179.01", "unit_price_kopeks": 17900, "currency": "RUB"},
+         ]}
+    ], "page": 1, "limit": 100, "total": 1, "pages": 1, "has_more": False}}
+
+    result = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products?currency=RUB"),
+        get=lambda *_args, **_kwargs: Response(payload),
+    ).каталог_результат()
+
+    assert result.состояние == СостояниеКаталога.ОШИБКА
+    assert result.товары == ()
+
+
 def test_littlefox_catalog_preserves_documented_unlimited_stock():
     payload = {"ok": True, "data": {"items": [
         {"id": 42, "name": "Товар", "price": "1.00", "currency": "RUB", "stock": None, "stock_unlimited": True}

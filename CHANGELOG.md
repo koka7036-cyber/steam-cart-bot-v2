@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-01 — Fake recovery возврата поставщика
+
+- Проверено восстановление `processing→refunded` через GET по сохранённому provider ID после reopen журнала.
+- `refunded` сохраняется как terminal state без delivery data; последующее восстановление не делает повторный GET/POST.
+- Профиль supplier purchase/journal/fake shop: 45 passed; внешние API и закупки не запускались.
+
+## 2026-12-01 — Сквозной fake-сценарий пополнения склада поставщиком
+
+- Добавлена только тестовая связка `tests/fakes/supplier_shop.py`: она сверяет статус fake-закупки по сохранённому журналу, после `delivered` зачисляет в изолированный SQLite-склад детерминированные synthetic ID и позволяет завершить отложенный заказ.
+- Новый тест проверяет `processing → GET recovery → delivered → одна fake-выдача`, а также сбой сразу после durable receipt commit и безопасный GET/no-op после restart. Synthetic `delivery_data` отсутствует в обеих SQLite-базах.
+- Профильный набор — 123 passed; полный regression — 1 918 passed, 2 skipped, покрытие 90%; compileall, pyflakes новых файлов и diff-check прошли. Проверка целостности также обнаруживает отсутствие таблицы поступлений. GitHub Actions run `46597701200` для SHA `d11c7d1366d03142be4945708703196c7ca7dcc2` прошёл все проверки.
+- Отдельно проверено зашифрованное резервирование/восстановление SQLite v7: квитанция поставщика, существующий резерв и склад восстанавливаются вместе; повтор того же receipt после восстановления остаётся no-op. `tests/test_runtime_backup.py` — 13 passed.
+- Runbook восстановления обновлён для перехода v6→v7: обязательная остановка SQLite writers и backup до миграции; синтетический restore подтверждён, согласованность копирования работающего runtime явно отмечена непроверенной.
+- Helper остаётся в `tests/fakes`; runtime, updater, внешние API, production склад и реальные закупки не затрагивались.
+
+## 2026-12-01 — Долговечные квитанции поступлений SQLite
+
+- Схема торгового ядра обновлена до v7. `зачислить_поступление()` транзакционно сохраняет ключ/SKU/количество/digest unit IDs, добавляет склад и записывает аудит.
+- Точный повтор после reopen становится no-op; payload conflict и уже существующая единица блокируют операцию целиком. В квитанции нет повторного списка IDs или `delivery_data`.
+- SQLite store, очередь и fake-магазин: 123 passed; полный regression 1 918 passed, 2 skipped; покрытие 90%. Compileall, pyflakes затронутых файлов и diff-check прошли. Production/runtime хранилища не мигрировались.
+
 ## 2026-11-30 — Playerok inbox reconciliation consumer
 
 - Monitor callback запускает безопасный consumer одного старейшего pending receipt после durable enqueue.

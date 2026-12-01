@@ -33,6 +33,19 @@ def _prepare(monkeypatch):
     return outputs
 
 
+def _capture_store_status(monkeypatch):
+    captured = []
+    build_snapshot = bot.собрать_снимок_магазина
+
+    def capture(**kwargs):
+        snapshot = build_snapshot(**kwargs)
+        captured.append(snapshot.компоненты)
+        return snapshot
+
+    monkeypatch.setattr(bot, "собрать_снимок_магазина", capture)
+    return captured
+
+
 def test_supplier_compare_command_renders_read_only_result(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "load_supplier_candidates", lambda path: ("candidate",))
@@ -195,6 +208,29 @@ def test_status_command_renders_read_only_diagnostics(monkeypatch):
     bot.status_cmd(_message("/status"))
     assert outputs and "Диагностика магазина" in outputs[-1]
     assert "Read-only" in outputs[-1]
+    assert "Доступные полные Steam-сеты: не подтверждено" in outputs[-1]
+    assert "Записи в журнале заказов FunPay: не подтверждено" in outputs[-1]
+
+
+def test_verified_dashboard_aggregates_require_fresh_valid_sources(monkeypatch):
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: True)
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: {"orders": {"a": {}, "b": {}}, "consumed_asset_ids": []})
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"games": {"fresh": {"card": ["1"]}}})
+    monkeypatch.setattr(bot, "load_json_for_update", lambda filename, default: {"vouchers": {}})
+    monkeypatch.setattr(bot, "inventory_cache_freshness_error", lambda _cache: None)
+    monkeypatch.setattr(bot, "apply_reserved_assets_to_cache", lambda cache, **_kwargs: cache)
+    monkeypatch.setattr(bot, "count_available_sets", lambda _cache: (3, ()))
+
+    assert bot._collect_verified_dashboard_counts() == (3, 2)
+
+
+def test_dashboard_aggregates_fail_closed_for_stale_inventory_but_keep_ledger_count(monkeypatch):
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: True)
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: {"orders": {"a": {}}, "consumed_asset_ids": []})
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"games": {}, "updated_at": 1})
+    monkeypatch.setattr(bot, "inventory_cache_freshness_error", lambda _cache: "устарел")
+
+    assert bot._collect_verified_dashboard_counts() == (None, 1)
 
 
 def test_status_command_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):
@@ -206,15 +242,7 @@ def test_status_command_does_not_mark_stock_healthy_from_cache_file_presence(mon
     monkeypatch.setattr(bot, "get_installed_revision", lambda: "abc1234567890")
     monkeypatch.setattr(bot.os.path, "exists", lambda _path: True)
     monkeypatch.setattr(bot.os.path, "getmtime", lambda _path: time.time())
-    captured = []
-    build_snapshot = bot.собрать_снимок
-
-    def capture(components):
-        components = tuple(components)
-        captured.append(components)
-        return build_snapshot(components)
-
-    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    captured = _capture_store_status(monkeypatch)
     bot.status_cmd(_message("/status"))
 
     states = {component.имя: component.состояние for component in captured[-1]}
@@ -245,6 +273,42 @@ def test_status_command_reports_existing_playerok_queue_without_opening_store(mo
     assert "event" not in outputs[-1]
 
 
+def test_shared_status_snapshot_includes_queue_counts_only_from_existing_core_store(monkeypatch):
+    counts = {"готово": 2, "отложено": 1, "обрабатывается": 3, "ручная_проверка": 4}
+    store = SimpleNamespace(сводка_очереди=lambda source: counts)
+    for method in (
+        "принять_событие", "забрать_события", "продлить_аренду", "завершить_событие",
+        "отложить_событие", "отправить_событие_на_проверку", "восстановить_прерванные_события",
+    ):
+        setattr(store, method, lambda *args, **kwargs: None)
+    monkeypatch.setattr(bot, "_playerok_core_store", store)
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+
+    snapshot = bot._collect_store_status_snapshot(steam_session_valid=False)
+
+    assert snapshot.очередь == 10
+    assert snapshot.ошибки == 0
+    assert snapshot.сводка_очереди == bot.СводкаОчереди(**counts)
+
+
+def test_shared_status_snapshot_reports_queue_read_failure_without_opening_database(monkeypatch):
+    store = SimpleNamespace(сводка_очереди=lambda _source: (_ for _ in ()).throw(OSError("db details")))
+    for method in (
+        "принять_событие", "забрать_события", "продлить_аренду", "завершить_событие",
+        "отложить_событие", "отправить_событие_на_проверку", "восстановить_прерванные_события",
+    ):
+        setattr(store, method, lambda *args, **kwargs: None)
+    monkeypatch.setattr(bot, "_playerok_core_store", store)
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+
+    snapshot = bot._collect_store_status_snapshot(steam_session_valid=False)
+
+    assert snapshot.очередь is None
+    assert snapshot.сводка_очереди is None
+    assert snapshot.ошибки == 1
+    assert snapshot.состояние is bot.Состояние.НЕИЗВЕСТНО
+
+
 def test_general_status_button_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):
     import time
 
@@ -254,15 +318,7 @@ def test_general_status_button_does_not_mark_stock_healthy_from_cache_file_prese
     monkeypatch.setattr(bot, "is_autostart_enabled", lambda: False)
     monkeypatch.setattr(bot.os.path, "exists", lambda _path: True)
     monkeypatch.setattr(bot.os.path, "getmtime", lambda _path: time.time())
-    captured = []
-    build_snapshot = bot.собрать_снимок
-
-    def capture(components):
-        components = tuple(components)
-        captured.append(components)
-        return build_snapshot(components)
-
-    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    captured = _capture_store_status(monkeypatch)
     bot.handle_all_messages(_message("🔄 Проверить состояние бота"))
 
     states = {component.имя: component.состояние for component in captured[-1]}
@@ -282,15 +338,7 @@ def test_external_api_token_presence_does_not_claim_service_is_healthy(monkeypat
     monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
     monkeypatch.setattr(bot, "get_installed_revision", lambda: None)
     monkeypatch.setattr(bot, "is_autostart_enabled", lambda: False)
-    captured = []
-    build_snapshot = bot.собрать_снимок
-
-    def capture(components):
-        components = tuple(components)
-        captured.append(components)
-        return build_snapshot(components)
-
-    monkeypatch.setattr(bot, "собрать_снимок", capture)
+    captured = _capture_store_status(monkeypatch)
     if entrypoint == "command":
         bot.status_cmd(_message("/status"))
     else:

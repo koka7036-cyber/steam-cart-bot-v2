@@ -31,7 +31,7 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 8
+_ВЕРСИЯ_СХЕМЫ = 9
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
@@ -424,15 +424,36 @@ class SQLiteТорговоеХранилище:
                 connection.execute("PRAGMA user_version = 7")
                 version = 7
             if version < 8:
-                required = {"supplier_inventory_imports", "supplier_inventory_import_units"}
                 tables = {
                     row["name"]
                     for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
                 }
-                if not required.issubset(tables):
-                    raise ОшибкаТорговогоХранилища(
-                        "Схема не готова к созданию защищённого хранилища поставок"
-                    )
+                if not {"inventory_units", "audit_log", "delivery_attempts"}.issubset(tables):
+                    raise ОшибкаТорговогоХранилища("Схема не готова к созданию журнала поставок")
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS supplier_inventory_imports (
+                        supplier_id TEXT NOT NULL,
+                        supplier_order_id TEXT NOT NULL,
+                        product_id TEXT NOT NULL,
+                        quantity INTEGER NOT NULL CHECK (quantity > 0),
+                        units_sha256 TEXT NOT NULL CHECK (length(units_sha256) = 64),
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        delivery_key_id TEXT,
+                        delivery_hmac BLOB,
+                        PRIMARY KEY (supplier_id, supplier_order_id)
+                    )"""
+                )
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS supplier_inventory_import_units (
+                        supplier_id TEXT NOT NULL,
+                        supplier_order_id TEXT NOT NULL,
+                        unit_id TEXT NOT NULL UNIQUE,
+                        PRIMARY KEY (supplier_id, supplier_order_id, unit_id),
+                        FOREIGN KEY (supplier_id, supplier_order_id)
+                            REFERENCES supplier_inventory_imports(supplier_id, supplier_order_id),
+                        FOREIGN KEY (unit_id) REFERENCES inventory_units(unit_id)
+                    )"""
+                )
                 columns = {
                     row["name"]
                     for row in connection.execute("PRAGMA table_info(supplier_inventory_imports)")
@@ -441,12 +462,14 @@ class SQLiteТорговоеХранилище:
                     raise ОшибкаТорговогоХранилища(
                         "Журнал поставок неполон; защищённая миграция остановлена"
                     )
-                connection.execute(
-                    "ALTER TABLE supplier_inventory_imports ADD COLUMN delivery_key_id TEXT"
-                )
-                connection.execute(
-                    "ALTER TABLE supplier_inventory_imports ADD COLUMN delivery_hmac BLOB"
-                )
+                if "delivery_key_id" not in columns:
+                    connection.execute(
+                        "ALTER TABLE supplier_inventory_imports ADD COLUMN delivery_key_id TEXT"
+                    )
+                if "delivery_hmac" not in columns:
+                    connection.execute(
+                        "ALTER TABLE supplier_inventory_imports ADD COLUMN delivery_hmac BLOB"
+                    )
                 connection.execute(
                     """CREATE TABLE supplier_delivery_materials (
                         unit_id TEXT PRIMARY KEY,
@@ -459,15 +482,37 @@ class SQLiteТорговоеХранилище:
                     )"""
                 )
                 connection.execute(
-                    "CREATE UNIQUE INDEX supplier_delivery_nonce_unique "
+                    "CREATE UNIQUE INDEX IF NOT EXISTS supplier_delivery_nonce_unique "
                     "ON supplier_delivery_materials(key_id, nonce)"
                 )
-                connection.execute(
-                    """ALTER TABLE delivery_attempts ADD COLUMN material_released INTEGER
-                       NOT NULL DEFAULT 0 CHECK (material_released IN (0, 1))"""
-                )
+                delivery_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(delivery_attempts)")
+                }
+                if "material_released" not in delivery_columns:
+                    connection.execute(
+                        """ALTER TABLE delivery_attempts ADD COLUMN material_released INTEGER
+                           NOT NULL DEFAULT 0 CHECK (material_released IN (0, 1))"""
+                    )
                 connection.execute("PRAGMA user_version = 8")
                 version = 8
+            if version < 9:
+                required = {"inventory_units", "audit_log"}
+                tables = {
+                    row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                }
+                if not required.issubset(tables):
+                    raise ОшибкаТорговогоХранилища("Схема не готова к созданию журнала поступлений склада")
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS supplier_stock_receipts (
+                        receipt_key TEXT PRIMARY KEY,
+                        product_id TEXT NOT NULL,
+                        unit_count INTEGER NOT NULL CHECK (unit_count > 0),
+                        unit_ids_sha256 TEXT NOT NULL CHECK (length(unit_ids_sha256) = 64),
+                        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 9")
+                version = 9
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -487,6 +532,7 @@ class SQLiteТорговоеХранилище:
                     "supplier_inventory_imports",
                     "supplier_inventory_import_units",
                     "supplier_delivery_materials",
+                    "supplier_stock_receipts",
                 }
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
@@ -571,6 +617,85 @@ class SQLiteТорговоеХранилище:
                 "inventory_units_added",
                 {"quantity": len(unit_ids)},
             )
+
+    def зачислить_поступление(
+        self,
+        ключ_поступления: str,
+        товар_id: str,
+        единицы: Iterable[str],
+    ) -> bool:
+        """Атомарно применить складское поступление с долговечной идемпотентностью.
+
+        Возвращает True для нового поступления и False для точного повтора.
+        В receipt сохраняется digest идентификаторов, а не их второй список.
+        """
+        receipt_key = _идентификатор(ключ_поступления, "Ключ поступления", maximum=256)
+        product_id = _идентификатор(товар_id, "Идентификатор товара")
+        if isinstance(единицы, (str, bytes)):
+            raise ValueError("Единицы поступления должны быть отдельными идентификаторами")
+        try:
+            iterator = iter(единицы)
+        except TypeError:
+            raise ValueError("Единицы поступления должны быть итерируемыми") from None
+        collected: list[str] = []
+        for unit in iterator:
+            if len(collected) >= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+                raise ValueError("Превышен лимит 10 000 единиц на одно поступление")
+            collected.append(_идентификатор(unit, "Идентификатор складской единицы"))
+        if not collected:
+            raise ValueError("Нужно передать хотя бы одну единицу поступления")
+        if len(collected) != len(set(collected)):
+            raise КонфликтРезервирования(
+                "В поступлении повторяется идентификатор складской единицы"
+            )
+        unit_ids = tuple(collected)
+        canonical = json.dumps(
+            sorted(unit_ids), ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")
+        digest = hashlib.sha256(canonical).hexdigest()
+
+        with self._транзакция(запись=True) as connection:
+            previous = connection.execute(
+                """SELECT product_id, unit_count, unit_ids_sha256
+                   FROM supplier_stock_receipts WHERE receipt_key = ?""",
+                (receipt_key,),
+            ).fetchone()
+            if previous is not None:
+                if (
+                    previous["product_id"] == product_id
+                    and previous["unit_count"] == len(unit_ids)
+                    and previous["unit_ids_sha256"] == digest
+                ):
+                    return False
+                raise КонфликтРезервирования(
+                    "Ключ поступления уже связан с другими складскими единицами"
+                )
+
+            connection.execute(
+                """INSERT INTO supplier_stock_receipts
+                   (receipt_key, product_id, unit_count, unit_ids_sha256)
+                   VALUES (?, ?, ?, ?)""",
+                (receipt_key, product_id, len(unit_ids), digest),
+            )
+            try:
+                connection.executemany(
+                    "INSERT INTO inventory_units(unit_id, product_id, state) "
+                    "VALUES (?, ?, 'available')",
+                    ((unit_id, product_id) for unit_id in unit_ids),
+                )
+            except sqlite3.IntegrityError:
+                raise КонфликтРезервирования(
+                    "Складская единица уже зарегистрирована; поступление отменено целиком"
+                ) from None
+            self._аудит(
+                connection,
+                "supplier",
+                receipt_key,
+                "supplier_stock_received",
+                {"product_id": product_id, "quantity": len(unit_ids)},
+            )
+        return True
+
 
     def импортировать_поставку(
         self,
@@ -1986,6 +2111,10 @@ class SQLiteТорговоеХранилище:
                            )) LIMIT 1"""
                 ).fetchone() is not None:
                     errors.append("состояние выдачи расходится с заказом или резервом")
+                if connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supplier_stock_receipts'"
+                ).fetchone() is None:
+                    errors.append("отсутствует таблица квитанций поступлений")
                 imports = connection.execute(
                     """SELECT supplier_id, supplier_order_id, product_id, quantity, units_sha256
                        FROM supplier_inventory_imports ORDER BY supplier_id, supplier_order_id"""

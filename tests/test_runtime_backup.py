@@ -56,6 +56,8 @@ def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
     database_path = runtime / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(database_path)
     store.добавить_единицы("steam-set", ["opaque-unit-1", "opaque-unit-2"])
+    receipt_units = ["supplier-unit-1", "supplier-unit-2"]
+    assert store.зачислить_поступление("supplier:purchase-1", "steam-set", receipt_units) is True
     order = Заказ("FunPay", "order-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "funpay:order-1")
     reserve = store.создать(order, 1)
     backup_file = tmp_path / "sqlite-runtime.scbkp"
@@ -69,7 +71,15 @@ def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
     assert restored["files"] == 1
     recovered = SQLiteТорговоеХранилище(restored_dir / "trading.sqlite3")
     assert recovered.получить(reserve.идентификатор) == reserve
-    assert recovered.свободные_единицы("steam-set") == ("opaque-unit-2",)
+    assert recovered.свободные_единицы("steam-set") == (
+        "opaque-unit-2", "supplier-unit-1", "supplier-unit-2",
+    )
+    assert recovered.зачислить_поступление(
+        "supplier:purchase-1", "steam-set", receipt_units,
+    ) is False
+    assert recovered.свободные_единицы("steam-set") == (
+        "opaque-unit-2", "supplier-unit-1", "supplier-unit-2",
+    )
     assert recovered.проверить_целостность().здорово is True
 
 

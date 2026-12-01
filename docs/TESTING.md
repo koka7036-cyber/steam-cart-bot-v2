@@ -1,5 +1,15 @@
 # Тестирование Steam Cart Bot
 
+## Поставщики и каталог
+
+Профиль поставщиков и каталога, включая нормализацию оптовых ступеней LittleFox:
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_http.py tests/test_supplier_preview.py tests/test_supplier_catalog_command.py tests/test_supplier_catalog_menu.py tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_supplier_http_env.py tests/test_fake_supplier.py tests/test_purchase_preview.py tests/test_purchase_preview_text.py tests/test_supplier_status.py tests/test_supplier_status_command.py
+```
+
+Результат 2026-12-01: 264 passed; полный набор Python 3.12: 1 908 passed, 2 skipped. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли.
+
 ## Локальный запуск
 
 Используйте Python из локального окружения проекта:
@@ -94,3 +104,9 @@ Read-only FunPay ping покрыт тестами без обращения к �
 ## Ограничения
 
 SQLite торгового ядра изолирован и не подключён к существующим runtime обработчикам или production JSON-ledger. Успешные fake-тесты не подтверждают готовность реальной торговли, внешних API, Steam выдачи, резервного расписания или миграции production данных. Автовыдача остаётся выключенной.
+
+## Слияние веб-панели и поставщиков — 2026-12-01
+
+- Профиль SQLite/supplier: 114 passed.
+- Полный набор `py -3.12 -m pytest -q`: 2 005 passed, 2 skipped.
+- `git diff --check`: прошёл; GitHub Actions PR #146 прошли; post-merge CI ветки поставщиков прошёл (run 46646768839).
