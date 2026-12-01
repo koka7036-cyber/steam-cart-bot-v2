@@ -87,4 +87,4 @@
 - [x] Регрессионный тест блокирует synthetic отправку и подтверждает, что следующее событие атомарно записано, обработано и подтверждено до завершения отправки; дубликата уведомления нет.
 - [x] Target Playerok/preflight — 284 passed; полный Python 3.12 набор — 765 passed, 6 failed, 2 warnings. Шесть старых ошибок вне Playerok scope.
 - [x] `compileall`, targeted pyflakes и `git diff --check` прошли локально.
-- [ ] Опубликовать код и проверить GitHub Actions.
+- [x] Опубликовать код и проверить GitHub Actions. Коммит `1744bf217da98a42d1b0ecbe7156491f3ec720c3` отправлен в `playerok-autonomous-development`; Draft PR #176 открыт и не объединён. На Python 3.12 целевой Playerok/preflight-набор — 284 passed. GitHub Actions run `46760087222`: SDK smoke и PowerShell syntax прошли; полный regression — 763 passed, 6 failed, 2 skipped. Падения — те же четыре теста `tests/test_delivery_lifecycle.py` и два `tests/test_telegram_admin_bootstrap.py`; Playerok-тесты новых изменений проходят.
