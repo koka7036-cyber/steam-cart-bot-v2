@@ -7,28 +7,44 @@ from supplier_purchase import (
     разобрать_ответ_закупки,
 )
 from supplier_purchase_journal import КонфликтЗакупки, СостояниеЖурналаЗакупок
-from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.supplier_delivery_vault import (
+    ДекодерПоставки,
+    ЗашифрованноеХранилищеВыдачи,
+)
 from tests.fakes.supplier import ЛокальнаяЗакупка
 
 
 class ЛокальнаяИнтеграцияПоставщика:
-    """Восстанавливает fake-заказ и вносит непрозрачные synthetic ID в тестовый склад.
+    """Восстанавливает fake-заказ и безопасно импортирует его через vault."""
 
-    Значение `delivery_data` проверяется общим контрактом ответа, но не
-    интерпретируется как inventory IDs и не сохраняется; ядро получает только
-    созданные стендом идентификаторы единиц.
-    """
-
-    def __init__(self, закупка: ЛокальнаяЗакупка, склад: SQLiteТорговоеХранилище, товар_id: str) -> None:
+    def __init__(
+        self,
+        закупка: ЛокальнаяЗакупка,
+        vault: ЗашифрованноеХранилищеВыдачи,
+        товар_id: str,
+        *,
+        товар_поставщика_id: int,
+        декодер: ДекодерПоставки,
+    ) -> None:
         if not isinstance(закупка, ЛокальнаяЗакупка):
             raise ValueError("Требуется локальная fake-закупка")
-        if not isinstance(склад, SQLiteТорговоеХранилище):
-            raise ValueError("Требуется изолированное SQLite-хранилище")
+        if not isinstance(vault, ЗашифрованноеХранилищеВыдачи):
+            raise ValueError("Для fake-закупки требуется защищённый vault")
         if not isinstance(товар_id, str) or not товар_id.strip():
-            raise ValueError("Для пополнения нужен идентификатор товара ядра")
+            raise ValueError("Для импорта нужен идентификатор товара ядра")
+        if (
+            isinstance(товар_поставщика_id, bool)
+            or not isinstance(товар_поставщика_id, int)
+            or товар_поставщика_id < 1
+        ):
+            raise ValueError("Для импорта нужен явный ID товара поставщика")
+        if not callable(getattr(декодер, "декодировать", None)):
+            raise ValueError("Для импорта нужен закреплённый декодер поставки")
         self.закупка = закупка
-        self.склад = склад
+        self.vault = vault
         self.товар_id = товар_id
+        self.товар_поставщика_id = товар_поставщика_id
+        self.декодер = декодер
 
     def восстановить_и_пополнить(self, ключ_идемпотентности: str) -> ОтветЗакупки:
         """Сверить сохранённую fake-закупку и внести единицы после delivered."""
@@ -55,11 +71,11 @@ class ЛокальнаяИнтеграцияПоставщика:
         if result.состояние is not СостояниеЗакупки.ВЫДАН:
             return result
 
-        unit_ids = tuple(
-            f"fake-supplier:{result.идентификатор}:{number:03d}"
-            for number in range(1, result.количество + 1)
-        )
-        self.склад.зачислить_поступление(
-            f"supplier:{ключ_идемпотентности}", self.товар_id, unit_ids,
+        self.vault.импортировать_поставку(
+            self.декодер.поставщик_id,
+            result,
+            товар_поставщика_id=self.товар_поставщика_id,
+            локальный_товар_id=self.товар_id,
+            декодер=self.декодер,
         )
         return result
