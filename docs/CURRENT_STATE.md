@@ -8,7 +8,7 @@
 - Строгая read-only сверка больше не выбирает произвольный заказ, если один Steam `offer_id` повторяется в нескольких записях ledger. Такой offer не может автоматически подтвердить завершение заказа.
 - Регрессия была воспроизведена: до исправления helper возвращал одну из конфликтующих записей. После исправления профиль Steam offer — 20 passed; полный набор Python 3.12 — 2 026 passed, 2 skipped за 75,61 с. Реальные Steam-запросы и данные не использовались.
 - `compileall`, целевой `pyflakes`, `git diff --check` и аудит отслеживаемых секретов прошли.
-- GitHub Actions для кода SHA `67f67c160466b300ca2ae646b6fd5eb144cd2d3b` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46671108160`, `46671108466`, `46671122832`, `46671122837`, `46671123207`). PR #168 направлен в интеграционную ветку; `main` не менялась.
+- PR #168 объединён в интеграционную ветку коммитом `496ad49`. Post-merge runs `46672025767`, `46672048842`, `46672024966`, `46672048868` и `46672048838` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review; `main` не менялась.
 - `main`, Steam-сессии, JSON-ledger, резерв и выдача не изменялись. Автовыдача остаётся выключенной.
 
 ## GitHub Security CI — 2026-12-01
@@ -17,8 +17,7 @@
 - Post-merge GitHub Actions для `1764fa5` завершились успешно: runs `46659610682`, `46659610900`, `46659622724`, `46659622850` и `46659622881`; проверки Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли.
 - Secret Scanning, push protection и Dependabot security updates включены в настройках репозитория; на момент проверки открытых secret- и Dependabot-alerts не обнаружено. CodeQL и Dependency Review выполняются для PR; расписания CodeQL и Dependabot version updates зависят от нахождения workflow/configuration в default branch.
 - Для `main` настроена защита: изменения только через PR, актуальная ветка и шесть проверок (`tests (3.11)`, `tests (3.12)`, `powershell-syntax`, `playerok-sdk-smoke`, `CodeQL / Python`, `Проверить изменения зависимостей`); force push и удаление запрещены. Правила подтверждены API GitHub и действуют для администратора. Число обязательных одобрений равно нулю.
-- PR #162–#165 объединены в `codex/publish-local-changes-2026-11-30`; актуальный интеграционный SHA — `e28a385`. Post-merge runs `46665470306`, `46665470356`, `46665486331`, `46665486587` и `46665486678` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
-- PR #132 остаётся Draft к `main`. Его обязательные проверки на актуальном SHA `e28a385` прошли; `main` code остаётся на `b544c53` и не обновлялась. PR не переводился из Draft.
+- PR #162–#168 объединены в `codex/publish-local-changes-2026-11-30`; актуальный интеграционный SHA — `496ad49`. Для PR #132 к `main` все обязательные проверки на этом SHA прошли; PR остаётся Draft. `main` остаётся на `b544c53`.
 
 ## Разрешения Plugin SDK — 2026-12-01
 
