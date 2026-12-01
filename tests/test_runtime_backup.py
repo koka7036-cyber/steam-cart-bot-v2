@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import hashlib
 from pathlib import Path
+import sqlite3
 import struct
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
@@ -81,6 +82,46 @@ def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
         "opaque-unit-2", "supplier-unit-1", "supplier-unit-2",
     )
     assert recovered.проверить_целостность().здорово is True
+
+
+def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path):
+    runtime = tmp_path / "runtime-with-corrupt-database"
+    runtime.mkdir()
+    (runtime / "trading.sqlite3").write_bytes(b"SQLite format 3\x00" + b"broken-page-data")
+    backup_file = tmp_path / "corrupt-sqlite.scbkp"
+    destination = tmp_path / "restored-runtime"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
+
+
+def test_restore_rejects_sqlite_foreign_key_violation_before_publication(tmp_path):
+    runtime = tmp_path / "runtime-with-broken-relations"
+    runtime.mkdir()
+    database_path = runtime / "trading.sqlite3"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+        connection.execute(
+            "CREATE TABLE child (parent_id INTEGER REFERENCES parent(id))"
+        )
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("INSERT INTO child(parent_id) VALUES (42)")
+    backup_file = tmp_path / "broken-relations.scbkp"
+    destination = tmp_path / "restored-runtime"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
 
 
 def test_wrong_passphrase_and_tampering_fail_before_restore(tmp_path):
