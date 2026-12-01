@@ -48,11 +48,17 @@ def validate_trade_recipient(
 
 def найти_строгие_подтверждения(orders: dict[str, Any], statuses: list[dict[str, Any]] | None) -> list[tuple[str, str, str]]:
     """Вернуть (ключ, прежний статус, offer_id) только для безопасного completion."""
-    by_offer = {
-        str(order.get("steam_trade_offer_id")): (key, order)
-        for key, order in orders.items()
-        if isinstance(order, dict) and order.get("steam_trade_offer_id")
-    }
+    by_offer: dict[str, tuple[str, dict[str, Any]] | None] = {}
+    for key, order in orders.items():
+        if not isinstance(order, dict) or not order.get("steam_trade_offer_id"):
+            continue
+        offer_id = str(order["steam_trade_offer_id"])
+        if offer_id in by_offer:
+            # One external offer cannot safely prove completion for a single
+            # local order when the ledger binds it to multiple records.
+            by_offer[offer_id] = None
+        else:
+            by_offer[offer_id] = (key, order)
     changed = []
     for item in statuses or []:
         if not isinstance(item, dict):
