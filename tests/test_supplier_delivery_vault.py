@@ -1,0 +1,554 @@
+"""Безопасное локальное хранение содержимого поставок без внешних запросов."""
+import base64
+import json
+import sqlite3
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
+
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.trading_core import Заказ, СостояниеЗаказа
+from services import supplier_delivery_vault as модуль_хранилища
+from services.supplier_delivery_vault import (
+    ЗашифрованноеХранилищеВыдачи,
+    ОшибкаХранилищаВыдачи,
+)
+from supplier_purchase import ОтветЗакупки, СостояниеЗакупки
+
+
+КЛЮЧ = b"K" * 32
+СЕКРЕТЫ = ("FAKE-CODE-ALPHA-SECRET", "FAKE-CODE-BETA-SECRET")
+СЫРОЙ_ОТВЕТ = '{"codes":["FAKE-CODE-ALPHA-SECRET","FAKE-CODE-BETA-SECRET"]}'
+ПЕРЕМЕННАЯ_KEYRING = "STEAM_CART_SUPPLIER_VAULT_KEYRING"
+
+
+def _конфигурация_keyring(current="vault-v2", keys=None):
+    keys = keys or {
+        "vault-v1": base64.b64encode(bytes(range(32))).decode("ascii"),
+        "vault-v2": base64.b64encode(bytes(range(32, 64))).decode("ascii"),
+    }
+    return json.dumps({"current_key_id": current, "keys": keys})
+
+
+def test_keyring_loads_current_and_previous_keys_without_exposing_values():
+    конфигурация = _конфигурация_keyring()
+    результат = модуль_хранилища.настройка_keyring_из_окружения(
+        {ПЕРЕМЕННАЯ_KEYRING: конфигурация},
+    )
+
+    assert результат.текущий_ключ_id == "vault-v2"
+    assert результат.ключи == {
+        "vault-v1": bytes(range(32)),
+        "vault-v2": bytes(range(32, 64)),
+    }
+    assert конфигурация not in repr(результат)
+    assert all(
+        base64.b64encode(key).decode("ascii") not in repr(результат)
+        and repr(key) not in repr(результат)
+        for key in результат.ключи.values()
+    )
+    with pytest.raises(TypeError):
+        результат.ключи["vault-v3"] = b"N" * 32
+
+
+def test_keyring_snapshot_copies_mutable_input_before_exposing_mapping():
+    исходное = {"vault-v1": b"A" * 32}
+    кольцо = модуль_хранилища.ВнешнееКольцоКлючей(исходное, "vault-v1")
+
+    исходное["vault-v1"] = b"B" * 32
+    assert кольцо.ключи["vault-v1"] == b"A" * 32
+    with pytest.raises(TypeError):
+        кольцо.ключи["vault-v2"] = b"C" * 32
+
+
+def test_keyring_reads_process_environment_only_when_explicitly_called(monkeypatch):
+    monkeypatch.setenv(ПЕРЕМЕННАЯ_KEYRING, _конфигурация_keyring())
+
+    результат = модуль_хранилища.настройка_keyring_из_окружения()
+
+    assert результат.текущий_ключ_id == "vault-v2"
+    assert результат.ключи["vault-v2"] == bytes(range(32, 64))
+
+
+def test_keyring_size_limit_accepts_exact_limit_and_rejects_next_character():
+    configuration = _конфигурация_keyring()
+    at_limit = configuration + " " * (65_536 - len(configuration))
+    over_limit = configuration + " " * (65_537 - len(configuration))
+    assert len(at_limit) == 65_536
+    assert len(over_limit) == 65_537
+
+    результат = модуль_хранилища.настройка_keyring_из_окружения(
+        {ПЕРЕМЕННАЯ_KEYRING: at_limit},
+    )
+    assert результат.текущий_ключ_id == "vault-v2"
+    with pytest.raises(ValueError):
+        модуль_хранилища.настройка_keyring_из_окружения(
+            {ПЕРЕМЕННАЯ_KEYRING: over_limit},
+        )
+
+
+def test_keyring_rejects_missing_active_malformed_and_oversized_config_safely():
+    malformed_values = (
+        {},
+        {ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(current="missing-v3")},
+        {ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(
+            keys={"vault-v2": "PRIVATE-BASE64-SENTINEL"},
+        )},
+        {ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(
+            keys={"vault-v2": base64.b64encode(b"short").decode("ascii")},
+        )},
+    )
+
+    for environment in malformed_values:
+        with pytest.raises(ValueError) as error:
+            модуль_хранилища.настройка_keyring_из_окружения(environment)
+        assert "PRIVATE-BASE64-SENTINEL" not in str(error.value)
+        assert "PRIVATE-BASE64-SENTINEL" not in repr(error.value)
+
+
+def test_keyring_rejects_duplicate_fields_and_invalid_key_ids():
+    key_v1 = base64.b64encode(bytes(range(32))).decode("ascii")
+    key_v2 = base64.b64encode(bytes(range(32, 64))).decode("ascii")
+    configurations = (
+        '{"current_key_id":"vault-v1","current_key_id":"vault-v2",'
+        f'"keys":{{"vault-v1":"{key_v1}","vault-v2":"{key_v2}"}}}}',
+        _конфигурация_keyring(
+            current="vault/v2",
+            keys={"vault/v2": base64.b64encode(bytes(32)).decode("ascii")},
+        ),
+    )
+
+    for configuration in configurations:
+        with pytest.raises(ValueError):
+            модуль_хранилища.настройка_keyring_из_окружения(
+                {ПЕРЕМЕННАЯ_KEYRING: configuration},
+            )
+
+
+class JSONСписокДекодер:
+    """Тестовый decoder с явной схемой: JSON object.codes — список строк."""
+
+    def декодировать(self, данные: object, количество: int) -> tuple[str, ...]:
+        значение = json.loads(данные) if isinstance(данные, str) else данные
+        if not isinstance(значение, dict) or not isinstance(значение.get("codes"), list):
+            raise ValueError("Неподдерживаемая тестовая схема выдачи")
+        коды = значение["codes"]
+        if len(коды) != количество or any(not isinstance(item, str) for item in коды):
+            raise ValueError("Число тестовых кодов не совпало с заказом")
+        return tuple(коды)
+
+
+def ответ(
+    data: str = СЫРОЙ_ОТВЕТ, *, order_id: str = "LF-VAULT-0001",
+    status: СостояниеЗакупки = СостояниеЗакупки.ВЫДАН,
+    quantity: int = 2,
+) -> ОтветЗакупки:
+    delivery = data if status is СостояниеЗакупки.ВЫДАН else None
+    return ОтветЗакупки(order_id, status, 42, quantity, 39800, delivery)
+
+
+def vault(store, *, key=КЛЮЧ, authorize=None):
+    return ЗашифрованноеХранилищеВыдачи(
+        store,
+        keyring={"test-v1": key} if key is not None else {},
+        текущий_ключ_id="test-v1",
+        проверить_доступ=authorize or (lambda actor, platform, order_id: True),
+    )
+
+
+def test_import_encrypts_supplier_material_and_reads_only_for_active_authorized_delivery(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    decoder = JSONСписокДекодер()
+
+    assert store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=decoder,
+    ) is True
+    unit_ids = store.свободные_единицы("digital-key")
+    assert len(unit_ids) == 2
+    assert all(uuid.UUID(unit_id).hex == unit_id for unit_id in unit_ids)
+    assert store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=decoder,
+    ) is False
+
+    order = Заказ(
+        "FakeMarket", "sale-1", "digital-key", 2, СостояниеЗаказа.ОПЛАЧЕН, "sale:key-1",
+    )
+    reserve = store.создать(order, 2)
+    выдача, разрешено = store.начать_выдачу(order, reserve.идентификатор, "deliver:sale-1")
+    assert разрешено is True
+
+    # A new store object models recovery after process restart.
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+
+    content = store_vault.получить_для_выдачи(
+        reserve.идентификатор, actor="fake-delivery-adapter",
+    )
+    assert tuple(sorted(item.материал for item in content)) == tuple(sorted(СЕКРЕТЫ))
+    assert all("SECRET" not in repr(item) for item in content)
+    assert выдача.идентификатор
+    assert store.проверить_целостность().здорово is True
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="Доступ запрещён"):
+        store_vault.получить_для_выдачи(
+            reserve.идентификатор, actor="fake-delivery-adapter",
+        )
+
+    database_bytes = path.read_bytes()
+    for secret in СЕКРЕТЫ:
+        assert secret.encode() not in database_bytes
+    assert b"delivery_data" not in database_bytes
+    assert b"supplier_delivery_access_allowed" in database_bytes
+
+
+def test_vault_rejects_unknown_format_and_wrong_quantity_without_partial_import(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+
+    class BrokenDecoder:
+        def декодировать(self, данные, количество):
+            raise ValueError("unsupported format with secret FAKE-CODE-ALPHA-SECRET")
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="разобрать формат выдачи"):
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+            декодер=BrokenDecoder(),
+        )
+
+    assert store.свободные_единицы("digital-key") == ()
+    assert b"FAKE-CODE-ALPHA-SECRET" not in path.read_bytes()
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="разобрать формат выдачи"):
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(quantity=3), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+        )
+    assert store.свободные_единицы("digital-key") == ()
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="только после подтверждённой выдачи"):
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(status=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ),
+            товар_поставщика_id=42, локальный_товар_id="digital-key",
+            декодер=JSONСписокДекодер(),
+        )
+    assert store.свободные_единицы("digital-key") == ()
+
+
+def test_changed_material_for_existing_provider_order_is_rejected_without_second_import(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=JSONСписокДекодер(),
+    )
+    changed = '{"codes":["FAKE-CODE-CHANGED-SECRET","FAKE-CODE-BETA-SECRET"]}'
+
+    with pytest.raises(ОшибкаХранилищаВыдачи):
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(changed), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+        )
+
+    assert len(store.свободные_единицы("digital-key")) == 2
+    assert "FAKE-CODE-CHANGED-SECRET" not in repr(store_vault)
+
+
+def test_concurrent_exact_import_creates_one_encrypted_batch(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    stores = [SQLiteТорговоеХранилище(path) for _ in range(2)]
+    vaults = [vault(store) for store in stores]
+
+    def run(vault_instance):
+        return vault_instance.импортировать_поставку(
+            "LittleFox", ответ(), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(run, vaults))
+
+    assert sorted(results) == [False, True]
+    assert stores[0].свободные_единицы("digital-key") == stores[1].свободные_единицы("digital-key")
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM supplier_inventory_imports").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM supplier_delivery_materials").fetchone()[0] == 2
+    assert stores[0].проверить_целостность().здорово is True
+
+
+def test_key_loss_or_corrupt_ciphertext_fails_closed_and_denied_access_is_audited(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=JSONСписокДекодер(),
+    )
+    order = Заказ(
+        "FakeMarket", "sale-2", "digital-key", 2, СостояниеЗаказа.ОПЛАЧЕН, "sale:key-2",
+    )
+    reserve = store.создать(order, 2)
+    store.начать_выдачу(order, reserve.идентификатор, "deliver:sale-2")
+
+    denied = vault(store, authorize=lambda *_args: False)
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="Доступ запрещён"):
+        denied.получить_для_выдачи(reserve.идентификатор, actor="untrusted-plugin")
+
+    no_key = ЗашифрованноеХранилищеВыдачи(
+        store, keyring={"unrelated-v1": b"N" * 32}, текущий_ключ_id="unrelated-v1",
+        проверить_доступ=lambda *_args: True,
+    )
+    with pytest.raises(ОшибкаХранилищаВыдачи):
+        no_key.получить_для_выдачи(reserve.идентификатор, actor="fake-delivery-adapter")
+
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE supplier_delivery_materials SET ciphertext = zeroblob(length(ciphertext))")
+    with pytest.raises(ОшибкаХранилищаВыдачи):
+        store_vault.получить_для_выдачи(reserve.идентификатор, actor="fake-delivery-adapter")
+
+    audit = store.аудит_заказа("FakeMarket", "sale-2")
+    assert "supplier_delivery_access_denied" in audit
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT material_released FROM delivery_attempts WHERE order_id = 'sale-2'"
+        ).fetchone()[0] == 0
+    assert b"FAKE-CODE-ALPHA-SECRET" not in path.read_bytes()
+
+
+def test_v7_database_migrates_to_v8_without_changing_existing_stock_or_reservations(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ("steam-asset-1", "steam-asset-2"))
+    store.импортировать_поставку(
+        "FakeSupplier", "legacy-v7-delivery", "voucher", ("opaque-legacy-v7",),
+    )
+    order = Заказ(
+        "FakeMarket", "migration-order", "steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "migration:key",
+    )
+    reserve = store.создать(order, 1)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_delivery_materials")
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN material_released")
+        connection.execute("ALTER TABLE supplier_inventory_imports DROP COLUMN delivery_hmac")
+        connection.execute("ALTER TABLE supplier_inventory_imports DROP COLUMN delivery_key_id")
+        connection.execute("PRAGMA user_version = 7")
+
+    migrated = SQLiteТорговоеХранилище(path)
+
+    assert migrated.версия_схемы() == 8
+    assert migrated.свободные_единицы("steam-set") == ("steam-asset-2",)
+    assert migrated.свободные_единицы("voucher") == ("opaque-legacy-v7",)
+    assert migrated.получить_резерв(reserve.идентификатор) == reserve
+    assert migrated.проверить_целостность().здорово is True
+
+
+def test_ciphertext_restores_from_sqlite_backup_when_external_key_is_retained(tmp_path):
+    original_path = tmp_path / "trading.sqlite3"
+    backup_path = tmp_path / "trading-backup.sqlite3"
+    original = SQLiteТорговоеХранилище(original_path)
+    original_vault = vault(original)
+    original_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    order = Заказ(
+        "FakeMarket", "backup-sale", "digital-key", 2,
+        СостояниеЗаказа.ОПЛАЧЕН, "backup:key",
+    )
+    reserve = original.создать(order, 2)
+    original.начать_выдачу(order, reserve.идентификатор, "deliver:backup")
+    with sqlite3.connect(original_path) as source, sqlite3.connect(backup_path) as destination:
+        source.backup(destination)
+
+    restored = SQLiteТорговоеХранилище(backup_path)
+    restored_vault = vault(restored)
+    material = restored_vault.получить_для_выдачи(
+        reserve.идентификатор, actor="fake-delivery-adapter",
+    )
+
+    assert tuple(sorted(item.материал for item in material)) == tuple(sorted(СЕКРЕТЫ))
+    assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
+
+
+def test_delivery_material_read_requires_a_live_delivery_intent(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=JSONСписокДекодер(),
+    )
+    order = Заказ(
+        "FakeMarket", "sale-without-intent", "digital-key", 2,
+        СостояниеЗаказа.ОПЛАЧЕН, "sale:key-without-intent",
+    )
+    reserve = store.создать(order, 2)
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="активной попытки выдачи"):
+        store_vault.получить_для_выдачи(reserve.идентификатор, actor="fake-delivery-adapter")
+
+    assert "supplier_delivery_access_denied" in store.аудит_заказа(
+        "FakeMarket", "sale-without-intent",
+    )
+
+
+def test_concurrent_delivery_material_reads_release_plaintext_to_exactly_one_caller(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    vaults = [vault(store), vault(store)]
+    vaults[0].импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    order = Заказ(
+        "FakeMarket", "concurrent-release", "digital-key", 2,
+        СостояниеЗаказа.ОПЛАЧЕН, "concurrent-release:key",
+    )
+    reserve = store.создать(order, 2)
+    store.начать_выдачу(order, reserve.идентификатор, "deliver:concurrent-release")
+
+    def read(vault_instance):
+        try:
+            return vault_instance.получить_для_выдачи(
+                reserve.идентификатор, actor="fake-delivery-adapter",
+            )
+        except ОшибкаХранилищаВыдачи:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(read, vaults))
+
+    successful = [result for result in results if result is not None]
+    assert len(successful) == 1
+    assert tuple(sorted(item.материал for item in successful[0])) == tuple(sorted(СЕКРЕТЫ))
+    audit = store.аудит_заказа("FakeMarket", "concurrent-release")
+    assert audit.count("supplier_delivery_access_allowed") == 1
+    assert audit.count("supplier_delivery_access_denied") == 1
+
+
+def test_key_rotation_keeps_unit_ids_and_changes_only_encrypted_material(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=JSONСписокДекодер(),
+    )
+    original_ids = store.свободные_единицы("digital-key")
+    rotated = ЗашифрованноеХранилищеВыдачи(
+        store,
+        keyring={"test-v1": КЛЮЧ, "test-v2": b"N" * 32},
+        текущий_ключ_id="test-v2",
+        проверить_доступ=lambda *_args: True,
+    )
+
+    assert rotated.ротировать_ключ("LittleFox", "LF-VAULT-0001") is True
+    with sqlite3.connect(path) as connection:
+        key_ids = {row[0] for row in connection.execute(
+            "SELECT DISTINCT key_id FROM supplier_delivery_materials"
+        )}
+    assert key_ids == {"test-v2"}
+    assert store.свободные_единицы("digital-key") == original_ids
+    assert rotated.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=JSONСписокДекодер(),
+    ) is False
+
+    order = Заказ(
+        "FakeMarket", "rotation-sale", "digital-key", 2,
+        СостояниеЗаказа.ОПЛАЧЕН, "rotation:key",
+    )
+    reserve = store.создать(order, 2)
+    store.начать_выдачу(order, reserve.идентификатор, "deliver:rotation-sale")
+    assert tuple(sorted(item.материал for item in rotated.получить_для_выдачи(
+        reserve.идентификатор, actor="fake-delivery-adapter",
+    ))) == tuple(sorted(СЕКРЕТЫ))
+
+
+def test_legacy_plaintext_import_cannot_be_replayed_as_encrypted_supply(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.импортировать_поставку(
+        "LittleFox", "LF-VAULT-0001", "digital-key", ("opaque-legacy-id-1", "opaque-legacy-id-2"),
+    )
+    store_vault = vault(store)
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="уже связан"):
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+        )
+
+    assert store.свободные_единицы("digital-key") == (
+        "opaque-legacy-id-1", "opaque-legacy-id-2",
+    )
+
+
+def test_supplier_delivery_import_rolls_back_every_row_on_opaque_id_collision(tmp_path, monkeypatch):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("other-product", ("fixed-unit-id",))
+    store_vault = vault(store)
+    original_uuid4 = uuid.uuid4
+    generated_ids = iter(("fixed-unit-id", original_uuid4().hex))
+    # Force the first generated ID to collide with an existing core inventory unit.
+    monkeypatch.setattr(
+        "services.supplier_delivery_vault.uuid.uuid4",
+        lambda: type("GeneratedUUID", (), {"hex": next(generated_ids)})(),
+    )
+
+    with pytest.raises(ОшибкаХранилищаВыдачи):
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+        )
+
+    assert store.свободные_единицы("digital-key") == ()
+    assert store.свободные_единицы("other-product") == ("fixed-unit-id",)
+    assert store.получить_метаданные_защищённой_поставки(
+        "LittleFox", "LF-VAULT-0001",
+    ) is None
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM supplier_delivery_materials").fetchone()[0] == 0
+
+
+def test_repeated_aes_gcm_nonce_rolls_back_the_whole_supplier_batch(tmp_path, monkeypatch):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    monkeypatch.setattr(
+        "services.supplier_delivery_vault.os",
+        SimpleNamespace(urandom=lambda _size: b"N" * 12),
+    )
+
+    with pytest.raises(ОшибкаХранилищаВыдачи):
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+        )
+
+    assert store.свободные_единицы("digital-key") == ()
+    assert store.получить_метаданные_защищённой_поставки(
+        "LittleFox", "LF-VAULT-0001",
+    ) is None
+
+
+def test_integrity_check_detects_missing_encrypted_delivery_material(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    vault(store).импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "DELETE FROM supplier_delivery_materials WHERE unit_id = "
+            "(SELECT unit_id FROM supplier_delivery_materials LIMIT 1)"
+        )
+
+    report = store.проверить_целостность()
+    assert report.здорово is False
+    assert "у защищённой единицы отсутствует зашифрованное содержимое" in report.ошибки
