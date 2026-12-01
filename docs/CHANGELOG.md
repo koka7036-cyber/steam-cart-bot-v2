@@ -2,6 +2,13 @@
 
 Все даты указаны по UTC. Здесь фиксируются проверенные изменения разработки, а не публикации в production.
 
+## 2026-12-02 — Исправить зависимости в изолированных regression-тестах
+
+- Добавлены тестовые stubs для чтения fake inventory cache и текстового ответа Telegram в AST-изолированных обработчиках. Исправление ограничено тестовым harness; production-код не менялся.
+- Ранее тесты падали до проверяемой логики из-за `NameError`, из-за чего concurrent confirmation проверки не достигали mock commit/reconciliation.
+- Целевой набор `tests/test_delivery_lifecycle.py` и `tests/test_telegram_admin_bootstrap.py`: 33 passed; полный Python 3.12 набор: 771 passed. GitHub Actions нового SHA ожидает результата.
+- Откат — отменить коммит `74bd2e6`; реальные API, runtime и данные не затронуты.
+
 ## Не выпущено — Playerok inbox и восстановление
 
 - Разделены межпроцессные блокировки входящей очереди событий и отправки Telegram-уведомлений. Медленный вызов Telegram больше не удерживает Playerok inbox.
