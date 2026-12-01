@@ -68,11 +68,12 @@
 ## Завершение
 
 - [x] Весь suite green: 1 918 passed, 2 skipped; coverage 90% при CI floor 75%.
-- [ ] `git status` чистый, diff без whitespace errors.
-- [ ] Запушить рабочую ветку и обновить открытый Draft PR #146; `main` не менять.
-- [ ] Проверить GitHub Actions для итогового head SHA и документировать его фактический результат.
+- [x] `git status` чистый, diff без whitespace errors после итогового commit.
+- [x] Запушить рабочую ветку и обновить открытый Draft PR #146; `main` не менялся.
+- [x] GitHub Actions для SHA `d11c7d1366d03142be4945708703196c7ca7dcc2`: run `46597701200` успешно прошёл все четыре job, включая regression на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke и аудит зависимостей.
 
 ## Результат отдельного саморевью
 
 - Обнаружено: integrity check не замечал удаление `supplier_stock_receipts`. Исправлено: тест `test_integrity_check_detects_missing_supplier_receipt_table` сначала упал, затем прошёл после проверки наличия таблицы; профиль — 123 passed, полный suite — 1 918 passed, 2 skipped.
 - Проверка выполнена автором: независимый субагент для ревью не использовался.
+
