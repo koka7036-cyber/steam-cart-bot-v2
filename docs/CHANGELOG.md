@@ -1,9 +1,15 @@
 # История изменений
 
+## 2026-12-02 — read-only сверка legacy IDs с SQLite-копией
+
+- Добавлены явные флаги `--sqlite-snapshot` и `--asset-unit-map`; они вместе включают read-only сравнение FunPay order IDs, asset→unit identity, состояния наличия и состава резервов. Требуется закрытая копия без WAL/SHM; отчёт агрегированный, товарная идентичность и gate импорта остаются неподтверждёнными.
+- Целевой набор `tests/test_legacy_migration_audit.py`: **43 passed**; полная регрессия Python 3.12: **2 081 passed, 2 skipped**. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли. GitHub CI новой ветки ожидает запуска.
+- Откат: убрать `сверить_склад_со_sqlite_snapshot`, CLI-флаги, новые тесты и соответствующий раздел в `RECOVERY.md`, `TESTING.md` и `CURRENT_STATE.md`.
+
 ## 2026-12-02 — ручной онлайн-снимок SQLite
 
 - Добавлена команда `create-sqlite` для согласованного снимка работающей базы через SQLite Backup API, включая WAL, с проверками `integrity_check` и `foreign_key_check` и шифрованием существующим архивным форматом. Для создания требуется явное подтверждение.
-- Целевой набор `tests/test_runtime_backup.py`: **18 passed**; полная регрессия Python 3.12: **2 073 passed, 2 skipped**. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли. GitHub CI для этого изменения ещё не запускался.
+- Целевой набор `tests/test_runtime_backup.py`: **18 passed**; полная регрессия Python 3.12 до следующего этапа: **2 073 passed, 2 skipped**. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли. PR #191 объединён в integration; post-merge Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли на `020452cd5ca75e5473607cbc211e43a80c498dae` (runs `46811410026`, `46811410039`, `46811416850`, `46811416842`, `46811416894`).
 - Откат: удалить `create_sqlite_backup` и CLI-команду, тесты и соответствующие разделы `RUNTIME_BACKUP_RESTORE.md`, `RECOVERY.md`, `TESTING.md` и `CURRENT_STATE.md`.
 
 ## 2026-12-02 — безусловно блокировать чувствительные права плагинов
