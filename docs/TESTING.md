@@ -103,6 +103,12 @@ py -3.12 -m pytest -q tests/test_steam_offer_service.py tests/test_steam_offer_s
 
 Повторный `offer_id` в двух заказах считается неоднозначным и не подтверждает завершение ни одного из них. Идентичные строки `accepted` для одного offer сворачиваются, а конфликт получателя/числа активов между строками блокирует подтверждение.
 
+`tests/test_steam_session_validation.py` проверяет, что session cookie другого Steam-профиля отклоняется до сетевого GET, что новые auth-ответы с несовпадающим Steam ID блокируются до ASF/финализации и что эквивалентные форматы ID одного профиля совпадают. Используются только fake HTTP-ответы:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_session_validation.py tests/test_steam_web_session_finalization.py
+```
+
 HTTP-граница Steam Trade проверяется локальным fake callable: фиксированный endpoint, форма запроса и отсутствие повтора после timeout. Fake не обращается к Steam и не использует настоящую сессию:
 
 ```powershell
@@ -263,3 +269,12 @@ SQLite торгового ядра изолирован и не подключё
 - `tests/test_catalog_audit.py` проверяет повтор атомарной замены после временного `PermissionError` и fail-closed поведение при постоянной ошибке.
 - Фокусные тесты аудита и vault: 35 passed; полная регрессия Python 3.12: 2 031 passed, 2 skipped.
 - Эти сценарии используют временные файлы и фиктивные ключи; production база, ключи и данные не открываются.
+
+
+## Повторная регрессия Steam session guard на интеграционной базе — 2026-12-02
+
+- Steam session validation + Trade adapter: 12 passed.
+- Полный `py -3.12 -m pytest -q`: 2 107 passed, 2 skipped.
+- Compileall, `tests/test_update_bot_integrity.ps1` и `git diff --check` прошли.
+- Pyflakes новых тестов и Steam adapter ошибок не выявил; два сообщения `bot.py` относятся к строкам вне изменения session guard.
+- Использованы только локальные fake/mocks; Steam-сессии и торговые операции не запускались.

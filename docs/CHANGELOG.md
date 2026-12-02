@@ -1,4 +1,8 @@
 # История изменений
+
+## 2026-12-02 — перепроверить Steam session guard на интеграционной базе
+
+- После обновления Steam PR #201 на актуальную интеграционную ветку целевые тесты session validation и Steam Trade adapter: **12 passed**; полный набор Python 3.12: **2 107 passed, 2 skipped**. Compileall, updater integrity и `git diff --check` прошли. GitHub Actions для нового коммита ещё выполняются; реальные Steam-входы и Trade Offers не выполнялись.
 ## 2026-12-02 — выделить Steam Trade adapter ответа
 
 - Добавлен `services/steam_trade_adapter.py`, который объединяет одноразовый HTTP transport и fail-closed классификатор ответа; `bot.py` получает нормализованный исход и сохраняет существующие проверки заказа/резерва/получателя и ASF-подтверждение.
@@ -46,6 +50,13 @@
 - Добавлен read-only метод проверки защищённой партии: сверяет AEAD, формат каждой единицы и keyed HMAC с квитанцией, возвращает только количество единиц. Проверка не создаёт delivery audit и не использует/меняет одноразовый gate `material_released`.
 - Добавлены тесты успешного восстановления без раскрытия и повреждённого ciphertext. Профиль `tests/test_supplier_delivery_vault.py`: **26 passed**; полный Python 3.12 набор: **2 085 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Draft PR #202; GitHub Actions run `46835769024`, CodeQL `46835768934` и Dependency Review `46835768924` прошли.
 - Откат: удалить метод проверки и два теста, затем вернуть прежнюю формулировку процедуры в `RECOVERY.md`, `SECURITY.md` и `CURRENT_STATE.md`.
+
+## 2026-12-02 — блокировать Steam-сессию другого профиля
+
+- Сохранённый session cookie проверяется на соответствие `STEAM_ID` до сетевой проверки профиля.
+- Новая авторизация требует совпадающий Steam ID из ответа Steam до вызова Steam Guard и финализации web-cookie.
+- Steam session/auth/offer regression: **371 passed**; полный Python 3.12 regression: **2 086 passed, 2 skipped**. `py_compile`, `pyflakes` нового тестового файла и `git diff --check` прошли. В `bot.py` остаются два прежних предупреждения pyflakes; тот же baseline имеет те же предупреждения до изменения.
+- Проверка профиля работает локально на fake данных; реальный Steam login и trade не выполнялись. Полная multi-account маршрутизация остаётся незавершённой.
 
 ## 2026-12-02 — фиксировать allowlist прав при создании реестра
 
