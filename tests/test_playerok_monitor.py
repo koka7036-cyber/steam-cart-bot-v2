@@ -187,7 +187,7 @@ def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
 
 @pytest.mark.parametrize("fields", [
     {"id": "wrong-direction", "direction": "IN", "status": "PAID"},
-    {"id": "wrong-status", "direction": "OUT", "status": "SENT"},
+    {"id": "unknown-status", "direction": "OUT", "status": "FUTURE_STATUS"},
     {"id": "missing-direction", "status": "PAID"},
     {"id": "missing-status", "direction": "OUT"},
 ])
@@ -205,6 +205,40 @@ def test_sync_fails_closed_on_deals_outside_requested_filter(monkeypatch, fields
             )
 
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "UnexpectedDealInSync")
+
+
+def test_sync_requests_and_accepts_all_known_seller_statuses(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    expected = {
+        "PAID": "paid",
+        "PENDING": "pending",
+        "SENT": "sent",
+        "CONFIRMED": "confirmed",
+        "CONFIRMED_AUTOMATICALLY": "confirmed",
+        "ROLLED_BACK": "rolled_back",
+    }
+    calls = []
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            calls.append(kwargs)
+            return types.SimpleNamespace(
+                deals=[
+                    types.SimpleNamespace(id=status, direction="OUT", status=status)
+                    for status in expected
+                ],
+                page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (len(expected), None)
+    assert len(calls) == 1
+    assert calls[0]["statuses"] is None
+    assert calls[0]["direction"] == "OUT"
+    assert {event["deal_id"]: event["status"] for event in events} == expected
 
 
 def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):

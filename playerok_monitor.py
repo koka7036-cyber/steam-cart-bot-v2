@@ -45,6 +45,10 @@ _DEFAULT_USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 )
 _PLAYEROK_READ_TIMEOUT_SECONDS = 20
+_SYNC_KNOWN_DEAL_STATUSES = {
+    "PAID", "PENDING", "SENT", "CONFIRMED",
+    "CONFIRMED_AUTOMATICALLY", "ROLLED_BACK",
+}
 
 
 def _get(obj: Any, *names: str) -> Any:
@@ -372,9 +376,9 @@ class PlayerokMonitor:
     async def _sync_open_deals(
         self, account: Any, blocked_ids: AbstractSet[str] = frozenset(),
     ) -> tuple[int, str | None]:
-        """Reconcile existing paid/pending seller deals without marketplace writes."""
+        """Reconcile known seller deal statuses without marketplace writes."""
         try:
-            from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
+            from PyPlayerokAPI.types.enums import ItemDealDirections
         except ImportError:
             return 0, "DealStatusTypesUnavailable"
 
@@ -383,13 +387,15 @@ class PlayerokMonitor:
         scanned = 0
         cursor = None
         try:
-            # The SDK limits each page to 24. Cap reconciliation to five pages so
-            # a very old account cannot trigger a large scan during bot startup.
+            # The SDK limits each page to 24. This bounded pass remains fail-closed
+            # when more than 120 deals exist; cursor continuation is separate work.
             for _ in range(5):
                 page = await asyncio.wait_for(
                     account.get_deals(
                         count=24,
-                        statuses=[ItemDealStatuses.PAID, ItemDealStatuses.PENDING],
+                        # Include terminal statuses so missed callbacks do not
+                        # leave old deals absent from the local ledger.
+                        statuses=None,
                         direction=ItemDealDirections.OUT,
                         after_cursor=cursor,
                     ),
@@ -408,7 +414,7 @@ class PlayerokMonitor:
                     direction = getattr(direction, "name", direction)
                     raw_status = _get(deal, "status")
                     raw_status = getattr(raw_status, "name", raw_status)
-                    if direction != "OUT" or raw_status not in {"PAID", "PENDING"}:
+                    if direction != "OUT" or raw_status not in _SYNC_KNOWN_DEAL_STATUSES:
                         return scanned, "UnexpectedDealInSync"
                     deal_id = str(deal_id)
                     if deal_id in blocked_ids or deal_id in seen_ids:
