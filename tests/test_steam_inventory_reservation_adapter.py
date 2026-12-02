@@ -2,6 +2,7 @@ import pytest
 
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
+from services.steam_session_registry import SteamSessionRegistry
 from services.trading_core import Заказ, Резерв, СостояниеЗаказа
 
 
@@ -128,3 +129,47 @@ def test_adapter_rejects_noncanonical_or_legacy_stock_ids(tmp_path):
         adapter.asset_ids_для_резерва(
             Резерв("legacy-reserve", "order-a", "steam-card", ("700",)), ACCOUNT_A
         )
+
+
+def test_adapter_reserves_and_reads_assets_only_through_a_validated_session(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    assets = tuple(str(asset_id) for asset_id in range(100, 105))
+    units = tuple(f"steam-card:v1:{ACCOUNT_A}:{asset_id}" for asset_id in assets)
+    store.добавить_единицы("steam-card-set", units)
+    sessions = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    sessions.register(ACCOUNT_A, f"{ACCOUNT_A}%7C%7CFAKE-SESSION")
+    adapter = SteamInventoryReservationAdapter(store)
+
+    reservation = adapter.зарезервировать_наборы_для_сессии(
+        _order("session-order"), "session-reservation", sessions, ACCOUNT_A, assets,
+    )
+
+    assert reservation.единицы == units
+    assert adapter.asset_ids_для_резерва_сессии(
+        reservation, sessions, ACCOUNT_A,
+    ) == assets
+
+
+def test_adapter_fails_closed_when_session_is_missing_or_revoked(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    assets = tuple(str(asset_id) for asset_id in range(100, 105))
+    units = tuple(f"steam-card:v1:{ACCOUNT_A}:{asset_id}" for asset_id in assets)
+    store.добавить_единицы("steam-card-set", units)
+    revoked = False
+    sessions = SteamSessionRegistry(lambda _steam_id, _cookie: not revoked)
+    sessions.register(ACCOUNT_A, f"{ACCOUNT_A}%7C%7CFAKE-SESSION")
+    adapter = SteamInventoryReservationAdapter(store)
+
+    with pytest.raises(ValueError, match="не подтверждена"):
+        adapter.зарезервировать_наборы_для_сессии(
+            _order("missing-session"), "missing-reservation", sessions, ACCOUNT_B, assets,
+        )
+    revoked = True
+    with pytest.raises(ValueError, match="не подтверждена"):
+        adapter.зарезервировать_наборы_для_сессии(
+            _order("revoked-session"), "revoked-reservation", sessions, ACCOUNT_A, assets,
+        )
+
+    assert store.получить_заказ("FunPay", "missing-session") is None
+    assert store.получить_заказ("FunPay", "revoked-session") is None
+    assert store.свободные_единицы("steam-card-set") == units

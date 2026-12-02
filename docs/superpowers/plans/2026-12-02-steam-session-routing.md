@@ -40,3 +40,14 @@
 - [x] Обновить русскую документацию, явно указав ограничения интеграции.
 
 **Ограничение этого среза:** реестр не подключает runtime. Следующий этап требует account-scoped inventory cache, владельца в reservation/order ledger, согласования ASF-профиля и SteamID перед trade и тестов повторного запуска; простая передача cookie в существующие single-account функции запрещена, потому что она может смешать инвентарь разных аккаунтов.
+
+### Task 2: Требовать проверенную сессию для account-scoped резерва
+
+**Files:** `services/steam_inventory_reservation_adapter.py`, `tests/test_steam_inventory_reservation_adapter.py`, `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/CURRENT_STATE.md`, `docs/CHANGELOG.md`, `docs/ROADMAP.md`.
+
+**Interfaces:** `зарезервировать_наборы_для_сессии(order, reservation_id, registry, steamid64, asset_ids)` и `asset_ids_для_резерва_сессии(reservation, registry, steamid64)`.
+
+- [x] Сначала добавить тесты валидной сессии, отсутствующего профиля и отозванной сессии; до реализации оба новых сценария падали с `AttributeError`.
+- [x] Добавить методы, которые извлекают только SteamID из активной записи реестра; cookie не выходит из реестра.
+- [x] Проверить вместе с реестром: **17 passed**, compileall, pyflakes и diff-check прошли.
+- [x] Документировать ограничения: runtime инвентарь/ledger/выдача не подключены.

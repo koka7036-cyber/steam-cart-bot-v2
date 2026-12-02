@@ -1,3 +1,9 @@
+## 2026-12-02 — связывать Steam-сессию с точным резервом
+
+- `SteamInventoryReservationAdapter` получил пути резервирования набора и восстановления asset ID через `SteamSessionRegistry`. Реестр повторно подтверждает выбранную сессию; отсутствующая или отозванная сессия останавливает операцию до изменения SQLite.
+- Проверки Steam reservation adapter + session registry — **17 passed**; compileall, pyflakes и `git diff --check` прошли. Использованы fake cookies, временная SQLite и fake validator; Steam API и Trade Offer не вызывались.
+- Runtime вызовы пока не переключены: live inventory и FunPay ledger остаются однопрофильными. Откат — удалить новые методы и тесты адаптера вместе с документацией; схема и рабочие данные не меняются.
+
 ## 2026-12-02 — проверять cookie для явно выбранного Steam-профиля
 
 - Добавлен `_steam_session_cookie_is_valid_for_profile()` для явного SteamID; старый `_steam_session_cookie_is_valid(cookie_value)` сохраняет совместимость и использует настроенный `STEAM_ID`.
