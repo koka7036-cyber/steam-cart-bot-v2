@@ -420,6 +420,51 @@ def test_recovered_terminal_event_reaches_readonly_core_snapshot_without_reserva
     assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
 
 
+def test_recovery_keeps_outbox_pending_when_ledger_changes_during_relay(recovery_ledger):
+    _, path, lock, seed = recovery_ledger
+    seed("PAID")
+    events = []
+
+    def update_mapping_during_callback(event):
+        events.append(event)
+        if len(events) == 1:
+            with lock:
+                ledger = load_orders(path, migrate=False)
+                ledger["orders"]["d"]["item_id"] = "operator-corrected-listing"
+                save_orders(ledger, path)
+        return True
+
+    monitor = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=update_mapping_during_callback,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryRecordChanged"
+    record = load_orders(path)["orders"]["d"]
+    assert record["platform_status"] == "confirmed"
+    assert record["item_id"] == "operator-corrected-listing"
+    assert record["core_snapshot_sync_pending"] is True
+
+    retry = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=lambda event: events.append(event) or True,
+    )
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Повторный relay должен использовать outbox без сетевого GET")
+
+    assert asyncio.run(retry._recover_known_deals(NoMarketplaceRead(), set())) is None
+    assert events[-1]["item_id"] == "operator-corrected-listing"
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
 @pytest.mark.parametrize(("initial", "status"), [
     ("SENT", "PAID"), ("SENT", "PENDING"),
     ("CONFIRMED", "PAID"), ("CONFIRMED", "PENDING"), ("CONFIRMED", "ROLLED_BACK"),
