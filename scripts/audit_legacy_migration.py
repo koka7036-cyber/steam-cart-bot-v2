@@ -12,6 +12,7 @@ from services.legacy_migration_audit import (
     прочитать_json_источник,
     сверить_склад_со_sqlite_snapshot,
 )
+from services.legacy_migration_rehearsal import репетировать_миграцию
 
 
 class ОшибкаАргументовКоманды(ValueError):
@@ -34,6 +35,9 @@ def main() -> int:
     )
     разборщик.add_argument(
         "--asset-unit-map", help="JSON с явной картой asset_to_unit для read-only сверки",
+    )
+    разборщик.add_argument(
+        "--migration-map", help="JSON с полными явными связями для временной SQLite-репетиции",
     )
     try:
         аргументы = разборщик.parse_args()
@@ -64,6 +68,13 @@ def main() -> int:
         else:
             карта = None
             метаданные_карты = None
+        if аргументы.migration_map:
+            карта_миграции, метаданные_карты_миграции = прочитать_json_источник(
+                аргументы.migration_map, "migration_map",
+            )
+        else:
+            карта_миграции = None
+            метаданные_карты_миграции = None
     except ОшибкаИсточникаМиграции:
         print(
             json.dumps(
@@ -84,6 +95,11 @@ def main() -> int:
             заказы, инвентарь, карта, аргументы.sqlite_snapshot,
         ))
         отчет["источники"]["asset_unit_map"] = asdict(метаданные_карты)
+    if карта_миграции is not None:
+        отчет["репетиция_sqlite"] = asdict(
+            репетировать_миграцию(заказы, инвентарь, карта_миграции)
+        )
+        отчет["источники"]["migration_map"] = asdict(метаданные_карты_миграции)
     print(json.dumps(отчет, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 

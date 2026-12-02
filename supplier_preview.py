@@ -11,7 +11,12 @@ import unicodedata
 from log_redaction import redact_text
 from profit_model import РасходыТовара
 from product_model import Product
-from supplier_model import КандидатПоставщика, СтупеньОптовойЦены, сравнить_поставщиков
+from supplier_model import (
+    КандидатПоставщика,
+    СтупеньОптовойЦены,
+    рекомендовать_поставщиков,
+    сравнить_поставщиков,
+)
 
 _SUPPLIER_PREVIEW_MAX_CHARS = 3500
 _SUPPLIER_CANDIDATES_MAX_BYTES = 1024 * 1024
@@ -86,6 +91,13 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 return None
             return parse_count(value, "available", allow_zero=True)
 
+        def parse_availability_confirmation(value: object) -> bool | None:
+            if value is None:
+                return None
+            if not isinstance(value, bool):
+                raise ValueError("availability_confirmed must be a boolean")
+            return value
+
         def parse_wholesale_tiers(value: object) -> tuple[СтупеньОптовойЦены, ...]:
             if not isinstance(value, list):
                 raise ValueError("wholesale_tiers must be a list")
@@ -125,17 +137,25 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 item.get("risk", 0),
                 str(item["currency"]),
                 parse_wholesale_tiers(item.get("wholesale_tiers", [])),
+                parse_availability_confirmation(item.get("availability_confirmed")),
                 курс_к_валюте_продажи=item.get("exchange_rate_to_sale"),
             ))
-        evaluations = сравнить_поставщиков(parsed, РасходыТовара(0), sale_price, required, sale_currency)
+        confirmed = [item for item in parsed if item.доступность_подтверждена]
+        unknown_stock = [item for item in parsed if not item.доступность_подтверждена]
+        evaluations = сравнить_поставщиков(
+            confirmed, РасходыТовара(0), sale_price, required, sale_currency,
+        )
+        recommendations = рекомендовать_поставщиков(
+            parsed, РасходыТовара(0), sale_price, required, sale_currency,
+        )
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise ValueError("supplier comparison settings are invalid") from exc
     lines = ["📦 <b>Сравнение поставщиков</b>", f"Товаров нужно: <b>{required}</b>; цена продажи: <b>{sale_price} {html.escape(redact_text(sale_currency))}</b>"]
     if not evaluations:
-        lines.append("Нет доступных кандидатов с нужным количеством.")
+        lines.append("Нет доступных кандидатов с подтверждённым остатком на нужное количество.")
     for evaluation in evaluations:
         candidate = evaluation.кандидат
-        mark = "отклонён доминируемым" if evaluation.доминируется else "не доминируется"
+        mark = "рекомендация DRY RUN" if evaluation in recommendations else "доминируется"
         price_text = f"цена {evaluation.применённая_цена} {html.escape(redact_text(candidate.валюта))}"
         if candidate.валюта != sale_currency:
             price_text += (
@@ -149,7 +169,12 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             f"себестоимость {evaluation.себестоимость}, прибыль {evaluation.прибыль}, "
             f"срок {candidate.срок_часов} ч., {mark}"
         )
-    lines.append("ℹ️ Read-only: курсы заданы вручную; выбор оставлен оператору, закупка и импорт не выполнялись.")
+    for candidate in unknown_stock:
+        lines.append(
+            f"• <b>{html.escape(redact_text(candidate.имя))}</b>: "
+            "остаток не подтверждён; в рекомендации не участвует."
+        )
+    lines.append("ℹ️ Read-only DRY RUN: курсы заданы вручную; выбор оставлен оператору, закупка, оплата и передача на склад не выполнялись.")
     result = "\n".join(lines)
     if len(result) > _SUPPLIER_PREVIEW_MAX_CHARS:
         return "⚠️ Сравнение поставщиков слишком велико; уменьшите число или длину записей."

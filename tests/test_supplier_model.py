@@ -12,12 +12,13 @@ from supplier_model import (
     СтупеньОптовойЦены,
     объединить_каталоги,
     получить_каталог_безопасно,
+    рекомендовать_поставщиков,
     сравнить_поставщиков,
 )
 
 
-def candidate(name, price, available=10, speed="1", success="1", returns="0", risk="0", wholesale_tiers=()):
-    return КандидатПоставщика(name, Decimal(price), available, Decimal(speed), Decimal(success), Decimal(returns), Decimal(risk), "RUB", wholesale_tiers)
+def candidate(name, price, available=10, speed="1", success="1", returns="0", risk="0", wholesale_tiers=(), availability_confirmed=None):
+    return КандидатПоставщика(name, Decimal(price), available, Decimal(speed), Decimal(success), Decimal(returns), Decimal(risk), "RUB", wholesale_tiers, availability_confirmed)
 
 
 @pytest.mark.parametrize("name", [None, 7])
@@ -31,6 +32,44 @@ def test_сравнение_исключает_недоступного_пост
     result = сравнить_поставщиков(candidates, РасходыТовара(0), Decimal(20), 1, "RUB")
     assert [x.кандидат.имя for x in result] == ["cheap", "fast"]
     assert all(not x.доминируется for x in result)
+
+
+def test_рекомендация_не_считает_неизвестный_остаток_доступным():
+    candidates = [
+        candidate("подтверждённый", "12", available=2),
+        candidate("остаток_неизвестен", "1", available=None),
+    ]
+
+    result = рекомендовать_поставщиков(
+        candidates, РасходыТовара(0), Decimal("20"), 2, "RUB",
+    )
+
+    assert [item.кандидат.имя for item in result] == ["подтверждённый"]
+
+
+def test_рекомендация_принимает_явно_подтверждённый_безлимитный_остаток():
+    candidates = [candidate("безлимит", "10", available=None, availability_confirmed=True)]
+
+    result = рекомендовать_поставщиков(
+        candidates, РасходыТовара(0), Decimal("20"), 500, "RUB",
+    )
+
+    assert [item.кандидат.имя for item in result] == ["безлимит"]
+
+
+def test_рекомендация_возвращает_все_недоминируемые_варианты():
+    candidates = [
+        candidate("дешевле", "10", available=2, success="0.8"),
+        candidate("надёжнее", "12", available=2, success="1"),
+        candidate("хуже", "13", available=2, success="0.7", speed="2"),
+    ]
+
+    result = рекомендовать_поставщиков(
+        candidates, РасходыТовара(0), Decimal("20"), 2, "RUB",
+    )
+
+    assert [item.кандидат.имя for item in result] == ["дешевле", "надёжнее"]
+    assert all(not item.доминируется for item in result)
 
 
 def test_явно_худший_поставщик_помечается_доминируемым():

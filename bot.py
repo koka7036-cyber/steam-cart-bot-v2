@@ -45,7 +45,7 @@ from services.steam_offer_service import (
     validate_trade_recipient,
 )
 from services.steam_trade_transport import SteamTradeTransport
-from services.steam_trade_response import классифицировать_ответ_создания_предложения
+from services.steam_trade_adapter import SteamTradeAdapter
 from services.funpay_order_service import карточка_заказа, панель_funpay
 
 # --- КОНФИГУРАЦИЯ ---
@@ -2673,9 +2673,24 @@ def _check_low_stock_and_notify():
 
 # --- МОДУЛЬ 3: STEAM & ASF ---
 
+def _steam_profile_ids_match(expected_id, actual_id):
+    expected_account = normalize_steam_account_id(expected_id)
+    actual_account = normalize_steam_account_id(actual_id)
+    return bool(expected_account and actual_account and expected_account == actual_account)
+
+
+def _steam_cookie_matches_configured_profile(cookie_value):
+    """Require a session cookie bound to the configured inventory account."""
+    if not isinstance(cookie_value, str) or not cookie_value:
+        return False
+    prefix = re.split(r"%7c%7c|\|\|", cookie_value, maxsplit=1, flags=re.IGNORECASE)[0]
+    cookie_steam_id = urllib.parse.unquote(prefix)
+    return _steam_profile_ids_match(STEAM_ID, cookie_steam_id)
+
+
 def _steam_session_cookie_is_valid(cookie_value):
     """Validate an old saved cookie against the authenticated Steam profile page."""
-    if not isinstance(cookie_value, str) or not cookie_value:
+    if not _steam_cookie_matches_configured_profile(cookie_value):
         return False
     web = requests.Session()
     web.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36"})
@@ -2758,10 +2773,12 @@ def get_steam_session(force_new=False, password_override=None):
 
         client_id = r2.get("client_id")
         request_id = r2.get("request_id")
-        steamid = r2.get("steamid", STEAM_ID)
         if not client_id:
             print("[Steam] [ERR] Steam не создал сессию авторизации; проверь пароль, логин и возможные ограничения входа.", flush=True)
             return None, "Steam отклонил автологин."
+        steamid = str(r2.get("steamid") or "").strip()
+        if not _steam_profile_ids_match(STEAM_ID, steamid):
+            return None, "Steam отклонил сессию: ID авторизованного профиля не совпадает с настроенным STEAM_ID."
 
         print("[Steam] [3/3] Запрос принят. Проверяю подтверждение Steam Guard через ASF...", flush=True)
         ok, asf_res = получить_код_2фа_asf(STEAM_LOGIN)
@@ -3386,7 +3403,7 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
                 if not authorized:
                     return "failed", authorization_error, None
-                response = SteamTradeTransport(requests.post).send_offer_form(
+                offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                     data=form_data, cookies=cookies, headers=headers
                 )
         else:
@@ -3394,7 +3411,7 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
             authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
             if not authorized:
                 return "failed", authorization_error, None
-            response = SteamTradeTransport(requests.post).send_offer_form(
+            offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                 data=form_data, cookies=cookies, headers=headers
             )
     except requests.RequestException as exc:
@@ -3402,21 +3419,9 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
         # Quarantine the items and do not automatically repeat the POST.
         return "unknown", f"Связь со Steam прервалась ({type(exc).__name__}); результат неясен.", None
 
-    if response.status_code >= 500 or response.status_code in {408, 409, 429}:
-        classified = классифицировать_ответ_создания_предложения(response.status_code, None)
-        return classified.исход, classified.сообщение, classified.offer_id
-    try:
-        res_json = response.json()
-    except (ValueError, requests.RequestException):
-        classified = классифицировать_ответ_создания_предложения(
-            response.status_code, None, ошибка_разбора=True
-        )
-        return classified.исход, classified.сообщение, classified.offer_id
-
-    classified = классифицировать_ответ_создания_предложения(response.status_code, res_json)
-    if classified.исход != "created":
-        return classified.исход, classified.сообщение, classified.offer_id
-    offer_id = classified.offer_id
+    if offer_result.исход != "created":
+        return offer_result.исход, offer_result.сообщение, offer_result.offer_id
+    offer_id = offer_result.offer_id
     try:
         time.sleep(2)
         confirmation_ok, _confirmation_message = подтвердить_2фа_asf(STEAM_LOGIN)
