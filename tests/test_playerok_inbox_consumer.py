@@ -78,6 +78,25 @@ def test_consumer_accepts_identity_digest_with_redacted_listing_and_quantity(tmp
     assert (result.проверено, result.завершено, result.ручная_проверка) == (1, 1, 0)
 
 
+def test_consumer_rejects_digest_not_bound_to_ledger_identity(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    })
+    assert event is not None
+    forged = ТорговоеСобытие(
+        event.источник, "a" * 64, event.тип, "Playerok:" + "a" * 64, event.заказ_id,
+    )
+    store.принять_событие(forged)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+
+    result = consumer.обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+
+
 def test_consumer_reconciles_initial_sync_as_snapshot_without_operational_order(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     store.добавить_единицы("cards-1", ["asset-synthetic"])

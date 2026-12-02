@@ -82,6 +82,7 @@ class PlayerokInboxConsumer:
                     not isinstance(record, Mapping)
                     or record.get("deal_id") != event.заказ_id
                     or record.get("mapping_conflict") is True
+                    or not self._идентичность_события_совпадает_с_записью(event, record)
                 ):
                     if self._очередь.отправить_на_проверку(event):
                         manual += 1
@@ -127,6 +128,32 @@ class PlayerokInboxConsumer:
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
 
     @staticmethod
+    def _идентичность_события_совпадает_с_записью(
+        event: ТорговоеСобытие, record: Mapping[str, object],
+    ) -> bool:
+        """Сверить redacted event digest с доступной идентичностью ledger."""
+        event_type, status = event.тип.split(":", 1)
+        item_id = record.get("item_id")
+        sets = record.get("sets")
+        item_candidates = (None,) if item_id is None else (None, item_id)
+        set_candidates = (None,) if sets is None else (None, sets)
+        for candidate_item in item_candidates:
+            for candidate_sets in set_candidates:
+                normalized = нормализовать_playerok_событие({
+                    "deal_id": event.заказ_id,
+                    "event_type": event_type.upper(),
+                    "status": status,
+                    "item_id": candidate_item,
+                    "sets": candidate_sets,
+                })
+                if (
+                    normalized is not None
+                    and normalized.идентификатор == event.идентификатор
+                ):
+                    return True
+        return False
+
+    @staticmethod
     def _валидное_событие(event: ТорговоеСобытие) -> bool:
         if event.источник != "Playerok" or not event.заказ_id or ":" not in event.тип:
             return False
@@ -137,8 +164,8 @@ class PlayerokInboxConsumer:
             "status": status,
         })
         # Listing ID and quantity contribute to the digest but are deliberately
-        # not persisted in the minimal inbox event, so validate its shape and
-        # digest linkage instead of recomputing the full identity here.
+        # not persisted in the minimal inbox event. Their digest is reconciled
+        # against the corresponding ledger record after lookup.
         return bool(
             normalized is not None
             and normalized.тип == event.тип
