@@ -4,18 +4,30 @@
 
 - После read-only восстановления статуса сделки monitor публикует минимальный `DEAL_STATUS_CHANGED` callback в core inbox. В legacy ledger сохраняется `core_snapshot_sync_pending`; при ошибке callback маркер остаётся, и следующий запуск повторяет relay без дополнительного сетевого запроса. После успешного callback запись повторно проверяется под lock, и флаг очищается лишь при совпадении статуса, listing ID и количества.
 - Охват: успешный read-only GET уже обновляет legacy JSON; теперь event/snapshot ядра получает повторяемую доставку. Резервирование, выдача, реальные API-записи и runtime данные не меняются.
-- Профиль monitor/orders: 85 passed. Сквозной fake recovery → inbox → CAS snapshot прошёл, без operational-заказа/резерва. Полная регрессия Python 3.12 на совместной базе worker/recovery: 2 048 passed, 2 skipped; `compileall`, `pyflakes` затронутых Python-файлов и `git diff --check` прошли. GitHub Actions финального коммита ещё выполняются.
+- Профиль monitor/orders: 85 passed. Сквозной fake recovery → inbox → CAS snapshot прошёл, без operational-заказа/резерва. Полная регрессия Python 3.12 на совместной базе worker/recovery: 2 048 passed, 2 skipped; GitHub Actions Python checks, CodeQL и Dependency Review прошли. PR #185 объединён коммитом `0c3d6c2`; далее Steam PR обновлён поверх этого коммита.
 - Риск: outbox маркер хранится в том же legacy ledger и требует работающего recovery monitor при следующем старте; отдельного worker для offline backlog нет. Откат — убрать relay и allowlist-поле, удалить тесты/документацию; переключение хранилища не затрагивается.
-- Следующий шаг: обновить Draft PR и проверить GitHub Actions для объединённой базы.
+- Recovery relay и outbox включены в интеграционную ветку; `main` не менялась.
 
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
+## Выделение границ Steam Trade — 2026-12-02
+
+- Создание Steam offer использует `services/steam_trade_transport.py`: фиксированный endpoint, один POST, без автоматического повтора и без журналирования формы/cookies.
+- `services/steam_trade_response.py` — чистый классификатор HTTP/JSON результата: достоверный числовой offer ID передаётся на прежнее ASF confirmation, явный отказ остаётся `failed`, а timeout/408/409/429/5xx и неоднозначные ответы остаются `unknown`. Текст Steam не возвращается покупателю или в лог.
+- `bot.py` по-прежнему проверяет независимого получателя и живой резерв непосредственно перед вызовом; FunPay lock удерживается через единственный POST. Сетевой exception handler и ASF confirmation остаются в отправителе.
+- Новый модуль включён в updater deployment manifest. Regression полного набора сначала нашёл этот пропуск; после исправления тест deployment manifest и transport-профиль прошли.
+- Профиль ответа + transport + FunPay: **365 passed**. Полный regression Python 3.12 после текущего изменения: **2 047 passed, 2 skipped**; включает updater deployment manifest. `compileall`, `git diff --check`, pyflakes новых файлов и `tests/test_update_bot_integrity.ps1` прошли.
+- Целевой `pyflakes` для существующего `tests/test_funpay_orders.py` вывел unused-import warnings в старых местах (строки 5, 1256, 1288, 1327, 1572 и 5804); эти места не менялись. CI workflow игнорирует существующие unused-import warnings, но завершится ошибкой при undefined name.
+- PR #182 на момент этого исходного среза был Draft; далее ветка обновлена поверх интеграции Playerok worker. Финальный статус указан в актуальной записи ниже.
+- Проверки используют синтетические данные и fake HTTP callable; реальные offers, Steam-сессии и рабочие данные не затрагивались. Автовыдача не включалась.
+- Откат нового среза — вернуть классификацию ответа в `send_trade_offer()`, удалить `services/steam_trade_response.py` и его тест, убрать manifest entry и связанные записи документации. Откат HTTP transport описан в changelog.
+- После обновления Steam ветки поверх интеграционных PR #184 и #185 полный regression на совместном дереве: **2 062 passed, 2 skipped**. Steam transport/response профиль — 14 passed; compileall, целевой pyflakes Steam-модулей и `git diff --check` прошли. CI финального SHA выполняется.
 ## Фоновая сверка Playerok inbox — 2026-12-02
 
 - Добавлен daemon worker с пакетами до 10 durable событий и интервалом 15 секунд. Он запускается только при настроенном Playerok или уже существующем файле БД ядра; повторный старт не создаёт дубликат, shutdown бота выставляет stop event и ждёт поток до 3 секунд. Ошибка создания потока не прекращает запуск остальных функций бота; логируются только класс ошибки.
 - Worker использует read-only consumer: очередь и normalized CAS-снимки могут обновляться, operational-заказы, резервы, общий склад и выдача не затрагиваются. Реальные SDK/API не вызываются.
-- До расширения lifecycle были выполнены профиль: 9 passed; целевые worker/consumer/adapter/updater проверки: 35 passed; полная регрессия: 2 042 passed, 2 skipped. После расширения lifecycle профиль — 11 passed, целевой набор — 39 passed с поддержкой `INITIAL_SYNC`, полная регрессия объединённой базы `py -3.12 -m pytest -q` — 2 046 passed, 2 skipped; `compileall`, `pyflakes` новых файлов и `git diff --check` прошли. GitHub Actions для актуального merge-коммита ещё выполняются; runtime не запускался.
+- До расширения lifecycle были выполнены профиль: 9 passed; целевые worker/consumer/adapter/updater проверки: 35 passed; полная регрессия: 2 042 passed, 2 skipped. После расширения lifecycle профиль — 11 passed, целевой набор — 39 passed с поддержкой `INITIAL_SYNC`, полная регрессия объединённой базы `py -3.12 -m pytest -q` — 2 046 passed, 2 skipped; `compileall`, `pyflakes` новых файлов и `git diff --check` прошли. GitHub Actions на обновлённом head прошли; runtime не запускался.
 - Риски: worker сверяет только доступные inbox receipts; JSON-ledger и SQLite по-прежнему отдельные источники/записи, а production switching не выполнялся. Откат — удалить подключение worker, updater manifest entry, модуль, тест и документацию, без изменений схемы/рабочих ledger.
 - PR #184 прошёл Python checks, CodeQL и Dependency Review и объединён в интеграционную ветку коммитом `462098b`; `main` не менялась.
 
@@ -24,7 +36,7 @@
 - Событие `INITIAL_SYNC` для открытых сделок теперь проходит через минимальный нормализатор Playerok и durable inbox.
 - Consumer повторно сверяет событие с legacy ledger и точным каталогом, записывает только CAS snapshot; заказ ядра, резерв и выдача не создаются, остаток остаётся свободен.
 - Тесты Playerok adapter/consumer/monitor/orders/catalog: 136 passed. Полный regression Python 3.12: 2 035 passed, 2 skipped. GitHub Actions для кода `3f0303a`: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success. PR #183 объединён в интеграционную ветку коммитом `388b2c0` после успешного CI актуального head.
-- Terminal-сделки, изменённые startup recovery напрямую в JSON, всё ещё могут не обновить SQLite snapshot до следующего callback; это отдельный оставшийся пробел.
+- Terminal-сделки, изменённые startup recovery напрямую в JSON, теперь имеют повторяемый relay через outbox-маркер; синхронизация ядра не создаёт operational order/reservation/delivery.
 - Реальный SDK, credentials, runtime и торговые операции не использовались. Откат: убрать `INITIAL_SYNC` из allowlist события и удалить его fake-тесты вместе с этой записью.
 
 ## Проверки защищённого склада и keyring — 2026-12-02

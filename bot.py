@@ -44,6 +44,8 @@ from services.steam_offer_service import (
     normalize_steam_account_id,
     validate_trade_recipient,
 )
+from services.steam_trade_transport import SteamTradeTransport
+from services.steam_trade_response import классифицировать_ответ_создания_предложения
 from services.funpay_order_service import карточка_заказа, панель_funpay
 
 # --- КОНФИГУРАЦИЯ ---
@@ -3384,18 +3386,16 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
                 if not authorized:
                     return "failed", authorization_error, None
-                response = requests.post(
-                    "https://steamcommunity.com/tradeoffer/new/send",
-                    data=form_data, cookies=cookies, headers=headers, timeout=20
+                response = SteamTradeTransport(requests.post).send_offer_form(
+                    data=form_data, cookies=cookies, headers=headers
                 )
         else:
             # Re-read reservation state immediately before crossing the POST boundary.
             authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
             if not authorized:
                 return "failed", authorization_error, None
-            response = requests.post(
-                "https://steamcommunity.com/tradeoffer/new/send",
-                data=form_data, cookies=cookies, headers=headers, timeout=20
+            response = SteamTradeTransport(requests.post).send_offer_form(
+                data=form_data, cookies=cookies, headers=headers
             )
     except requests.RequestException as exc:
         # A read timeout can happen after Steam has already created the offer.
@@ -3403,35 +3403,20 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
         return "unknown", f"Связь со Steam прервалась ({type(exc).__name__}); результат неясен.", None
 
     if response.status_code >= 500 or response.status_code in {408, 409, 429}:
-        if response.status_code == 429:
-            return "unknown", "Steam вернул HTTP 429 (ограничение частоты); результат создания предложения неясен.", None
-        if response.status_code == 408:
-            return "unknown", "Steam вернул HTTP 408 (тайм-аут запроса); результат создания предложения неясен.", None
-        if response.status_code == 409:
-            return "unknown", "Steam вернул HTTP 409 (конфликт состояния); результат создания предложения неясен.", None
-        return "unknown", f"Steam вернул HTTP {response.status_code}; результат создания предложения неясен.", None
+        classified = классифицировать_ответ_создания_предложения(response.status_code, None)
+        return classified.исход, classified.сообщение, classified.offer_id
     try:
         res_json = response.json()
     except (ValueError, requests.RequestException):
-        if response.status_code >= 400:
-            return "failed", f"Steam отклонил запрос (HTTP {response.status_code}).", None
-        return "unknown", "Steam вернул непонятный ответ; результат создания предложения неясен.", None
+        classified = классифицировать_ответ_создания_предложения(
+            response.status_code, None, ошибка_разбора=True
+        )
+        return classified.исход, classified.сообщение, classified.offer_id
 
-    if response.status_code >= 400:
-        return "failed", f"Steam отклонил запрос (HTTP {response.status_code}).", None
-    if not isinstance(res_json, dict):
-        return "unknown", "Steam вернул ответ неподдерживаемого формата; результат создания предложения неясен.", None
-    if "tradeofferid" not in res_json:
-        error_text = str(res_json.get("strError") or "").strip()[:240]
-        if error_text:
-            return "failed", "Steam отклонил создание предложения. Проверь trade-ссылку и доступность инвентаря.", None
-        # A successful HTTP response without an offer ID is not proof that the
-        # offer was rejected. Keep the result quarantined and never retry automatically.
-        return "unknown", "Steam не вернул ID предложения и не сообщил явный отказ; результат неясен.", None
-
-    offer_id = str(res_json["tradeofferid"])
-    if not offer_id.isascii() or not offer_id.isdigit() or len(offer_id) > 32:
-        return "unknown", "Steam вернул некорректный ID предложения; результат создания предложения неясен.", None
+    classified = классифицировать_ответ_создания_предложения(response.status_code, res_json)
+    if classified.исход != "created":
+        return classified.исход, classified.сообщение, classified.offer_id
+    offer_id = classified.offer_id
     try:
         time.sleep(2)
         confirmation_ok, _confirmation_message = подтвердить_2фа_asf(STEAM_LOGIN)

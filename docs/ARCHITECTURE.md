@@ -13,6 +13,8 @@
 - `web_dashboard.py` и `system_status.py` — локальная read-only панель и общий снимок статуса; GET API требует Bearer-токен, не импортирует `bot.py` и не открывает изменяющие маршруты.
 - `services/steam_account_service.py` — валидация и выбор профиля Steam/ASF без секретов.
 - `services/steam_offer_service.py` — чистые правила строгой сверки accepted offer.
+- `services/steam_trade_transport.py` — HTTP-граница Steam Trade с фиксированным endpoint и ровно одним POST через внедряемый callable. Проверки заказа, получателя и резерва остаются в `bot.py` до вызова; повтор запроса и журналирование параметров транспортом не выполняются.
+- `services/steam_trade_response.py` — чистая fail-closed классификация HTTP/JSON результата создания Trade Offer. `bot.py` сохраняет сетевую обработку и ASF confirmation; недостоверный исход не запускает повторный POST.
 - `services/trading_core.py` — общие неизменяемые контракты заказа, резерва, выдачи, события и интерфейсы хранилища/очереди. Существующие platform ledger остаются источником истины; интеграция выполняется отдельными совместимыми срезами.
 - `services/sqlite_task_queue.py` — реализация `ОчередьЗадач` поверх durable inbox SQLite: source namespace, идемпотентная постановка, lease claim с fencing token, продление, завершение, отложенный retry, ручная проверка, recovery только истёкших задач и read-only агрегатная сводка состояний. Сводка не возвращает идентификаторы событий/заказов или payload. Очередь не запускает обработчики и не выполняет торговые side effects.
 - `services/marketplace_order_adapter.py` — чистые read-only проекции FunPay/Playerok ledger в общую модель заказа; Playerok resolver требует точный уникальный listing ID из каталога.
@@ -34,7 +36,7 @@ Watchdog при `--notify` отправляет сообщение только 
 
 - FunPay: `funpay_orders.py`, `funpay_risk.py`, `order_parser.py`.
 - Playerok: `playerok_monitor.py`, `playerok_orders.py`.
-- Steam/ASF: `steam_inventory.py`, `steam_asf.py`, `runtime_paths.py`.
+- Steam/ASF: `steam_inventory.py`, `steam_asf.py`, `services/steam_trade_transport.py`, `services/steam_trade_response.py`, `runtime_paths.py`.
 - Каталог и аналитика: `product_catalog.py`, `pricing_model.py`, `profit_model.py`, `sales_analytics.py`.
 - Preview-only функции: `purchase_preview.py`, `supplier_preview.py`, `market_preview.py`, `financial_preview.py`.
 

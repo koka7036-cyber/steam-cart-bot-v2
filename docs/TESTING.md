@@ -45,6 +45,18 @@ py -3.12 -m pytest -q tests/test_steam_offer_service.py tests/test_steam_offer_s
 
 Повторный `offer_id` в двух заказах считается неоднозначным и не подтверждает завершение ни одного из них. Идентичные строки `accepted` для одного offer сворачиваются, а конфликт получателя/числа активов между строками блокирует подтверждение.
 
+HTTP-граница Steam Trade проверяется локальным fake callable: фиксированный endpoint, форма запроса и отсутствие повтора после timeout. Fake не обращается к Steam и не использует настоящую сессию:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_funpay_orders.py
+```
+
+Классификатор ответа Trade Offer проверяется без сети на явные отказы, HTTP-конфликты/тайм-ауты, повреждённый JSON, неизвестный формат и корректный offer ID:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_response.py tests/test_steam_trade_transport.py
+```
+
 Для проверки изолированного торгового ядра:
 
 ```powershell

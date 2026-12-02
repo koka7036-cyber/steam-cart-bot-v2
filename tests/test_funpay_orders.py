@@ -1692,6 +1692,8 @@ def load_send_trade_offer_function():
     import time
     import urllib.parse
     from pathlib import Path
+    from services.steam_trade_transport import SteamTradeTransport
+    from services.steam_trade_response import классифицировать_ответ_создания_предложения
 
     class FakeRequests:
         class RequestException(Exception):
@@ -1713,6 +1715,8 @@ def load_send_trade_offer_function():
         "time": time,
         "urllib": urllib,
         "requests": FakeRequests,
+        "SteamTradeTransport": SteamTradeTransport,
+        "классифицировать_ответ_создания_предложения": классифицировать_ответ_создания_предложения,
         "STEAM_LOGIN": "test-login",
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),
@@ -1749,7 +1753,7 @@ def test_every_bot_trade_offer_call_passes_an_authorization_object():
     assert all(has_authorization for _function, has_authorization in call_sites)
 
 
-def test_trade_offer_send_endpoint_exists_only_inside_authorized_sender():
+def test_trade_offer_endpoint_is_confined_to_transport_called_by_authorized_sender():
     import ast
     from pathlib import Path
 
@@ -1762,14 +1766,26 @@ def test_trade_offer_send_endpoint_exists_only_inside_authorized_sender():
     for path in paths:
         relative = path.relative_to(root)
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for function in (node for node in tree.body if isinstance(node, ast.FunctionDef)):
+        for function in (node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
             if any(
                 isinstance(node, ast.Constant) and node.value == endpoint
                 for node in ast.walk(function)
             ):
                 occurrences.append((relative.as_posix(), function.name))
 
-    assert occurrences == [("bot.py", "send_trade_offer")]
+    assert occurrences == [("services/steam_trade_transport.py", "send_offer_form")]
+
+    bot_tree = ast.parse((root / "bot.py").read_text(encoding="utf-8"))
+    call_sites = []
+    for function in (node for node in bot_tree.body if isinstance(node, ast.FunctionDef)):
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "send_offer_form"
+            for node in ast.walk(function)
+        ):
+            call_sites.append(function.name)
+    assert call_sites == ["send_trade_offer"]
 
 
 def test_send_trade_offer_without_reservation_is_blocked_before_network(monkeypatch):
