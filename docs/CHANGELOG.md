@@ -1,3 +1,9 @@
+## 2026-12-03 — добавить read-only пакет остатков к Steam reader
+
+- Добавлен прямой метод reader, который объединяет preflight/получение нескольких snapshots с account-aware ledger-проекцией и возвращает остатки по каждому SteamID. Модуль проекции включён в application manifest Windows updater-а.
+- Запись файлов и runtime cache не выполняются; реальный runtime остаётся single-account.
+- Reader/projection/deployment tests — **40 passed**; полный набор Python 3.12 — **2 221 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Откат — удалить метод, тест и запись из manifest.
+
 ## 2026-12-03 — проецировать пакет Steam-снимков с общей owner-aware историей
 
 - Добавлен read-only composer для полного набора snapshots: он строит отдельные cache-shaped остатки по профилям и применяет общий заказной ledger с проверкой SteamID владельца. Повторный owner отклоняется.

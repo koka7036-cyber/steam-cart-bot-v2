@@ -1,5 +1,11 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — соединить multi-account reader и read-only остатки
+
+`SteamAccountInventoryReader.получить_несколько_остатков()` теперь выполняет полный read-only путь: сначала preflight всех проверенных сессий и получение целых отдельных snapshots, затем формирует отдельные кэши по владельцам и вычитает общие owner-scoped резервы/ваучеры/tombstone. Метод не сохраняет результат; runtime `update_inventory_cache()` по-прежнему использует только существующую однопрофильную сессию. Модуль проекции добавлен в application manifest `update_bot.ps1`, чтобы его импорт не потерялся при обновлении.
+
+Reader/projection/deployment tests — **40 passed**; полный набор Python 3.12 — **2 221 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Реальные Steam API/сессии и выдача не использовались. Откат — удалить метод и его тест, исключить проекционный модуль из application manifest и удалить эту запись; single-account runtime не менялся.
+
 ## 2026-12-03 — объединять многопрофильные inventory snapshots с owner-aware ledger
 
 `проецировать_остатки_снимков()` соединяет полные snapshots `SteamAccountInventoryReader` с безопасным legacy-shaped cache для каждого владельца и применяет общий FunPay/PIN ledger через owner-aware фильтр. Результаты остаются раздельными по SteamID; одинаковый числовой asset ID на другом профиле не вычитается. Повторный owner или некорректный snapshot отклоняется. Это read-only композиция для будущего multi-account routing, не live runtime path и не авторизация резервирования/выдачи.

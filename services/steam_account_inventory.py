@@ -168,6 +168,29 @@ class SteamAccountInventoryReader:
             raise ValueError("В ответе Steam нарушена привязка снимка к аккаунту")
         return snapshots
 
+    def получить_несколько_остатков(
+        self,
+        steamid64_values: Iterable[str],
+        updated_at: int | float,
+        *,
+        orders: dict[str, Any] | list[Any] | tuple[Any, ...] | None = None,
+        vouchers: dict[str, Any] | None = None,
+        consumed_asset_ids: list[str] | tuple[str, ...] = (),
+        consumed_asset_ids_by_steamid: dict[str, Any] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Fetch and owner-filter a complete batch without persisting it."""
+        snapshots = self.получить_несколько(steamid64_values)
+        from services.steam_account_inventory_projection import проецировать_остатки_снимков
+
+        return проецировать_остатки_снимков(
+            snapshots,
+            updated_at,
+            orders=orders,
+            vouchers=vouchers,
+            consumed_asset_ids=consumed_asset_ids,
+            consumed_asset_ids_by_steamid=consumed_asset_ids_by_steamid,
+        )
+
 
 def сформировать_кэш_инвентаря(
     snapshot: SteamAccountInventorySnapshot,

@@ -153,6 +153,37 @@ def test_reader_rejects_duplicate_multi_account_ids_before_fetch():
     assert calls == []
 
 
+def test_reader_returns_multi_account_available_caches_after_owner_scoped_ledger_projection():
+    registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    registry.register(STEAM_ID, COOKIE)
+    registry.register(STEAM_ID_B, COOKIE_B)
+
+    def fetch_page(_steam_id, _cookie, _cursor):
+        return {
+            "success": 1,
+            "assets": [_asset("9101")],
+            "descriptions": [_description("100")],
+            "more_items": 0,
+        }
+
+    reader = SteamAccountInventoryReader(registry, fetch_page)
+    orders = {"order-b": {
+        "status": "delivery_uncertain",
+        "reservation": {"steamid64": STEAM_ID_B, "asset_ids": ["9101"]},
+    }}
+
+    caches = reader.получить_несколько_остатков(
+        (STEAM_ID, STEAM_ID_B), 123, orders=orders, vouchers={},
+    )
+
+    assert caches[STEAM_ID]["games"]["Test Game"]["Test Card"] == ["9101"]
+    assert caches[STEAM_ID_B]["games"]["Test Game"]["Test Card"] == []
+    assert caches[STEAM_ID]["steamid64"] == STEAM_ID
+    assert caches[STEAM_ID_B]["steamid64"] == STEAM_ID_B
+    assert COOKIE not in repr(caches)
+    assert COOKIE_B not in repr(caches)
+
+
 def test_reader_does_not_return_partial_multi_account_batch_on_fetch_failure():
     registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
     registry.register(STEAM_ID, COOKIE)
