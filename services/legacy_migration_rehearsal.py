@@ -353,11 +353,13 @@ def репетировать_миграцию(
                 )
                 connection.executemany(
                     """INSERT INTO reservations(
-                           reservation_id, order_platform, order_id, product_id, quantity, state
-                       ) VALUES ('legacy:' || ?, 'FunPay', ?, ?, ?, ?)""",
+                           reservation_id, order_platform, order_id, product_id,
+                           quantity, state, unit_count
+                       ) VALUES ('legacy:' || ?, 'FunPay', ?, ?, ?, ?, ?)""",
                     ((
                         hashlib.sha256(f"reservation:FunPay:{item.order_id}".encode("utf-8")).hexdigest(),
-                        item.order_id, item.product_id, len(item.units), item.reservation_state,
+                        item.order_id, item.product_id, item.quantity, item.reservation_state,
+                        len(item.units),
                     ) for item in prepared_orders if item.units),
                 )
                 for asset_id, (unit_id, product_id, reservation_state, owner) in normalized_assets.items():
