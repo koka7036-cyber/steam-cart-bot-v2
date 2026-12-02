@@ -3,7 +3,7 @@
 ## 2026-12-02 — Выделить классификацию ответа Steam Trade
 
 - Добавлен `services/steam_trade_response.py`; отправитель сохраняет существующие outcome для explicit refusal, transient HTTP/неопределённых ответов и валидного offer ID. Для валидного ID ASF confirmation выполняется прежним кодом.
-- Новый модуль включён в updater manifest. Тесты новой классификации и регрессия Steam/FunPay: **365 passed**; полная регрессия Python 3.12: **2 047 passed, 2 skipped**. Compileall, updater integrity, pyflakes новых файлов и `git diff --check` прошли. Для кода `86ed9b0` GitHub Actions: Python checks run 1405, CodeQL run 144 и Dependency Review run 72 — success.
+- Новый модуль включён в updater manifest. Тесты новой классификации и регрессия Steam/FunPay: **365 passed**; до обновления базы полная регрессия Python 3.12: **2 047 passed, 2 skipped**. После включения Playerok worker/INITIAL_SYNC в интеграционную базу комбинированная регрессия: **2 060 passed, 2 skipped**. Compileall, updater integrity, pyflakes новых файлов и `git diff --check` прошли. CI старого SHA `86ed9b0` прошёл; обновлённый Steam PR ещё проверяется.
 - Откат: вернуть блок разбора ответа в `send_trade_offer()`, удалить модуль и его тест, убрать manifest entry и документационные ссылки.
 
 ## 2026-12-02 — Выделить transport Steam Trade
@@ -12,6 +12,20 @@
 - Fake-тест подтверждает точную форму запроса и отсутствие повтора после timeout. Первый полный regression нашёл недостающий модуль в updater manifest; файл добавлен и тест deployment manifest проходит.
 - Профиль Steam/FunPay — 390 passed; полный Python 3.12 regression после исправления manifest — 2 035 passed, 2 skipped. Compileall, updater manifest tests, PowerShell updater integrity test, `git diff --check` и `pyflakes` новых файлов прошли. Целевой `pyflakes` существующего `tests/test_funpay_orders.py` показал прежние unused-import warnings вне изменённых строк. Реальные Steam offers и рабочие данные не использовались; автовыдача остаётся выключенной.
 - Откат: вернуть HTTP вызовы в `bot.py`, удалить transport и тест, убрать manifest entry и связанные записи `ARCHITECTURE.md`, `TESTING.md`, `CURRENT_STATE.md`.
+
+## 2026-12-02 — фоновая сверка Playerok inbox
+
+- Добавлен управляемый периодический worker durable inbox Playerok: пакеты до 10 событий каждые 15 секунд, запуск только при настроенном Playerok или уже существующей БД ядра, ограниченная остановка вместе с ботом. Ошибка старта не срывает запуск остальных функций; сообщения логов не раскрывают текст исключений. Consumer остаётся read-only: обновляет очередь и CAS-снимки, не создавая operational-заказы, резервы и выдачи.
+- Базовая проверка профиля `tests/test_playerok_inbox_worker.py`: 9 passed; целевые worker/consumer/adapter/updater проверки: 39 passed; полная регрессия Python 3.12 — 2 046 passed, 2 skipped. GitHub Actions для head `9e2c6c7`: Python checks run 1419, CodeQL run 158 и Dependency Review run 79 — success. PR #184 объединён в интеграционную ветку коммитом `462098b`.
+- Откат: убрать вызов worker и его shutdown из `bot.py`, импорт и globals, модуль, запись в updater manifest, тесты и соответствующие разделы документации. Существующие ledger и схема SQLite не меняются.
+
+## 2026-12-02 — Начальная синхронизация Playerok в read-only ядро
+
+- Минимальный event adapter теперь принимает `INITIAL_SYNC` для открытых сделок, полученных монитором из PAID/PENDING listing. Durable consumer сверяет их с legacy ledger и точным каталогом и сохраняет CAS snapshot.
+- Изменение не создаёт operational order/reservation/delivery и не списывает склад; неизвестное соответствие остаётся в ручной проверке.
+- Playerok профиль: 136 passed; полная регрессия Python 3.12 — 2 035 passed, 2 skipped. Для кода `3f0303a` GitHub Actions: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success.
+- PR #183 объединён в интеграционную ветку коммитом `388b2c0` после успешных Python checks, CodeQL и Dependency Review.
+- Откат: убрать `INITIAL_SYNC` из allowlist `services/playerok_event_adapter.py`, удалить тесты адаптера/consumer и связанные записи документации.
 
 ## 2026-12-02 — Объединить проверки защищённого склада в интеграционной ветке
 

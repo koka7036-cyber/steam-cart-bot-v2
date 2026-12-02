@@ -39,6 +39,7 @@ $ApplicationFiles = @(
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/sqlite_trading_store.py',
     'services/sqlite_task_queue.py', 'services/playerok_inbox_consumer.py',
+    'services/playerok_inbox_worker.py',
     'services/steam_account_service.py', 'services/steam_offer_service.py', 'services/steam_service.py',
     'services/steam_trade_transport.py',
     'services/steam_trade_response.py',
