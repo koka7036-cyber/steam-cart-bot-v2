@@ -3,6 +3,16 @@
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
+## Изоляция Steam Trade HTTP — 2026-12-02
+
+- Создание Steam offer использует `services/steam_trade_transport.py`: фиксированный endpoint, один POST, без автоматического повтора и без журналирования формы/cookies.
+- `bot.py` по-прежнему проверяет независимого получателя и живой резерв непосредственно перед вызовом; FunPay lock удерживается через единственный POST. ASF confirmation и fail-closed классификация ответа не переносились.
+- Новый модуль включён в updater deployment manifest. Regression полного набора сначала нашёл этот пропуск; после исправления тест deployment manifest и transport-профиль прошли.
+- Профиль Steam/FunPay после изменения: 390 passed. Полный regression Python 3.12 после добавления модуля в `$ApplicationFiles`: **2 035 passed, 2 skipped**. `compileall`, `git diff --check`, updater manifest tests и `tests/test_update_bot_integrity.ps1` прошли; `pyflakes` новых transport-файлов прошёл.
+- Целевой `pyflakes` для существующего `tests/test_funpay_orders.py` вывел unused-import warnings в старых местах (строки 5, 1256, 1288, 1327, 1572 и 5804); эти места не менялись. CI workflow игнорирует существующие unused-import warnings, но завершится ошибкой при undefined name.
+- Проверки используют синтетические данные и fake HTTP callable; реальные offers, Steam-сессии и рабочие данные не затрагивались. Автовыдача не включалась.
+- Откат — вернуть два вызова в `send_trade_offer()` к `requests.post`, удалить transport/тест и убрать новый модуль из updater manifest и документации.
+
 ## Проверки защищённого склада и keyring — 2026-12-02
 
 - PR #175 с изолированными fake-сценариями зашифрованной выдачи и восстановления объединён в интеграционную ветку коммитом `d0e10d8345de5c12d11d7b6753f0c48051447c8d`; post-merge Python checks, CodeQL и Dependency Review прошли (runs `46782535075`, `46782534850`, `46782534930`).

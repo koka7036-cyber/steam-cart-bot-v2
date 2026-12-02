@@ -44,6 +44,7 @@ from services.steam_offer_service import (
     normalize_steam_account_id,
     validate_trade_recipient,
 )
+from services.steam_trade_transport import SteamTradeTransport
 from services.funpay_order_service import карточка_заказа, панель_funpay
 
 # --- КОНФИГУРАЦИЯ ---
@@ -3381,18 +3382,16 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
                 if not authorized:
                     return "failed", authorization_error, None
-                response = requests.post(
-                    "https://steamcommunity.com/tradeoffer/new/send",
-                    data=form_data, cookies=cookies, headers=headers, timeout=20
+                response = SteamTradeTransport(requests.post).send_offer_form(
+                    data=form_data, cookies=cookies, headers=headers
                 )
         else:
             # Re-read reservation state immediately before crossing the POST boundary.
             authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
             if not authorized:
                 return "failed", authorization_error, None
-            response = requests.post(
-                "https://steamcommunity.com/tradeoffer/new/send",
-                data=form_data, cookies=cookies, headers=headers, timeout=20
+            response = SteamTradeTransport(requests.post).send_offer_form(
+                data=form_data, cookies=cookies, headers=headers
             )
     except requests.RequestException as exc:
         # A read timeout can happen after Steam has already created the offer.
