@@ -3,6 +3,14 @@
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
+## Фоновая сверка Playerok inbox — 2026-12-02
+
+- Добавлен daemon worker с пакетами до 10 durable событий и интервалом 15 секунд. Он запускается только при настроенном Playerok или уже существующем файле БД ядра; повторный старт не создаёт дубликат, shutdown бота устанавливает stop event и ждёт поток до 3 секунд.
+- Worker использует read-only consumer: очередь и normalized CAS-снимки могут обновляться, operational-заказы, резервы, общий склад и выдача не затрагиваются. Реальные SDK/API не вызываются.
+- Профиль `py -3.12 -m pytest -q tests/test_playerok_inbox_worker.py`: 9 passed; целевые worker/consumer/adapter/updater проверки: 35 passed; полная регрессия `py -3.12 -m pytest -q`: 2 042 passed, 2 skipped. `compileall` и `git diff --check` прошли. GitHub Actions и запуск runtime на этой ветке ещё не выполнялись.
+- Риски: worker сверяет только доступные inbox receipts; JSON-ledger и SQLite по-прежнему отдельные источники/записи, а production switching не выполнялся. Откат — удалить подключение worker, updater manifest entry, модуль, тест и документацию, без изменений схемы/рабочих ledger.
+- Следующий шаг: проверить изменения в Draft PR и дождаться GitHub Actions.
+
 ## Проверки защищённого склада и keyring — 2026-12-02
 
 - PR #175 с изолированными fake-сценариями зашифрованной выдачи и восстановления объединён в интеграционную ветку коммитом `d0e10d8345de5c12d11d7b6753f0c48051447c8d`; post-merge Python checks, CodeQL и Dependency Review прошли (runs `46782535075`, `46782534850`, `46782534930`).
