@@ -81,7 +81,7 @@
 
 - Supplier inventory facade теперь направляет подтверждённый ответ только через привязанный decoder и AES-GCM vault.
 - Публичный SQLite метод, который принимал произвольные складские ID и записывал их открыто, закрыт; остался приватный legacy helper только для synthetic migration fixtures.
-- Добавлены проверки шифрования, idempotent повторов, отказа plaintext обхода и отсутствия записей в складе/audit при отказе. Профиль supplier vault — **33 passed**; полный Python 3.12 набор — **2206 passed, 2 skipped**.
+- Добавлены проверки шифрования, idempotent повторов, отказа plaintext обхода и отсутствия записей в складе/audit при отказе. Профиль supplier vault — **33 passed**; полный Python 3.12 набор — **2206 passed, 2 skipped**. GitHub Actions Python checks, CodeQL и Dependency Review прошли для кода `8861a1350bd9d95c54dcbe301136b865b089b8b2`.
 - Исторические записи и runtime данные не изменялись. Изменение проверено на временных SQLite и синтетическом материале.
 
 ## 2026-12-03 — устойчивость пакета Playerok inbox
