@@ -244,6 +244,34 @@ def test_consumer_recovers_expired_playerok_claims_before_reconciliation(tmp_pat
     assert store.забрать_события(1, источник="Playerok") == ()
 
 
+def test_stale_claim_cannot_write_playerok_snapshot_after_lease_expires(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3", clock=lambda: now[0])
+    _queue(store)
+
+    def load_ledger():
+        now[0] = 161.0
+        return {"orders": {"deal-1": _record()}}
+
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=load_ledger,
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.отложено) == (1, 0, 1)
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+    now[0] = 162.0
+    retry = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    assert (retry.проверено, retry.завершено) == (1, 1)
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is not None
+
+
 def test_playerok_sent_then_confirmed_advances_snapshot_through_real_lifecycle(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     consumer = _consumer(store, {"deal-1": _record()}, (_product(),))

@@ -106,6 +106,7 @@ class PlayerokInboxConsumer:
                 if not self._store.сохранить_снимок_заказа(
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,
+                    требуемый_claim=event,
                 ):
                     self._очередь.отложить(event)
                     deferred += 1

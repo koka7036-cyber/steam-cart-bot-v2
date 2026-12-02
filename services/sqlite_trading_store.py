@@ -1213,8 +1213,9 @@ class SQLiteТорговоеХранилище:
 
     def сохранить_снимок_заказа(
         self, заказ: Заказ, *, ожидаемая_ревизия: int | None,
+        требуемый_claim: ТорговоеСобытие | None = None,
     ) -> bool:
-        """CAS-сохраняет монотонное состояние внешнего заказа без резервирования."""
+        """CAS-сохраняет внешний снимок; опционально fencing-guarded текущим claim."""
         if not isinstance(заказ, Заказ):
             raise ValueError("Требуется нормализованный заказ")
         for value, label, maximum in (
@@ -1230,6 +1231,13 @@ class SQLiteТорговоеХранилище:
             or ожидаемая_ревизия < 1
         ):
             raise ValueError("Ожидаемая ревизия должна быть положительным целым числом или None")
+        if требуемый_claim is not None and (
+            not isinstance(требуемый_claim, ТорговоеСобытие)
+            or not требуемый_claim.claim_token
+            or требуемый_claim.источник != заказ.площадка
+            or требуемый_claim.заказ_id != заказ.идентификатор
+        ):
+            raise ValueError("Claim должен принадлежать снимку заказа и содержать fencing token")
 
         transitions = {
             СостояниеЗаказа.НОВЫЙ: {СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, СостояниеЗаказа.ОПЛАЧЕН},
@@ -1244,6 +1252,21 @@ class SQLiteТорговоеХранилище:
             СостояниеЗаказа.ВЫДАН: {СостояниеЗаказа.ЗАВЕРШЁН},
         }
         with self._транзакция(запись=True) as connection:
+            if требуемый_claim is not None:
+                now = self._текущее_время()
+                claim = connection.execute(
+                    """SELECT state, claim_token, lease_until FROM marketplace_events
+                       WHERE source = ? AND event_id = ?""",
+                    (требуемый_claim.источник, требуемый_claim.идентификатор),
+                ).fetchone()
+                if (
+                    claim is None
+                    or claim["state"] != "processing"
+                    or claim["claim_token"] != требуемый_claim.claim_token
+                    or claim["lease_until"] is None
+                    or claim["lease_until"] <= now
+                ):
+                    return False
             row = connection.execute(
                 "SELECT * FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?",
                 (заказ.площадка, заказ.идентификатор),
