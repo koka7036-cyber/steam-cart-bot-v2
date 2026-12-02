@@ -1,5 +1,9 @@
 # Текущее состояние проекта
 
+## 2026-12-02 — отклонять некорректный cursor сверки Playerok
+
+Сверка сделок Playerok теперь продолжает пагинацию только для непустого строкового cursor длиной не более 4096 символов. Некорректное значение завершается статусом неполной сверки до следующего запроса. Профиль `tests/test_playerok_monitor.py`: 90 passed; полный набор Python 3.12: 779 passed; compileall, целевой pyflakes и `git diff --check` прошли. Draft PR #203 stacked поверх #197; GitHub Actions run `46838952216` — tests, PowerShell syntax и Playerok SDK smoke — PASS. Внешние API и операции не запускались.
+
 Обновлено: 2026-12-02. Базовая Playerok-ветка: `playerok-autonomous-development`, Draft PR #176. Текущий срез восстановления всех статусов: `codex/playerok-status-recovery-2026-12-02`, Draft PR #181; последний кодовый коммит `6942a52434f1785dcaf262842d6549b2a271d99a`.
 
 ## Итог

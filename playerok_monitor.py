@@ -37,6 +37,7 @@ _DEFAULT_USER_AGENT = (
 _SYNC_INTERVAL_SECONDS = 300
 _SYNC_TIMEOUT_SECONDS = 60
 _SYNC_PAGE_SIZE = 24
+_SYNC_CURSOR_MAX_LENGTH = 4096
 _LISTENER_CHECK_SECONDS = 30
 _RECONNECT_INITIAL_DELAY_SECONDS = 5
 _RECONNECT_MAX_DELAY_SECONDS = 300
@@ -481,7 +482,12 @@ class PlayerokMonitor:
                         return scanned, "IncompleteDealCount"
                     return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
-                if not next_cursor or next_cursor in seen_cursors:
+                if (
+                    not isinstance(next_cursor, str)
+                    or not next_cursor
+                    or len(next_cursor) > _SYNC_CURSOR_MAX_LENGTH
+                    or next_cursor in seen_cursors
+                ):
                     return scanned, "IncompletePagination"
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
