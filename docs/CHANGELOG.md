@@ -12,7 +12,7 @@
 
 - Добавлен resolver ASF-бота, проверяющий точное совпадение его SteamID с настроенным `STEAM_ID`; account IDs с не-ASCII цифрами отклоняются.
 - Новая Steam-авторизация получает Steam Guard только через связанный ASF-профиль. Перед отправкой Trade Offer несовпадение блокирует операцию до Steam-сессии и сетевого POST; успешное предложение подтверждается тем же проверенным ASF-профилем.
-- Целевой набор account/session/FunPay/Steam adapter: **372 passed**; полный Python 3.12: **2156 passed, 2 skipped**. Compileall и `git diff --check` прошли. GitHub Actions для этого изменения ещё не запускались.
+- Целевой набор account/session/FunPay/Steam adapter: **372 passed**; полный Python 3.12: **2156 passed, 2 skipped**. Compileall и `git diff --check` прошли. CI PR #218: Python 3.11/3.12, CodeQL, Dependency Review, PowerShell и Playerok smoke — **pass**.
 - Никакие credentials, `.env`, сохранённые cookies или Steam-сессии не менялись; тесты используют mocks. Переключение web-сессии между несколькими аккаунтами пока не поддерживается.
 - Откат — вернуть вызовы ASF к прежнему `STEAM_LOGIN`, удалить resolver/тесты и отменить соответствующие строки документации.
 
