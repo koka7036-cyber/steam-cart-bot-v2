@@ -1,5 +1,12 @@
 # История изменений
 
+## 2026-12-02 — рекомендовать поставщиков только по подтверждённым остаткам
+
+- Добавлен `рекомендовать_поставщиков()`: возвращает все Pareto-варианты по себестоимости, срокам и надёжности без произвольного весового коэффициента и без автоматического выбора единственного продавца.
+- DRY RUN-предпросмотр помечает рекомендации; неизвестная доступность не участвует в сравнении. Безлимитный остаток допускается при явном `availability_confirmed=true`.
+- Targeted: `py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py` — **103 passed**; полный Python 3.12 regression — **2 089 passed, 2 skipped**. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions на SHA `507ad9637fdfd31f4669b0a031f97bc4033d1bb3` прошли: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46851095423`, `46851095357`, `46851095580`). Draft PR #206 направлен в интеграционную ветку; `main` не менялась.
+- Реальные API, закупки, платежи, импорт и изменение склада не выполнялись. Откат: удалить рекомендацию и поле подтверждения доступности, вернуть прежний текст preview и отменить этот раздел и записи в `CURRENT_STATE.md`, `SUPPLIER_SDK.md`, `TESTING.md`.
+
 ## 2026-12-02 — блокировать terminal-заказ без связи с выданными единицами
 
 - Состояния `delivered` и `completed` теперь требуют явного списка списанных legacy-активов. Иначе заказ блокируется до создания staging SQLite, чтобы миграция не переносила «выданный» заказ без подтверждённого товара.
@@ -11,6 +18,7 @@
 - Добавлены полная явная карта миграции и локальная staging-репетиция в автоматически удаляемой временной базе schema v9. CLI принимает `--migration-map`, проверяет целостность/счётчики и выводит только агрегаты и digest; production readiness всегда `false`, исходники и рабочий runtime не меняются.
 - Исправлено закрытие соединений SQLite до очистки временного каталога, необходимое на Windows. Профиль `tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`: **49 passed**; полная регрессия Python 3.12: **2 091 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions PR #207 прошли Python 3.11/3.12, PowerShell syntax, Playerok smoke, CodeQL и Dependency Review; PR объединён в интеграционную ветку.
 - Откат: убрать модуль репетиции, его тесты, CLI-флаг и роль источника, восстановить соответствующие пояснения `RECOVERY.md`, `TESTING.md`, `ROADMAP.md` и `CURRENT_STATE.md`.
+
 
 ## 2026-12-02 — криптографическая проверка поставки при восстановлении
 
