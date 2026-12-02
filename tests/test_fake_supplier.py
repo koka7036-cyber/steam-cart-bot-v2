@@ -1,4 +1,7 @@
 from decimal import Decimal
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from time import sleep
 
 import pytest
 
@@ -113,6 +116,41 @@ def test_fake_supplier_refuses_insufficient_stock_before_creating_an_order():
 
     assert fake.количество_заказов == 0
     assert fake.каталог()[0].доступно == 1
+
+
+def test_fake_supplier_atomically_sells_last_unit_to_only_one_concurrent_order():
+    fake = ЛокальныйПоставщик([товар(доступно=1)])
+    start = Barrier(2)
+    verify_plan = fake._проверить_план
+
+    def verify_plan_with_concurrency_window(request):
+        checked = verify_plan(request)
+        sleep(0.02)
+        return checked
+
+    fake._проверить_план = verify_plan_with_concurrency_window
+    requests = (
+        план(ключ="fake-race-order-01", количество=1, лимит=19900),
+        план(ключ="fake-race-order-02", количество=1, лимит=19900),
+    )
+
+    def create(request):
+        start.wait()
+        try:
+            return fake.создать_заказ(request)
+        except ValueError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = tuple(pool.map(create, requests))
+
+    accepted = [item for item in results if isinstance(item, dict)]
+    rejected = [item for item in results if isinstance(item, ValueError)]
+    assert len(accepted) == 1
+    assert len(rejected) == 1
+    assert "недостаточно" in str(rejected[0])
+    assert fake.количество_заказов == 1
+    assert fake.каталог()[0].доступно == 0
 
 
 def test_fake_supplier_keeps_unlimited_stock_unlimited_after_order():
