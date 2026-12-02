@@ -1,6 +1,6 @@
 # Текущее состояние проекта
 
-Обновлено: 2026-12-02. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Последний кодовый коммит: `74bd2e62a8e6ffda1502e0d8e95429bd82dd04bf`.
+Обновлено: 2026-12-02. Базовая Playerok-ветка: `playerok-autonomous-development`, Draft PR #176. Текущий срез восстановления всех статусов: `codex/playerok-status-recovery-2026-12-02`, Draft PR #181; последний кодовый коммит `6942a52434f1785dcaf262842d6549b2a271d99a`.
 
 ## Итог
 
@@ -36,10 +36,10 @@ Production-операции не выполнялись. Автовыдача, �
 
 ## Публикация
 
-- Рабочая ветка: `playerok-autonomous-development`.
-- Draft PR: [#176](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/176), базовая ветка `codex/luna-review-2026-11-27`.
-- Последний кодовый коммит: `74bd2e62a8e6ffda1502e0d8e95429bd82dd04bf`.
-- PR открыт, не объединён. `main` не изменялась этим PR.
+- Базовая ветка Playerok: `playerok-autonomous-development`, Draft PR [#176](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/176), base `codex/luna-review-2026-11-27`.
+- Текущий срез: Draft PR [#181](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/181), ветка `codex/playerok-status-recovery-2026-12-02`, base `playerok-autonomous-development`.
+- Кодовый коммит текущего среза: `6942a52434f1785dcaf262842d6549b2a271d99a`; GitHub Actions ещё выполняются.
+- Оба PR остаются Draft и не объединены. `main` не изменялась.
 
 ## Критические пробелы до готовности 3.0
 
