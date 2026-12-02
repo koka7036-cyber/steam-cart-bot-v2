@@ -510,6 +510,9 @@ class PlayerokMonitor:
                     or len(next_cursor) > _SYNC_CURSOR_MAX_LENGTH
                     or next_cursor in seen_cursors
                 ):
+                    # A rejected cursor cannot be resumed safely. Start the next
+                    # bounded cycle at the head; durable inbox deduplicates replay.
+                    self._reset_sync_progress()
                     return scanned, "IncompletePagination"
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
