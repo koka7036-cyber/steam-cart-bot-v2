@@ -32,9 +32,13 @@ GitHub Actions workflow `Python checks` дополнительно провер�
 
 SDK smoke устанавливает только закреплённый optional `PyPlayerokAPI==1.1.5` и проверяет сигнатуру `get_deals`, размер страницы по умолчанию и модель `ItemDealList.total_count`/alias `totalCount`. Сетевые запросы и авторизация в этом smoke не выполняются.
 
+Пагинация Playerok проверяется fake-аккаунтом: после лимита пяти страниц следующий проход продолжает с сохранённого в памяти курсора; полный обход возвращается к началу; отказ durable callback не продвигает курсор. Это не подтверждает стабильность курсоров на стороне удалённого API и не сохраняет курсор через перезапуск процесса.
+
 Проверка 2026-12-02: SDK smoke на временной установке точной версии — PASS; целевой профиль Playerok/preflight — **284 passed**. На кодовом commit `416b94a` GitHub Actions run [46826103730](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46826103730): tests, PowerShell syntax и Playerok SDK smoke — PASS.
 
 ## Последние проверенные результаты
+
+На текущем изменении Playerok pagination hardening: целевой профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_production_preflight.py` — **285 passed**; полный локальный набор Python 3.12 — **772 passed**. GitHub Actions для нового commit ещё не запущен.
 
 На кодовом коммите `1744bf217da98a42d1b0ecbe7156491f3ec720c3` целевые Playerok/preflight-тесты на Python 3.12 прошли: **284 passed**. Исторический полный локальный прогон выявил шесть ошибок fixture; GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) завершился для старого SHA результатом **763 passed, 6 failed, 2 skipped**.
 

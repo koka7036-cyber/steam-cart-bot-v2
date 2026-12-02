@@ -155,6 +155,10 @@ class PlayerokMonitor:
         self._listener: Any = None
         self._stop_error: str | None = None
         self._listening_since: float | None = None
+        # A bounded sync must continue where the previous pass stopped. The
+        # checkpoint stays in memory because the upstream API does not document
+        # cursor lifetime or whether cursors contain sensitive data.
+        self._sync_cursor: str | None = None
         self._state = {
             "state": "not_configured" if not self._token else "stopped",
             "username": None,
@@ -396,9 +400,9 @@ class PlayerokMonitor:
             return 0, "DealStatusTypesUnavailable"
 
         seen_ids = set()
-        seen_cursors = set()
+        cursor = self._sync_cursor
+        seen_cursors = {cursor} if cursor is not None else set()
         scanned = 0
-        cursor = None
         try:
             # The SDK limits each page to 24. Cap reconciliation to five pages so
             # a very old account cannot trigger a large scan during bot startup.
@@ -463,12 +467,22 @@ class PlayerokMonitor:
                 if not isinstance(has_next, bool):
                     return scanned, "IncompleteDealPage"
                 if not has_next:
+                    self._sync_cursor = None
                     return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
-                if not next_cursor or next_cursor in seen_cursors:
+                if (
+                    not isinstance(next_cursor, str)
+                    or not next_cursor
+                    or len(next_cursor) > 4096
+                    or any(ord(char) < 0x20 for char in next_cursor)
+                    or next_cursor in seen_cursors
+                ):
                     return scanned, "IncompletePagination"
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
+                # Advance only after every deal on this page has been accepted
+                # by the durable event callback.
+                self._sync_cursor = cursor
             return scanned, "SyncPageLimitReached"
         except Exception as exc:
             # Keep streaming events even if the initial reconciliation endpoint fails.

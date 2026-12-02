@@ -1,10 +1,12 @@
 # Текущее состояние проекта
 
-Обновлено: 2026-12-02. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Последний кодовый коммит: `416b94a4cfc752f40004d6a4348af48e56ff0449`.
+Обновлено: 2026-12-02. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Текущий кодовый SHA фиксируется историей Git и PR; предыдущие CI свидетельства указаны отдельно.
 
 ## Контракт установленного Playerok SDK — 2026-12-02
 
-Проверен именно закреплённый в `requirements-playerok.txt` `PyPlayerokAPI==1.1.5` (проект [`kekch127/PyPlayerokAPI`, тег `00da342`](https://github.com/kekch127/PyPlayerokAPI/tree/00da3420d86c00ec46d570ed6a8b77c8834a5a42)), а не одноимённая библиотека из внешнего списка ссылок. [`get_deals()`](https://github.com/kekch127/PyPlayerokAPI/blob/00da3420d86c00ec46d570ed6a8b77c8834a5a42/PyPlayerokAPI/account/deals.py) принимает cursor `after_cursor` и документирует максимум 24 сделки на страницу; [`ItemDealList`](https://github.com/kekch127/PyPlayerokAPI/blob/00da3420d86c00ec46d570ed6a8b77c8834a5a42/PyPlayerokAPI/models/item.py) содержит `deals`, `page_info` и `total_count` с JSON alias `totalCount`. CI SDK smoke проверяет эти поля и дефолтный размер страницы без сетевых вызовов. Тот же smoke на временной установке exact package прошёл; профиль Playerok/preflight — **284 passed**. GitHub Actions run [46826103730](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46826103730) для `416b94a` прошёл тесты, PowerShell syntax и Playerok SDK smoke. Пять страниц/120 сделок за проход остаются жёстким пределом, после которого сверка сообщает `SyncPageLimitReached`; увеличивать его нельзя без оценки лимитов платформы и нагрузки. В исходном репозитории пакета нет файла `LICENSE`, хотя [PyPI wheel metadata](https://pypi.org/project/PyPlayerokAPI/1.1.5/) помечает лицензионный classifier MIT; сторонний код не копировался, закреплённая зависимость не менялась.
+Проверен именно закреплённый в `requirements-playerok.txt` `PyPlayerokAPI==1.1.5` (проект [`kekch127/PyPlayerokAPI`, тег `00da342`](https://github.com/kekch127/PyPlayerokAPI/tree/00da3420d86c00ec46d570ed6a8b77c8834a5a42)), а не одноимённая библиотека из внешнего списка ссылок. [`get_deals()`](https://github.com/kekch127/PyPlayerokAPI/blob/00da3420d86c00ec46d570ed6a8b77c8834a5a42/PyPlayerokAPI/account/deals.py) принимает cursor `after_cursor` и документирует максимум 24 сделки на страницу; [`ItemDealList`](https://github.com/kekch127/PyPlayerokAPI/blob/00da3420d86c00ec46d570ed6a8b77c8834a5a42/PyPlayerokAPI/models/item.py) содержит `deals`, `page_info` и `total_count` с JSON alias `totalCount`. CI SDK smoke проверяет эти поля и дефолтный размер страницы без сетевых вызовов. Предыдущий smoke на временной установке exact package прошёл; GitHub Actions run [46826103730](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46826103730) для `416b94a` прошёл tests, PowerShell syntax и Playerok SDK smoke. Лимит в 5 страниц / 120 сделок за один проход сохранён; теперь следующие проходы того же процесса продолжают безопасно обработанный курсор. Неизвестны гарантии удалённого API о сроке действия курсора, стабильности снимка и полноте длинного обхода. В исходном репозитории пакета нет файла `LICENSE`, хотя [PyPI wheel metadata](https://pypi.org/project/PyPlayerokAPI/1.1.5/) помечает лицензионный classifier MIT; сторонний код не копировался, закреплённая зависимость не менялась.
+
+Предел сверки остаётся 5 страниц / 120 сделок за проход, но следующий проход того же процесса продолжает с последнего успешно обработанного курсора. После завершения обхода следующий цикл снова начинает с начала. Курсор хранится только в памяти, поскольку срок действия и чувствительность курсора удалённым API не подтверждены; после перезапуска обход начинается сначала, а повторные события дедуплицируются через durable inbox.
 
 ## Итог
 
@@ -17,7 +19,7 @@ Production-операции не выполнялись. Автовыдача, �
 - Существующие FunPay-обработчики, ledger заказов, Telegram-команды и процесс доставки сохранены.
 - Есть учёт нескольких Steam-аккаунтов, получение/кэширование инвентаря, журнал операций освобождения активов и сверка неопределённых выдач.
 - Playerok использует отдельный ledger с durable inbox/outbox, дедупликацией, ограничениями размера и межпроцессными блокировками.
-- Playerok listener имеет управляемую остановку и повторное подключение; периодическая сверка ограничена 120 сделками за проход и сообщает о неполноте.
+- Playerok listener имеет управляемую остановку и повторное подключение; сверка ограничена 120 сделками за проход и продолжает обход с последнего успешно обработанного курсора в памяти процесса.
 - Есть блокировка общего runtime-каталога, offline-диагностика, проверка и создание backup, production preflight, миграция администратора и проверки целостности обновления.
 - Telegram содержит существующие панели управления. Отдельных Web Dashboard, общего Internal API, Plugin SDK и Supplier SDK в текущем дереве нет.
 
@@ -25,6 +27,7 @@ Production-операции не выполнялись. Автовыдача, �
 
 ## Проверки Playerok PR #176
 
+- Текущий локальный профиль Playerok/preflight — **285 passed**; полный набор Python 3.12 — **772 passed**. GitHub Actions для нового изменения ещё не запускался.
 - Локальный целевой набор на Python 3.12 для заказов, уведомлений, монитора, inbox и production preflight: **284 passed**.
 - Ранее полный локальный и GitHub regression выявил шесть ошибок изоляции AST-тестов в `tests/test_delivery_lifecycle.py` и `tests/test_telegram_admin_bootstrap.py`: отсутствовали безопасные тестовые зависимости `load_verified_inventory_cache`, `reservation_matches_cache` и `build_admin_start_text`.
 - В `74bd2e6` тестовые namespace дополнены этими stubs; production-код не менялся. Затронутый профиль: **33 passed**; полный локальный набор Python 3.12: **771 passed**; `git diff --check` прошёл.
@@ -36,14 +39,14 @@ Production-операции не выполнялись. Автовыдача, �
 - Рабочая ветка: `playerok-autonomous-development`.
 - Draft PR: [#176](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/176), базовая ветка `codex/luna-review-2026-11-27`.
 - Последний кодовый коммит: `416b94a4cfc752f40004d6a4348af48e56ff0449`.
-- PR открыт, не объединён. `main` не изменялась этим PR.
+- PR открыт как Draft и не объединён; его база — `codex/luna-review-2026-11-27`. `main` не изменялась этим PR.
 
 ## Критические пробелы до готовности 3.0
 
 1. Нет единой транзакционной модели заказов и общего конкурентно-защищённого склада обеих площадок.
 2. Playerok остаётся read-only; marketplace adapters не подключены к общему ядру.
 3. Steam/ASF не выделен в полностью отдельный adapter с независимым fake transport.
-4. Локальные целевые regression-проверки проходят; GitHub Actions кода `416b94a` прошёл. Изменения в документации после него подлежат отдельной проверке diff.
+4. Новое изменение прошло 772 локальных теста и статические проверки; GitHub Actions для текущей ревизии запустится после push.
 5. Нет Web Dashboard, общего API, Plugin SDK, Supplier SDK, fake-магазина полного цикла и восстановления backup в регулярном CI.
-6. Не подтверждена полнота пагинации Playerok при более чем 120 открытых сделках.
+6. Не подтверждена удалённая полнота пагинации Playerok при более чем 120 открытых сделках; курсор не переживает перезапуск, а его срок действия документально не установлен.
 7. Требуются отдельные документы развёртывания, безопасности, recovery, SDK и анализа сторонних референсов.

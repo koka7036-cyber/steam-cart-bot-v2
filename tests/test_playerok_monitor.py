@@ -255,6 +255,34 @@ def test_page_limit_keeps_all_published_deals_and_reports_incomplete(monkeypatch
     assert monitor.status()["last_sync_error"] == "SyncPageLimitReached"
 
 
+def test_sync_resumes_after_page_limit_and_restarts_from_head_after_full_pass(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursor = kwargs["after_cursor"]
+            cursors.append(cursor)
+            page_number = int(cursor or 0) + 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=f"deal-{page_number}", status="PAID")],
+                page_info=types.SimpleNamespace(
+                    has_next_page=page_number < 7,
+                    end_cursor=str(page_number) if page_number < 7 else None,
+                ),
+            )
+
+    monitor = PlayerokMonitor(token="synthetic")
+    account = Account()
+    assert asyncio.run(monitor._sync_open_deals(account)) == (5, "SyncPageLimitReached")
+    assert asyncio.run(monitor._sync_open_deals(account)) == (2, None)
+    assert asyncio.run(monitor._sync_open_deals(account)) == (5, "SyncPageLimitReached")
+    assert cursors == [None, "1", "2", "3", "4", "5", "6", None, "1", "2", "3", "4"]
+
+
 @pytest.mark.parametrize("message, expected", [
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", True),
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&amp;token=synthetic", True),
@@ -336,15 +364,25 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
 
+    cursors = []
+
     class Account:
         async def get_deals(self, **kwargs):
+            cursors.append(kwargs["after_cursor"])
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id="d", status="PAID")],
-                page_info=types.SimpleNamespace(has_next_page=False),
+                deals=[types.SimpleNamespace(id=f"d-{kwargs['after_cursor'] or 'start'}", status="PAID")],
+                page_info=types.SimpleNamespace(
+                    has_next_page=kwargs["after_cursor"] is None,
+                    end_cursor="next-page" if kwargs["after_cursor"] is None else None,
+                ),
             )
 
-    monitor = PlayerokMonitor(token="test", on_event=lambda event: False)
-    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
+    callback_results = [False, True, True]
+    monitor = PlayerokMonitor(token="test", on_event=lambda event: callback_results.pop(0))
+    account = Account()
+    assert asyncio.run(monitor._sync_open_deals(account)) == (0, "EventProcessingFailed")
+    assert asyncio.run(monitor._sync_open_deals(account)) == (2, None)
+    assert cursors == [None, None, "next-page"]
 
 
 @pytest.mark.parametrize("failure", [False, OSError("synthetic private detail")])
