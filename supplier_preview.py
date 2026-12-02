@@ -125,6 +125,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 item.get("risk", 0),
                 str(item["currency"]),
                 parse_wholesale_tiers(item.get("wholesale_tiers", [])),
+                курс_к_валюте_продажи=item.get("exchange_rate_to_sale"),
             ))
         evaluations = сравнить_поставщиков(parsed, РасходыТовара(0), sale_price, required, sale_currency)
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
@@ -136,6 +137,11 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
         candidate = evaluation.кандидат
         mark = "отклонён доминируемым" if evaluation.доминируется else "не доминируется"
         price_text = f"цена {evaluation.применённая_цена} {html.escape(redact_text(candidate.валюта))}"
+        if candidate.валюта != sale_currency:
+            price_text += (
+                f" (курс {evaluation.курс_к_валюте_продажи} "
+                f"{html.escape(redact_text(sale_currency))}/{html.escape(redact_text(candidate.валюта))})"
+            )
         if evaluation.порог_опта is not None:
             price_text += f" (опт от {evaluation.порог_опта} шт.)"
         lines.append(
@@ -143,7 +149,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             f"себестоимость {evaluation.себестоимость}, прибыль {evaluation.прибыль}, "
             f"срок {candidate.срок_часов} ч., {mark}"
         )
-    lines.append("ℹ️ Read-only: выбор оставлен оператору; закупка, оплата и передача на склад не выполнялись.")
+    lines.append("ℹ️ Read-only: курсы заданы вручную; выбор оставлен оператору, закупка и импорт не выполнялись.")
     result = "\n".join(lines)
     if len(result) > _SUPPLIER_PREVIEW_MAX_CHARS:
         return "⚠️ Сравнение поставщиков слишком велико; уменьшите число или длину записей."

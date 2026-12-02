@@ -3,10 +3,12 @@ import pytest
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 
 
-def candidate(name="cheap", price="10", available=2, lead_hours="1", success="1", returns="0", risk="0", currency="RUB", sale_currency="RUB", sale_price="20", required_quantity=1, wholesale_tiers=None):
+def candidate(name="cheap", price="10", available=2, lead_hours="1", success="1", returns="0", risk="0", currency="RUB", sale_currency="RUB", sale_price="20", required_quantity=1, wholesale_tiers=None, exchange_rate_to_sale=None):
     result = {"supplier": name, "price": price, "available": available, "lead_hours": lead_hours, "success": success, "returns": returns, "risk": risk, "currency": currency, "sale_currency": sale_currency, "sale_price": sale_price, "required_quantity": required_quantity}
     if wholesale_tiers is not None:
         result["wholesale_tiers"] = wholesale_tiers
+    if exchange_rate_to_sale is not None:
+        result["exchange_rate_to_sale"] = exchange_rate_to_sale
     return result
 
 
@@ -77,6 +79,16 @@ def test_supplier_comparison_rejects_missing_or_mixed_currency():
         build_supplier_comparison([missing])
     with pytest.raises(ValueError, match="invalid"):
         build_supplier_comparison([candidate(), candidate("foreign", "1", currency="USD")])
+
+
+def test_supplier_comparison_shows_explicit_exchange_rate_and_converted_cost():
+    text = build_supplier_comparison([
+        candidate("foreign", "1", currency="USD", exchange_rate_to_sale="90"),
+    ])
+
+    assert "цена 1 USD (курс 90 RUB/USD)" in text
+    assert "себестоимость 90" in text
+    assert "прибыль -70" in text
 
 
 @pytest.mark.parametrize("field,value", [("available", True), ("required_quantity", 1.5)])
