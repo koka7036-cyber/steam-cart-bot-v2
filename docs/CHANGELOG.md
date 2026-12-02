@@ -12,7 +12,7 @@
 
 - Добавлен адаптер между выбранными Steam asset ID и точным резервом торгового ядра. При обратном чтении он требует соответствия всех единиц явно переданному SteamID64.
 - Контракт `МенеджерРезервов` теперь включает точный резерв списка единиц. Добавлены тесты для разных аккаунтов с одинаковым asset ID и отказа при несовпадении аккаунта.
-- Проверка профиля `tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py tests/test_steam_asset_identity.py`: **33 passed**; полный набор Python 3.12: **2151 passed, 2 skipped**. CI для этого изменения ещё не запускались.
+- Проверка профиля `tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py tests/test_steam_asset_identity.py`: **33 passed**; полный набор Python 3.12: **2151 passed, 2 skipped**. CI PR #217: Python 3.11/3.12, CodeQL, Dependency Review, PowerShell и Playerok smoke — **pass**.
 - Адаптер не подключён к runtime, не загружает inventory и не отправляет Steam Trade Offers. Отдельная маршрутизация Steam web-session к выбранному профилю остаётся обязательной.
 - Откат — удалить адаптер, его тесты и метод точного резерва из Protocol; схема и рабочие данные не меняются.
 
