@@ -3933,20 +3933,45 @@ def start_playerok_core_inbox_worker():
     ):
         return True
     _playerok_core_worker_stop.clear()
-    worker = PlayerokInboxWorker(
-        _process_playerok_core_inbox,
-        batch_size=10,
-        interval_seconds=15,
-        logger=logging.getLogger(__name__),
-    )
-    _playerok_core_worker_thread = threading.Thread(
-        target=worker.run,
-        args=(_playerok_core_worker_stop,),
-        name="playerok-core-inbox",
-        daemon=True,
-    )
-    _playerok_core_worker_thread.start()
+    try:
+        worker = PlayerokInboxWorker(
+            _process_playerok_core_inbox,
+            batch_size=10,
+            interval_seconds=15,
+            logger=logging.getLogger(__name__),
+        )
+        thread = threading.Thread(
+            target=worker.run,
+            args=(_playerok_core_worker_stop,),
+            name="playerok-core-inbox",
+            daemon=True,
+        )
+        thread.start()
+    except Exception as exc:
+        _playerok_core_worker_stop.set()
+        _playerok_core_worker_thread = None
+        logging.error(
+            "Не удалось запустить фоновую сверку очереди Playerok (%s)",
+            type(exc).__name__,
+        )
+        return False
+    _playerok_core_worker_thread = thread
     return True
+
+
+def _stop_playerok_core_inbox_worker():
+    """Попросить worker остановиться и ограниченно дождаться завершения."""
+    _playerok_core_worker_stop.set()
+    thread = _playerok_core_worker_thread
+    if thread is None:
+        return
+    try:
+        thread.join(timeout=3)
+    except Exception as exc:
+        logging.warning(
+            "Не удалось штатно дождаться остановки Playerok worker (%s)",
+            type(exc).__name__,
+        )
 
 
 def handle_playerok_monitor_status(status):
@@ -7735,9 +7760,7 @@ def run_bot():
         if restart_requested:
             raise SystemExit(43 if update_restart_requested else 42)
     finally:
-        _playerok_core_worker_stop.set()
-        if _playerok_core_worker_thread is not None:
-            _playerok_core_worker_thread.join(timeout=3)
+        _stop_playerok_core_inbox_worker()
         if dashboard_server is not None:
             try:
                 dashboard_server.shutdown()

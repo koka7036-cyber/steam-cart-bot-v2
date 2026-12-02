@@ -54,7 +54,12 @@ def _bot_worker_starter(monkeypatch, *, token, database_exists):
         def run(self, _stop):
             raise AssertionError("Тест не запускает worker-поток")
 
-    stop_event = SimpleNamespace(cleared=False, clear=lambda: setattr(stop_event, "cleared", True))
+    stop_event = SimpleNamespace(
+        cleared=False,
+        stopped=False,
+        clear=lambda: setattr(stop_event, "cleared", True),
+        set=lambda: setattr(stop_event, "stopped", True),
+    )
     namespace = {
         "_playerok_core_worker_thread": None,
         "_playerok_core_worker_stop": stop_event,
@@ -64,7 +69,11 @@ def _bot_worker_starter(monkeypatch, *, token, database_exists):
             path=SimpleNamespace(isfile=lambda _path: database_exists),
         ),
         "threading": SimpleNamespace(Thread=FakeThread),
-        "logging": SimpleNamespace(getLogger=lambda _name: "synthetic-logger"),
+        "logging": SimpleNamespace(
+            getLogger=lambda _name: "synthetic-logger",
+            error=lambda message, *args: __import__("logging").error(message, *args),
+            warning=lambda message, *args: __import__("logging").warning(message, *args),
+        ),
         "PlayerokInboxWorker": FakeWorker,
         "_process_playerok_core_inbox": lambda _limit: None,
     }
@@ -181,3 +190,58 @@ def test_bot_starts_one_managed_playerok_worker_when_enabled(token, database_exi
         "interval_seconds": 15,
         "logger": "synthetic-logger",
     }
+
+
+def test_bot_worker_start_failure_is_reported_without_hiding_exception(monkeypatch, caplog):
+    runtime, function = _bot_worker_starter(
+        monkeypatch, token="synthetic-token", database_exists=False,
+    )
+    assert runtime is not None, "Запуск read-only inbox worker должен быть подключён в bot.py"
+
+    class BrokenThread:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start(self):
+            raise OSError("synthetic thread failure")
+
+    runtime.namespace["threading"] = SimpleNamespace(Thread=BrokenThread)
+    runtime.namespace["_playerok_core_worker_thread"] = None
+    error = runtime.start()
+
+    assert error is False
+    assert runtime.stop.stopped is True
+    assert "Не удалось запустить фоновую сверку очереди Playerok" in caplog.text
+    assert "synthetic thread failure" not in caplog.text
+    assert "synthetic thread failure" not in repr(function)
+
+
+def test_bot_shutdown_signals_and_joins_playerok_worker(monkeypatch):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    function = next(
+        (node for node in tree.body
+         if isinstance(node, ast.FunctionDef) and node.name == "_stop_playerok_core_inbox_worker"),
+        None,
+    )
+    assert function is not None, "Lifecycle shutdown Playerok worker должен быть выделен и проверяем"
+    calls = []
+
+    class Stop:
+        def set(self):
+            calls.append("stop")
+
+    class Thread:
+        def join(self, *, timeout):
+            calls.append(("join", timeout))
+
+    namespace = {
+        "_playerok_core_worker_stop": Stop(),
+        "_playerok_core_worker_thread": Thread(),
+    }
+    isolated = ast.Module(body=[function], type_ignores=[])
+    exec(compile(isolated, "bot.py", "exec"), namespace)
+
+    namespace["_stop_playerok_core_inbox_worker"]()
+
+    assert calls == ["stop", ("join", 3)]

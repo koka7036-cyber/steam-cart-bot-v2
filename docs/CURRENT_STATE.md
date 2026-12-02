@@ -5,11 +5,11 @@
 
 ## Фоновая сверка Playerok inbox — 2026-12-02
 
-- Добавлен daemon worker с пакетами до 10 durable событий и интервалом 15 секунд. Он запускается только при настроенном Playerok или уже существующем файле БД ядра; повторный старт не создаёт дубликат, shutdown бота устанавливает stop event и ждёт поток до 3 секунд.
+- Добавлен daemon worker с пакетами до 10 durable событий и интервалом 15 секунд. Он запускается только при настроенном Playerok или уже существующем файле БД ядра; повторный старт не создаёт дубликат, shutdown бота выставляет stop event и ждёт поток до 3 секунд. Ошибка создания потока не прекращает запуск остальных функций бота; логируются только класс ошибки.
 - Worker использует read-only consumer: очередь и normalized CAS-снимки могут обновляться, operational-заказы, резервы, общий склад и выдача не затрагиваются. Реальные SDK/API не вызываются.
-- Профиль `py -3.12 -m pytest -q tests/test_playerok_inbox_worker.py`: 9 passed; целевые worker/consumer/adapter/updater проверки: 35 passed; полная регрессия `py -3.12 -m pytest -q`: 2 042 passed, 2 skipped. `compileall` и `git diff --check` прошли. GitHub Actions и запуск runtime на этой ветке ещё не выполнялись.
+- До расширения lifecycle были выполнены профиль: 9 passed; целевые worker/consumer/adapter/updater проверки: 35 passed; полная регрессия: 2 042 passed, 2 skipped. После расширения lifecycle профиль — 11 passed, целевой набор — 37 passed, полная регрессия `py -3.12 -m pytest -q` — 2 044 passed, 2 skipped; `compileall`, `pyflakes` новых файлов и `git diff --check` прошли. GitHub Actions и запуск runtime на этой ветке для расширения ещё не выполнялись.
 - Риски: worker сверяет только доступные inbox receipts; JSON-ledger и SQLite по-прежнему отдельные источники/записи, а production switching не выполнялся. Откат — удалить подключение worker, updater manifest entry, модуль, тест и документацию, без изменений схемы/рабочих ledger.
-- Следующий шаг: проверить изменения в Draft PR и дождаться GitHub Actions.
+- Следующий шаг: обновить Draft PR и проверить GitHub Actions.
 
 ## Проверки защищённого склада и keyring — 2026-12-02
 

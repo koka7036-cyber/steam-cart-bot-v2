@@ -75,7 +75,7 @@ CLI принимает лишь явно заданные `--orders` и `--inven
 
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → `SQLiteОчередьЗадач` → ledger/catalog reconciliation, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 
-Фоновый Playerok inbox worker проверяется командой `py -3.12 -m pytest -q tests/test_playerok_inbox_worker.py`: тесты используют fake stop event/thread и проверяют продолжение после временной ошибки, остановку без busy loop, валидацию размера пакета/интервала, условный запуск только при конфигурации или существующей БД, единственный daemon-поток и его параметры. Ни SDK, ни runtime-БД, ни внешние торговые API не запускаются.
+Фоновый Playerok inbox worker проверяется командой `py -3.12 -m pytest -q tests/test_playerok_inbox_worker.py`: тесты используют fake stop event/thread и проверяют продолжение после временной ошибки, остановку без busy loop, валидацию размера пакета/интервала, условный запуск только при конфигурации или существующей БД, единственный daemon-поток, безопасный отказ при ошибке старта и lifecycle shutdown с ограниченным join. Ни SDK, ни runtime-БД, ни внешние торговые API не запускаются.
 
 ## Защищённое содержимое поставок
 
