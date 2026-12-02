@@ -302,3 +302,10 @@ SQLite торгового ядра изолирован и не подключё
 - Полный `py -3.12 -m pytest -q`: 2 118 passed, 2 skipped.
 - Compileall, целевой pyflakes и `git diff --check` прошли.
 - Проверки используют локальные данные; сетевые запросы и закупки не выполнялись.
+
+
+## Повторная проверка общей панели Playerok — 2026-12-02
+
+- `tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py`: 89 passed.
+- Полный `py -3.12 -m pytest -q`: 2 121 passed, 2 skipped.
+- Compileall, целевой pyflakes и `git diff --check` прошли. Состояние берётся из памяти monitor; сеть не вызывается.

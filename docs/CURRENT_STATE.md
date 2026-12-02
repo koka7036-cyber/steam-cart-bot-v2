@@ -1,5 +1,9 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## Повторно проверить состояние Playerok после обновления интеграции
+
+Компонент общего статуса использует только текущее in-memory состояние Playerok monitor, не запрашивает внешний API и безопасно показывает неизвестное состояние/ошибку. На свежей интеграционной ветке профиль `tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py`: **89 passed**; полный Python 3.12 набор: **2 121 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для обновлённого Draft PR #179 ожидают проверок. По issue #82 PR не объединяется; реальные Playerok/Steam операции не запускались.
+
 ## Повторно проверить рекомендации поставщиков на актуальной интеграции
 
 Сведены вместе ручная конвертация валюты и новая защита рекомендации по подтверждённому остатку: кандидат принимает оба независимых признака, включая `exchange_rate_to_sale` и `availability_confirmed=true` для подтверждённого безлимитного наличия. Добавлен регрессионный сценарий совместного использования. `tests/test_supplier_model.py tests/test_supplier_preview.py`: **112 passed**; полный Python 3.12 набор: **2 118 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Сеть и закупки не использовались; GitHub Actions для обновлённого PR ожидают проверок.
