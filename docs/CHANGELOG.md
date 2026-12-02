@@ -4,7 +4,7 @@
 
 - Ужесточен реестр манифестов: allowlist расширенных прав больше не может разрешить `secrets.read`, `financial.write`, `marketplace.write` и `payments.write`.
 - Добавлены регрессии для каждого опасного права с allowlist override; пользовательские расширенные права по-прежнему проверяются отдельно.
-- Профиль `tests/test_plugin_registry.py tests/test_plugin_preview.py`: **31 passed**; полный Python 3.12 набор: **2 070 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions запускаются после публикации. Код плагинов не импортируется и не запускается.
+- Профиль `tests/test_plugin_registry.py tests/test_plugin_preview.py`: **31 passed**; полный Python 3.12 набор: **2 070 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions на кодовом SHA `ce183e7` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46808648685`, `46808677303`, `46808648622`, `46808677287`, `46808677345`). Код плагинов не импортируется и не запускается.
 - Откат: вернуть прежний allowlist override в `plugin_registry.py`, убрать новые тесты и соответствующую формулировку `PLUGIN_SDK.md`.
 
 ## 2026-12-02 — предварительно сверять версии ключей vault при восстановлении
