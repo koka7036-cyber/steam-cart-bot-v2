@@ -186,6 +186,28 @@ def test_released_reservation_cannot_be_replayed_implicitly(tmp_path):
     assert next_reserve.единицы == ("asset-1",)
 
 
+def test_release_rolls_back_if_reserved_units_do_not_match_reservation(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["asset-1", "asset-2"])
+    reserve = store.зарезервировать(заказ("order-1", quantity=2), "reserve-1", 2)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """UPDATE inventory_units SET state = 'available', reservation_id = NULL,
+                   order_platform = NULL, order_id = NULL WHERE unit_id = 'asset-2'"""
+        )
+
+    with pytest.raises(ОшибкаТорговогоХранилища, match="не совпадает с резервом"):
+        store.освободить_резерв(
+            reserve.идентификатор,
+            подтверждённое_состояние=СостояниеЗаказа.ОТМЕНЁН,
+        )
+
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.СОЗДАН
+    assert store.получить_заказ("Тест", "order-1").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+    assert store.свободные_единицы("steam-set") == ("asset-2",)
+
+
 @pytest.mark.parametrize("status", [None, СостояниеЗаказа.ОПЛАЧЕН, СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА])
 def test_reservation_cannot_be_released_without_confirmed_cancel_or_refund(tmp_path, status):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")

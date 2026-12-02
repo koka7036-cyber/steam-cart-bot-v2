@@ -2220,12 +2220,16 @@ class SQLiteТорговоеХранилище:
                     reserve["order_id"],
                 ),
             )
-            connection.execute(
+            released_units = connection.execute(
                 """UPDATE inventory_units SET state = 'available', reservation_id = NULL,
                        order_platform = NULL, order_id = NULL
                    WHERE reservation_id = ? AND state = 'reserved'""",
                 (safe_id,),
-            )
+            ).rowcount
+            if released_units != reserve["quantity"]:
+                raise ОшибкаТорговогоХранилища(
+                    "Количество освобождённых складских единиц не совпадает с резервом"
+                )
             self._аудит(
                 connection,
                 reserve["order_platform"],
