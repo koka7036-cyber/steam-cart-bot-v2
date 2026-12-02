@@ -3927,13 +3927,16 @@ def handle_playerok_event(event):
         sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
         item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
         review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
+        if record and record.get("platform_status") == "problem_resolved":
+            review += " Спор на площадке закрыт; сделка требует ручной проверки, автовыдача не выполнялась."
         notify_admin(
             f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
             parse_mode="HTML",
         )
-    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem"}:
+    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
         notify_admin(
-            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.",
+            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной."
+            + (" Сделка требует ручной проверки." if record.get("platform_status") == "problem_resolved" else ""),
             parse_mode="HTML",
         )
     if event.get("has_trade_url") and trade_link_result:

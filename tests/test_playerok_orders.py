@@ -718,6 +718,46 @@ def test_mapping_conflict_notifies_admin_once():
     assert "ручн" in bot.send_message.call_args.args[1].lower()
 
 
+@pytest.mark.parametrize("existing_deal", [False, True])
+def test_problem_resolved_notifies_admin_that_manual_review_is_required(existing_deal):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    if existing_deal:
+        upsert_deal(ledger["orders"], deal_id="problem-1", status="PAID", item_id="one", sets=1)
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": lambda _event: True,
+        "нормализовать_playerok_событие": lambda _event: object(),
+        "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
+        "save_playerok_orders": Mock(),
+        "logging": Mock(),
+        "html": html,
+        "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["handle_playerok_event"]({
+        "event_type": "DEAL_PROBLEM_RESOLVED", "deal_id": "problem-1",
+        "status": "problem_resolved", "item_id": "one", "sets": 1,
+    })
+
+    assert ledger["orders"]["problem-1"]["fulfillment_status"] == "manual_review"
+    bot.send_message.assert_called_once()
+    notification = bot.send_message.call_args.args[1]
+    assert "problem_resolved" in notification
+    assert "ручн" in notification.lower()
+
+
 @pytest.mark.parametrize(("platform_status", "fulfillment_status"), [
     ("paid", "awaiting_trade_url"),
     ("paid", "manual_review"),
