@@ -32,7 +32,12 @@ def загрузить_аккаунты(path: str | Path) -> dict[str, Any]:
         steam_id, asf_bot = str(raw.get("steam_id", "")).strip(), str(raw.get("asf_bot", "")).strip()
         if steam_id.isascii() and steam_id.isdigit() and len(steam_id) == 17 and asf_bot and all(c.isalnum() or c in "_-" for c in asf_bot):
             accounts[name] = {"display_name": str(raw.get("display_name", name))[:80], "steam_id": steam_id, "asf_bot": asf_bot}
-    active = data.get("active") if data.get("active") in accounts else next(iter(accounts), None)
+    requested_active = data.get("active")
+    active = (
+        requested_active
+        if isinstance(requested_active, str) and requested_active in accounts
+        else next(iter(accounts), None)
+    )
     return {"active": active, "accounts": accounts}
 
 

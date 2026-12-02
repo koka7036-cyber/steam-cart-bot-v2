@@ -58,6 +58,33 @@ def test_accounts_with_non_ascii_steam_id_digits_are_ignored(tmp_path):
     assert загрузить_аккаунты(path)["accounts"] == {}
 
 
+@pytest.mark.parametrize("active", (["main"], {"name": "main"}))
+def test_unhashable_active_value_falls_back_without_rewriting_config(tmp_path, active):
+    path = tmp_path / "steam_accounts.json"
+    contents = json.dumps({
+        "active": active,
+        "accounts": {
+            "first": {
+                "display_name": "Первый",
+                "steam_id": "76561198000000001",
+                "asf_bot": "first-asf",
+            },
+            "second": {
+                "display_name": "Второй",
+                "steam_id": "76561198000000002",
+                "asf_bot": "second-asf",
+            },
+        },
+    })
+    path.write_text(contents, encoding="utf-8")
+
+    config = загрузить_аккаунты(path)
+
+    assert config["active"] == "first"
+    assert tuple(config["accounts"]) == ("first", "second")
+    assert path.read_text(encoding="utf-8") == contents
+
+
 def test_bot_resolves_only_the_selected_asf_profile_bound_to_configured_steam_id(
     monkeypatch, tmp_path
 ):
