@@ -957,7 +957,7 @@ class SQLiteТорговоеХранилище:
         action = "supplier_delivery_access_allowed" if разрешён else "supplier_delivery_access_denied"
         with self._транзакция(запись=True) as connection:
             row = connection.execute(
-                "SELECT order_platform, order_id, quantity, unit_count FROM reservations WHERE reservation_id = ?",
+                "SELECT order_platform, order_id, quantity FROM reservations WHERE reservation_id = ?",
                 (safe_reserve_id,),
             ).fetchone()
             if row is None:
@@ -976,7 +976,7 @@ class SQLiteТорговоеХранилище:
             raise ValueError("Субъект чтения должен быть безопасным ID адаптера")
         with self._транзакция(запись=True) as connection:
             row = connection.execute(
-                """SELECT r.order_platform, r.order_id, r.quantity
+                """SELECT r.order_platform, r.order_id, r.quantity, r.unit_count
                    FROM reservations r
                    JOIN orders o ON o.platform = r.order_platform AND o.order_id = r.order_id
                    JOIN delivery_attempts d ON d.reservation_id = r.reservation_id
@@ -1007,7 +1007,7 @@ class SQLiteТорговоеХранилище:
         safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
         with self._транзакция() as connection:
             reserve = connection.execute(
-                """SELECT r.order_platform, r.order_id, r.quantity
+                """SELECT r.order_platform, r.order_id, r.quantity, r.unit_count
                    FROM reservations r
                    JOIN orders o ON o.platform = r.order_platform AND o.order_id = r.order_id
                    JOIN delivery_attempts d ON d.reservation_id = r.reservation_id
@@ -1037,7 +1037,7 @@ class SQLiteТорговоеХранилище:
                    ORDER BY units.ordinal""",
                 (safe_reserve_id,),
             ).fetchall()
-        if len(rows) != reserve["quantity"]:
+        if len(rows) != reserve["unit_count"]:
             raise ОшибкаТорговогоХранилища(
                 "Состав или целостность защищённого материала выдачи не подтверждены"
             )
