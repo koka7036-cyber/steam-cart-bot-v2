@@ -5,6 +5,7 @@
 - Сохранены обе стороны кода и тестов при разрешении конфликтов Playerok recovery/outbox, worker lifecycle, миграционного аудита/CLI и fake-магазина. Worker запускается один раз; восстановленный статус записывается в durable JSON outbox и повторно передаётся до подтверждения CAS snapshot.
 - Migration preflight объединяет structural проверки FunPay/Playerok, read-only сравнение SQLite snapshot, asset→unit mapping и изолированную временную репетицию. Одного SQLite snapshot достаточно только для ограниченного сравнения order IDs; полная сверка склада по-прежнему требует явной карты.
 - Профиль конфликтующих участков: 181 passed. Полная регрессия Python 3.12: 2172 passed, 2 skipped. Compileall, pyflakes изменённых модулей/тестов и `git diff --check` прошли.
+- GitHub Actions для head `befcfc54` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46878586304`, `46878586296`, `46878586473`).
 - Изменения остаются в Draft PR #174; `main`, production ledger, credentials, реальные сделки, закупки, Steam offers и выдача не менялись.
 - Откат merge-коммита — отдельный `git revert -m 1 <merge-commit>` в рабочей ветке; `main` не затрагивать.
 

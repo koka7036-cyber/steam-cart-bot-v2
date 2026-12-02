@@ -4,7 +4,7 @@
 
 Разрешены конфликты Playerok inbox worker/recovery, migration audit/CLI, fake-магазина и документов при объединении актуальной интеграционной ветки. В запуске оставлен один worker; runtime использует `run(stop_event)`, а `start/stop` сохраняет совместимый управляемый lifecycle. Восстановленный статус получает JSON outbox receipt и marker повторной синхронизации CAS snapshot. Migration CLI объединяет Playerok preflight, read-only сравнение SQLite snapshot, явную asset→unit карту и временную migration rehearsal.
 
-Профиль конфликтующих участков прошёл **181 тест**; полный Python 3.12 набор — **2172 passed, 2 skipped**. Compileall, pyflakes изменённых модулей/тестов и `git diff --check` прошли. Изменения остаются в Draft PR #174; `main`, runtime ledger, секреты и внешние операции не затрагивались. GitHub CI для обновлённого SHA запускается после push.
+Профиль конфликтующих участков прошёл **181 тест**; полный Python 3.12 набор — **2172 passed, 2 skipped**. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли. GitHub Actions для head `befcfc54` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46878586304`, `46878586296`, `46878586473`). Изменения остаются в Draft PR #174; `main`, runtime ledger, секреты и внешние операции не затрагивались.
 
 ## Повторно проверить рекомендации поставщиков на актуальной интеграции
 
