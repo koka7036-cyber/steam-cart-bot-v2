@@ -1,14 +1,17 @@
 """No-network contract tests for the optional Playerok adapter."""
 import asyncio
+import ast
+import html
 import random
 import sys
 import threading
 import types
+from pathlib import Path
 import pytest
 
 import playerok_monitor
 from playerok_monitor import PlayerokMonitor
-from playerok_orders import load_orders, save_orders, upsert_deal
+from playerok_orders import load_orders, save_orders, upsert_deal, mark_trade_url_received
 from product_model import Product
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
@@ -375,6 +378,78 @@ def test_recovery_retries_terminal_snapshot_relay_after_callback_failure(recover
     assert asyncio.run(retry_monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
     assert accepted == delivered
     assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_callback_outbox_recovery_replays_into_core_and_monitor_clears_marker(tmp_path):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    callback = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    relay_fails_once = {"value": True}
+
+    def enqueue(event):
+        if relay_fails_once["value"]:
+            relay_fails_once["value"] = False
+            return False
+        normalized = нормализовать_playerok_событие(event)
+        if normalized is None:
+            return True
+        store.принять_событие(normalized)
+        return True
+
+    def process(limit):
+        consumer = PlayerokInboxConsumer(
+            store,
+            загрузить_ledger=lambda: load_orders(path, migrate=False),
+            загрузить_каталог=lambda: (product,),
+        )
+        return consumer.обработать(limit)
+
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": path,
+        "playerok_orders_lock": lock,
+        "load_playerok_orders": load_orders,
+        "save_playerok_orders": save_orders,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": enqueue,
+        "_process_playerok_core_inbox": process,
+        "нормализовать_playerok_событие": нормализовать_playerok_событие,
+        "mark_trade_url_received": mark_trade_url_received,
+        "logging": playerok_monitor.logging,
+        "html": html,
+        "bot": types.SimpleNamespace(send_message=lambda *_args, **_kwargs: None),
+    }
+    exec(compile(ast.Module(body=[callback], type_ignores=[]), "bot.py", "exec"), namespace)
+    handle = namespace["handle_playerok_event"]
+    event = {
+        "event_type": "ITEM_PAID", "deal_id": "deal-replay", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    }
+
+    assert handle(event) is False
+    assert load_orders(path)["orders"]["deal-replay"]["core_snapshot_sync_pending"] is True
+
+    monitor = PlayerokMonitor(token="test", recovery_ledger=(path, lock), on_event=handle)
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Закреплённый outbox должен восстановиться без marketplace GET")
+
+    assert asyncio.run(monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
+    record = load_orders(path)["orders"]["deal-replay"]
+    assert record["core_snapshot_sync_pending"] is False
+    assert store.получить_снимок_заказа("Playerok", "deal-replay") is not None
+    assert store.забрать_события(10, источник="Playerok") == ()
 
 
 def test_recovered_terminal_event_reaches_readonly_core_snapshot_without_reservation(tmp_path):

@@ -1,3 +1,9 @@
+## 2026-12-03 — согласовать владельца outbox при recovery Playerok
+
+- Для `is_recovery_sync` обработчик callback оставляет маркер `core_snapshot_sync_pending` monitor-у. Monitor очищает его только после успешного возврата callback и проверки текущей сделки, без двойной записи одного флага.
+- Сквозной тест инъецирует сбой первой записи inbox, повторно запускает monitor recovery без сети и подтверждает read-only snapshot в SQLite и очистку маркера.
+- Playerok профиль (`test_playerok_event_adapter.py`, `test_playerok_orders.py`, `test_playerok_inbox_consumer.py`, `test_playerok_monitor.py`): **110 passed**; полная Python 3.12 регрессия: **2185 passed, 2 skipped**; compileall и `git diff --check` прошли. Изменения используют временные файлы и синтетические данные; real Playerok, выдача и production ledger не используются. Откат — вернуть очистку callback без исключения `is_recovery_sync` и удалить этот тест/запись.
+
 ## 2026-12-03 — восстанавливать Playerok relay после сбоя между хранилищами
 
 - Добавлен write-ahead `core_snapshot_sync_pending` в JSON-ledger до enqueue события в SQLite; флаг снимается только после принятия события и успешной записи ledger. Ошибка enqueue или сохранения очистки оставляет его для повторного безопасного relay.

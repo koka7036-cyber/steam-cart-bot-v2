@@ -3872,7 +3872,9 @@ def handle_playerok_event(event):
             )
         return False
 
-    if core_event is not None and record is not None:
+    # Recovery owns the durable marker while relaying a recovered snapshot;
+    # PlayerokMonitor clears it only after this callback returns successfully.
+    if core_event is not None and record is not None and not event.get("is_recovery_sync"):
         try:
             with playerok_orders_lock:
                 ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)

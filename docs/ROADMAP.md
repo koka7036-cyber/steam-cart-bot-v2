@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обновление 2026-12-03 — согласовать владельца outbox при recovery Playerok
+
+Восстановленное событие несёт `is_recovery_sync`: callback оставляет write-ahead флаг monitor-у; monitor снимает его после успешного возврата и сравнения актуального snapshot. Это устраняет двойную очистку после сбоя enqueue. Сквозная временная проверка проходит путь от отказа callback до SQLite read-only snapshot после повторного relay. Playerok профиль — **110 passed**; полная Python 3.12 регрессия — **2185 passed, 2 skipped**; compileall и `git diff --check` прошли. Production не подключается.
+
 ## Обновление 2026-12-03 — восстанавливать Playerok relay после сбоя между хранилищами
 
 Добавлен JSON outbox-флаг `core_snapshot_sync_pending` вокруг записи минимального события в SQLite inbox. Повторный запуск Playerok monitor уже умеет передать такие снимки в ядро; обработчик теперь оставляет флаг до подтверждённого enqueue и его записи в ledger, включая случай ошибки очистки и гонку с более новым snapshot. Дедупликация учитывает listing ID и допустимое количество без раскрытия их в payload; consumer проверяет полученный digest без доступа к отредактированным полям. Целевой профиль Playerok: 63 passed; полный Python 3.12 набор: 2184 passed, 2 skipped; `compileall` и `git diff --check` прошли. Actions для `bafde045`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли. Этот механизм закрывает потерю relay в промежутке между двумя локальными хранилищами, но не является общей транзакцией и не подключает operational выдачу.

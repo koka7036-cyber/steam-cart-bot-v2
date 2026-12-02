@@ -1,5 +1,11 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — закрепить владение Playerok outbox при восстановлении
+
+Сквозной сценарий «callback не смог записать inbox → monitor восстановил событие → callback записал событие в core» выявил двойное управление флагом `core_snapshot_sync_pending`. Обычный callback очищает флаг после enqueue, а при `is_recovery_sync` оставляет это monitor, который проверяет snapshot и очищает его после успешного callback. Это убирает ложный `RecoveryRecordChanged` при успешно восстановленном relay.
+
+RED до исправления воспроизвёл `RecoveryRecordChanged`; после фикса `tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_inbox_consumer.py tests/test_playerok_monitor.py`: **110 passed**. Полная Python 3.12 регрессия: **2185 passed, 2 skipped**; compileall и `git diff --check` прошли. Используются только временный JSON, SQLite и синтетическая сделка; marketplace GET, Telegram, выдача и production-данные не вызываются. Откат — удалить условие владения маркером и сквозной тест; последствием будет потеря корректной отметки восстановления.
+
 ## 2026-12-03 — восстанавливать Playerok relay после сбоя между хранилищами
 
 Перед записью нормализованного события в SQLite inbox обработчик теперь сохраняет в JSON-ledger флаг `core_snapshot_sync_pending`. Он очищается только после принятия события очередью и успешного сохранения ledger; enqueue или очистка при ошибке оставляют флаг для безопасного повторения после перезапуска. Снимок сравнивается перед очисткой, поэтому старый callback не снимает флаг более нового обновления. Идентификатор события включает проверенные listing ID и число комплектов, но само событие по-прежнему не содержит эти значения.
