@@ -1,5 +1,12 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## Проверки Playerok recovery outbox — 2026-12-02
+
+- Добавлен тест гонки: изменение listing ID во время relay оставляет outbox ожидающим, а повторная доставка отправляет актуальный снимок без повторного GET площадки. Тест `/status` изолирован от файлов общего runtime-каталога, чтобы диагностика не зависела от порядка тестов.
+- Проверки: профиль Playerok/status — 133 passed; после изоляции целевые status/recovery — 106 passed; полная регрессия Python 3.12 — 2 063 passed, 2 skipped; `pyflakes`, `compileall`, `git diff --check` прошли.
+- PR #186 объединён в интеграционную ветку коммитом `a142225`. Post-merge GitHub Actions на этом SHA прошли: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. `main` остаётся на прежнем коммите; production-файлы и торговые операции не затронуты.
+- Откат — удалить race-тест и fake `isfile` настройку вместе с этим блоком и соответствующей записью `docs/TESTING.md`; продуктовый код не менялся.
+
 ## Recovery-события Playerok повторно доставляются в ядро — 2026-12-02
 
 - После read-only восстановления статуса сделки monitor публикует минимальный `DEAL_STATUS_CHANGED` callback в core inbox. В legacy ledger сохраняется `core_snapshot_sync_pending`; при ошибке callback маркер остаётся, и следующий запуск повторяет relay без дополнительного сетевого запроса. После успешного callback запись повторно проверяется под lock, и флаг очищается лишь при совпадении статуса, listing ID и количества.
