@@ -248,6 +248,32 @@ def test_vault_rejects_unknown_format_and_wrong_quantity_without_partial_import(
     assert store.свободные_единицы("digital-key") == ()
 
 
+def test_vault_import_failure_never_exposes_supplier_material_in_errors_or_repr(tmp_path, caplog):
+    secret = "SYNTHETIC-VAULT-SECRET-DO-NOT-LOG"
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store_vault = vault(store)
+
+    class SecretRaisingDecoder:
+        поставщик_id = "LittleFox"
+        товар_поставщика_id = 42
+        схема_id = "fake-secret-error-v1"
+
+        def декодировать(self, данные, количество):
+            raise RuntimeError(f"provider payload contains {secret}")
+
+    with pytest.raises(ОшибкаХранилищаВыдачи) as error:
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=SecretRaisingDecoder(),
+        )
+
+    assert secret not in str(error.value)
+    assert secret not in repr(error.value)
+    assert secret not in caplog.text
+    assert secret.encode("ascii") not in (tmp_path / "trading.sqlite3").read_bytes()
+    assert store.свободные_единицы("digital-key") == ()
+
+
 def test_vault_rejects_decoder_not_bound_to_exact_supplier_product_or_schema(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     store_vault = vault(store)
