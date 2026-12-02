@@ -50,6 +50,17 @@ def панель_funpay(summary: object) -> str:
     if not isinstance(summary, dict):
         return "⚠️ Сводка FunPay недоступна."
 
+    def count(key: str) -> str:
+        value = summary.get(key)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+            or value > 999_999_999
+        ):
+            return "неизвестно"
+        return str(value)
+
     def display(key: str, limit: int, fallback: str) -> str:
         value = summary.get(key)
         text = str(value) if value is not None and value != "" else fallback
@@ -90,14 +101,14 @@ def панель_funpay(summary: object) -> str:
         f"📦 Доступно полных сетов в кэше: <b>{available_display}</b>\n"
         f"{freshness_line}"
         "━━━━━━━━━━━━━━━━━━\n"
-        f"🧾 Всего заказов в журнале: <b>{summary.get('orders', 0)}</b>\n"
-        f"⏳ Ожидают данные: <b>{summary.get('pending', 0)}</b>\n"
-        f"📌 Зарезервировано заказов: <b>{summary.get('reserved', 0)}</b>\n"
-        f"🛡 Требуют проверки: <b>{summary.get('review', 0)}</b>\n"
-        f"📤 Steam-предложений создано: <b>{summary.get('offers_sent', 0)}</b>\n"
-        f"🕒 Ожидают подтверждения ASF: <b>{summary.get('offers_pending_confirmation', 0)}</b>\n"
-        f"✅ Сделки вручную подтверждены: <b>{summary.get('completed', 0)}</b>\n"
-        f"🚫 Отменены: <b>{summary.get('cancelled', 0)}</b>\n"
+        f"🧾 Всего заказов в журнале: <b>{count('orders')}</b>\n"
+        f"⏳ Ожидают данные: <b>{count('pending')}</b>\n"
+        f"📌 Зарезервировано заказов: <b>{count('reserved')}</b>\n"
+        f"🛡 Требуют проверки: <b>{count('review')}</b>\n"
+        f"📤 Steam-предложений создано: <b>{count('offers_sent')}</b>\n"
+        f"🕒 Ожидают подтверждения ASF: <b>{count('offers_pending_confirmation')}</b>\n"
+        f"✅ Сделки вручную подтверждены: <b>{count('completed')}</b>\n"
+        f"🚫 Отменены: <b>{count('cancelled')}</b>\n"
         "━━━━━━━━━━━━━━━━━━\n"
         f"📨 Приём ссылки: <b>{html.escape(mode_label[:120])}</b>\n"
         f"🚦 Автовыдача по чату/текстовому файлу: <b>{'ВКЛЮЧЕНА' if summary.get('auto_delivery') is True else 'ВЫКЛЮЧЕНА'}</b>\n"
