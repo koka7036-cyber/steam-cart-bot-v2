@@ -62,6 +62,27 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
     ) is False
 
 
+def test_consumer_reconciles_initial_sync_as_snapshot_without_operational_order(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ["asset-synthetic"])
+    _queue(store, "existing-open-deal", event_type="INITIAL_SYNC")
+    consumer = _consumer(
+        store,
+        {"existing-open-deal": _record("existing-open-deal")},
+        (_product(),),
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.ручная_проверка, result.отложено) == (1, 1, 0, 0)
+    snapshot = store.получить_снимок_заказа("Playerok", "existing-open-deal")
+    assert snapshot.заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert snapshot.заказ.товар_id == "cards-1"
+    assert store.получить_заказ("Playerok", "existing-open-deal") is None
+    assert store.получить_резерв_заказа("Playerok", "existing-open-deal") is None
+    assert store.свободные_единицы("cards-1") == ("asset-synthetic",)
+
+
 def test_consumer_processes_playerok_receipts_through_injected_task_queue(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)
