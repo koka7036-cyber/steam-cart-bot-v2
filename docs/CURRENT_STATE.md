@@ -1,6 +1,6 @@
 # Текущее состояние проекта
 
-Обновлено: 2026-12-02. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Последний кодовый коммит: `74bd2e62a8e6ffda1502e0d8e95429bd82dd04bf`.
+Обновлено: 2026-12-02. Базовая Playerok-ветка: `playerok-autonomous-development`, Draft PR #176. Текущий срез восстановления всех статусов: `codex/playerok-status-recovery-2026-12-02`, Draft PR #181; последний кодовый коммит `6942a52434f1785dcaf262842d6549b2a271d99a`.
 
 ## Итог
 
@@ -13,7 +13,7 @@ Production-операции не выполнялись. Автовыдача, �
 - Существующие FunPay-обработчики, ledger заказов, Telegram-команды и процесс доставки сохранены.
 - Есть учёт нескольких Steam-аккаунтов, получение/кэширование инвентаря, журнал операций освобождения активов и сверка неопределённых выдач.
 - Playerok использует отдельный ledger с durable inbox/outbox, дедупликацией, ограничениями размера и межпроцессными блокировками.
-- Playerok listener имеет управляемую остановку и повторное подключение; периодическая сверка ограничена 120 сделками за проход и сообщает о неполноте.
+- Playerok listener имеет управляемую остановку и повторное подключение; периодическая сверка без фильтра охватывает все статусы и ограничена 120 сделками за проход. Это позволяет восстановить локальное состояние пропущенного callback для сделок в возвращённых страницах; при наличии следующей страницы монитор сообщает о неполной сверке.
 - Есть блокировка общего runtime-каталога, offline-диагностика, проверка и создание backup, production preflight, миграция администратора и проверки целостности обновления.
 - Telegram содержит существующие панели управления. Отдельных Web Dashboard, общего Internal API, Plugin SDK и Supplier SDK в текущем дереве нет.
 
@@ -27,12 +27,19 @@ Production-операции не выполнялись. Автовыдача, �
 - GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) относится к предыдущему SHA и остаётся историческим красным прогоном (**763 passed, 6 failed, 2 skipped**). Для текущего HEAD `666a92c` run [46772152800](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46772152800) прошёл regression, PowerShell syntax и Playerok SDK smoke.
 - Синтетические проверки Playerok не создают реальные заказы и не подключают Steam для передачи.
 
+## Восстановление пропущенных callback всех статусов
+
+- Сверка вызывает закреплённый `PyPlayerokAPI==1.1.5` с `statuses=None`, чтобы получить сделки всех шести документированных SDK статусов, включая `SENT`, `CONFIRMED`, `CONFIRMED_AUTOMATICALLY` и `ROLLED_BACK`.
+- Тест с потерянным callback до записи ledger подтверждает read-only восстановление трёх уже завершённых синтетических сделок. Изменения статусов площадки и выдача не вызываются.
+- Профиль Playerok monitor/orders: 257 passed; полный локальный Python 3.12 regression: **772 passed**. GitHub Actions run [46789623535](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46789623535) прошёл: **770 passed, 2 skipped**, PowerShell syntax и Playerok SDK smoke — PASS.
+- Пагинация остаётся ограниченной пятью страницами; получение данных за пределами 120 сделок не подтверждено и остаётся открытым ограничением.
+
 ## Публикация
 
-- Рабочая ветка: `playerok-autonomous-development`.
-- Draft PR: [#176](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/176), базовая ветка `codex/luna-review-2026-11-27`.
-- Последний кодовый коммит: `74bd2e62a8e6ffda1502e0d8e95429bd82dd04bf`.
-- PR открыт, не объединён. `main` не изменялась этим PR.
+- Базовая ветка Playerok: `playerok-autonomous-development`, Draft PR [#176](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/176), base `codex/luna-review-2026-11-27`.
+- Текущий срез: Draft PR [#181](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/181), ветка `codex/playerok-status-recovery-2026-12-02`, base `playerok-autonomous-development`.
+- Кодовый коммит текущего среза: `6942a52434f1785dcaf262842d6549b2a271d99a`; GitHub Actions run `46789623535` прошёл на head `982a64a23af6c44df715233a7569effdb0dc2775`.
+- Оба PR остаются Draft и не объединены. `main` не изменялась.
 
 ## Критические пробелы до готовности 3.0
 
@@ -41,5 +48,5 @@ Production-операции не выполнялись. Автовыдача, �
 3. Steam/ASF не выделен в полностью отдельный adapter с независимым fake transport.
 4. Локальный полный regression проходит; GitHub Actions нового SHA ещё должен завершиться.
 5. Нет Web Dashboard, общего API, Plugin SDK, Supplier SDK, fake-магазина полного цикла и восстановления backup в регулярном CI.
-6. Не подтверждена полнота пагинации Playerok при более чем 120 открытых сделках.
+6. Не подтверждена полнота пагинации Playerok при более чем 120 сделках любого статуса.
 7. Требуются отдельные документы развёртывания, безопасности, recovery, SDK и анализа сторонних референсов.

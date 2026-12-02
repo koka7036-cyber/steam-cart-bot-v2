@@ -192,6 +192,53 @@ def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, expected)
 
 
+def test_sync_recovers_completed_deals_when_callback_was_lost(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            assert kwargs == {
+                "count": 24,
+                "statuses": None,
+                "direction": "OUT",
+                "after_cursor": None,
+            }
+            return types.SimpleNamespace(
+                deals=[
+                    types.SimpleNamespace(
+                        id="sent-without-callback", status="SENT",
+                        item=types.SimpleNamespace(id="listing-1"),
+                    ),
+                    types.SimpleNamespace(
+                        id="confirmed-without-callback", status="CONFIRMED",
+                        item=types.SimpleNamespace(id="listing-1"),
+                    ),
+                    types.SimpleNamespace(
+                        id="rolled-back-without-callback", status="ROLLED_BACK",
+                        item=types.SimpleNamespace(id="listing-1"),
+                    ),
+                ],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(
+        token="synthetic",
+        one_set_item_id="listing-1",
+        on_event=events.append,
+    )
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (3, None)
+    assert [(event["deal_id"], event["status"]) for event in events] == [
+        ("sent-without-callback", "sent"),
+        ("confirmed-without-callback", "confirmed"),
+        ("rolled-back-without-callback", "rolled_back"),
+    ]
+    assert all(event["is_initial_sync"] is True for event in events)
+
+
 def test_oversized_deal_page_is_rejected_before_dispatch(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")

@@ -389,9 +389,9 @@ class PlayerokMonitor:
             return type(exc).__name__
 
     async def _sync_open_deals(self, account: Any, *, is_initial_sync: bool = True) -> tuple[int, str | None]:
-        """Reconcile existing paid/pending seller deals without marketplace writes."""
+        """Reconcile seller deals of every status without marketplace writes."""
         try:
-            from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
+            from PyPlayerokAPI.types.enums import ItemDealDirections
         except ImportError:
             return 0, "DealStatusTypesUnavailable"
 
@@ -405,7 +405,9 @@ class PlayerokMonitor:
             for _ in range(5):
                 page = await account.get_deals(
                     count=_SYNC_PAGE_SIZE,
-                    statuses=[ItemDealStatuses.PAID, ItemDealStatuses.PENDING],
+                    # No status filter also recovers deals whose terminal callback
+                    # was lost before the local ledger recorded them.
+                    statuses=None,
                     direction=ItemDealDirections.OUT,
                     after_cursor=cursor,
                 )
