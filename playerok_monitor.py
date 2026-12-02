@@ -330,6 +330,7 @@ class PlayerokMonitor:
             return 0, "DealStatusTypesUnavailable"
 
         seen_ids = set()
+        seen_cursors = set()
         scanned = 0
         cursor = None
         try:
@@ -389,8 +390,14 @@ class PlayerokMonitor:
                 if not has_next:
                     return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
-                if not next_cursor or next_cursor == cursor:
+                if (
+                    not isinstance(next_cursor, str)
+                    or not next_cursor
+                    or next_cursor == cursor
+                    or next_cursor in seen_cursors
+                ):
                     return scanned, "IncompletePagination"
+                seen_cursors.add(next_cursor)
                 cursor = next_cursor
             return scanned, "SyncPageLimitReached"
         except Exception as exc:

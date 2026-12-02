@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обновление 2026-12-03 — отклонять циклы курсора Playerok
+
+Начальная синхронизация теперь обнаруживает повтор любого уже использованного cursor до достижения общего лимита страниц и закрывается как `IncompletePagination`. Fake-сценарий A → B → A проходит в профиле `tests/test_playerok_monitor.py`: **48 passed**; полная Python 3.12 регрессия: **2186 passed, 2 skipped**; compileall и `git diff --check` прошли. GitHub Actions для этого среза ещё не выполнялись. Это укрепляет обработку некорректного ответа пагинации, но не доказывает полноту API-выборки при пропавшем callback и не снимает известные ограничения восстановления.
+
 ## Обновление 2026-12-03 — согласовать владельца outbox при recovery Playerok
 
 Восстановленное событие несёт `is_recovery_sync`: callback оставляет write-ahead флаг monitor-у; monitor снимает его после успешного возврата и сравнения актуального snapshot. Это устраняет двойную очистку после сбоя enqueue. Сквозная временная проверка проходит путь от отказа callback до SQLite read-only snapshot после повторного relay. Playerok профиль — **110 passed**; полная Python 3.12 регрессия — **2185 passed, 2 skipped**; compileall и `git diff --check` прошли. Production не подключается.

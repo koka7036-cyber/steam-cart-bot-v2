@@ -14,7 +14,7 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_inbox_consumer.py tests/test_playerok_monitor.py
 ```
 
-Профиль проверяет Playerok ledger, повторные события, восстановление после перезапуска, сохранение события при отказе Telegram, write-ahead outbox-маркер, восстановление при ошибках enqueue/очистки, защиту маркера от более нового callback и дедупликацию по статусу, listing ID и количеству. Отдельный сквозной сценарий использует временный JSON ledger, временную SQLite, callback и monitor recovery: после первого отказа enqueue повторное событие проходит в read-only snapshot, а маркер очищает только monitor. Проверяется и consumer с отредактированным payload. Используются синтетические события; внешние сделки и выдача не выполняются.
+Профиль проверяет Playerok ledger, повторные события, восстановление после перезапуска, сохранение события при отказе Telegram, write-ahead outbox-маркер, восстановление при ошибках enqueue/очистки, защиту маркера от более нового callback и дедупликацию по статусу, listing ID и количеству. Начальная синхронизация также проверяет, что цикл уже использованных pagination cursors (A → B → A) останавливается как `IncompletePagination`, не ожидая лимита страниц. Отдельный сквозной сценарий использует временный JSON ledger, временную SQLite, callback и monitor recovery: после первого отказа enqueue повторное событие проходит в read-only snapshot, а маркер очищает только monitor. Проверяется и consumer с отредактированным payload. Используются синтетические события; внешние сделки и выдача не выполняются.
 
 ## Привязка ASF-профиля к Steam web-сессии
 

@@ -200,6 +200,25 @@ def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "SyncPageLimitReached")
 
 
+def test_sync_rejects_cursor_cycle_before_page_limit(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursors.append(kwargs["after_cursor"])
+            next_cursor = {None: "cursor-a", "cursor-a": "cursor-b", "cursor-b": "cursor-a"}[kwargs["after_cursor"]]
+            return types.SimpleNamespace(
+                deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=next_cursor)
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "IncompletePagination")
+    assert cursors == [None, "cursor-a", "cursor-b"]
+
+
 def test_sync_times_out_when_playerok_read_request_stalls(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
