@@ -1,5 +1,11 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — объединять многопрофильные inventory snapshots с owner-aware ledger
+
+`проецировать_остатки_снимков()` соединяет полные snapshots `SteamAccountInventoryReader` с безопасным legacy-shaped cache для каждого владельца и применяет общий FunPay/PIN ledger через owner-aware фильтр. Результаты остаются раздельными по SteamID; одинаковый числовой asset ID на другом профиле не вычитается. Повторный owner или некорректный snapshot отклоняется. Это read-only композиция для будущего multi-account routing, не live runtime path и не авторизация резервирования/выдачи.
+
+Projection/reader tests — **26 passed**; полный набор Python 3.12 — **2 220 passed, 2 skipped**. Compileall и `git diff --check` прошли. Реальные Steam API, рабочие файлы, резервирование и Trade Offers не затрагивались. Откат — удалить composer, тесты и эту запись; предыдущая owner-aware проекция останется отдельным модулем.
+
 ## 2026-12-03 — проецировать остатки раздельно по Steam-аккаунтам
 
 Добавлена чистая проекция `проектировать_остаток_аккаунта`: owner-aware резервы, ваучеры и проданные asset ID фильтруются только в snapshot соответствующего аккаунта. Новые завершённые резервы сохраняют `consumed_steamid64`, а безопасная очистка FunPay ledger переносит сопоставимые tombstone в `consumed_asset_ids_by_steamid`. Старый плоский список принимается лишь когда его ID полностью покрыты owner-map; legacy записи без владельца продолжают сохраняться, но блокируют account-aware проекцию. Проекция пока не подключена к runtime складу, поэтому multi-account резервирование/выдача не готово.

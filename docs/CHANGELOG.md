@@ -1,3 +1,9 @@
+## 2026-12-03 — проецировать пакет Steam-снимков с общей owner-aware историей
+
+- Добавлен read-only composer для полного набора snapshots: он строит отдельные cache-shaped остатки по профилям и применяет общий заказной ledger с проверкой SteamID владельца. Повторный owner отклоняется.
+- Composer не записывает кэш и не резервирует/выдаёт товар; runtime остаётся single-account.
+- Composer/reader tests — **26 passed**; полный набор Python 3.12 — **2 220 passed, 2 skipped**. Compileall и `git diff --check` прошли. Откат — удалить composer, тесты и соответствующую запись документации.
+
 ## 2026-12-03 — учитывать Steam asset ID в пределах владельца
 
 - Добавлена проверяемая проекция остатков одного Steam-профиля: одинаковые числовые asset ID другого профиля больше не должны интерпретироваться как его резерв. Ownerless legacy reservation/tombstone/voucher fail-closed блокируют проекцию.

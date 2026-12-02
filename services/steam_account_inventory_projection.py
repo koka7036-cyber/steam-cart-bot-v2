@@ -213,3 +213,47 @@ def проектировать_остаток_аккаунта(
     filtered["games"] = filtered_games
     filtered["total_cards"] = sum(len(ids) for cards in filtered_games.values() for ids in cards.values())
     return filtered
+
+
+def проецировать_остатки_снимков(
+    snapshots: list[Any] | tuple[Any, ...],
+    updated_at: int | float,
+    orders: Mapping[str, Any] | list[Any] | tuple[Any, ...] | None = None,
+    vouchers: Mapping[str, Any] | None = None,
+    consumed_asset_ids: list[str] | tuple[str, ...] = (),
+    consumed_asset_ids_by_steamid: Mapping[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Compose complete read-only account snapshots with shared ledger views.
+
+    The returned cache-shaped dictionaries remain separate by SteamID64 and
+    no data is written to the runtime cache or any ledger.
+    """
+    from services.steam_account_inventory import (
+        SteamAccountInventorySnapshot,
+        сформировать_кэш_инвентаря,
+    )
+
+    if not isinstance(snapshots, (list, tuple)) or not snapshots:
+        raise ValueError("Нужен непустой набор снимков Steam-инвентаря")
+    result: dict[str, dict[str, Any]] = {}
+    owners: set[str] = set()
+    for snapshot in snapshots:
+        if not isinstance(snapshot, SteamAccountInventorySnapshot):
+            raise ValueError("Набор содержит объект, не являющийся снимком Steam-инвентаря")
+        owner = snapshot.steamid64
+        owner_key = _account(owner)
+        if owner_key is None:
+            raise ValueError("Снимок содержит некорректный SteamID64")
+        if owner_key in owners:
+            raise ValueError("В наборе повторяется владелец Steam-снимка")
+        owners.add(owner_key)
+        cache = сформировать_кэш_инвентаря(snapshot, updated_at)
+        result[owner] = проектировать_остаток_аккаунта(
+            cache,
+            owner,
+            orders=orders,
+            vouchers=vouchers,
+            consumed_asset_ids=consumed_asset_ids,
+            consumed_asset_ids_by_steamid=consumed_asset_ids_by_steamid,
+        )
+    return result

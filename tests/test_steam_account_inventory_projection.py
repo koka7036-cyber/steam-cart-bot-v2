@@ -3,6 +3,8 @@ from copy import deepcopy
 import pytest
 
 from services.steam_account_inventory_projection import проектировать_остаток_аккаунта
+from services.steam_account_inventory_projection import проецировать_остатки_снимков
+from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
 
 
 STEAM_ID_A = "76561197960265729"
@@ -144,3 +146,32 @@ def test_projection_fails_closed_on_invalid_inputs(cache, owner, orders, voucher
     assert filtered["total_cards"] == 0
     assert all(not assets for cards in filtered["games"].values() for assets in cards.values())
     assert cache == before
+
+
+def test_projection_composes_multiple_read_only_steam_snapshots_with_shared_ledgers():
+    snapshots = (
+        SteamAccountInventorySnapshot(STEAM_ID_A, (
+            SteamInventoryCard(f"steam-card:v1:{STEAM_ID_A}:1001", "1001", "Игра", "Карта"),
+            SteamInventoryCard(f"steam-card:v1:{STEAM_ID_A}:1002", "1002", "Игра", "Карта"),
+        )),
+        SteamAccountInventorySnapshot(STEAM_ID_B, (
+            SteamInventoryCard(f"steam-card:v1:{STEAM_ID_B}:1001", "1001", "Игра", "Карта"),
+        )),
+    )
+    orders = {"order-b": {
+        "status": "delivery_uncertain",
+        "reservation": {"steamid64": STEAM_ID_B, "asset_ids": ["1001"]},
+    }}
+
+    caches = проецировать_остатки_снимков(snapshots, 123, orders=orders, vouchers={})
+
+    assert tuple(caches) == (STEAM_ID_A, STEAM_ID_B)
+    assert caches[STEAM_ID_A]["games"]["Игра"]["Карта"] == ["1001", "1002"]
+    assert caches[STEAM_ID_B]["games"]["Игра"]["Карта"] == []
+
+
+def test_projection_refuses_duplicate_snapshot_owner():
+    snapshot = SteamAccountInventorySnapshot(STEAM_ID_A, ())
+
+    with pytest.raises(ValueError, match="повтор"):
+        проецировать_остатки_снимков((snapshot, snapshot), 123)
