@@ -48,9 +48,19 @@ def test_чистая_структура_возвращает_агрегаты_�
 
 
 def test_неизвестное_состояние_заказа_закрывает_проверку():
-    отчет = проверить_структуры(_заказы(состояние="unexpected_state"), _инвентарь("12345"))
+    отчет = проверить_структуры(
+        {"orders": {
+            "one": {"status": "completed"},
+            "two": {"status": "delivery_uncertain"},
+            "three": {"status": "BUYER_PRIVATE_STATUS_SENTINEL"},
+        }},
+        _инвентарь("12345"),
+    )
 
     assert "неизвестное_состояние_заказа" in отчет.препятствия
+    assert dict(отчет.состояния_заказов) == {"completed": 1, "delivery_uncertain": 1}
+    assert отчет.заказов_с_неизвестным_состоянием == 1
+    assert "BUYER_PRIVATE_STATUS_SENTINEL" not in json.dumps(asdict(отчет))
 
 
 @pytest.mark.parametrize(("инвентарь", "ожидаемое_препятствие"), [
