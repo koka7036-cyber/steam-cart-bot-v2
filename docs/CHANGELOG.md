@@ -3,7 +3,8 @@
 - Добавлен изолированный маршрутизатор: явный приоритет профилей, свежесть snapshot до 120 секунд, проверка владельца/сессии и точная product-карта по account-scoped `unit_id`; резерв атомарный, без автоматического перехода на другой аккаунт после конфликта.
 - Добавлены тесты выбора профиля, stale snapshot, revalidation сессии, неверного mapping, чужого snapshot и конфликта; модуль добавлен в application manifest Windows updater-а. Runtime не подключён.
 - Метаданные `C:\CardBot` не подтвердили production ledger: обнаружены только два `sqlite-probe.db`; эти файлы не использовались.
-- Проверки: профиль routing/inventory/reservation/updater — **60 passed**; полная регрессия Python 3.12 — **2233 passed, 2 skipped**; целевые pyflakes, compileall и diff-check прошли.
+- Проверки: профиль routing/inventory/reservation/updater — **60 passed**; полная регрессия Python 3.12 локально — **2233 passed, 2 skipped**; целевые pyflakes, compileall, PowerShell integrity/credentials и diff-check прошли. GitHub run **46948932832**: Python 3.11/3.12 — **2235 passed** на каждом, Windows и Playerok SDK smoke — success; CodeQL run **46948931886** — success на `38a5f2e`.
+- Отдельный PR check с именем `CodeQL` всё ещё отображается как queued, хотя workflow `Анализ кода CodeQL` завершился success; status rollup PR пока не зелёный.
 
 ## 2026-12-03 — разрешить ручной запуск полного Python CI
 

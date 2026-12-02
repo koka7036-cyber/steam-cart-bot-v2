@@ -6,7 +6,7 @@
 
 Модуль включён в `update_bot.ps1`, но не подключён к runtime: действующая `SESSION_FILE` и `update_inventory_cache()` остаются однопрофильными, а авторитетный источник product mapping ещё не определён. Тесты используют fake cookies и временную SQLite. Метаданные `C:\CardBot` не подтвердили production ledger: name-filter нашёл только два `dispatcher-preflight-*/sqlite-probe.db`; их содержимое не открывалось и для миграции они не применялись.
 
-Профиль Steam routing/inventory/reservation/updater — **60 passed**; полная регрессия Python 3.12 — **2233 passed, 2 skipped**; целевые pyflakes, compileall и `git diff --check` прошли.
+Профиль Steam routing/inventory/reservation/updater — **60 passed**; полная регрессия Python 3.12 локально — **2233 passed, 2 skipped**; целевые pyflakes, compileall, PowerShell integrity/credential-storage checks и `git diff --check` прошли. GitHub Actions run **46948932832** завершился success: Python 3.11/3.12 — **2235 passed** на каждом, Windows и Playerok SDK smoke прошли. CodeQL workflow run **46948931886** завершился success на `38a5f2e`; однако отдельный PR check `CodeQL` всё ещё находится в состоянии queued.
 
 ## 2026-12-03 — ручной запуск Python CI
 
