@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обновление 2026-12-03 — безопасно оценивать legacy поставочные записи
+
+Добавлен preflight для закрытой копии SQLite: агрегирует защищённые, незашифрованные и неконсистентные receipts, не раскрывая ID/материал. Поддерживает schema v7 и закрывает migration gate при незашифрованных строках. Аудит-профиль — **5 passed**, расширенный migration audit профиль — **48 passed**, полный набор Python 3.12 — **2211 passed, 2 skipped**. CI для этого изменения запускается после push. Это не пере-шифрование, key validation или production cutover.
+
 ## Обновление 2026-12-03 — запретить открытый импорт материала поставщика
 
 Публичный SQLite импорт caller-provided unit ID закрыт, а supplier facade теперь требует decoder и AES-GCM vault. Это устраняет простой путь, который мог записать `delivery_data` в общий склад как plaintext ID. Тесты vault и facade — **33 passed**; полный Python 3.12 набор — **2206 passed, 2 skipped**. Для кода `8861a1350bd9d95c54dcbe301136b865b089b8b2` GitHub Actions Python checks, CodeQL и Dependency Review прошли. Мигрированные legacy строки не изменяются и требуют отдельного audit перед любым production cutover.

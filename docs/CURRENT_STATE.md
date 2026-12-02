@@ -1,5 +1,9 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — read-only preflight legacy-поставок
+
+Добавлены `аудировать_legacy_поставки()` и CLI `scripts/audit_legacy_supplier_imports.py`: explicit closed SQLite snapshot, immutable/read-only подключение, защита от symlink/WAL/SHM, агрегированный отчёт по protected, unprotected и неконсистентным receipts. Запросы возвращают только counts; supplier/order/unit ID, HMAC, ключи и материал не выводятся. Поддерживается schema v7: все её receipts учитываются как незащищённые. Тесты аудита: **5 passed**; расширенный migration audit профиль: **48 passed**; полный набор Python 3.12: **2211 passed, 2 skipped**. База остаётся неизменной. Проверка не подтверждает значение ключей или AEAD, не преобразует legacy-данные и не разрешает cutover. Production данные не использовались.
+
 ## 2026-12-03 — закрыть открытый импорт материалов поставщика
 
 `services.supplier_inventory` теперь принимает только `ЗашифрованноеХранилищеВыдачи` и привязанный decoder; общий публичный `SQLiteТорговоеХранилище.импортировать_поставку()` отказывает, чтобы caller не записал код в `inventory_units` как ID. Миграционный legacy helper переименован приватно и используется только при создании synthetic v7 fixtures. Тесты подтверждают успешный encrypted import, идемпотентный повтор, отказ plaintext обхода и неизменность SQLite/audit при отказе. LittleFox/vault профиль — **33 passed**; полный набор Python 3.12 — **2206 passed, 2 skipped**. GitHub Actions Python checks, CodeQL и Dependency Review прошли для кода `8861a1350bd9d95c54dcbe301136b865b089b8b2`. Legacy v7 данные не удаляются и не перешифровываются; production подключение остаётся выключенным. Откат — не открывать plaintext API снова; для возврата старого поведения требуется отдельный безопасный план миграции.

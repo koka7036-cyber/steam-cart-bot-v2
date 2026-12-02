@@ -72,6 +72,171 @@ class ОтчётСверкиSQLite:
     препятствия: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ОтчётАудитаLegacyПоставок:
+    """Агрегированный аудит supplier receipts без ID и цифрового материала."""
+
+    проверено: bool
+    всего_поставок: int
+    защищённых_поставок: int
+    незащищённых_поставок: int
+    единиц_в_незащищённых_поставках: int
+    неконсистентных_поставок: int
+    препятствия: tuple[str, ...]
+
+
+def аудировать_legacy_поставки(sqlite_snapshot: str | Path) -> ОтчётАудитаLegacyПоставок:
+    """Посчитать защищённые и legacy receipts из закрытой read-only SQLite-копии.
+
+    Метод не читает значения unit ID, supplier ID, order ID, ciphertext или HMAC.
+    Он проверяет структуру/целостность базы и только агрегированные counts. Наличие
+    корректных key ID не доказывает правильность ключей или AEAD ciphertext.
+    """
+    try:
+        db_path = Path(sqlite_snapshot).expanduser()
+        if not db_path.is_absolute():
+            db_path = Path.cwd() / db_path
+        if ".." in db_path.parts:
+            raise ValueError
+        for parent in reversed(db_path.parents):
+            if _ссылка_или_точка_перекрепления(parent.lstat()):
+                raise ValueError
+        path_info = db_path.lstat()
+        if (
+            _ссылка_или_точка_перекрепления(path_info)
+            or not stat.S_ISREG(path_info.st_mode)
+            or path_info.st_size > МАКСИМАЛЬНЫЙ_РАЗМЕР_SQLITE_СНИМКА
+            or path_info.st_size < 16
+        ):
+            raise ValueError
+        resolved = db_path.resolve(strict=True)
+        if resolved != db_path:
+            raise ValueError
+        for sidecar in (Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")):
+            try:
+                sidecar.lstat()
+            except FileNotFoundError:
+                continue
+            raise ValueError
+        with db_path.open("rb") as stream:
+            if stream.read(16) != b"SQLite format 3\x00":
+                raise ValueError
+        if _идентичность_файла(path_info) != _идентичность_файла(db_path.lstat()):
+            raise ValueError
+
+        uri = resolved.as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as connection:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'",
+                )
+            }
+            required = {
+                "supplier_inventory_imports", "supplier_inventory_import_units", "inventory_units",
+            }
+            if not required.issubset(tables):
+                raise ValueError
+            columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(supplier_inventory_imports)",
+                )
+            }
+            base_columns = {"supplier_id", "supplier_order_id", "quantity"}
+            if not base_columns.issubset(columns):
+                raise ValueError
+
+            total = int(connection.execute(
+                "SELECT COUNT(*) FROM supplier_inventory_imports",
+            ).fetchone()[0])
+            protected = 0
+            unprotected = total
+            inconsistent = 0
+            unprotected_units = int(connection.execute(
+                "SELECT COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), 0) "
+                "FROM supplier_inventory_imports",
+            ).fetchone()[0])
+
+            metadata_schema = {"delivery_key_id", "delivery_hmac"}.issubset(columns)
+            protected_schema = metadata_schema and "supplier_delivery_materials" in tables
+            if protected_schema:
+                row = connection.execute(
+                    """SELECT
+                           COUNT(*) AS total,
+                           COALESCE(SUM(CASE WHEN
+                               receipt.delivery_key_id IS NULL AND receipt.delivery_hmac IS NULL
+                               THEN 1 ELSE 0 END), 0) AS unprotected,
+                           COALESCE(SUM(CASE WHEN
+                               (receipt.delivery_key_id IS NOT NULL OR receipt.delivery_hmac IS NOT NULL)
+                               AND (receipt.delivery_key_id IS NULL
+                                    OR receipt.delivery_key_id = ''
+                                    OR receipt.delivery_hmac IS NULL
+                                    OR typeof(receipt.delivery_hmac) != 'blob'
+                                    OR length(receipt.delivery_hmac) != 32
+                                    OR (SELECT COUNT(*) FROM supplier_inventory_import_units link
+                                        WHERE link.supplier_id = receipt.supplier_id
+                                          AND link.supplier_order_id = receipt.supplier_order_id)
+                                       != receipt.quantity
+                                    OR (SELECT COUNT(*) FROM supplier_delivery_materials material
+                                        JOIN supplier_inventory_import_units link
+                                          ON link.unit_id = material.unit_id
+                                        WHERE link.supplier_id = receipt.supplier_id
+                                          AND link.supplier_order_id = receipt.supplier_order_id
+                                          AND material.key_id = receipt.delivery_key_id)
+                                       != receipt.quantity)
+                               THEN 1 ELSE 0 END), 0) AS inconsistent,
+                           COALESCE(SUM(CASE WHEN
+                               receipt.delivery_key_id IS NULL AND receipt.delivery_hmac IS NULL
+                               AND receipt.quantity > 0 THEN receipt.quantity ELSE 0 END), 0)
+                               AS unprotected_units
+                       FROM supplier_inventory_imports receipt""",
+                ).fetchone()
+                total = int(row[0])
+                unprotected = int(row[1])
+                inconsistent = int(row[2])
+                protected = max(total - unprotected - inconsistent, 0)
+                unprotected_units = int(row[3])
+            elif metadata_schema:
+                row = connection.execute(
+                    """SELECT COUNT(*),
+                              COALESCE(SUM(CASE WHEN delivery_key_id IS NULL
+                                AND delivery_hmac IS NULL THEN 1 ELSE 0 END), 0),
+                              COALESCE(SUM(CASE WHEN delivery_key_id IS NOT NULL
+                                OR delivery_hmac IS NOT NULL THEN 1 ELSE 0 END), 0),
+                              COALESCE(SUM(CASE WHEN delivery_key_id IS NULL
+                                AND delivery_hmac IS NULL AND quantity > 0
+                                THEN quantity ELSE 0 END), 0)
+                       FROM supplier_inventory_imports""",
+                ).fetchone()
+                total = int(row[0])
+                unprotected = int(row[1])
+                inconsistent = int(row[2])
+                unprotected_units = int(row[3])
+                protected = 0
+
+            integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+            foreign_key_error = connection.execute("PRAGMA foreign_key_check").fetchone()
+        if _идентичность_файла(path_info) != _идентичность_файла(db_path.lstat()):
+            raise ValueError
+        blockers: list[str] = []
+        if unprotected:
+            blockers.append("есть_незащищённые_поставки")
+        if inconsistent:
+            blockers.append("неконсистентные_метаданные_поставок")
+        if integrity != "ok":
+            blockers.append("sqlite_snapshot_не_прошёл_quick_check")
+        if foreign_key_error is not None:
+            blockers.append("sqlite_snapshot_нарушает_внешние_ключи")
+        return ОтчётАудитаLegacyПоставок(
+            True, total, protected, unprotected, unprotected_units,
+            inconsistent, tuple(blockers),
+        )
+    except (OSError, sqlite3.Error, ValueError, RuntimeError, TypeError):
+        return ОтчётАудитаLegacyПоставок(
+            False, 0, 0, 0, 0, 0,
+            ("sqlite_snapshot_недоступен_или_неподдерживаем",),
+        )
+
+
 def сверить_склад_со_sqlite_snapshot(
     заказы: object,
     инвентарь: object,
