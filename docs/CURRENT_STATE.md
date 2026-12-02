@@ -1,4 +1,8 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
+
+## Повторная проверка Steam session guard на актуальной интеграционной ветке
+
+После включения Steam Trade adapter и восстановления тестового магазина `tests/test_steam_session_validation.py tests/test_steam_trade_adapter.py` прошли: **12 passed**. Полный Python 3.12 набор: **2 107 passed, 2 skipped**. Compileall, PowerShell integrity-тест и `git diff --check` прошли. Целевой pyflakes для новых тестов/адаптера чист; в `bot.py` остаются два замечания в строках вне изменения Steam session guard (неиспользуемый импорт и локальная переменная). GitHub Actions для обновлённой ветки ожидают проверки. Сетевые Steam-входы, Trade Offers и реальные операции не выполнялись.
 ## 2026-12-02 — закрыть regression утечки материала в ошибках vault
 
 Добавлен fake-сценарий с уникальным синтетическим цифровым кодом: исключение декодера не раскрывает его через текст/`repr` безопасной ошибки, журнал тестов, SQLite или остаток склада. Production-код не менялся, так как vault уже подавляет исходное исключение декодера. `tests/test_supplier_delivery_vault.py`: 27 passed; полный Python 3.12 набор на актуальной интеграционной базе: 2 099 passed, 2 skipped. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для обновлённого PR ещё не запускались. Реальные поставщики и данные не использовались.

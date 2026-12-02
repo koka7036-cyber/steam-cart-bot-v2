@@ -1,4 +1,8 @@
 # История изменений
+
+## 2026-12-02 — перепроверить Steam session guard на интеграционной базе
+
+- После обновления Steam PR #201 на актуальную интеграционную ветку целевые тесты session validation и Steam Trade adapter: **12 passed**; полный набор Python 3.12: **2 107 passed, 2 skipped**. Compileall, updater integrity и `git diff --check` прошли. GitHub Actions для нового коммита ещё выполняются; реальные Steam-входы и Trade Offers не выполнялись.
 ## 2026-12-02 — выделить Steam Trade adapter ответа
 
 - Добавлен `services/steam_trade_adapter.py`, который объединяет одноразовый HTTP transport и fail-closed классификатор ответа; `bot.py` получает нормализованный исход и сохраняет существующие проверки заказа/резерва/получателя и ASF-подтверждение.

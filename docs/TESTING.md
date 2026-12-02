@@ -269,3 +269,12 @@ SQLite торгового ядра изолирован и не подключё
 - `tests/test_catalog_audit.py` проверяет повтор атомарной замены после временного `PermissionError` и fail-closed поведение при постоянной ошибке.
 - Фокусные тесты аудита и vault: 35 passed; полная регрессия Python 3.12: 2 031 passed, 2 skipped.
 - Эти сценарии используют временные файлы и фиктивные ключи; production база, ключи и данные не открываются.
+
+
+## Повторная регрессия Steam session guard на интеграционной базе — 2026-12-02
+
+- Steam session validation + Trade adapter: 12 passed.
+- Полный `py -3.12 -m pytest -q`: 2 107 passed, 2 skipped.
+- Compileall, `tests/test_update_bot_integrity.ps1` и `git diff --check` прошли.
+- Pyflakes новых тестов и Steam adapter ошибок не выявил; два сообщения `bot.py` относятся к строкам вне изменения session guard.
+- Использованы только локальные fake/mocks; Steam-сессии и торговые операции не запускались.
