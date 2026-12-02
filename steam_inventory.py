@@ -10,6 +10,10 @@ class SteamInventoryPaginationError(RuntimeError):
 class SteamInventoryRateLimitError(RuntimeError):
     """Raised when Steam asks the client to slow down."""
 
+    def __init__(self, message: str, *, retry_after_seconds: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
 
 def collect_inventory_pages(
     fetch_page: Callable[[str | None], dict[str, Any]],

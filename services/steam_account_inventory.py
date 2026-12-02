@@ -3,11 +3,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import math
 from typing import Any
 
 from services.steam_asset_identity import сформировать_идентификатор_единицы
 from services.steam_session_registry import SteamSessionRegistry
-from steam_inventory import SteamInventoryPaginationError, collect_inventory_pages
+from steam_inventory import (
+    SteamInventoryPaginationError,
+    SteamInventoryRateLimitError,
+    collect_inventory_pages,
+    parse_retry_after_seconds,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +57,12 @@ class SteamAccountInventoryReader:
         def fetch(cursor: str | None) -> dict[str, Any]:
             try:
                 return self._fetch_page(session.steamid64, session.cookie, cursor)
+            except SteamInventoryRateLimitError as exc:
+                retry_after = parse_retry_after_seconds(exc.retry_after_seconds)
+                raise SteamInventoryRateLimitError(
+                    f"HTTP 429; retry after {retry_after}",
+                    retry_after_seconds=retry_after,
+                ) from None
             except Exception:
                 raise SteamInventoryPaginationError(
                     "Ошибка чтения страницы Steam-инвентаря; результат отброшен."
@@ -104,3 +116,48 @@ class SteamAccountInventoryReader:
             raise SteamInventoryPaginationError(
                 "Ответ Steam-инвентаря нельзя безопасно преобразовать; результат отброшен."
             ) from None
+
+
+def сформировать_кэш_инвентаря(
+    snapshot: SteamAccountInventorySnapshot,
+    updated_at: int | float,
+) -> dict[str, Any]:
+    """Project a complete account snapshot to the legacy cache with its owner."""
+    if not isinstance(snapshot, SteamAccountInventorySnapshot):
+        raise ValueError("Для кэша требуется полный снимок Steam-инвентаря")
+    if (
+        isinstance(updated_at, bool)
+        or not isinstance(updated_at, (int, float))
+        or not math.isfinite(updated_at)
+    ):
+        raise ValueError("Время снимка Steam-инвентаря задано некорректно")
+    games: dict[str, dict[str, list[str]]] = {}
+    seen_units: set[str] = set()
+    for card in snapshot.cards:
+        if (
+            not isinstance(card, SteamInventoryCard)
+            or not isinstance(card.game_name, str)
+            or not card.game_name
+            or not isinstance(card.card_name, str)
+            or not card.card_name
+            or not isinstance(card.asset_id, str)
+        ):
+            raise ValueError("Снимок Steam содержит некорректную складскую единицу")
+        reference = сформировать_идентификатор_единицы(
+            snapshot.steamid64, card.asset_id,
+        )
+        if card.unit_id != reference or card.unit_id in seen_units:
+            raise ValueError("Снимок Steam содержит некорректную или повторную единицу")
+        seen_units.add(card.unit_id)
+        games.setdefault(card.game_name, {}).setdefault(card.card_name, []).append(card.asset_id)
+    total_cards = sum(
+        len(asset_ids)
+        for cards in games.values()
+        for asset_ids in cards.values()
+    )
+    return {
+        "steamid64": snapshot.steamid64,
+        "updated_at": float(updated_at),
+        "total_cards": total_cards,
+        "games": games,
+    }

@@ -1,9 +1,8 @@
-## 2026-12-02 — читать account-scoped Steam inventory через проверенную сессию
+## 2026-12-03 — привязать runtime Steam cache к профилю
 
-- Добавлен read-only `SteamAccountInventoryReader`: он использует текущую session validation, получает все страницы через внедрённый transport, оставляет только обычные карточки и строит для них unit ID с SteamID64 владельца. Snapshot не содержит cookie и не пишет в общий cache/store.
-- Проверен сквозной fake-путь «валидированная сессия → страницы inventory → account-scoped ID → точный резерв»; профиль registry/inventory/reservation — **22 passed**, compileall, pyflakes и `git diff --check` прошли.
-- GitHub Actions для функционального commit `f2e9fa5`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke и CodeQL/Python — **success**. Внешний отдельный status `CodeQL` остался `queued` без связанного Actions run.
-- Runtime transport и подключения к действующим session/cache файлам нет. Реальный Steam API не вызывался; откат — удалить reader, тесты и записи документации.
+- `update_inventory_cache()` переведён на `SteamAccountInventoryReader`, который получает все страницы через текущую проверенную single-account cookie, оставляет обычные карточки и формирует совместимый JSON-кэш с владельцем `steamid64`. Picker отклоняет кэш без owner или другого профиля до чтения/резервирования asset ID.
+- Steam reader/runtime/picker — **39 passed**. Runtime-тесты используют fake HTTP и синтетическую cookie; реальные сессии, инвентарь и Trade Offers не затрагивались. Legacy cache нужно обновить перед новым резервом.
+- Многопрофильная session routing, owner-scoped order ledger и выдача всё ещё не выполнены. Откат — вернуть прежний парсинг в `update_inventory_cache()`, убрать owner gate и добавленные тесты; существующие session/cache файлы не редактировать вручную.
 
 ## 2026-12-02 — связывать Steam-сессию с точным резервом
 

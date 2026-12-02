@@ -1,10 +1,10 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
-## 2026-12-02 — account-scoped read-only inventory
+## 2026-12-03 — подключить Steam reader к обновлению кэша
 
-`services/steam_account_inventory.py` читает полный многостраничный Steam inventory через внедрённый fetcher и session registry, преобразует только обычные trading cards в account-scoped unit ID. Связанный тестовый путь передаёт эти ID в точный SQLite reservation adapter; другой аккаунт, отсутствующая или отозванная сессия закрывают резервирование. Результат не содержит cookie и не меняет общий cache/store.
+`update_inventory_cache()` теперь использует `SteamAccountInventoryReader` с текущей cookie из `get_steam_session()`, строит кэш из полного снимка и записывает owner `steamid64`. Существующий picker перед резервом проверяет owner; старый кэш без этого поля и кэш другого профиля отклоняются до отбора asset ID. Существующая проверка cookie, сессия на диске и проверка reservation/voucher-состояния сохранены.
 
-Проверки registry/inventory/reservation — **22 passed**; compileall, pyflakes и `git diff --check` прошли. Тесты используют fake API, синтетическую session и временную SQLite. Для функционального commit `f2e9fa5` GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke и CodeQL/Python завершились успешно; отдельный status `CodeQL` остаётся queued без связанного Actions run. Runtime HTTP transport и текущая JSON inventory cache интеграция пока не подключены. Реальный Steam API и Trade Offers не вызывались. Изменения находятся в Draft PR #223. Откат — удалить reader и тесты; схема и рабочие данные не меняются.
+Проверки Steam reader/runtime/picker — **39 passed**. Сценарии используют синтетическую сессию, fake Steam HTTP и существующие AST-тесты; реальный Steam API, файлы сессий, credentials и Trade Offers не вызывались. Перед дальнейшим резервированием старый кэш требуется обновить. Полный regression suite, compileall, pyflakes и `git diff --check` для этого среза ещё предстоит выполнить. Изменения локальные в ветке Draft PR #223 до публикации этого коммита. Откат — вернуть прежний путь парсинга в `update_inventory_cache()`, удалить owner gate и новые регрессии; данные session не меняются.
 
 ## 2026-12-02 — связывать проверенную Steam-сессию с точным резервом
 

@@ -34,9 +34,13 @@ from supplier_preview import build_supplier_catalog_preview, build_supplier_impo
 from services.steam_service import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
-    collect_inventory_pages,
     parse_retry_after_seconds,
 )
+from services.steam_account_inventory import (
+    SteamAccountInventoryReader,
+    сформировать_кэш_инвентаря,
+)
+from services.steam_session_registry import SteamSessionRegistry
 from steam_accounts import asf_бот_для_steam_id, загрузить_аккаунты, выбрать_аккаунт
 from services.steam_offer_service import (
     classify_recipient_match,
@@ -2935,24 +2939,33 @@ def update_inventory_cache():
     steam_login_secure, session_error = get_steam_session()
     if not steam_login_secure:
         return None, "Steam-сессия не подтверждена: " + str(session_error or "обнови авторизацию Steam.")
-    session_id = "".join(random.choices("0123456789abcdef", k=24))
-    cookies = {"sessionid": session_id, "Steam_Language": "russian"}
-    if steam_login_secure:
-        cookies["steamLoginSecure"] = steam_login_secure
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
-        "Accept": "application/json",
-        "Referer": f"https://steamcommunity.com/profiles/{STEAM_ID}/inventory/"
-    }
-    url = f"https://steamcommunity.com/inventory/{STEAM_ID}/753/6"
+    session_registry = SteamSessionRegistry(
+        lambda steamid64, cookie: _steam_cookie_matches_configured_profile(cookie, steamid64)
+    )
+    try:
+        session_registry.register(STEAM_ID, steam_login_secure)
+    except ValueError:
+        return None, "Steam-сессия не подтверждена для выбранного профиля."
 
-    def fetch_inventory_page(start_assetid):
+    def fetch_inventory_page(steamid64, cookie, start_assetid):
+        session_id = "".join(random.choices("0123456789abcdef", k=24))
         params = {"l": "russian", "count": 750}
         if start_assetid is not None:
             # A short pause reduces pressure on Steam when the inventory spans pages.
             time.sleep(1)
             params["start_assetid"] = start_assetid
+        cookies = {
+            "sessionid": session_id,
+            "Steam_Language": "russian",
+            "steamLoginSecure": cookie,
+        }
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
+            "Accept": "application/json",
+            "Referer": f"https://steamcommunity.com/profiles/{steamid64}/inventory/",
+        }
+        url = f"https://steamcommunity.com/inventory/{steamid64}/753/6"
         response = requests.get(
             url,
             params=params,
@@ -2962,46 +2975,27 @@ def update_inventory_cache():
         )
         if response.status_code == 429:
             retry_after = parse_retry_after_seconds(response.headers.get("Retry-After"))
-            raise SteamInventoryRateLimitError(f"HTTP 429; retry after {retry_after}")
+            raise SteamInventoryRateLimitError(
+                "Steam вернул ограничение частоты.", retry_after_seconds=retry_after,
+            )
         response.raise_for_status()
         return response.json()
 
     try:
-        assets, descriptions = collect_inventory_pages(fetch_inventory_page)
+        snapshot = SteamAccountInventoryReader(
+            session_registry, fetch_inventory_page,
+        ).получить(STEAM_ID)
+        cache_data = сформировать_кэш_инвентаря(snapshot, time.time())
     except SteamInventoryRateLimitError as exc:
-        retry_after = 120
-        match = re.search(r"retry after (\d+)", str(exc))
-        if match:
-            retry_after = parse_retry_after_seconds(match.group(1))
+        retry_after = parse_retry_after_seconds(exc.retry_after_seconds)
         _set_inventory_cooldown(retry_after)
         return None, f"Steam вернул ограничение частоты. Повтори через {retry_after} сек."
-    except SteamInventoryPaginationError as e:
-        return None, str(e)
-    except Exception as e:
+    except SteamInventoryPaginationError as exc:
+        return None, str(exc)
+    except Exception as exc:
         # Never replace the existing cache with a partial inventory snapshot.
-        logging.warning("Steam inventory refresh failed (%s)", type(e).__name__)
-        return None, f"Ошибка чтения инвентаря ({type(e).__name__})."
-
-    games = {}
-    total_cards = 0
-    for asset in assets:
-        key = f"{asset['classid']}_{asset['instanceid']}"
-        desc = descriptions.get(key, {})
-        tags = desc.get("tags", [])
-        is_card = any(t.get("internal_name") == "item_class_2" for t in tags)
-        is_normal = any(t.get("internal_name") == "cardborder_0" for t in tags)
-        if not (is_card and is_normal):
-            continue
-        total_cards += 1
-        game_name = "Неизвестная игра"
-        for t in tags:
-            if t.get("category") == "Game":
-                game_name = t.get("localized_tag_name", "Неизвестная игра")
-                break
-        card_name = desc.get("market_hash_name", desc.get("name", "Card"))
-        games.setdefault(game_name, {}).setdefault(card_name, []).append(str(asset["assetid"]))
-
-    cache_data = {"updated_at": time.time(), "total_cards": total_cards, "games": games}
+        logging.warning("Steam inventory refresh failed (%s)", type(exc).__name__)
+        return None, f"Ошибка чтения инвентаря ({type(exc).__name__})."
     # Steam keeps items in inventory while a trade offer is pending. Exclude every
     # asset held by a pending/uncertain offer so the next refresh cannot sell it twice.
     try:
@@ -3216,6 +3210,8 @@ def pick_cards_for_sets(sets_needed):
     if not isinstance(sets_needed, int) or isinstance(sets_needed, bool) or sets_needed <= 0:
         return None, None, "Количество сетов должно быть целым положительным числом."
     cache_data = load_json(CACHE_FILE, {})
+    if not isinstance(cache_data, dict) or cache_data.get("steamid64") != STEAM_ID:
+        return None, None, "Кэш склада не привязан к текущему Steam-профилю; обнови склад перед выдачей."
     try:
         count_available_sets(cache_data)
     except (AttributeError, TypeError, ValueError):

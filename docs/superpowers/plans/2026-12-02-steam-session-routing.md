@@ -63,3 +63,17 @@
 - [x] Реализовать read-only reader поверх общего fail-closed paginator; shared store/cache не меняется.
 - [x] Профиль registry/inventory/reservation — **22 passed**, compileall, pyflakes и diff-check прошли.
 - [x] Обновить документы; live runtime transport ещё не подключён.
+
+
+### Task 4: Подключить account-scoped reader к текущему runtime cache
+
+**Files:** `bot.py`, `steam_inventory.py`, `services/steam_account_inventory.py`, `tests/test_steam_inventory.py`, `tests/test_steam_account_inventory.py`, `tests/test_pin_delivery.py`, `update_bot.ps1`, `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/ROADMAP.md`, `docs/CURRENT_STATE.md`, `docs/CHANGELOG.md`.
+
+- [x] Сначала добавить synthetic runtime regression: текущая подтверждённая сессия → account-bound fetcher → полный кэш с owner.
+- [x] Заменить дублирующий парсер runtime на `SteamAccountInventoryReader`; сохранить защиту от частичного снимка и reservation/voucher-проверку перед записью.
+- [x] Добавить `steamid64` в JSON cache и блокировать reserve picker для кэша без владельца или чужого профиля.
+- [x] Не менять session format, credentials, реальную авторизацию и сетевые побочные эффекты; runtime endpoint остаётся только GET.
+- [x] Выполнить целевой профиль — **39 passed**, полный Python 3.12 regression — **2193 passed, 2 skipped**; `compileall` и `git diff --check` прошли. `pyflakes` и `ruff` в текущем окружении отсутствуют.
+- [ ] Обновить GitHub Draft PR после проверенного commit.
+
+**Совместимость/откат:** существующий кэш без поля `steamid64` намеренно не допускается к новому резервированию; его нужно обновить штатным read-only обновлением склада. Откат кода не требует изменения файлов сессии; старый runtime до отката должен использовать совместимый cache reader. Автовыдача остаётся выключенной.

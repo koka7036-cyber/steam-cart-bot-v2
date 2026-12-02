@@ -3,7 +3,10 @@ import pytest
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
 from services.steam_session_registry import SteamSessionRegistry
-from services.steam_account_inventory import SteamAccountInventoryReader
+from services.steam_account_inventory import (
+    SteamAccountInventoryReader,
+    сформировать_кэш_инвентаря,
+)
 from services.trading_core import Заказ, СостояниеЗаказа
 from steam_inventory import SteamInventoryPaginationError
 
@@ -146,3 +149,27 @@ def test_read_inventory_to_exact_reservation_keeps_selected_account_binding(tmp_
         reservation, registry, STEAM_ID,
     ) == tuple(card.asset_id for card in snapshot.cards)
     assert store.проверить_целостность().здорово
+
+
+def test_snapshot_cache_conversion_keeps_profile_and_preserves_every_card():
+    registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    registry.register(STEAM_ID, COOKIE)
+    page = {
+        "success": 1,
+        "assets": [_asset(str(asset_id), str(index + 1)) for index, asset_id in enumerate(range(4001, 4006))],
+        "descriptions": [
+            _description(str(index + 1), name=f"Card {index + 1}")
+            for index in range(5)
+        ],
+        "more_items": 0,
+    }
+    snapshot = SteamAccountInventoryReader(registry, lambda *_args: page).получить(STEAM_ID)
+
+    cache = сформировать_кэш_инвентаря(snapshot, updated_at=123.5)
+
+    assert cache["steamid64"] == STEAM_ID
+    assert cache["updated_at"] == 123.5
+    assert cache["total_cards"] == 5
+    assert cache["games"]["Test Game"] == {
+        f"Card {index}": [str(4000 + index)] for index in range(1, 6)
+    }

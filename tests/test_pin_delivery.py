@@ -83,6 +83,7 @@ def test_pin_delivery_saves_recounted_total_cards():
         and node.name in {"_execute_delivery_locked", "_safe_delivery_games_summary", "pick_cards_for_sets", "count_available_sets"}
     ]
     initial_cache = {
+        "steamid64": "76561197960265729",
         "total_cards": 10,
         "games": {"Game": {f"Card {i}": [str(i), str(i + 5)] for i in range(5)}},
     }
@@ -109,6 +110,7 @@ def test_pin_delivery_saves_recounted_total_cards():
         "pending_customer_codes": {},
         "DB_FILE": "db.json",
         "CACHE_FILE": "cache.json",
+        "STEAM_ID": "76561197960265729",
         "redact_text": lambda text: text,
         "compact_funpay_text": lambda text, max_chars: text[:max_chars],
     }

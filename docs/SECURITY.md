@@ -1,8 +1,8 @@
 # Безопасность
 
-Новый `SteamSessionRegistry` хранит cookie только в оперативной памяти и требует внедрённую повторную проверку при каждом чтении. Account-aware методы `SteamInventoryReservationAdapter` требуют такой реестр для точного резерва и чтения asset ID. Они не подключены к runtime и не меняют файлы сессий; live inventory, FunPay reservation и Trade Offer остаются однопрофильными, пока не будут связываться с владельцем SteamID64.
+`SteamSessionRegistry` хранит cookie только в оперативной памяти и требует внедрённую повторную проверку при каждом чтении. `update_inventory_cache()` передаёт в него cookie, возвращённую существующим `get_steam_session()`, и использует account-aware reader для read-only загрузки. Кэш получает `steamid64`; picker отказывает для старого кэша без владельца и для кэша другого профиля. Файлы сессий не меняются. Резерв и Steam выдача остаются однопрофильными.
 
-`SteamAccountInventoryReader` передаёт cookie только fetcher-у после проверки реестром; результат snapshot содержит account-scoped ID, но не cookie. Ошибки fetcher-а и преобразования не возвращают сырые сообщения, чтобы не раскрыть секрет. Reader не пишет в runtime cache/store и не отправляет изменяющие Steam запросы.
+`SteamAccountInventoryReader` передаёт cookie только fetcher-у после проверки реестром; результат snapshot содержит account-scoped ID, но не cookie. Ошибки fetcher-а и преобразования не возвращают сырые сообщения, чтобы не раскрыть секрет. Сам reader не пишет в cache/store и не отправляет изменяющие Steam запросы. Отдельная runtime-обвязка `update_inventory_cache()` преобразует только полный снимок, сохраняет его через существующую проверку reservation/voucher-состояния и не заменяет кэш при ошибке.
 
 ## Обязательные инварианты
 
