@@ -39,7 +39,7 @@ py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py
 py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py
 ```
 
-Профиль проверяет пересчёт себестоимости в валюту продажи по указанному оператором курсу, его отображение, влияние на Pareto-доминирование и отказ при отсутствующем/некорректном курсе. Сеть и закупки не используются. Текущий результат: **107 passed**; полный набор Python 3.12: **2 091 passed, 2 skipped**. CI для незапушенной ветки ещё не запускался.
+Профиль проверяет пересчёт себестоимости в валюту продажи по указанному оператором курсу, его отображение, влияние на Pareto-доминирование и отказ при отсутствующем/некорректном курсе. Сеть и закупки не используются. Текущий результат: **107 passed**; полный набор Python 3.12: **2 091 passed, 2 skipped**. Для кода `c4bc5a3` GitHub Actions прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
 
 ## GitHub Security CI — 2026-12-01
 
