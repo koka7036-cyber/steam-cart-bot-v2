@@ -43,15 +43,12 @@
 - Тесты: account/inventory/Steam adapter profile — **56 passed**; полный Python 3.12 набор — **2 136 passed, 2 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для PR #215: Python 3.11/3.12, CodeQL, Dependency Review, PowerShell и Playerok smoke — **pass**.
 - Helper не подключён к runtime/SQLite, не вызывает API и не меняет сессии или выдачу. Откат — удалить `services/steam_asset_identity.py`, его тест и ссылки в архитектуре/текущем состоянии.
 
-## 2026-12-02 — обновить Draft PR #174 на интеграционную базу
+## 2026-12-02 — обновить Draft PR #174 на актуальную интеграцию
 
-- Сохранены обе стороны кода и тестов при разрешении конфликтов Playerok recovery/outbox, worker lifecycle, миграционного аудита/CLI и fake-магазина. Worker запускается один раз; восстановленный статус записывается в durable JSON outbox и повторно передаётся до подтверждения CAS snapshot.
-- Migration preflight объединяет structural проверки FunPay/Playerok, read-only сравнение SQLite snapshot, asset→unit mapping и изолированную временную репетицию. Одного SQLite snapshot достаточно только для ограниченного сравнения order IDs; полная сверка склада по-прежнему требует явной карты.
-- Профиль конфликтующих участков: 181 passed. Полная регрессия Python 3.12: 2172 passed, 2 skipped. Compileall, pyflakes изменённых модулей/тестов и `git diff --check` прошли.
-- GitHub Actions для head `befcfc54` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46878586304`, `46878586296`, `46878586473`).
-- Изменения остаются в Draft PR #174; `main`, production ledger, credentials, реальные сделки, закупки, Steam offers и выдача не менялись.
-- Откат merge-коммита — отдельный `git revert -m 1 <merge-commit>` в рабочей ветке; `main` не затрагивать.
-
+- Merge-коммит `a7f98e2` обновляет Playerok inbox worker/recovery поверх PR #220 и #219; migration audit CLI объединяет Playerok ledger, read-only SQLite snapshot и явно подтверждаемый staging export.
+- Связанный профиль — **315 passed**; полный Python 3.12 — **2224 passed, 2 skipped**. Compileall, целевой pyflakes изменённых модулей и `git diff --check` прошли.
+- GitHub Actions head `a7f98e2`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **pass** (runs `46910901849`, `46910916449`, CodeQL `46910916899`).
+- PR остаётся Draft и не объединяется согласно Issue #82. Runtime, ledger, секреты, рабочие данные и внешние операции не затрагивались.
 ## 2026-12-02 — Обновить Draft PR #174 поверх интеграционной базы
 
 - Ветка Playerok inbox worker обновлена merge-коммитом базы `91604541028182cab39a4def889b1837091e39d1` без force-push; документационные конфликты разрешены с сохранением обеих записей.

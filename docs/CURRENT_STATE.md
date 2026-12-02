@@ -1,11 +1,10 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
-## 2026-12-02 — обновить Draft PR #174 на интеграционную базу
+## 2026-12-02 — обновить Draft PR #174 на актуальную интеграцию
 
-Разрешены конфликты Playerok inbox worker/recovery, migration audit/CLI, fake-магазина и документов при объединении актуальной интеграционной ветки. В запуске оставлен один worker; runtime использует `run(stop_event)`, а `start/stop` сохраняет совместимый управляемый lifecycle. Восстановленный статус получает JSON outbox receipt и marker повторной синхронизации CAS snapshot. Migration CLI объединяет Playerok preflight, read-only сравнение SQLite snapshot, явную asset→unit карту и временную migration rehearsal.
+PR #174 обновлён merge-коммитом `a7f98e2` поверх интеграции с PR #220 и #219. Сохранены Playerok inbox worker/recovery, CAS и gated paid-order ingest; migration audit CLI объединяет Playerok ledger, read-only SQLite snapshot и явный staging export. Конфликты ограничились документацией и аудит CLI; оставлен один управляемый worker, а совместимый `start/stop` lifecycle сохранён.
 
-Профиль конфликтующих участков прошёл **181 тест**; полный Python 3.12 набор — **2172 passed, 2 skipped**. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли. GitHub Actions для head `befcfc54` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46878586304`, `46878586296`, `46878586473`). Изменения остаются в Draft PR #174; `main`, runtime ledger, секреты и внешние операции не затрагивались.
-
+Проверки актуального head: связанный Playerok/SQLite/fake-магазин/migration набор — **315 passed**; полный Python 3.12 набор — **2224 passed, 2 skipped**; compileall, целевой pyflakes изменённых модулей и `git diff --check` прошли. GitHub Actions для head `a7f98e2` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46910901849`, `46910916449`, CodeQL `46910916899`). PR остаётся Draft и не объединяется согласно Issue #82. `main`, runtime ledger, секреты, реальные Playerok/Steam операции и выдача не затрагивались.
 ## 2026-12-02 — сохранять проверенную staging-копию миграции по подтверждению
 
 Staging-репетиция legacy FunPay/Steam получила отдельный режим постоянного экспорта. CLI требует полную явную `--migration-map`, новый абсолютный `.sqlite3`-путь и `--staging-confirmed`; исходные файлы нельзя указать как назначение. Сервис сначала строит базу во временном каталоге рядом с назначением, проверяет SQLite integrity и счётчики, затем атомарно публикует hard link без перезаписи. Существующее назначение, SQLite sidecar, symlink/reparse path, относительный путь, неподходящее расширение и ошибка публикации закрывают экспорт. По умолчанию прежний временный dry run не меняется. Результат неизменно содержит `production_ready=false` и не подключается к runtime.
