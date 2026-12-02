@@ -67,14 +67,18 @@ jobs:
           python - <<'PY'
           import inspect
           from PyPlayerokAPI.account import AccountClient
+          from PyPlayerokAPI.models.item import ItemDealList
           from PyPlayerokAPI.stream import PlayerokAccountListener
           from PyPlayerokAPI.stream.events.router import PlayerokRouter
           assert callable(AccountClient)
           assert inspect.iscoroutinefunction(PlayerokAccountListener.start)
           assert inspect.iscoroutinefunction(AccountClient.get_deals)
-          assert {"count", "statuses", "direction", "after_cursor"}.issubset(
-              inspect.signature(AccountClient.get_deals).parameters
-          )
+          deal_signature = inspect.signature(AccountClient.get_deals)
+          assert {"count", "statuses", "direction", "after_cursor"}.issubset(deal_signature.parameters)
+          assert deal_signature.parameters["count"].default == 24
+          deal_fields = ItemDealList.model_fields
+          assert {"deals", "page_info", "total_count"}.issubset(deal_fields)
+          assert deal_fields["total_count"].alias == "totalCount"
           required_routes = {
               "on_item_paid",
               "on_new_deal",

@@ -2,6 +2,10 @@
 
 Обновлено: 2026-12-02. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Последний кодовый коммит: `74bd2e62a8e6ffda1502e0d8e95429bd82dd04bf`.
 
+## Контракт установленного Playerok SDK — 2026-12-02
+
+Проверен именно закреплённый в `requirements-playerok.txt` `PyPlayerokAPI==1.1.5` (проект [`kekch127/PyPlayerokAPI`, тег `00da342`](https://github.com/kekch127/PyPlayerokAPI/tree/00da3420d86c00ec46d570ed6a8b77c8834a5a42)), а не одноимённая библиотека из внешнего списка ссылок. [`get_deals()`](https://github.com/kekch127/PyPlayerokAPI/blob/00da3420d86c00ec46d570ed6a8b77c8834a5a42/PyPlayerokAPI/account/deals.py) принимает cursor `after_cursor` и документирует максимум 24 сделки на страницу; [`ItemDealList`](https://github.com/kekch127/PyPlayerokAPI/blob/00da3420d86c00ec46d570ed6a8b77c8834a5a42/PyPlayerokAPI/models/item.py) содержит `deals`, `page_info` и `total_count` с JSON alias `totalCount`. CI SDK smoke теперь проверяет эти поля и дефолтный размер страницы без сетевых вызовов. Тот же smoke на временной установке exact package прошёл; профиль Playerok/preflight — **284 passed**. Пять страниц/120 сделок за проход остаются жёстким пределом, после которого сверка сообщает `SyncPageLimitReached`; увеличивать его нельзя без оценки лимитов платформы и нагрузки. В исходном репозитории пакета нет файла `LICENSE`, хотя [PyPI wheel metadata](https://pypi.org/project/PyPlayerokAPI/1.1.5/) помечает лицензионный classifier MIT; сторонний код не копировался, закреплённая зависимость не менялась. CI нового SHA ещё ожидается.
+
 ## Итог
 
 Steam Cart Bot 3.0 **не готов**. Ветка содержит набор действующих компонентов Steam Cart Bot v2 и отдельные улучшения безопасного read-only мониторинга Playerok. Общий торговый движок, единый склад FunPay/Playerok и целевые веб-/плагин-/поставщик-интерфейсы ещё не реализованы.

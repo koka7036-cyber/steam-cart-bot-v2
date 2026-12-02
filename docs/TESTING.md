@@ -30,6 +30,10 @@ git diff --check
 
 GitHub Actions workflow `Python checks` дополнительно проверяет синтаксис deployment PowerShell, локальные PowerShell regression-тесты и контракты установленного Playerok SDK. Эти проверки не являются тестом доступности production API.
 
+SDK smoke устанавливает только закреплённый optional `PyPlayerokAPI==1.1.5` и проверяет сигнатуру `get_deals`, размер страницы по умолчанию и модель `ItemDealList.total_count`/alias `totalCount`. Сетевые запросы и авторизация в этом smoke не выполняются.
+
+Проверка 2026-12-02: SDK smoke на временной установке точной версии — PASS; целевой профиль Playerok/preflight — **284 passed**. Для нового commit GitHub Actions ещё не запускались.
+
 ## Последние проверенные результаты
 
 На кодовом коммите `1744bf217da98a42d1b0ecbe7156491f3ec720c3` целевые Playerok/preflight-тесты на Python 3.12 прошли: **284 passed**. Исторический полный локальный прогон выявил шесть ошибок fixture; GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) завершился для старого SHA результатом **763 passed, 6 failed, 2 skipped**.
