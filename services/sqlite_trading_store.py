@@ -957,7 +957,7 @@ class SQLiteТорговоеХранилище:
         action = "supplier_delivery_access_allowed" if разрешён else "supplier_delivery_access_denied"
         with self._транзакция(запись=True) as connection:
             row = connection.execute(
-                "SELECT order_platform, order_id, quantity FROM reservations WHERE reservation_id = ?",
+                "SELECT order_platform, order_id, quantity, unit_count FROM reservations WHERE reservation_id = ?",
                 (safe_reserve_id,),
             ).fetchone()
             if row is None:
@@ -2075,7 +2075,7 @@ class SQLiteТорговоеХранилище:
                 action = "delivery_manual_review"
 
             reserve_info = connection.execute(
-                "SELECT quantity, state FROM reservations WHERE reservation_id = ?",
+                "SELECT quantity, unit_count, state FROM reservations WHERE reservation_id = ?",
                 (saved.резерв_id,),
             ).fetchone()
             if reserve_info is None or reserve_info["state"] != "reserved":
@@ -2101,7 +2101,7 @@ class SQLiteТорговоеХранилище:
                 updated_delivery.rowcount != 1
                 or updated_order.rowcount != 1
                 or updated_reserve.rowcount != 1
-                or updated_units.rowcount != reserve_info["quantity"]
+                or updated_units.rowcount != reserve_info["unit_count"]
             ):
                 raise ОшибкаТорговогоХранилища("Состояние заказа или складского резерва расходится с выдачей")
             self._аудит(
@@ -2123,7 +2123,7 @@ class SQLiteТорговоеХранилище:
                 platform, order_id = row["order_platform"], row["order_id"]
                 delivery_id, reserve_id = row["delivery_id"], row["reservation_id"]
                 reserve = connection.execute(
-                    "SELECT quantity, state FROM reservations WHERE reservation_id = ?",
+                    "SELECT quantity, unit_count, state FROM reservations WHERE reservation_id = ?",
                     (reserve_id,),
                 ).fetchone()
                 order = connection.execute(
@@ -2159,7 +2159,7 @@ class SQLiteТорговоеХранилище:
                     updated_delivery.rowcount != 1
                     or updated_order.rowcount != 1
                     or updated_reserve.rowcount != 1
-                    or updated_units.rowcount != reserve["quantity"]
+                    or updated_units.rowcount != reserve["unit_count"]
                 ):
                     raise ОшибкаТорговогоХранилища(
                         "Состояние заказа или складского резерва расходится при восстановлении выдачи"
@@ -2226,7 +2226,7 @@ class SQLiteТорговоеХранилище:
                    WHERE reservation_id = ? AND state = 'reserved'""",
                 (safe_id,),
             ).rowcount
-            if released_units != reserve["quantity"]:
+            if released_units != reserve["unit_count"]:
                 raise ОшибкаТорговогоХранилища(
                     "Количество освобождённых складских единиц не совпадает с резервом"
                 )
