@@ -34,7 +34,7 @@ GitHub Actions workflow `Python checks` дополнительно провер�
 
 Профиль автоматического резервирования: `py -3.12 -m pytest -q tests/test_scheduled_backup.py tests/test_offline_recovery.py tests/test_steam_account_cache.py` — **38 passed**. Набор на синтетических временных каталогах проверяет Playerok ledger в manifest, checksum snapshot, немедленный запуск, повтор после ошибки, безопасную остановку и сохранение прежних резервных копий. Отдельная проверка также подтвердила чтение manifest версии 1.
 
-После интеграции планировщика в `bot.py` и deployment manifest: полный `py -3.12 -m pytest -q` — **777 passed**; `py -3.12 -m compileall -q bot.py scheduled_backup.py offline_recovery.py` и `git diff --check` прошли. Синтаксис `update_bot.ps1` проверен локальным PowerShell parser. GitHub Actions для этой ветки ожидают публикации.
+После интеграции планировщика в `bot.py` и deployment manifest: полный `py -3.12 -m pytest -q` — **777 passed**; `py -3.12 -m compileall -q bot.py scheduled_backup.py offline_recovery.py` и `git diff --check` прошли. Синтаксис `update_bot.ps1` проверен локальным PowerShell parser. GitHub Actions для коммита `4167d8b946fe979b6b67a3ebdb76505ff612e756` прошёл: [run 46775518256](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46775518256).
 
 На кодовом коммите `1744bf217da98a42d1b0ecbe7156491f3ec720c3` целевые Playerok/preflight-тесты на Python 3.12 прошли: **284 passed**. Исторический полный локальный прогон выявил шесть ошибок fixture; GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) завершился для старого SHA результатом **763 passed, 6 failed, 2 skipped**.
 
