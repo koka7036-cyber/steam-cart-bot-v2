@@ -1,5 +1,13 @@
 # Тестирование Steam Cart Bot
 
+## Сравнение и рекомендации поставщиков в DRY RUN
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py
+```
+
+Проверяются расчёт Pareto-вариантов, исключение неизвестного остатка, явное подтверждение `available=null` и отсутствие закупки/оплаты/изменения склада.
+
 ## Read-only сверка legacy-склада с SQLite-копией
 
 ```powershell
