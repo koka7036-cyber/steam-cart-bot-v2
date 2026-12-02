@@ -7,10 +7,8 @@
 
 - Общий read-only snapshot теперь включает Playerok в Telegram `/status`, кнопку проверки состояния и Web Dashboard. Состояние читается из памяти уже существующего monitor; никакие сетевые вызовы и обращения к секретам не добавлены.
 - `listening` отображается как успешное состояние, `connecting`/`stopped` — предупреждение, `error`/`missing_dependency` — ошибка, отсутствующий или неизвестный статус — неизвестное состояние. Сырой текст ошибки SDK не включается в снимок.
-- Проверки: `tests/test_system_status.py`, `tests/test_panel_status_commands.py`, `tests/test_web_dashboard_status.py` — 87 passed; полный Python 3.12 набор — 2 032 passed, 2 skipped; `compileall` и `git diff --check` прошли.
+- Проверки: `tests/test_system_status.py`, `tests/test_panel_status_commands.py`, `tests/test_web_dashboard_status.py` — 87 passed; полная Python 3.12 регрессия после обновления кода поверх интеграционной базы — 2 036 passed, 2 skipped. После этого в ветку вошли только документальные изменения PR #180; CI нового head `459e111` выполняется.
 - Риск: состояние отражает память текущего процесса, не делает запрос доступности к Playerok и не подтверждает возможность торговых действий. Откат — вернуть правки `system_status.py`, `bot.py` и соответствующий регрессионный тест; рабочие ledger и настройки не затрагиваются.
-
-## Восстановление зашифрованного склада с внешним keyring — 2026-12-01
 
 ## Проверки защищённого склада и keyring — 2026-12-02
 
