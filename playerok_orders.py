@@ -19,6 +19,7 @@ from typing import Any
 ACTIVE_INPUT_STATUSES = {"awaiting_trade_url", "manual_review", "needs_review"}
 FINAL_PLATFORM_STATUSES = {"confirmed", "rolled_back"}
 CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
+REVIEW_FULFILLMENT_STATUSES = {"manual_review", "needs_review"}
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
 _LOCK = RLock()
@@ -301,13 +302,13 @@ def summarize_orders(orders: dict) -> dict[str, int]:
         "paid": sum(
             1 for record, status in zip(records, platform_status)
             if status in {"paid", "pending"}
-            and record.get("fulfillment_status") != "needs_review"
+            and record.get("fulfillment_status") not in REVIEW_FULFILLMENT_STATUSES
         ),
         "sent": sum(1 for status in platform_status if status == "sent"),
         "confirmed": sum(1 for status in platform_status if status == "confirmed"),
         "rolled_back": sum(1 for status in platform_status if status == "rolled_back"),
         "problem": sum(1 for status in platform_status if status == "problem"),
-        "needs_review": sum(1 for status in fulfillment if status == "needs_review"),
+        "needs_review": sum(1 for status in fulfillment if status in REVIEW_FULFILLMENT_STATUSES),
         "awaiting_trade_url": sum(1 for status in fulfillment if status == "awaiting_trade_url"),
         "trade_url_received": sum(1 for record in records if record.get("trade_url_received")),
     }

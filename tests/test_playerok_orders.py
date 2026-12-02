@@ -155,11 +155,15 @@ def test_summary_counts_orders_without_revenue_estimates():
         orders, deal_id="d3", status="CONFIRMED", item_id="i5",
         chat_id="c3", sets=5, event_type="DEAL_CONFIRMED",
     )
+    upsert_deal(
+        orders, deal_id="d4", status="PROBLEM_RESOLVED", item_id="i4",
+        chat_id="c4", sets=1, event_type="DEAL_PROBLEM_RESOLVED",
+    )
     summary = summarize_orders(orders)
-    assert summary["total"] == 3
+    assert summary["total"] == 4
     assert summary["paid"] == 1
     assert summary["confirmed"] == 1
-    assert summary["needs_review"] == 1
+    assert summary["needs_review"] == 2
     assert "revenue" not in summary
 
 
