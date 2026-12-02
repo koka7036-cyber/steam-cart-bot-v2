@@ -366,7 +366,7 @@ def прочитать_json_источник(
     путь: str | Path, роль: str,
 ) -> tuple[Any, МетаданныеИсточника]:
     """Прочитать один явно заданный файл и вернуть digest именно разобранных байтов."""
-    if роль not in {"orders", "inventory", "asset_unit_map"}:
+    if роль not in {"orders", "inventory", "asset_unit_map", "migration_map"}:
         raise ОшибкаИсточникаМиграции("Неизвестная роль источника")
     try:
         источник = Path(путь).expanduser()

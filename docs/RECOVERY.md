@@ -40,6 +40,12 @@ Schema v8 добавляет таблицу шифротекста матери�
 py -3.12 -m scripts.audit_legacy_migration --orders "<копия-funpay_orders.json>" --inventory "<копия-inventory_cache.json>" --sqlite-snapshot "<закрытая-копия-trading.sqlite3>" --asset-unit-map "<проверенная-карта.json>"
 ```
 
+Для полной локальной репетиции используйте `--migration-map <явная-карта.json>`. Карта обязана содержать явные asset→unit/product, order→product/quantity, legacy status→core state и order→reservation state. Команда создаёт SQLite только внутри временного каталога, проверяет целостность и количество записей, возвращает SHA-256 staging-файла и удаляет базу после отчёта. Заказ `delivered`/`completed` без явно связанных списанных единиц блокируется до создания staging-БД; неизвестный результат выдачи нельзя автоматически объявить успешным. Исходные JSON читаются без изменения; ID, значения карты и пути не выводятся. Отчёт всегда содержит `production_ready: false`: staging-репетиция не подтверждает источник production-данных и не переключает runtime. Используйте только доверенные копии и синтетические данные.
+
+```powershell
+py -3.12 -m scripts.audit_legacy_migration --orders "<копия-funpay_orders.json>" --inventory "<копия-inventory_cache.json>" --migration-map "<явная-карта-миграции.json>"
+```
+
 ## Ограничения
 
 Recovery Steam delivery intent остаётся ручным и требует единственного владельца после остановки прежнего worker. Inbox recovery не выполняет внешние действия и не возобновляет реальные выдачи. Автовыдача отключена.
