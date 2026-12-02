@@ -86,6 +86,48 @@ def test_steam_session_cookie_profile_binding_accepts_matching_id_encodings(monk
     assert bot._steam_cookie_matches_configured_profile("not-a-steam-id%7C%7Csynthetic-token") is False
 
 
+def test_steam_cookie_can_be_checked_against_an_explicit_selected_account(monkeypatch):
+    import bot
+
+    configured_id = "76561198000000001"
+    selected_id = "76561198000000002"
+    monkeypatch.setattr(bot, "STEAM_ID", configured_id)
+    selected_cookie = f"{selected_id}%7C%7Csynthetic-token"
+    configured_cookie = f"{configured_id}%7C%7Csynthetic-token"
+
+    assert bot._steam_cookie_matches_configured_profile(
+        selected_cookie, expected_steam_id=selected_id
+    ) is True
+    assert bot._steam_cookie_matches_configured_profile(
+        configured_cookie, expected_steam_id=selected_id
+    ) is False
+    assert bot._steam_cookie_matches_configured_profile(selected_cookie) is False
+
+
+def test_explicit_account_cookie_mismatch_is_rejected_before_network(monkeypatch):
+    import bot
+
+    calls = []
+
+    class FakeWeb:
+        def __init__(self):
+            self.headers = {}
+            self.cookies = type("Cookies", (), {"set": lambda *_args, **_kwargs: None})()
+
+        def get(self, *_args, **_kwargs):
+            calls.append("get")
+            raise AssertionError("network must not be used for a mismatched account")
+
+    monkeypatch.setattr(bot, "STEAM_ID", "76561198000000001")
+    monkeypatch.setattr(bot.requests, "Session", FakeWeb)
+    cookie = "76561198000000001%7C%7Csynthetic-token"
+
+    assert bot._steam_session_cookie_is_valid_for_profile(
+        cookie, "76561198000000002"
+    ) is False
+    assert calls == []
+
+
 def test_new_auth_session_rejects_a_profile_id_mismatch_before_steam_guard(monkeypatch):
     from unittest.mock import Mock
 

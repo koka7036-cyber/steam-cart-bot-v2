@@ -2679,13 +2679,14 @@ def _steam_profile_ids_match(expected_id, actual_id):
     return bool(expected_account and actual_account and expected_account == actual_account)
 
 
-def _steam_cookie_matches_configured_profile(cookie_value):
-    """Require a session cookie bound to the configured inventory account."""
+def _steam_cookie_matches_configured_profile(cookie_value, expected_steam_id=None):
+    """Require a session cookie bound to the configured or explicitly selected account."""
     if not isinstance(cookie_value, str) or not cookie_value:
         return False
     prefix = re.split(r"%7c%7c|\|\|", cookie_value, maxsplit=1, flags=re.IGNORECASE)[0]
     cookie_steam_id = urllib.parse.unquote(prefix)
-    return _steam_profile_ids_match(STEAM_ID, cookie_steam_id)
+    expected_id = STEAM_ID if expected_steam_id is None else expected_steam_id
+    return _steam_profile_ids_match(expected_id, cookie_steam_id)
 
 
 def _steam_asf_bot_for_configured_session():
@@ -2700,9 +2701,9 @@ def _steam_asf_bot_for_configured_session():
     return asf_бот_для_steam_id(config, str(account_name), STEAM_ID)
 
 
-def _steam_session_cookie_is_valid(cookie_value):
-    """Validate an old saved cookie against the authenticated Steam profile page."""
-    if not _steam_cookie_matches_configured_profile(cookie_value):
+def _steam_session_cookie_is_valid_for_profile(cookie_value, expected_steam_id):
+    """Validate a saved cookie against one explicitly selected Steam profile."""
+    if not _steam_cookie_matches_configured_profile(cookie_value, expected_steam_id):
         return False
     web = requests.Session()
     web.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36"})
@@ -2716,6 +2717,11 @@ def _steam_session_cookie_is_valid(cookie_value):
         )
     except requests.RequestException:
         return False
+
+
+def _steam_session_cookie_is_valid(cookie_value):
+    """Validate the legacy session against the configured STEAM_ID."""
+    return _steam_session_cookie_is_valid_for_profile(cookie_value, STEAM_ID)
 
 
 def _steam_cookie_has_audience(cookie_value, audience):
