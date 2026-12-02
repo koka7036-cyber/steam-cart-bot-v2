@@ -1,5 +1,11 @@
 # История изменений
 
+## 2026-12-02 — ручной онлайн-снимок SQLite
+
+- Добавлена команда `create-sqlite` для согласованного снимка работающей базы через SQLite Backup API, включая WAL, с проверками `integrity_check` и `foreign_key_check` и шифрованием существующим архивным форматом. Для создания требуется явное подтверждение.
+- Целевой набор `tests/test_runtime_backup.py`: **18 passed**; полная регрессия Python 3.12: **2 073 passed, 2 skipped**. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли. GitHub CI для этого изменения ещё не запускался.
+- Откат: удалить `create_sqlite_backup` и CLI-команду, тесты и соответствующие разделы `RUNTIME_BACKUP_RESTORE.md`, `RECOVERY.md`, `TESTING.md` и `CURRENT_STATE.md`.
+
 ## 2026-12-02 — безусловно блокировать чувствительные права плагинов
 
 - Ужесточен реестр манифестов: allowlist расширенных прав больше не может разрешить `secrets.read`, `financial.write`, `marketplace.write` и `payments.write`.
