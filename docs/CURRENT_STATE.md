@@ -2,7 +2,7 @@
 
 ## 2026-12-02 — выделить Steam Trade adapter ответа
 
-`bot.py` передаёт создание предложения через `services/steam_trade_adapter.py`: adapter вызывает внедрённый одноразовый transport и возвращает нормализованный исход классификатора. Проверка авторизации/резерва, получателя, FunPay lock и подтверждение ASF остаются в существующем потоке. Fake-тесты покрывают успех, HTTP 5xx без чтения тела, ошибку парсера без утечки текста и отсутствие повтора; модуль включён в manifest updater. Steam/FunPay целевой профиль — **381 passed**; полная Python 3.12 регрессия — **2 087 passed, 2 skipped**. `py_compile`, pyflakes для Steam-модулей, PowerShell updater integrity-тест и `git diff --check` прошли. GitHub Actions для новой ветки ещё ожидаются. Реальные Steam запросы и передачу товаров не выполняли.
+`bot.py` передаёт создание предложения через `services/steam_trade_adapter.py`: adapter вызывает внедрённый одноразовый transport и возвращает нормализованный исход классификатора. Проверка авторизации/резерва, получателя, FunPay lock и подтверждение ASF остаются в существующем потоке. Fake-тесты покрывают успех, HTTP 5xx без чтения тела, ошибку парсера без утечки текста и отсутствие повтора; модуль включён в manifest updater. Steam/FunPay целевой профиль — **381 passed**; полная Python 3.12 регрессия — **2 087 passed, 2 skipped**. `py_compile`, pyflakes для Steam-модулей, PowerShell updater integrity-тест и `git diff --check` прошли. GitHub Actions PR #199 прошли на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46829116860`, `46829116787`, `46829117006`). Реальные Steam запросы и передачу товаров не выполняли.
 
 ## 2026-12-02 — зафиксировать allowlist прав реестра плагинов
 

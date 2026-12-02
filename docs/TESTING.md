@@ -98,7 +98,7 @@ py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_funpay_orde
 py -3.12 -m pytest -q tests/test_steam_trade_adapter.py tests/test_steam_trade_response.py tests/test_steam_trade_transport.py tests/test_updater_deployment_manifest.py
 ```
 
-Проверка 2026-12-02 после добавления adapter: расширенный Steam/FunPay и deployment профиль — **381 passed**; полная регрессия `py -3.12 -m pytest -q` — **2 087 passed, 2 skipped**. `py_compile`, pyflakes новых Steam-модулей, `pwsh -NoLogo -NoProfile -File tests/test_update_bot_integrity.ps1` и `git diff --check` прошли. В тестах используется только fake transport.
+Проверка 2026-12-02 после добавления adapter: расширенный Steam/FunPay и deployment профиль — **381 passed**; полная регрессия `py -3.12 -m pytest -q` — **2 087 passed, 2 skipped**. `py_compile`, pyflakes новых Steam-модулей, `pwsh -NoLogo -NoProfile -File tests/test_update_bot_integrity.ps1` и `git diff --check` прошли. В тестах используется только fake transport. GitHub Actions PR #199 прошли на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46829116860`, `46829116787`, `46829117006`).
 
 Классификатор ответа Trade Offer проверяется без сети на явные отказы, HTTP-конфликты/тайм-ауты, повреждённый JSON, неизвестный формат и корректный offer ID:
 

@@ -5,7 +5,7 @@
 - Добавлен `services/steam_trade_adapter.py`, который объединяет одноразовый HTTP transport и fail-closed классификатор ответа; `bot.py` получает нормализованный исход и сохраняет существующие проверки заказа/резерва/получателя и ASF-подтверждение.
 - Ошибка чтения JSON не раскрывается и считается неопределённым исходом; HTTP 408/409/429/5xx не разбирает тело и не повторяет POST.
 - Adapter включён в deployment manifest updater. Тесты используют только фиктивный transport и synthetic ответы; реальные Steam Trade Offers не отправлялись.
-- Целевой профиль Steam/FunPay — **381 passed**; полная Python 3.12 регрессия — **2 087 passed, 2 skipped**; `py_compile`, pyflakes модулей Steam и PowerShell updater integrity-тест прошли. GitHub Actions нового PR ожидаются.
+- Целевой профиль Steam/FunPay — **381 passed**; полная Python 3.12 регрессия — **2 087 passed, 2 skipped**; `py_compile`, pyflakes модулей Steam и PowerShell updater integrity-тест прошли. GitHub Actions PR #199 прошли на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46829116860`, `46829116787`, `46829117006`).
 - Откат — вернуть обработку ответа в `bot.py`, убрать import и deployment entry `services/steam_trade_adapter.py`, затем удалить его тесты и этот changelog блок.
 
 ## 2026-12-02 — фиксировать allowlist прав при создании реестра
