@@ -2,7 +2,7 @@
 
 ## 2026-12-02 — расширить read-only сверку миграции SQLite
 
-Preflight принимает только явно переданную карту `asset_to_unit` и закрытую SQLite-копию без WAL/SHM. Он агрегированно сравнивает список FunPay order ID, явные соответствия legacy asset ID→SQLite unit ID, состояния складских единиц и состав резервов; запускает `quick_check` и `foreign_key_check`. Коды, ID и пути не выводятся. Импорт, миграции SQLite и runtime не вызываются; `готово_к_импорту` остаётся `false`, поскольку карта не подтверждает связь площадочного заказа с товаром или источник истины. Профиль: 43 passed; полная регрессия Python 3.12: 2 081 passed, 2 skipped. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub CI этой ветки ожидает запуска.
+Preflight принимает только явно переданную карту `asset_to_unit` и закрытую SQLite-копию без WAL/SHM. Он агрегированно сравнивает список FunPay order ID, явные соответствия legacy asset ID→SQLite unit ID, состояния складских единиц и состав резервов; запускает `quick_check` и `foreign_key_check`. Коды, ID и пути не выводятся. Импорт, миграции SQLite и runtime не вызываются; `готово_к_импорту` остаётся `false`, поскольку карта не подтверждает связь площадочного заказа с товаром или источник истины. Профиль: 43 passed; полная регрессия Python 3.12: 2 081 passed, 2 skipped. Compileall, целевой pyflakes и `git diff --check` прошли. PR #192 объединён в integration коммитом `69983f2567b7e53d438492ac5e7f4889e1ffbcd2`; post-merge GitHub Actions Python 3.11/3.12, PowerShell, Playerok smoke, CodeQL и Dependency Review прошли.
 
 ## 2026-12-02 — ручной зашифрованный снимок работающей SQLite
 
