@@ -28,7 +28,7 @@ Staging-репетиция legacy FunPay/Steam получила отдельны
 
 ## Повторно проверить состояние Playerok после обновления интеграции
 
-Компонент общего статуса использует только текущее in-memory состояние Playerok monitor, не запрашивает внешний API и безопасно показывает неизвестное состояние/ошибку. На свежей интеграционной ветке профиль `tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py`: **89 passed**; полный Python 3.12 набор: **2 121 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для обновлённого Draft PR #179 ожидают проверок. По issue #82 PR не объединяется; реальные Playerok/Steam операции не запускались.
+Компонент общего статуса использует только текущее in-memory состояние Playerok monitor, не запрашивает внешний API и безопасно показывает неизвестное состояние/ошибку. На интеграционной базе после merge `39b9847` профиль `tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py`: **89 passed**; полный Python 3.12 набор: **2 173 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для head PR #179 завершились успешно: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. По issue #82 PR остаётся Draft и не объединяется; реальные Playerok/Steam операции не запускались.
 
 ## Повторно проверить рекомендации поставщиков на актуальной интеграции
 

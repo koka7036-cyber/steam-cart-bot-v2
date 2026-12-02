@@ -45,7 +45,7 @@
 
 ## 2026-12-02 — перепроверить Playerok status snapshot на новой интеграции
 
-- Повторная регрессия общего Telegram/Web status на свежей базе: **89 passed**; полный Python 3.12 набор — **2 121 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Новые проверки используют in-memory состояние; внешние запросы и торговые операции не выполнялись. Draft PR #179 обновлён; issue #82 по-прежнему запрещает его слияние.
+- После merge `39b9847` повторно проверены общий Telegram/Web status: профиль — **89 passed**, полный Python 3.12 набор — **2 173 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions head PR #179: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **успешно**. Проверки используют in-memory состояние; внешние запросы и торговые операции не выполнялись. PR остаётся Draft и не объединяется согласно issue #82.
 
 ## 2026-12-02 — Добавить Playerok в общую read-only панель
 
