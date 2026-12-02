@@ -86,7 +86,7 @@ flowchart LR
     bot -. "передаёт read-only callback" .-> dashboard
 ```
 
-- Windows runtime проходит через `start.bat:83` → `run_bot.ps1:54` → `bot.py:7650`. Последний модуль собирает Telegram polling, FunPay worker, опциональный Playerok monitor, Steam/ASF маршруты, heartbeat и веб-панель. `watchdog_runner.py:114,205`, `runtime_backup.py` и `scripts/audit_legacy_migration.py` — отдельные команды/процессы. Migration audit может сравнить явную `asset_to_unit` карту и FunPay order/reservation данные с закрытой SQLite-копией только в read-only режиме; это не importer и не разрешение на cutover.
+- Windows runtime проходит через `start.bat:83` → `run_bot.ps1:54` → `bot.py:7650`. Последний модуль собирает Telegram polling, FunPay worker, опциональный Playerok monitor, Steam/ASF маршруты, heartbeat и веб-панель. `watchdog_runner.py:114,205`, `runtime_backup.py` и `scripts/audit_legacy_migration.py` — отдельные команды/процессы. Migration audit остаётся read-only к источникам и SQLite-копии; staging rehearsal по полной явной карте может сохранить проверенную новую SQLite-копию через отдельное подтверждение. Это не production importer, не переключение источника истины и не разрешение на cutover.
 - Корневые модули содержат текущие платформенные JSON-ledger и доменные модели/предпросмотры; `services/` содержит адаптеры, общие контракты и изолированное SQLite-ядро; `runtime/` — health/update/process helpers; `tests/fakes/` — синтетические сценарии. Общий SQLite-склад не подключён к FunPay/Steam runtime и не заменяет их legacy-ledger.
 - Веб-панель получает статус и supplier preview через предоставленные callbacks; `/api/status` и `/api/suppliers/compare` остаются read-only, панель не импортирует `bot.py` и не открывает изменяющие маршруты.
 
