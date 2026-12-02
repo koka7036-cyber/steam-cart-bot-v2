@@ -266,3 +266,19 @@ def test_processing_supplier_order_recovers_by_get_without_duplicate_order(tmp_p
     assert fake.количество_заказов == 1
     assert fake.каталог()[0].доступно == 2
     assert b"FAKE-DELIVERY-000001" not in journal_path.read_bytes()
+
+
+def test_invalid_quantity_does_not_partially_advance_fake_supplier_order():
+    fake = ЛокальныйПоставщик(
+        [товар()], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
+    )
+    request = план(количество=1, лимит=19900)
+    result = fake.создать_заказ(request)
+    data = fake._заказы_по_id[result["data"]["id"]]["data"]
+    data["quantity"] = True
+
+    with pytest.raises(ValueError, match="недопустимое количество"):
+        fake.изменить_статус(result["data"]["id"], СостояниеЗакупки.ВЫДАН)
+
+    assert data["status"] == СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ.value
+    assert "delivery_data" not in data
