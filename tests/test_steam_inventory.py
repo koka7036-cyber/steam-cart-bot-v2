@@ -734,12 +734,18 @@ def test_inventory_snapshot_reads_voucher_reservations_after_delivery_lock():
         "save_json": lambda _path, cache: persisted.update(copy.deepcopy(cache)),
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
-    cache = {"games": {"Game": {"Card": ["1001", "1002"]}}, "total_cards": 2}
+    cache = {
+        "steamid64": "76561197960265729",
+        "games": {"Game": {"Card": ["1001", "1002"]}},
+        "total_cards": 2,
+    }
 
     result = namespace["_persist_inventory_snapshot"](cache)
 
     assert result["games"]["Game"]["Card"] == ["1002"]
     assert persisted["games"]["Game"]["Card"] == ["1002"]
+    assert result["steamid64"] == cache["steamid64"]
+    assert persisted["steamid64"] == cache["steamid64"]
 
 
 def test_inventory_snapshot_is_not_persisted_when_voucher_state_is_ambiguous():
