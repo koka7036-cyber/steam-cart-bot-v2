@@ -976,7 +976,7 @@ class SQLiteТорговоеХранилище:
             raise ValueError("Субъект чтения должен быть безопасным ID адаптера")
         with self._транзакция(запись=True) as connection:
             row = connection.execute(
-                """SELECT r.order_platform, r.order_id, r.quantity, r.unit_count
+                """SELECT r.order_platform, r.order_id, r.quantity
                    FROM reservations r
                    JOIN orders o ON o.platform = r.order_platform AND o.order_id = r.order_id
                    JOIN delivery_attempts d ON d.reservation_id = r.reservation_id
