@@ -4,6 +4,8 @@
 
 Сверка сохраняет курсор, список уже проверенных ID и полученный `total_count` между проходами процесса. Пять страниц/120 сделок за вызов по-прежнему являются пределом нагрузки; после каждого прохода начинается с последнего валидированного курсора. Полный обход проверяет число уникальных сделок против `total_count`, если API передал это поле, и повторно стартует с начала при изменении общего количества или пересечении ID. После перезапуска обход начинается с начала; курсоры в ledger не сохраняются.
 
+Документация Playerok SDK подтверждает optional `after_cursor`, максимум 24 сделки на запрос и поле `total_count` в `ItemDealList` ([`get_deals`](https://playerokapi.readthedocs.io/ru/latest/account.html), [`ItemDealList`](https://playerokapi.readthedocs.io/ru/latest/types.html)). Срок действия курсора и консистентность снимка между API-запросами в документации не определены.
+
 Добавлены fake-тесты на обход 130 сделок несколькими проходами, безопасный restart с начала и сброс при изменении `total_count`. Полный Python 3.12 набор: **781 passed**. GitHub Actions run [46847162091](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46847162091) прошёл все три job. Первый локальный полный запуск дал единичный `PermissionError` в существующем Windows multiprocess lock test; изолированный тест и повторный полный прогон прошли. Draft PR [#205](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/205) stacked поверх PR #203.
 
 ## 2026-12-02 — отклонять некорректный cursor сверки Playerok
