@@ -428,6 +428,84 @@ def test_ciphertext_restores_from_sqlite_backup_when_external_key_is_retained(tm
     assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
 
 
+def test_restored_backup_uses_environment_keyring_and_requires_retained_old_key(tmp_path):
+    original_path = tmp_path / "trading.sqlite3"
+    backup_path = tmp_path / "trading-backup.sqlite3"
+    key_v1 = b"A" * 32
+    key_v2 = b"B" * 32
+    environment_v1 = {
+        ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(
+            current="vault-v1",
+            keys={
+                "vault-v1": base64.b64encode(key_v1).decode("ascii"),
+                "vault-v2": base64.b64encode(key_v2).decode("ascii"),
+            },
+        ),
+    }
+    original = SQLiteТорговоеХранилище(original_path)
+    keyring_v1 = модуль_хранилища.настройка_keyring_из_окружения(environment_v1)
+    original_vault = ЗашифрованноеХранилищеВыдачи(
+        original,
+        keyring=keyring_v1.ключи,
+        текущий_ключ_id=keyring_v1.текущий_ключ_id,
+        проверить_доступ=lambda *_args: True,
+    )
+    original_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    order = Заказ(
+        "FakeMarket", "keyring-backup-sale", "digital-key", 2,
+        СостояниеЗаказа.ОПЛАЧЕН, "keyring-backup:key",
+    )
+    reserve = original.создать(order, 2)
+    original.начать_выдачу(order, reserve.идентификатор, "deliver:keyring-backup")
+    with sqlite3.connect(original_path) as source, sqlite3.connect(backup_path) as destination:
+        source.backup(destination)
+
+    environment_v2 = {
+        ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(
+            current="vault-v2",
+            keys={
+                "vault-v1": base64.b64encode(key_v1).decode("ascii"),
+                "vault-v2": base64.b64encode(key_v2).decode("ascii"),
+            },
+        ),
+    }
+    restored = SQLiteТорговоеХранилище(backup_path)
+    keyring_v2 = модуль_хранилища.настройка_keyring_из_окружения(environment_v2)
+    missing_old_keyring = модуль_хранилища.настройка_keyring_из_окружения({
+        ПЕРЕМЕННАЯ_KEYRING: _конфигурация_keyring(
+            current="vault-v2",
+            keys={"vault-v2": base64.b64encode(key_v2).decode("ascii")},
+        ),
+    })
+    incomplete_vault = ЗашифрованноеХранилищеВыдачи(
+        restored,
+        keyring=missing_old_keyring.ключи,
+        текущий_ключ_id=missing_old_keyring.текущий_ключ_id,
+        проверить_доступ=lambda *_args: True,
+    )
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="Ключ версии недоступен"):
+        incomplete_vault.получить_для_выдачи(
+            reserve.идентификатор, actor="fake-delivery-adapter",
+        )
+
+    restored_vault = ЗашифрованноеХранилищеВыдачи(
+        restored,
+        keyring=keyring_v2.ключи,
+        текущий_ключ_id=keyring_v2.текущий_ключ_id,
+        проверить_доступ=lambda *_args: True,
+    )
+    material = restored_vault.получить_для_выдачи(
+        reserve.идентификатор, actor="fake-delivery-adapter",
+    )
+
+    assert tuple(sorted(item.материал for item in material)) == tuple(sorted(СЕКРЕТЫ))
+    assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
+    assert restored.проверить_целостность().здорово is True
+
+
 def test_delivery_material_read_requires_a_live_delivery_intent(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     store_vault = vault(store)
