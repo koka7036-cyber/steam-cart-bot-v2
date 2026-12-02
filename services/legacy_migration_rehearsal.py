@@ -1,17 +1,22 @@
-"""Изолированная репетиция миграции в автоматически удаляемую SQLite-копию."""
+"""Изолированная репетиция миграции с временной или подтверждённой staging SQLite."""
 from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import tempfile
 from typing import Any
 
-from services.legacy_migration_audit import проверить_структуры
+from services.legacy_migration_audit import (
+    _ссылка_или_точка_перекрепления,
+    проверить_структуры,
+)
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import СостояниеЗаказа
 
@@ -108,16 +113,61 @@ def _report(
     )
 
 
+def _validate_staging_output(
+    output: str | Path | None,
+    confirmed: bool,
+) -> Path | None:
+    if output is None:
+        if confirmed is not False:
+            raise ValueError
+        return None
+    if confirmed is not True:
+        raise ValueError
+    path = Path(output).expanduser()
+    if (
+        not path.is_absolute()
+        or ".." in path.parts
+        or path.suffix.casefold() != ".sqlite3"
+    ):
+        raise ValueError
+    for parent in reversed(path.parents):
+        details = parent.lstat()
+        if _ссылка_или_точка_перекрепления(details) or not stat.S_ISDIR(details.st_mode):
+            raise ValueError
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError
+    for suffix in ("-wal", "-shm", "-journal"):
+        try:
+            Path(str(path) + suffix).lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError
+    return path
+
+
 def репетировать_миграцию(
     заказы: object,
     инвентарь: object,
     карта: object,
+    *,
+    staging_output: str | Path | None = None,
+    staging_confirmed: bool = False,
 ) -> ОтчётРепетиции:
-    """Построить SQLite-снимок только в TemporaryDirectory и удалить после проверки.
+    """Построить и проверить SQLite-снимок из явно заданных legacy-связей.
 
-    Функция не принимает путь к выходной базе и всегда возвращает
-    ``production_ready=False``. Все product/status/quantity связи задаются явно.
+    По умолчанию снимок удаляется вместе с временным каталогом. При явно
+    подтверждённом ``staging_output`` проверенный файл атомарно публикуется по
+    указанному пути. В любом режиме ``production_ready`` остаётся ``False``.
     """
+    try:
+        staging_path = _validate_staging_output(staging_output, staging_confirmed)
+    except (OSError, TypeError, ValueError, RuntimeError):
+        return _report({"staging_назначение_небезопасно"})
+
     try:
         if not isinstance(заказы, Mapping) or not isinstance(заказы.get("orders"), Mapping):
             return _report({"неподдерживаемая_структура_ledger"})
@@ -328,7 +378,10 @@ def репетировать_миграцию(
                 consumed=sum(1 for row in assets.values() if row[2] == "consumed"),
             )
 
-        with tempfile.TemporaryDirectory(prefix="steam-cart-migration-") as temporary_directory:
+        temporary_options = {"prefix": "steam-cart-migration-"}
+        if staging_path is not None:
+            temporary_options["dir"] = str(staging_path.parent)
+        with tempfile.TemporaryDirectory(**temporary_options) as temporary_directory:
             database_path = Path(temporary_directory) / "rehearsal.sqlite3"
             store = SQLiteТорговоеХранилище(database_path)
             reservation_id_by_order: dict[str, str] = {}
@@ -353,11 +406,13 @@ def репетировать_миграцию(
                 )
                 connection.executemany(
                     """INSERT INTO reservations(
-                           reservation_id, order_platform, order_id, product_id, quantity, state
-                       ) VALUES ('legacy:' || ?, 'FunPay', ?, ?, ?, ?)""",
+                           reservation_id, order_platform, order_id, product_id,
+                           quantity, state, unit_count
+                       ) VALUES ('legacy:' || ?, 'FunPay', ?, ?, ?, ?, ?)""",
                     ((
                         hashlib.sha256(f"reservation:FunPay:{item.order_id}".encode("utf-8")).hexdigest(),
-                        item.order_id, item.product_id, len(item.units), item.reservation_state,
+                        item.order_id, item.product_id, item.quantity, item.reservation_state,
+                        len(item.units),
                     ) for item in prepared_orders if item.units),
                 )
                 for asset_id, (unit_id, product_id, reservation_state, owner) in normalized_assets.items():
@@ -410,6 +465,27 @@ def репетировать_миграцию(
                     integrity=False,
                 )
             digest = hashlib.sha256(database_path.read_bytes()).hexdigest()
+            if staging_path is not None:
+                try:
+                    # A hard link publishes the already-verified database atomically
+                    # and fails if another process created the destination meanwhile.
+                    os.link(database_path, staging_path)
+                except FileExistsError:
+                    return _report(
+                        {"staging_назначение_уже_существует"},
+                        orders=actual_orders, units=actual_units,
+                        reserved=sum(1 for row in normalized_assets.values() if row[2] == "reserved"),
+                        consumed=sum(1 for row in normalized_assets.values() if row[2] == "consumed"),
+                        integrity=True,
+                    )
+                except OSError:
+                    return _report(
+                        {"staging_не_опубликован"},
+                        orders=actual_orders, units=actual_units,
+                        reserved=sum(1 for row in normalized_assets.values() if row[2] == "reserved"),
+                        consumed=sum(1 for row in normalized_assets.values() if row[2] == "consumed"),
+                        integrity=True,
+                    )
             return _report(
                 (), orders=actual_orders, units=actual_units,
                 reserved=sum(1 for row in normalized_assets.values() if row[2] == "reserved"),

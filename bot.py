@@ -37,7 +37,7 @@ from services.steam_service import (
     collect_inventory_pages,
     parse_retry_after_seconds,
 )
-from steam_accounts import загрузить_аккаунты, выбрать_аккаунт
+from steam_accounts import asf_бот_для_steam_id, загрузить_аккаунты, выбрать_аккаунт
 from services.steam_offer_service import (
     classify_recipient_match,
     найти_строгие_подтверждения,
@@ -2690,6 +2690,18 @@ def _steam_cookie_matches_configured_profile(cookie_value):
     return _steam_profile_ids_match(STEAM_ID, cookie_steam_id)
 
 
+def _steam_asf_bot_for_configured_session():
+    """Resolve ASF profile only when it belongs to the configured web session."""
+    config = загрузить_аккаунты(STEAM_ACCOUNTS_FILE)
+    selection = load_json(STEAM_SELECTION_FILE, {})
+    if not isinstance(selection, dict):
+        raise ValueError("Выбор Steam-профиля повреждён")
+    account_name = selection.get("name") or config.get("active")
+    if account_name is None:
+        return STEAM_LOGIN
+    return asf_бот_для_steam_id(config, str(account_name), STEAM_ID)
+
+
 def _steam_session_cookie_is_valid(cookie_value):
     """Validate an old saved cookie against the authenticated Steam profile page."""
     if not _steam_cookie_matches_configured_profile(cookie_value):
@@ -2743,6 +2755,10 @@ def get_steam_session(force_new=False, password_override=None):
     if not STEAM_LOGIN or not password:
         return None, "Не задан логин Steam или пароль. Открой в Telegram «🔐 Авторизация Steam» и выбери «Войти в Steam»."
     try:
+        asf_bot_name = _steam_asf_bot_for_configured_session()
+    except (OSError, TypeError, ValueError):
+        return None, "Выбранный профиль ASF не совпадает с настроенным STEAM_ID; авторизация остановлена."
+    try:
         print("[Steam] [1/3] Запрашиваю ключ шифрования Steam...", flush=True)
         r1 = requests.get(
             "https://api.steampowered.com/IAuthenticationService/GetPasswordRSAPublicKey/v1/",
@@ -2783,7 +2799,7 @@ def get_steam_session(force_new=False, password_override=None):
             return None, "Steam отклонил сессию: ID авторизованного профиля не совпадает с настроенным STEAM_ID."
 
         print("[Steam] [3/3] Запрос принят. Проверяю подтверждение Steam Guard через ASF...", flush=True)
-        ok, asf_res = получить_код_2фа_asf(STEAM_LOGIN)
+        ok, asf_res = получить_код_2фа_asf(asf_bot_name)
         if not ok:
             return None, "Не удалось получить код Steam Guard из ASF. Проверь состояние ASF и повтори авторизацию."
 
@@ -3366,6 +3382,11 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     if not asset_ids:
         return "failed", "Не выбраны карточки для обмена.", None
 
+    try:
+        asf_bot_name = _steam_asf_bot_for_configured_session()
+    except (OSError, TypeError, ValueError):
+        return "failed", "Выбранный профиль ASF не совпадает с настроенным STEAM_ID; предложение не отправлено.", None
+
     partner_steamid64 = str(partner_account_id + 76561197960265728)
     steam_login_secure, err = get_steam_session()
     if err or not steam_login_secure:
@@ -3426,7 +3447,7 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     offer_id = offer_result.offer_id
     try:
         time.sleep(2)
-        confirmation_ok, _confirmation_message = подтвердить_2фа_asf(STEAM_LOGIN)
+        confirmation_ok, _confirmation_message = подтвердить_2фа_asf(asf_bot_name)
     except Exception as exc:
         logging.warning(
             "ASF confirmation failed after Steam offer %s was created (%s)",

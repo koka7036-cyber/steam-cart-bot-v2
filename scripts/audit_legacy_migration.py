@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 import json
+from pathlib import Path
 import sys
 
 from services.legacy_migration_audit import (
@@ -24,6 +25,13 @@ class _БезопасныйРазборщик(argparse.ArgumentParser):
         raise ОшибкаАргументовКоманды("Неверные параметры команды")
 
 
+def _пути_совпадают(first: str, second: str) -> bool:
+    try:
+        return Path(first).expanduser().resolve(strict=False) == Path(second).expanduser().resolve(strict=False)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return True
+
+
 def main() -> int:
     разборщик = _БезопасныйРазборщик(
         description="Проверить структуру FunPay ledger и Steam inventory cache без записи и импорта."
@@ -38,6 +46,13 @@ def main() -> int:
     )
     разборщик.add_argument(
         "--migration-map", help="JSON с полными явными связями для временной SQLite-репетиции",
+    )
+    разборщик.add_argument(
+        "--staging-output", help="Новый SQLite staging-файл (требует явного подтверждения)",
+    )
+    разборщик.add_argument(
+        "--staging-confirmed", action="store_true",
+        help="Подтвердить сохранение проверенной базы в новый staging-файл",
     )
     try:
         аргументы = разборщик.parse_args()
@@ -57,6 +72,47 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+
+    has_staging_output = аргументы.staging_output is not None
+    if has_staging_output != аргументы.staging_confirmed:
+        print(
+            json.dumps(
+                {"ошибка": "--staging-output и --staging-confirmed нужно задавать вместе."},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    if has_staging_output and not аргументы.migration_map:
+        print(
+            json.dumps(
+                {"ошибка": "--staging-output требует явную --migration-map."},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    if has_staging_output:
+        input_paths = (
+            аргументы.orders,
+            аргументы.inventory,
+            аргументы.sqlite_snapshot,
+            аргументы.asset_unit_map,
+            аргументы.migration_map,
+        )
+        if any(
+            input_path is not None
+            and _пути_совпадают(аргументы.staging_output, input_path)
+            for input_path in input_paths
+        ):
+            print(
+                json.dumps(
+                    {"ошибка": "Путь staging-файла не может совпадать с путем источника."},
+                    ensure_ascii=False,
+                ),
+                file=sys.stderr,
+            )
+            return 2
 
     try:
         заказы, метаданные_заказов = прочитать_json_источник(аргументы.orders, "orders")
@@ -96,9 +152,15 @@ def main() -> int:
         ))
         отчет["источники"]["asset_unit_map"] = asdict(метаданные_карты)
     if карта_миграции is not None:
-        отчет["репетиция_sqlite"] = asdict(
-            репетировать_миграцию(заказы, инвентарь, карта_миграции)
-        )
+        if has_staging_output:
+            rehearsal_report = репетировать_миграцию(
+                заказы, инвентарь, карта_миграции,
+                staging_output=аргументы.staging_output,
+                staging_confirmed=True,
+            )
+        else:
+            rehearsal_report = репетировать_миграцию(заказы, инвентарь, карта_миграции)
+        отчет["репетиция_sqlite"] = asdict(rehearsal_report)
         отчет["источники"]["migration_map"] = asdict(метаданные_карты_миграции)
     print(json.dumps(отчет, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
