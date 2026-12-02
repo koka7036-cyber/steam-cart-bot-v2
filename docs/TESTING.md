@@ -32,7 +32,7 @@ GitHub Actions workflow `Python checks` дополнительно провер�
 
 ## Последние проверенные результаты
 
-Cursor пагинации проверяется в read-only тестах: `end_cursor` должен быть непустой строкой длиной до 4096 символов. Некорректный cursor останавливает сверку до следующего вызова API. Регрессионный тест проверяет неверные типы, пустую и чрезмерно длинную строку без живого API. Профиль `tests/test_playerok_monitor.py`: 90 passed; полный Python 3.12 набор на этом срезе: 779 passed.
+Cursor пагинации проверяется в read-only тестах: `end_cursor` должен быть непустой строкой длиной до 4096 символов. Некорректный cursor останавливает сверку до следующего вызова API. Регрессионный тест проверяет неверные типы, пустую и чрезмерно длинную строку без живого API. Профиль `tests/test_playerok_monitor.py`: 90 passed; полный Python 3.12 набор на этом срезе: 779 passed. GitHub Actions для PR #203: run `46838952216`, tests, PowerShell syntax и Playerok SDK smoke прошли.
 
 В рабочей ветке `codex/playerok-total-count-guard-2026-12-02`, stacked поверх Draft PR #181, выполнен целевой набор `tests/test_playerok_monitor.py tests/test_playerok_orders.py`: **259 passed**. Добавленные тесты до исправления воспроизводили успешный статус сверки при расхождении `total_count` и при изменении этого значения между страницами; после исправления оба сценария завершаются ошибкой неполной/несогласованной сверки. Полный Python 3.12 набор: **774 passed**. Изменение опубликовано Draft PR [#197](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/197); GitHub Actions run [46819363082](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46819363082): тесты, PowerShell syntax и Playerok SDK smoke — PASS.
 
