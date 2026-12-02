@@ -78,12 +78,13 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
             assert after_cursor is None
             deal = types.SimpleNamespace(
                 id="open-deal-1",
+                direction="OUT",
                 status="PAID",
                 item=types.SimpleNamespace(id="one", name="One-set lot https://steamcommunity.com/tradeoffer/new/?partner=1&token=do-not-persist"),
                 chat=types.SimpleNamespace(id="chat-1"),
             )
             page_info = types.SimpleNamespace(has_next_page=False, end_cursor=None)
-            deals = [types.SimpleNamespace(id="d", status="PENDING"), deal] if rejected_fields else [deal]
+            deals = [types.SimpleNamespace(id="d", direction="OUT", status="PENDING"), deal] if rejected_fields else [deal]
             return types.SimpleNamespace(deals=deals, page_info=page_info)
 
     class FakePlayerokListener:
@@ -184,6 +185,28 @@ def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, expected)
 
 
+@pytest.mark.parametrize("fields", [
+    {"id": "wrong-direction", "direction": "IN", "status": "PAID"},
+    {"id": "wrong-status", "direction": "OUT", "status": "SENT"},
+    {"id": "missing-direction", "status": "PAID"},
+    {"id": "missing-status", "direction": "OUT"},
+])
+def test_sync_fails_closed_on_deals_outside_requested_filter(monkeypatch, fields):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(**fields)],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "UnexpectedDealInSync")
+
+
 def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
@@ -257,7 +280,10 @@ def test_sync_reports_missing_deal_id_after_publishing_valid_deals(monkeypatch):
     class Account:
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id=None), types.SimpleNamespace(id="valid", status="PAID")],
+                deals=[
+                    types.SimpleNamespace(id=None, direction="OUT", status="PAID"),
+                    types.SimpleNamespace(id="valid", direction="OUT", status="PAID"),
+                ],
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
@@ -296,7 +322,7 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
     class Account:
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id="d", status="PAID")],
+                deals=[types.SimpleNamespace(id="d", direction="OUT", status="PAID")],
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
@@ -317,7 +343,7 @@ def test_initial_sync_preserves_event_before_failed_callback(monkeypatch, tmp_pa
     class Account:
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id="spooled-deal", status="PAID", item=types.SimpleNamespace(id="one", name="One-set lot"), chat=types.SimpleNamespace(id="chat-1"))],
+                deals=[types.SimpleNamespace(id="spooled-deal", direction="OUT", status="PAID", item=types.SimpleNamespace(id="one", name="One-set lot"), chat=types.SimpleNamespace(id="chat-1"))],
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 

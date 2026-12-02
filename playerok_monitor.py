@@ -404,6 +404,12 @@ class PlayerokMonitor:
                     if not deal_id:
                         missing_id = True
                         continue
+                    direction = _get(deal, "direction")
+                    direction = getattr(direction, "name", direction)
+                    raw_status = _get(deal, "status")
+                    raw_status = getattr(raw_status, "name", raw_status)
+                    if direction != "OUT" or raw_status not in {"PAID", "PENDING"}:
+                        return scanned, "UnexpectedDealInSync"
                     deal_id = str(deal_id)
                     if deal_id in blocked_ids or deal_id in seen_ids:
                         continue
@@ -416,7 +422,7 @@ class PlayerokMonitor:
                     payload = {
                         "event_type": "INITIAL_SYNC",
                         "deal_id": deal_id,
-                        "status": normalize_platform_status(_get(deal, "status")),
+                        "status": normalize_platform_status(raw_status),
                         "item_id": str(item_id) if item_id else None,
                         "item_name": item_name,
                         "chat_id": str(chat_id) if chat_id else None,
