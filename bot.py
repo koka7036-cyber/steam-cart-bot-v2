@@ -1272,8 +1272,10 @@ def reserve_funpay_order(record, ledger_data=None):
             log_funpay_audit(order_id, "reservation", state_before, "reserve", "failed", "reservation_failed")
             return False, err
         updated_cache, picked_games_info, asset_locations = cache_bundle
+        steamid64 = updated_cache.get("steamid64") if isinstance(updated_cache, dict) else None
         record["reservation"] = {
             "asset_ids": asset_ids,
+            "steamid64": steamid64,
             "asset_locations": asset_locations,
             "picked_games": picked_games_info,
             "created_at": int(time.time()),
@@ -1775,6 +1777,7 @@ def record_funpay_buyer_input(
         "order_key": order_key,
         "asset_ids": asset_ids,
         "expected_partner_id": record.get("expected_steam_partner_id"),
+        "steamid64": record.get("reservation", {}).get("steamid64"),
         "recipient_source": "independent",
         "recipient_partner_id": trade_partner_id,
     }}
@@ -3285,10 +3288,20 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
             normalized.add(asset_id)
         return normalized
 
+    def is_canonical_steamid(value):
+        return (
+            isinstance(value, str)
+            and len(value) == 17
+            and value.isascii()
+            and value.isdigit()
+        )
+
     expected = strict_asset_ids(asset_ids)
     authorized_assets = strict_asset_ids(authorization.get("asset_ids"))
     if not expected or expected != authorized_assets:
         return False, "Steam-отправка заблокирована: состав карточек не совпадает с резервом."
+    authorized_steamid = authorization.get("steamid64")
+    durable_steamid = None
     source = authorization.get("source")
     if source == "funpay":
         order_key = str(authorization.get("order_key") or "")
@@ -3312,6 +3325,7 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
         ):
             return False, "Steam-отправка заблокирована: стабильный номер FunPay отсутствует или не совпадает с записью."
         reservation = record.get("reservation")
+        durable_steamid = reservation.get("steamid64") if isinstance(reservation, dict) else None
         reserved = strict_asset_ids(reservation.get("asset_ids")) if isinstance(reservation, dict) else None
         current_expected = normalize_steam_account_id(record.get("expected_steam_partner_id"))
         authorized_expected = normalize_steam_account_id(authorization.get("expected_partner_id"))
@@ -3332,11 +3346,16 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
         voucher = db.get("vouchers", {}).get(code)
         if not isinstance(voucher, dict) or voucher.get("delivery_state") != "sending":
             return False, "Steam-отправка заблокирована: PIN не находится в состоянии sending."
+        durable_steamid = voucher.get("steamid64")
         reserved = strict_asset_ids(voucher.get("reserved_asset_ids"))
     else:
         return False, "Steam-отправка заблокирована: неизвестный источник резерва."
     if reserved != expected:
         return False, "Steam-отправка заблокирована: подтверждённый резерв не найден."
+    if not is_canonical_steamid(STEAM_ID) or authorized_steamid != STEAM_ID:
+        return False, "Steam-отправка заблокирована: владелец резерва не совпадает с настроенным профилем."
+    if durable_steamid != authorized_steamid:
+        return False, "Steam-отправка заблокирована: владелец резерва отсутствует или изменился."
     return True, ""
 
 
@@ -3510,13 +3529,17 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
         return False
 
     updated_cache, picked_games_info, _asset_locations = cache_bundle
+    steamid64 = updated_cache.get("steamid64") if isinstance(updated_cache, dict) else None
     # Persist the exact assets before the network request so a timeout/restart
     # cannot make them appear available for another order.
     voucher["delivery_state"] = "sending"
     voucher["reserved_asset_ids"] = list(selected_assets)
+    voucher["steamid64"] = steamid64
     save_json(DB_FILE, db)
 
-    trade_kwargs = {"authorization": {"source": "voucher", "code": code, "asset_ids": selected_assets}}
+    trade_kwargs = {"authorization": {
+        "source": "voucher", "code": code, "asset_ids": selected_assets, "steamid64": steamid64,
+    }}
     try:
         outcome, result_msg, offer_id = send_trade_offer(
             trade_url, selected_assets, code, **trade_kwargs
@@ -3555,6 +3578,7 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
     if outcome == "failed":
         voucher["delivery_state"] = "failed"
         voucher.pop("reserved_asset_ids", None)
+        voucher.pop("steamid64", None)
         voucher["delivery_error"] = result_msg[:300]
         save_json(DB_FILE, db)
         bot.send_message(
