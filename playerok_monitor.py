@@ -19,7 +19,13 @@ from pathlib import Path
 from typing import AbstractSet, Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from playerok_orders import load_orders, map_item_to_sets, normalize_platform_status, save_orders
+from playerok_orders import (
+    добавить_событие_в_outbox,
+    load_orders,
+    map_item_to_sets,
+    normalize_platform_status,
+    save_orders,
+)
 
 
 _TRADE_URL_RE = re.compile(
@@ -202,11 +208,6 @@ class PlayerokMonitor:
                     continue
                 blocked_ids.discard(deal_id)
                 continue
-            try:
-                with lock:
-                    before_get = path.stat()
-            except OSError:
-                return "RecoveryLedgerReadFailed"
             # The SDK can raise a plain Exception on transport failure. Keep that
             # outcome local to the GET and never expose its exception text.
             (deal,) = await asyncio.gather(
@@ -261,18 +262,29 @@ class PlayerokMonitor:
                 with lock:
                     ledger = load_orders(path, migrate=False)
                     current = ledger["orders"].get(deal_id)
-                    after_get = path.stat()
-                    if (
-                        current is None or current != snapshot
-                        or not os.path.samestat(before_get, after_get)
-                        or before_get.st_mtime_ns != after_get.st_mtime_ns
-                    ):
+                    if current is None or current != snapshot:
                         issue = "RecoveryRecordChanged"
                         continue
                     current["platform_status"] = target
                     if current["fulfillment_status"] not in {"needs_review", "manual_review"}:
                         current["fulfillment_status"] = target
                     current["updated_at"] = int(time.time())
+                    recovery_event_type = {
+                        "sent": "ITEM_SENT",
+                        "confirmed": "DEAL_CONFIRMED",
+                        "rolled_back": "DEAL_ROLLED_BACK",
+                    }.get(target)
+                    if recovery_event_type is None:
+                        issue = "RecoveryDealNeedsReview"
+                        continue
+                    добавить_событие_в_outbox(
+                        ledger,
+                        {
+                            "deal_id": deal_id,
+                            "event_type": recovery_event_type,
+                            "status": target,
+                        },
+                    )
                     current["core_snapshot_sync_pending"] = True
                     save_orders(ledger, path)
                     recovered_snapshot = dict(current)

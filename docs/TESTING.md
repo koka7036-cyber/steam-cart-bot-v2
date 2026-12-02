@@ -90,6 +90,26 @@ py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.p
 
 Профиль также включает regression, который передаёт уникальный синтетический код через исключение декодера и проверяет, что код не попадает в безопасную ошибку, `repr`, тестовые логи или SQLite.
 
+## Атомарное применение событий Playerok — 2026-12-02
+
+Профиль локальной проверки после объединения snapshot CAS, claim fencing и gated operational записи в одну SQLite write-транзакцию:
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py tests/test_sqlite_trading_store.py tests/test_catalog_command.py tests/test_playerok_orders.py
+```
+
+Профиль из четырёх тестовых файлов: 176 passed. Проверены устаревшая snapshot revision (включая совпадающий статус), истёкший claim, конкурентная гонка paid/refund, полный откат локальной транзакции и повторный callback после `INITIAL_SYNC`. Полная регрессия: `py -3.12 -m pytest -q` — 2 076 passed, 2 skipped. `py -3.12 -m compileall -q .` и `git diff --check` прошли. Точечный pyflakes изменённых service/test файлов прошёл; `bot.py` содержит два предупреждения pyflakes вне изменённых строк. Реальные площадки, Steam, выдача и рабочие данные не использовались.
+
+## Фоновая сверка Playerok inbox — 2026-12-01
+
+Worker обрабатывает durable receipts независимо от callback и использует существующие lease/fencing/retry очереди. Минимальный outbox в legacy JSON сохраняет receipt вместе с изменением заказа и очищается только после durable enqueue. Первичная `INITIAL_SYNC` сверка обновляет read-only snapshot без уведомления покупателя и без operational order/reservation. Тесты покрывают недоступность SQLite, сбой JSON ack после успешного enqueue, безопасный повтор и отсутствие утечки chat message/trade URL:
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_catalog_command.py tests/test_playerok_monitor.py tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_updater_deployment_manifest.py
+```
+
+Проверяется и наличие worker в составе обновления. Runtime Playerok/Steam API, Telegram polling и рабочие данные не запускаются.
+
 ## GitHub Security CI — 2026-12-01
 
 Для PR #161 фактически прошли проверки CodeQL / Python и Dependency Review. После слияния в интеграционную ветку коммита `1764fa5` успешны runs `46659610682`, `46659610900`, `46659622724`, `46659622850` и `46659622881`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и проверка изменений зависимостей. Это CI-проверки интеграционной ветки; они не означают, что изменения включены в `main` или что расписания уже работают на default branch.
@@ -187,6 +207,20 @@ py -3.12 -m pytest -q tests/test_steam_trade_response.py tests/test_steam_trade_
 .venv312\Scripts\python.exe -m pytest -q tests/test_legacy_migration_audit.py
 ```
 
+Профиль совместимости preflight с Playerok ledger:
+
+```powershell
+py -3.12 -m pytest -q tests/test_legacy_migration_audit.py tests/test_playerok_orders.py
+```
+
+Интеграционный synthetic backup/restore + повторный preflight входит в `tests/test_legacy_migration_audit.py`; связанные проверки архива и восстановления:
+
+```powershell
+py -3.12 -m pytest -q tests/test_legacy_migration_audit.py tests/test_runtime_backup.py
+```
+
+Этот набор использует только временные тестовые файлы. Успех не подтверждает production backup или runtime source of truth.
+
 Контракт и durable-журнал закупки LittleFox проверяются только на поддельных ответах и временной SQLite-базе:
 
 ```powershell
@@ -195,7 +229,11 @@ py -3.12 -m pytest -q tests/test_steam_trade_response.py tests/test_steam_trade_
 
 Тесты проверяют безопасное тело плана, лимиты API, документированные статусы, redaction `delivery_data`, повторный ключ, конфликт параметров, конкурентную регистрацию и восстановление POST/GET после повторного открытия журнала. Fake HTTP-тесты проверяют заголовки/тело, journal-before-POST, timeout/replay, GET rate limit, ошибки с данными заказа, неверный ответ, безопасные ошибки и запрет редиректов. Запускаются только fake функции и временная SQLite; LittleFox не вызывается, реальные закупки не выполняются.
 
-CLI принимает лишь явно заданные `--orders` и `--inventory`. Для ручного запуска используйте временные копии: `python -m scripts.audit_legacy_migration --orders <копия ledger> --inventory <копия inventory cache>`. Код завершения 0 сообщает только о возможности прочитать источники; `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение товарного соответствия отсутствуют. Команда не пишет ни в источники, ни в SQLite. Зарезервированные активы обычно исключены из кэша доступного остатка; именно их повторное присутствие в доступном кэше считается противоречием.
+CLI принимает только явно заданные `--orders` и `--inventory`; `--playerok-orders` добавляет проверку Playerok JSON ledger. Для ручного запуска используйте временные копии. Код завершения 0 сообщает только о возможности прочитать источники; `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение товарного соответствия отсутствуют. Если Playerok ledger не передан, отчёт это явно фиксирует. Проверка сверяет его с allowlist-нормализацией без записи; неизвестные поля/статусы и другие изменения требуют отдельной проверки. Команда не пишет ни в источники, ни в SQLite. Зарезервированные активы обычно исключены из кэша доступного остатка; именно их повторное присутствие в доступном кэше считается противоречием.
+
+Для дополнительной read-only сверки с заранее закрытой SQLite-копией можно указать `--sqlite-snapshot <путь>`. Snapshot открывается через SQLite `mode=ro` + `immutable=1`; если рядом есть `-wal`/`-shm`, сверка отказывается читать базу, чтобы не игнорировать незакреплённые транзакции. Проверяются `quick_check`, точные FunPay order IDs и количество зарезервированных asset IDs относительно SQLite reservation quantity. Идентификаторы не выводятся. Общее число SQLite units приводится только как агрегат: соответствие legacy Steam `asset_id` и внутреннего SQLite `unit_id` не задано, и каталог/product mapping также не подтверждён. Поэтому эта сверка не подтверждает складскую идентичность, не запускает импорт и не меняет `готово_к_импорту=false`. Использовать только на собственной checkpointed тестовой копии; runtime DB с WAL не подходит.
+
+Если для каждого asset подготовлен вручную проверенный JSON mapping вида `{"asset_to_unit":{"123456":"opaque-unit-id"}}`, его можно передать вместе с `--sqlite-snapshot` через `--asset-unit-map <путь>`. Эта сверка требует mapping для всех активов из доступного cache, legacy резерва и consumed tombstones; проверяет отсутствие повторных/лишних пар, наличие SQLite units, состояния доступных и списанных единиц и точный состав `reservation_units` по FunPay order ID. Она также выполняет `foreign_key_check`. Сам mapping не считается истинным автоматически: его происхождение и product mapping должны быть подтверждены отдельно; тестовый или рабочий источник не редактируется.
 
 Флаг `--migration-map <json>` выполняет staging-репетицию на синтетических/доверенных копиях. По умолчанию проверенная SQLite удаляется после отчёта. Явный экспорт требует вместе `--staging-output <новый абсолютный .sqlite3>` и `--staging-confirmed`; публикация выполняется atomic no-overwrite hard link после полной проверки. CLI отклоняет совпадение выходного пути с любым источником, а сервис блокирует существующий файл и sidecar, symlink/reparse path, относительный путь и неправильное расширение. Оба режима требуют полных явных карт, проверяют целостность и число строк, не изменяют источники и всегда возвращают `production_ready=false`. Состояния `delivered`/`completed` без явной связи со списанными единицами блокируются. Покрытие — `tests/test_legacy_migration_rehearsal.py`; совместно с preflight CLI: `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`.
 
@@ -258,6 +296,8 @@ Read-only FunPay ping покрыт тестами без обращения к �
 - Недостаток товара не оставляет частичную запись заказа; событие можно безопасно повторить после пополнения тестовой базы.
 - Таймаут опроса площадки не изменяет заказ или склад.
 - Неизвестный результат и перезапуск не приводят к повторному вызову адаптера.
+- Потеря ответа после fake удалённого принятия отправки переводит interrupted intent в `unknown`; повтор события после restart не повторяет fake send, а резерв остаётся заблокирован.
+
 - Исключение fake-адаптера после начала выдачи: после повторного открытия SQLite прерванная выдача и резерв переходят в ручную проверку, а replay события не запускает адаптер повторно.
 - Потеря ACK после сохранённого успешного результата выдачи: после lease recovery и replay сохранённый intent не вызывает fake-адаптер второй раз.
 - Миграции SQLite v1→v2→v3→v4→v5→v6→v7→v8→v9 сохраняют заказы, резервы, обычный импорт поставок и остатки; v5→v6 делает прежние pending receipts доступными немедленно; v7→v8 создаёт таблицу ciphertext без изменения прежних единиц; v8→v9 добавляет журнал квитанций обычного поступления.

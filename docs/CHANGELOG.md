@@ -43,6 +43,133 @@
 - Тесты: account/inventory/Steam adapter profile — **56 passed**; полный Python 3.12 набор — **2 136 passed, 2 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для PR #215: Python 3.11/3.12, CodeQL, Dependency Review, PowerShell и Playerok smoke — **pass**.
 - Helper не подключён к runtime/SQLite, не вызывает API и не меняет сессии или выдачу. Откат — удалить `services/steam_asset_identity.py`, его тест и ссылки в архитектуре/текущем состоянии.
 
+## 2026-12-02 — обновить Draft PR #174 на актуальную интеграцию
+
+- Merge-коммит `a7f98e2` обновляет Playerok inbox worker/recovery поверх PR #220 и #219; migration audit CLI объединяет Playerok ledger, read-only SQLite snapshot и явно подтверждаемый staging export.
+- Связанный профиль — **315 passed**; полный Python 3.12 — **2224 passed, 2 skipped**. Compileall, целевой pyflakes изменённых модулей и `git diff --check` прошли.
+- GitHub Actions head `a7f98e2`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **pass** (runs `46910901849`, `46910916449`, CodeQL `46910916899`).
+- PR остаётся Draft и не объединяется согласно Issue #82. Runtime, ledger, секреты, рабочие данные и внешние операции не затрагивались.
+## 2026-12-02 — Обновить Draft PR #174 поверх интеграционной базы
+
+- Ветка Playerok inbox worker обновлена merge-коммитом базы `91604541028182cab39a4def889b1837091e39d1` без force-push; документационные конфликты разрешены с сохранением обеих записей.
+- Синхронный профиль Playerok consumer/inbox, fake-магазина и vault: 126 passed; полный Python 3.12 набор: 2 087 passed, 2 skipped; `git diff --check` прошёл.
+- PR остаётся Draft и не объединяется согласно issue #82. GitHub Actions head `fa05322` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46785934944`, `46785934991`, `46785935055`). Runtime, `main`, рабочие ledger и внешние операции не затрагивались.
+- Откат — отменить merge-коммит обновления базы в PR-ветке после review.
+
+## 2026-12-02 — Закрыть пограничные случаи атомарной сверки Playerok
+
+- Событие `problem` и проекция `rolled_back` теперь конфликтуют и отправляются на ручную проверку; только подтверждённые rollback receipt могут синхронизировать возврат или освобождать резерв. Сам SQLite метод повторно проверяет соответствие типа события целевому состоянию.
+- Перед освобождением резерва сверяются идентичность товара, количество и ключ идемпотентности с операционным заказом. Recovery больше не блокируется заменой JSON-файла, если во время сетевого чтения обновилась только другая запись/outbox; сама восстанавливаемая запись всё ещё сравнивается целиком под блокировкой.
+- Если receipt уже сохранён в JSON outbox, ошибка синхронизации с SQLite не останавливает Playerok listener; фоновый worker повторяет передачу. `confirmed` разрешён из `paid`/`awaiting_payment` только через соответствующий receipt, сохраняя общий запрет пропуска стадий в snapshot API.
+- Целевой профиль: 180 passed; полный Python 3.12 набор: 2 082 passed, 2 skipped. Compileall, целевой pyflakes и `git diff --check` прошли. Два предупреждения общего pyflakes в `bot.py` находятся вне изменённых строк.
+- GitHub Actions на `890b1e1`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+- Откат — отменить follow-up коммит. Изменения не затрагивают production-данные, реальные продажи, выдачу, Steam, цены и `main`.
+
+## 2026-12-02 — Атомарно фиксировать обработку событий Playerok
+
+- Объединены проверка активного claim/lease, CAS внешнего snapshot и gated запись оплаченного/терминального заказа либо безопасное освобождение возвратного резерва в одну SQLite write-транзакцию. Истёкший claim, проигранная ревизия или локальная ошибка больше не оставляют snapshot отдельно от операционного состояния.
+- Валидный нормализованный callback всегда попадает в идемпотентный outbox, даже если legacy-запись уже имеет то же состояние. Исправлен путь `INITIAL_SYNC paid` → явный `ITEM_PAID paid`.
+- Регрессии: устаревший concurrent paid после refund, истёкший claim, совпадающий `paid` при stale revision, rollback и повторная оплата без повторной выдачи. Профиль четырёх тестовых файлов: 176 passed; полный Python 3.12 набор: 2 076 passed, 2 skipped. Compileall, targeted pyflakes и `git diff --check` прошли. Два предупреждения полного pyflakes в `bot.py` находятся вне изменённых строк.
+- Независимое review не нашло блокирующих замечаний. Для кода `d7704da` в Draft PR #174 прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Внешние запросы/операции не выполнялись; склад, ledger, Steam и `main` не менялись.
+- Откат — вернуть consumer на прежние раздельные snapshot/core вызовы и outbox условие по изменению legacy row; это восстанавливает окно гонки и потерю повторного события.
+
+## 2026-12-02 — Фиксировать Playerok problem в core как ручную проверку
+
+- Для точного catalog mapping и включённого core intake события Playerok `problem`/`problem_resolved` после snapshot CAS переводят операционный заказ в `manual_review` и оставляют inbox событие в ручной очереди.
+- Если заказ уже зарезервирован, core-переход отклоняется; резерв не меняется, событие всё равно требует ручного решения.
+- Профиль consumer/SQLite/marketplace: 106 passed; полная Python 3.12 регрессия: 2 071 passed, 2 skipped; `py_compile` и `git diff --check` прошли.
+- Откат — удалить gated обработку problem статусов; внешние API и складские данные не затрагивались.
+
+## 2026-12-02 — Проводить core операции Playerok только после snapshot CAS
+
+- Consumer сначала проверяет и сохраняет CAS snapshot, и только после успеха выполняет gated intake или освобождение возврата. Проигранная гонка больше не меняет заказ/склад.
+- Если snapshot уже записан, а core-операция временно не выполнена, событие остаётся в очереди; повтор идемпотентно завершает операцию без повышения snapshot revision.
+- Добавлены тесты для проигранного CAS, временного отказа записи paid заказа и временного отказа освобождения возврата. Профиль consumer/SQLite/catalog: 124 passed; полная Python 3.12 регрессия: 2 069 passed, 2 skipped; `py_compile` и `git diff --check` прошли.
+- Откат — вернуть порядок операций и удалить регрессионные тесты; реальные торговые API не вызывались.
+
+## 2026-12-02 — Безопасно обрабатывать возвраты Playerok с резервом
+
+- При подтверждённом `rolled_back` ядро освобождает резерв только если для него ещё нет ни одной попытки выдачи; проверка и освобождение выполняются атомарно в хранилище. Возврат заказа без резерва также синхронизируется.
+- При любой попытке выдачи, несоответствии статуса или конфликте событие уходит в ручную проверку; SKU не освобождается. События `problem` не освобождают склад.
+- Профиль SQLite/consumer/marketplace/catalog: 140 passed; полная Python 3.12 регрессия: 2 065 passed, 2 skipped; `py_compile` и `git diff --check` прошли. Новая регрессия покрывает возврат без резерва, безопасное освобождение и блокировку при активной выдаче.
+- Откат — удалить синхронизацию terminal статусов; external ledger и склад не меняются.
+
+## 2026-12-02 — Добавить безопасный приём оплаченных заказов Playerok в ядро
+
+- Добавлен идемпотентный метод SQLite для записи подтверждённого заказа в состоянии `paid`; повтор сверяет идентичность, не сбрасывает уже продвинутый заказ и не создаёт резерв.
+- Playerok consumer принимает такие заказы только при явном `PLAYEROK_CORE_PAID_ORDER_INGEST=1`, точном каталожном сопоставлении и paid событии. По умолчанию функция выключена; `INITIAL_SYNC` не создаёт operational order.
+- Тесты покрывают повтор outbox, настройку по умолчанию, включённый путь, отсутствие резерва и выдачи, а также отказ от неизвестной идентичности.
+- Профиль SQLite/consumer/marketplace/catalog: 135 passed; полная Python 3.12 регрессия: 2 060 passed, 2 skipped; `py_compile` и `git diff --check` прошли. GitHub Actions запускается после push.
+- Откат — убрать флаг и метод приёма; JSON-ledger остаётся источником истины, внешние API и Steam не вызываются.
+
+## 2026-12-02 — Не допускать откат Playerok snapshot устаревшим событием
+
+- Consumer Playerok проверяет переход состояния перед CAS-записью snapshot. Повтор того же состояния и подтверждённое продвижение разрешены; откат или несовместимый переход отправляется на ручную проверку без изменения snapshot.
+- Добавлен регрессионный сценарий: после `confirmed` позднее событие `paid` не понижает заказ.
+- Профиль consumer и marketplace adapter: 32 passed; `git diff --check` прошёл. Полный CI запускается после публикации.
+- Откат — удалить проверку перехода и регрессионный тест; внешние ledger, склад и торговые API не менялись.
+
+## 2026-12-02 — Закрыть пробелы в preflight и инструкции FunPay
+
+- Складская mapping-сверка теперь отдельно отклоняет пустой `asset_ids` резерв, даже если пуст mapping и в SQLite нет записи; общий preflight остаётся fail-closed.
+- Руководство FunPay исправлено: использует `CARDBOT_DATA_DIR`, как runtime; закрытая строка риска удалена из `docs/ARCHITECTURE.md`. Добавлены регрессионные проверки обоих случаев.
+- Migration audit + backup/restore + runtime paths: 68 passed; затронутые Python-файлы прошли pyflakes, `git diff --check` прошёл. Полный CI запускается перед публикацией.
+- Откат — вернуть документационную строку/риск и удалить проверки; runtime данных и конфигурации не касались.
+
+## 2026-12-02 — Проверять timeout после fake Steam send и recovery
+
+- В fake-магазин добавлен сценарий: внешняя fake-сторона принимает отправку, ответ теряется до фиксации результата, процесс перезапускается.
+- Recovery маркирует выдачу `unknown`, удерживает резерв, replay требует ручной проверки и не вызывает адаптер второй раз.
+- Полная Python 3.12 регрессия: 2 054 passed, 2 skipped; целевой fake recovery, pyflakes и `git diff --check` прошли. CI запускается перед публикацией.
+- Откат — удалить новый regression test и его документирование; runtime и реальные аккаунты не меняются.
+
+## 2026-12-02 — Сверять склад по явному asset-to-unit mapping
+
+- Добавлен optional `--asset-unit-map` для read-only сопоставления известных legacy available/reserved/consumed asset IDs с SQLite units. Сверяются состояния доступных и списанных единиц, наличие каждого unit и точный membership активов каждого FunPay резерва.
+- Повторные/лишние mapping пары, отсутствующие units, расхождения состояния и состава резервов закрывают проверку; сами IDs не включаются в отчёт. Mapping требует явного snapshot и читается по безопасному JSON preflight.
+- Обновлены CLI и docs; fake сценарии покрывают совпадение, неправильное соответствие, отсутствие mapping и расхождение состава резерва. Production mapping/source по-прежнему не подтверждён.
+- Локальный профиль migration audit + backup/restore + mapping: 63 passed; полная Python 3.12 регрессия: 2 053 passed, 2 skipped. CI ожидается.
+- Откат — удалить CLI-флаг/функцию, новые тесты и записи документации; существующие SQLite/JSON не изменяются.
+
+## 2026-12-01 — Сверять FunPay ledger с SQLite snapshot без записи
+
+- CLI получил необязательный `--sqlite-snapshot`: read-only immutable проверяет целостность базы, точные FunPay order IDs и количества резервов; WAL/SHM snapshot закрывается fail-closed.
+- Идентификаторы заказов не включаются в отчёт, `asset_id` не приравнивается к `unit_id`, импорт и cutover остаются недоступны.
+- Migration audit + backup/restore профиль: 60 passed; полная Python 3.12 регрессия: 2 050 passed, 2 skipped. Pyflakes, py_compile и `git diff --check` прошли; CI ожидается.
+- Откат — убрать CLI-параметр/сверку, тесты и соответствующую документацию; миграции базы и изменения runtime не выполнялись.
+
+## 2026-12-01 — Проверять Playerok ledger в migration preflight
+
+- Добавлен необязательный источник `--playerok-orders`: проверяется существующим allowlist-нормализатором без записи; нестандартное или требующее изменения содержимое закрывает миграционную оценку.
+- Без Playerok файла отчёт явно показывает, что источник не передан. Любой результат по-прежнему запрещает импорт и runtime cutover.
+- Синтетические проверки подтверждают агрегаты, приватность отчёта, SHA-256 разобранных байтов и неизменность исходного файла. Реальные ledger не открывались.
+- Профиль migration audit + Playerok ledger: 85 passed; полная Python 3.12 регрессия: 2 045 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли.
+- Откат — удалить параметр CLI и отчёт Playerok, новые тесты и соответствующую документацию.
+
+## 2026-12-01 — Проверить восстановление синтетической migration-копии
+
+- Добавлен сквозной fake-сценарий: зашифрованный backup временных FunPay/Steam/Playerok JSON и SQLite, restore в пустой каталог, SQLite integrity check и повторный preflight с проверкой SHA-256 всех восстановленных источников.
+- Профиль migration audit + backup/restore: 56 passed; полный Python 3.12: 2 046 passed, 2 skipped. Тест не использует рабочие данные и не доказывает production backup/restore.
+- Откат — удалить интеграционный тест и соответствующие записи документации; продуктовый код/runtime не меняются.
+
+## 2026-12-01 — Восстанавливать Playerok receipt из JSON outbox
+
+- Закрыто окно потери между атомарной записью legacy JSON и SQLite inbox: нормализованный receipt хранится в JSON outbox и подтверждается/удаляется только после durable enqueue.
+- Фоновый worker повторяет передачу после ошибки SQLite и после сбоя сохранения JSON ack; повтор детерминированного event ID идемпотентен.
+- Terminal-состояния, проверенные Playerok startup recovery, тоже атомарно попадают в outbox, поэтому не зависят от нового callback для обновления SQLite snapshot.
+- Начальная `INITIAL_SYNC` синхронизация открытых сделок теперь проходит через тот же безопасный outbox и обновляет только read-only snapshot без уведомления покупателя.
+- Outbox допускает только deal ID, event type и нормализованный статус; сообщения, trade URL и лишние поля отбрасываются. Legacy JSON остаётся источником истины; snapshot read-only, автовыдачи нет.
+- Сценарии отказа SQLite, JSON ack, startup recovery и начальной синхронизации проверены на fake сервисах и временных файлах. Профиль Playerok/outbox/recovery: 157 passed; полный Python 3.12: 2 040 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли; CI запускается в Draft PR #174.
+- Откат — вернуть обработчик к прямой записи inbox и убрать `core_outbox` из ledger sanitizer; это возвращает риск потерянного receipt при сбое между JSON и SQLite.
+
+## 2026-12-01 — Повторно обрабатывать durable Playerok inbox
+
+- Добавлен постоянный фоновый worker, который сверяет события пакетами, повторяет временно отложенные записи после паузы и завершает поток при остановке бота.
+- Новый модуль включён в явный manifest updater; проверка замыкания импортов гарантирует, что worker попадёт в обновление вместе с ботом.
+- Сохранён read-only контракт: обновляется только SQLite snapshot; торговый заказ, резерв, закупка и выдача не создаются. Исходный Playerok callback и legacy-ledger сохранены.
+- Worker/consumer tests: 14 passed; updater manifest + Playerok profile: 25 passed; полный Python 3.12: 2 031 passed, 2 skipped. Compileall, pyflakes новых файлов и `git diff --check` прошли. Изменения не запускают Playerok/Steam API или polling.
+- Откат — удалить запуск worker из `bot.py`, модуль/тест и эту запись; предыдущая синхронная сверка callback останется.
+
 ## 2026-12-02 — совместить курс валюты с подтверждением остатка поставщика
 
 - Объединены ручной `exchange_rate_to_sale` и защита DRY RUN-рекомендации через `availability_confirmed`: кандидат теперь может использовать оба поля, а неизвестное наличие по-прежнему не рекомендуется.

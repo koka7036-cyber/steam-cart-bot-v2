@@ -1,5 +1,10 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-02 — обновить Draft PR #174 на актуальную интеграцию
+
+PR #174 обновлён merge-коммитом `a7f98e2` поверх интеграции с PR #220 и #219. Сохранены Playerok inbox worker/recovery, CAS и gated paid-order ingest; migration audit CLI объединяет Playerok ledger, read-only SQLite snapshot и явный staging export. Конфликты ограничились документацией и аудит CLI; оставлен один управляемый worker, а совместимый `start/stop` lifecycle сохранён.
+
+Проверки актуального head: связанный Playerok/SQLite/fake-магазин/migration набор — **315 passed**; полный Python 3.12 набор — **2224 passed, 2 skipped**; compileall, целевой pyflakes изменённых модулей и `git diff --check` прошли. GitHub Actions для head `a7f98e2` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46910901849`, `46910916449`, CodeQL `46910916899`). PR остаётся Draft и не объединяется согласно Issue #82. `main`, runtime ledger, секреты, реальные Playerok/Steam операции и выдача не затрагивались.
 ## 2026-12-02 — сохранять проверенную staging-копию миграции по подтверждению
 
 Staging-репетиция legacy FunPay/Steam получила отдельный режим постоянного экспорта. CLI требует полную явную `--migration-map`, новый абсолютный `.sqlite3`-путь и `--staging-confirmed`; исходные файлы нельзя указать как назначение. Сервис сначала строит базу во временном каталоге рядом с назначением, проверяет SQLite integrity и счётчики, затем атомарно публикует hard link без перезаписи. Существующее назначение, SQLite sidecar, symlink/reparse path, относительный путь, неподходящее расширение и ошибка публикации закрывают экспорт. По умолчанию прежний временный dry run не меняется. Результат неизменно содержит `production_ready=false` и не подключается к runtime.
@@ -137,6 +142,60 @@ Preflight принимает только явно переданную карт
 
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
+
+## Атомарное применение событий Playerok — 2026-12-02
+
+- Snapshot CAS, проверка активного inbox claim/lease token и разрешённая локальная запись заказа/возврата теперь выполняются в одной SQLite write-транзакции. Просроченный или заменённый claim и устаревшая ревизия не могут изменить операционный заказ или склад; ошибка локальной записи откатывает и snapshot.
+- Consumer использует единую атомарную операцию. События остаются в durable inbox при проигранной гонке или временной ошибке, повтор безопасен. Выдача не запускается.
+- Callback сохраняет каждое валидное нормализованное Playerok событие в существующий идемпотентный outbox, даже если legacy-запись не изменилась; это не теряет явный `ITEM_PAID` после `INITIAL_SYNC`.
+- Добавлен конкурентный тест: paid worker читает прежний snapshot и ждёт, refund worker фиксирует возврат, затем устаревший paid worker отклоняется. Проверены также истёкший claim, rollback транзакции и отсутствие резерва/выдачи при paid intake.
+- Профиль Playerok consumer/SQLite/catalog/catalog command/playerok replay: 176 passed. Полный Python 3.12 набор: 2 076 passed, 2 skipped. `compileall` и `git diff --check` прошли. Целевой pyflakes для изменённых сервисов и тестов проходит; полный вызов pyflakes для `bot.py` сообщает два предупреждения на строках 993 и 3073 вне изменённых строк.
+- Изменения опубликованы в Draft PR #174 коммитом `d7704da`. Независимое review не нашло блокирующих замечаний; GitHub Actions для этого SHA прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. `main`, рабочие ledger и внешние API не затрагивались.
+- Последующий полный review выявил и закрыл пять пограничных сценариев: `problem` receipt больше не может освободить резерв по устаревшему `rolled_back` ledger; возврат проверяет product/quantity/idempotency для резерва и операционного заказа; recovery сравнивает только актуальную запись сделки, сохраняя конкурентные изменения outbox; callback подтверждает durable JSON receipt при временной ошибке SQLite; `confirmed` recovery применяется отдельным подтверждённым событием и не расширяет общую таблицу переходов snapshot. Для прямого вызова SQLite добавлена проверка несовпадения события/состояния.
+- После исправлений профиль Playerok consumer/SQLite/monitor/catalog command: 180 passed; полный Python 3.12 набор: 2 082 passed, 2 skipped. Compileall, pyflakes затронутых сервисов и тестов, а также `git diff --check` прошли. Полный pyflakes `bot.py` по-прежнему сообщает только два известных предупреждения на строках 993 и 3073, вне изменённых строк. GitHub Actions для `890b1e1` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
+- Ветка Draft PR #174 обновлена merge-коммитом актуальной интеграционной базы `91604541028182cab39a4def889b1837091d1`; вместе с ней интегрированы проверенные fake-supplier/vault тесты. Обновлённый профиль Playerok/fake-магазина/vault: 126 passed; полный Python 3.12 набор: 2 087 passed, 2 skipped. Конфликты только документационные, обе записи сохранены; `git diff --check` прошёл. GitHub Actions для head `fa05322078df2fa3cd9d560f40b6a95725dafb38` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46785934944`, `46785934991`, `46785935055`).
+- Откат этого follow-up: отменить последний тематический коммит; изменения ограничены inbox consumer, SQLite-хранилищем, Playerok recovery, callback acknowledgment, тестами и этой документацией. Production-ledger, резерв, секреты и внешние API не менялись.
+
+## Read-only сравнение FunPay ledger с SQLite snapshot — 2026-12-01
+
+- CLI получил необязательный `--sqlite-snapshot`: явно указанный закрытый snapshot открывается только `mode=ro, immutable=1`, проверяется `quick_check`, сравниваются точные FunPay order IDs и количество зарезервированных asset IDs с reservation quantity.
+- WAL/SHM sidecars отклоняются, отчёт содержит только агрегаты и безопасные причины; база не мигрируется и не изменяется. Тесты подтверждают байтовую неизменность файла.
+- Внутренние SQLite unit IDs нельзя приравнять к Steam asset IDs без подтверждённого mapping; количество SQLite units выводится только как справочная величина. Импорт и cutover остаются запрещены.
+- При явном `--asset-unit-map` дополнительно проверяется полный набор legacy asset IDs против SQLite unit IDs, состояния доступных/списанных единиц и точный состав резервов по заказу; дубликаты/лишние пары и missing units блокируют совпадение. Рабочий mapping отсутствует и не выдумывается.
+- Migration audit + backup/restore + mapping профиль: 63 passed; полная Python 3.12 регрессия на текущем коде: 2 053 passed, 2 skipped. Pyflakes, py_compile и `git diff --check` проверены перед публикацией.
+
+## Fake recovery при timeout после отправки — 2026-12-02
+
+- Добавлен сценарий, где fake-adapter фиксирует удалённое принятие товара, затем теряет ответ по timeout до сохранения результата.
+- При recovery SQLite переводит interrupted intent в `unknown`, сохраняет резерв в ручной проверке, а replay оплаченного события не вызывает fake-adapter повторно.
+- Тест использует временную SQLite и fake service; реальные Steam/ASF не вызываются.
+- Полная Python 3.12 регрессия: 2 054 passed, 2 skipped; `pyflakes tests/test_local_shop.py` и `git diff --check` прошли.
+
+## Read-only preflight Playerok JSON-ledger — 2026-12-01
+
+- CLI предварительной миграционной проверки принимает необязательный `--playerok-orders`; источник читается только по явно заданному пути, SHA-256 считается для тех же разобранных байтов.
+- Проверка использует allowlist-нормализатор существующего Playerok ledger без сохранения. Нестандартные статусы, неизвестные поля/устаревшие формы и дубли outbox требуют ручной нормализации; отчёт показывает только агрегаты и безопасные причины.
+- Отсутствие Playerok-файла указывается в отчёте. Даже валидный ledger не разрешает импорт: product mapping и source of truth не подтверждены, SQLite importer не реализован.
+- Проверены синтетические каноничный и некорректный ledger, приватность отчёта, digest исходных байтов и неизменность файла. Реальные ledgers и SQLite не читались и не менялись.
+- Migration audit + Playerok ledger profile: 85 passed; полный Python 3.12 набор: 2 045 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли.
+
+## Synthetic backup/restore migration fixture — 2026-12-01
+
+- Временная тестовая папка с FunPay ledger, Steam inventory cache, Playerok ledger и SQLite проходит encrypted backup, проверку архива, restore в новый каталог, SQLite integrity check и повторный preflight.
+- SHA-256 трёх восстановленных JSON файлов совпали с хешами исходных синтетических байтов; исходная и восстановленная папки остались неизменными во время чтения.
+- Профиль migration audit + backup/restore: 56 passed; полный Python 3.12: 2 046 passed, 2 skipped. Это не подтверждает production source of truth или production backup/restore.
+
+## Постоянная read-only сверка Playerok inbox — 2026-12-01
+
+- `run_bot()` запускает `PlayerokInboxWorker`: он пакетно сверяет durable inbox даже без нового callback, повторяет временные сбои согласно расписанию очереди и останавливается в `finally` при штатном завершении бота.
+- Legacy JSON ledger теперь содержит минимальный атомарный outbox (ID сделки, тип и нормализованный статус); receipt удаляется из outbox только после записи в SQLite inbox. Worker повторяет передачу после сбоя SQLite или ошибки подтверждения JSON, а детерминированный event ID защищает от дублирования.
+- Проверенные terminal-переходы startup recovery (`sent`, `confirmed`, `rolled_back`) добавляются в outbox под тем же ledger lock; worker обновляет read-only snapshot даже без нового callback.
+- Начальная синхронизация (`INITIAL_SYNC`) открытых сделок также попадает в минимальный outbox и read-only snapshot; покупатель не уведомляется, операционный заказ и резерв не создаются.
+- По умолчанию consumer только сопоставляет событие с legacy-ledger/каталогом и обновляет CAS-снимок SQLite. Дополнительный флаг `PLAYEROK_CORE_PAID_ORDER_INGEST=1` создаёт идемпотентную core-запись по подтверждённому paid событию и точному catalog mapping. Флаг не включён в рабочей конфигурации. Для принятого заказа подтверждённый возврат освобождает резерв только при отсутствии delivery intent; иначе событие идёт на ручную проверку без изменения склада. События проблемы не освобождают резерв. Playerok монитор остаётся read-only.
+- Любая gated core операция выполняется вместе с успешной CAS-записью внешнего snapshot и проверкой активного inbox claim в одной write-транзакции. Если операция временно не проходит, транзакция целиком откатывается, событие остаётся в durable inbox и повторяется.
+- При включённом opt-in известное Playerok событие `problem` сохраняет core-заказ в `manual_review` и оставляет inbox receipt в ручной очереди. Если у заказа уже есть резерв, статус и товар не меняются; оператору остаётся ручная сверка.
+- Проверки worker/outbox/recovery охватывают отказ SQLite, сбой сохранения JSON ack, terminal recovery и первичную синхронизацию без уведомлений; профиль совместимости: 157 passed; полный Python 3.12: 2 040 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли.
+- Если не удалось записать сам legacy JSON, durable receipt создать невозможно; callback уведомляет администратора и рассчитывает на повторную доставку события площадкой.
 
 ## Выделение границ Steam Trade — 2026-12-02
 
@@ -373,6 +432,7 @@ Preflight принимает только явно переданную карт
 ### Предварительная read-only проверка legacy-миграции — 2026-12-01
 
 - Добавлены `services/legacy_migration_audit.py` и `scripts/audit_legacy_migration.py`: проверка работает только на двух явно указанных JSON-источниках, отвергает symlink, нестабильный/повреждённый/слишком большой файл и дубли JSON-ключей.
+- Текущий CLI дополнен опциональной проверкой третьего JSON-источника Playerok; отдельный верхний срез выше фиксирует фактический охват.
 - Проверяются структура FunPay ledger, известные статусы, обязательность reservation для активных состояний, уникальность Steam asset ID, совпадение `total_cards`, конфликты резервов/списанных единиц и отсутствие зарезервированных asset ID в кэше доступного инвентаря.
 - Отчёт содержит агрегаты, роли/размер/SHA-256 источников и безопасные коды препятствий; пути и значения ledger не раскрываются. Любой результат остаётся `только_проверка`, `готово_к_импорту=false`; SQLite, runtime JSON, резервы, цены и внешние API не затрагиваются.
 - FunPay lot→product mapping не подтверждён, recipient mismatch остаётся ручным gate, importer и production backup/restore evidence отсутствуют. Этот preflight — только подготовительная валидация, не миграционный dry run и не разрешение cutover.
@@ -946,10 +1006,13 @@ PR #109 смёржен. После него следующие изменени�
 Дополнение после PR `57e6722`: добавлена read-only проверка конкретного ASF-бота `status <bot>` с валидацией имени; она не запускает ASF и не изменяет его состояние.
 - Read-only мониторинг Playerok inbox показывает количества готовых, отложенных, обрабатываемых и отправленных на ручную проверку событий. Диагностика не открывает SQLite-файл и не запускает миграции: счётчики доступны только если runtime уже открыл store; иначе отображается «не подключена». Запрос агрегатный, фильтруется по namespace и не раскрывает ID или payload.
 - Проверка мониторинга очереди: 117 профильных тестов прошли; включая временный SQLite inbox и Telegram статусный маршрут. Runtime база не открывалась и не изменялась. CI будет зафиксирован после запуска на коммите.
+- Consumer Playerok теперь проверяет переход статуса относительно текущего read-only snapshot: одинаковое состояние идемпотентно, разрешённые переходы продвигают состояние, откат или конфликт уходят в ручную проверку. Заказ, резерв и выдачу consumer по-прежнему не создаёт.
+
 ## Runtime-зависимости Windows — 2026-12-02
 
 - Установка Windows использует отдельный закреплённый `requirements-runtime-lock.txt`; тестовые и необязательные пакеты Playerok не устанавливаются этим шагом. Updater поставляет lock-файл, CI проверяет отдельно runtime и полный набор.
 - Проверки: deployment manifest — 12 passed; полный Python 3.12 набор — 2 029 passed, 2 skipped; `pip-audit` двух lock-файлов — уязвимостей не найдено. Actions run `46778741033` прошёл Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke; CodeQL `46778741042` и Dependency Review `46778741036` прошли. Итоговый `git diff --check` прошёл.
 - Риск: закреплённые версии нужно обновлять совместно с полным lock-файлом после аудита и тестов. Установщик не запускался, production не затрагивался.
 - Откат — вернуть предыдущее содержимое `setup_windows.ps1`, `update_bot.ps1` и workflow, удалить `requirements-runtime-lock.txt` и новый тест; удалить эту запись.
-- Дальше: продолжить проверку и безопасное согласование интеграционных PR; эта правка находится в Draft PR #178, `main` не изменялась.
+- Изменения объединены в интеграционную ветку коммитом `778a2b7` через PR #178; проверки Python 3.11/3.12, PowerShell, Playerok SDK, CodeQL и Dependency Review для PR прошли. `main` не изменялась.
+- Дальше: продолжить проверку и безопасное согласование интеграционных PR.

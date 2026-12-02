@@ -71,6 +71,153 @@ class ОтчётСверкиSQLite:
     расхождений: int
     препятствия: tuple[str, ...]
 
+    @property
+    def сопоставлено_активов(self) -> int:
+        """Совместимое имя агрегата для старого CLI preflight."""
+        return self.сопоставлено_единиц
+
+    @property
+    def совпало_резервов_по_единицам(self) -> int:
+        return self.совпало_резервов
+
+    @property
+    def расхождений_склада(self) -> int:
+        return self.расхождений
+
+
+@dataclass(frozen=True)
+class ОтчётСверкиЗаказовSQLite:
+    """Сверка агрегатов и точных FunPay order IDs с изолированным SQLite snapshot."""
+
+    проверено: bool
+    совпало_заказов: int
+    отсутствует_в_sqlite: int
+    лишних_в_sqlite: int
+    совпало_резервов: int
+    расхождений_резервов: int
+    единиц_sqlite: int
+    препятствия: tuple[str, ...]
+
+def сверить_со_sqlite_snapshot(заказы: object, путь: str | Path) -> ОтчётСверкиЗаказовSQLite:
+    """Сравнить FunPay order IDs и количество зарезервированных asset IDs с SQLite.
+
+    База открывается immutable/read-only и не мигрируется. Asset ID не сравниваются
+    с unit_id: их соответствие не определено контрактом проекта.
+    """
+    препятствия: list[str] = []
+    legacy = заказы.get("orders") if isinstance(заказы, Mapping) else None
+    if not isinstance(legacy, Mapping):
+        return ОтчётСверкиЗаказовSQLite(False, 0, 0, 0, 0, 0, 0, ("неподдерживаемая_структура_ledger",))
+    expected_orders = {str(key) for key in legacy}
+    expected_reservations: dict[str, int] = {}
+    for order_id, record in legacy.items():
+        if not isinstance(record, Mapping):
+            continue
+        reservation = record.get("reservation")
+        if isinstance(reservation, Mapping):
+            assets = _список_активов(reservation.get("asset_ids"))
+            if assets is not None:
+                expected_reservations[str(order_id)] = len(assets)
+
+    try:
+        db_path = Path(путь).expanduser()
+        if not db_path.is_absolute() or db_path.is_symlink() or not db_path.is_file():
+            raise ValueError
+        if Path(str(db_path) + "-wal").exists() or Path(str(db_path) + "-shm").exists():
+            препятствия.append("sqlite_snapshot_сопровождается_wal_или_shm")
+            return ОтчётСверкиЗаказовSQLite(False, 0, 0, 0, 0, 0, 0, tuple(препятствия))
+        uri = db_path.resolve().as_uri() + "?mode=ro&immutable=1"
+        connection = sqlite3.connect(uri, uri=True, timeout=2)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"orders", "reservations", "inventory_units"}.issubset(tables):
+            raise ValueError
+        sqlite_orders = {row[0] for row in connection.execute(
+            "SELECT order_id FROM orders WHERE platform='FunPay'")}
+        sqlite_reservations = {row[0]: row[1] for row in connection.execute(
+            "SELECT order_id, quantity FROM reservations WHERE order_platform='FunPay'")}
+        unit_count = int(connection.execute("SELECT COUNT(*) FROM inventory_units").fetchone()[0])
+        integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+        connection.close()
+        if integrity != "ok":
+            препятствия.append("sqlite_snapshot_не_прошёл_quick_check")
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        return ОтчётСверкиЗаказовSQLite(False, 0, 0, 0, 0, 0, 0, ("sqlite_snapshot_недоступен_или_неподдерживаем",))
+
+    matched_orders = expected_orders & sqlite_orders
+    matched_reservations = sum(
+        1 for order_id, quantity in expected_reservations.items()
+        if sqlite_reservations.get(order_id) == quantity
+    )
+
+
+    reservation_mismatches = sum(
+        1 for order_id, quantity in expected_reservations.items()
+        if sqlite_reservations.get(order_id) != quantity
+    ) + sum(1 for order_id in sqlite_reservations if order_id not in expected_reservations)
+    if expected_orders != sqlite_orders:
+        препятствия.append("идентификаторы_funpay_заказов_расходятся")
+    if reservation_mismatches:
+        препятствия.append("количество_или_идентичность_резервов_расходится")
+    препятствия.append("соответствие_asset_id_и_sqlite_unit_id_не_задано")
+    return ОтчётСверкиЗаказовSQLite(
+        True, len(matched_orders), len(expected_orders - sqlite_orders),
+        len(sqlite_orders - expected_orders), matched_reservations,
+        reservation_mismatches, unit_count, tuple(dict.fromkeys(препятствия)),
+    )
+
+@dataclass(frozen=True)
+class ОтчётPlayerok:
+    """Безопасные агрегаты read-only проверки Playerok ledger."""
+
+    готово_к_импорту: bool
+    всего_заказов: int
+    ожидающих_receipt: int
+    препятствия: tuple[str, ...]
+
+def проверить_playerok_структуру(ledger: object) -> ОтчётPlayerok:
+    """Проверить форму Playerok JSON без изменения данных или импорта.
+
+    Используется тот же allowlist-нормализатор, что и legacy ledger loader.
+    Любая нормализация означает, что источник требует отдельного разбора.
+    Даже каноничная структура не подтверждает product mapping или source of
+    truth и потому никогда не открывает gate миграции.
+    """
+    from playerok_orders import _sanitize_ledger
+
+    if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
+        return ОтчётPlayerok(
+            False, 0, 0,
+            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
+        )
+    orders = ledger["orders"]
+    try:
+        normalized = _sanitize_ledger(ledger)
+    except (TypeError, ValueError, OverflowError):
+        return ОтчётPlayerok(
+            False, len(orders), 0,
+            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
+        )
+
+    blockers: list[str] = []
+    if normalized != ledger:
+        blockers.append("playerok_ledger_требует_нормализации")
+    if any(receipt["deal_id"] not in orders for receipt in normalized["core_outbox"]):
+        blockers.append("playerok_outbox_без_сделки")
+    if orders:
+        blockers.append("идентичность_playerok_товара_не_подтверждена")
+    blockers.extend((
+        "источник_playerok_ledger_не_подтверждён",
+        "импорт_в_sqlite_не_реализован",
+    ))
+    return ОтчётPlayerok(
+        готово_к_импорту=False,
+        всего_заказов=len(orders),
+        ожидающих_receipt=len(normalized["core_outbox"]),
+        препятствия=tuple(dict.fromkeys(blockers)),
+    )
+
 
 def сверить_склад_со_sqlite_snapshot(
     заказы: object,
@@ -366,7 +513,7 @@ def прочитать_json_источник(
     путь: str | Path, роль: str,
 ) -> tuple[Any, МетаданныеИсточника]:
     """Прочитать один явно заданный файл и вернуть digest именно разобранных байтов."""
-    if роль not in {"orders", "inventory", "asset_unit_map", "migration_map"}:
+    if роль not in {"orders", "inventory", "playerok_orders", "asset_unit_map", "migration_map"}:
         raise ОшибкаИсточникаМиграции("Неизвестная роль источника")
     try:
         источник = Path(путь).expanduser()

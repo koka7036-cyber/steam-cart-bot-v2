@@ -324,9 +324,16 @@ def test_recovery_applies_valid_snapshot_once(recovery_ledger, initial, status, 
     assert record["platform_status"] == expected
     assert record["fulfillment_status"] == (review or expected)
     assert record["trade_url_received"] is bool(review)
+    expected_event_type = {
+        "sent": "ITEM_SENT",
+        "confirmed": "DEAL_CONFIRMED",
+        "rolled_back": "DEAL_ROLLED_BACK",
+    }[expected]
+    expected_receipt = {"deal_id": "d", "event_type": expected_event_type, "status": expected}
+    assert load_orders(path)["core_outbox"] == [expected_receipt]
     file_version = path.stat()
     assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
-    assert load_orders(path) == {"orders": {"d": record}}
+    assert load_orders(path) == {"orders": {"d": record}, "core_outbox": [expected_receipt]}
     assert path.stat().st_mtime_ns == file_version.st_mtime_ns
     assert calls == (["d", "d"] if expected == "sent" else ["d"])
 
@@ -531,6 +538,30 @@ def test_recovery_discards_snapshot_if_ledger_changes_during_get(recovery_ledger
 
     assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryRecordChanged"
     assert load_orders(path)["orders"]["d"]["platform_status"] == "sent"
+
+
+def test_recovery_allows_outbox_ack_during_get_when_order_is_unchanged(recovery_ledger):
+    monitor, path, lock, seed = recovery_ledger
+    seed("PAID")
+    with lock:
+        ledger = load_orders(path)
+        ledger["core_outbox"] = [{"deal_id": "d", "event_type": "ITEM_PAID", "status": "paid"}]
+        save_orders(ledger, path)
+
+    class Account:
+        async def get_deal(self, deal_id):
+            with lock:
+                ledger = load_orders(path)
+                ledger["core_outbox"] = []
+                save_orders(ledger, path)
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="ROLLED_BACK")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
+    ledger = load_orders(path)
+    assert ledger["orders"]["d"]["platform_status"] == "rolled_back"
+    assert ledger["core_outbox"] == [{
+        "deal_id": "d", "event_type": "DEAL_ROLLED_BACK", "status": "rolled_back",
+    }]
 
 
 def test_recovery_gives_later_candidate_a_chance_on_another_startup(monkeypatch, recovery_ledger):

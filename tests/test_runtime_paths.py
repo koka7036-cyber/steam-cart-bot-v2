@@ -47,3 +47,11 @@ def test_configured_data_directory_is_respected(tmp_path):
     assert base_dir == project.resolve()
     assert data_dir == configured.resolve()
     assert data_dir.is_dir()
+
+
+def test_funpay_runbook_uses_the_runtime_data_directory_variable():
+    root = Path(__file__).resolve().parents[1]
+    runbook = (root / "docs" / "CONNECT_FUNPAY_RU.md").read_text(encoding="utf-8")
+
+    assert "CARDBOT_DATA_DIR" in runbook
+    assert "CARD_BOT_DATA_DIR" not in runbook

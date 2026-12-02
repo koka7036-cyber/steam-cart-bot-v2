@@ -21,6 +21,16 @@ CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "pro
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
 _LOCK = RLock()
+_CORE_OUTBOX_TYPES = {
+    "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT", "DEAL_CONFIRMED",
+    "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK", "DEAL_HAS_PROBLEM",
+    "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED", "INITIAL_SYNC",
+}
+_CORE_OUTBOX_STATUSES = {
+    "paid", "pending", "sent", "confirmed", "rolled_back", "problem",
+    "problem_resolved", "unknown",
+}
+_MAX_CORE_OUTBOX_EVENTS = 10_000
 
 
 def _safe_text(value: Any, limit: int = 180) -> str | None:
@@ -355,14 +365,80 @@ def _sanitize_ledger(data: Any) -> dict:
         if not safe_record or _safe_id(key) != safe_record["deal_id"] or safe_record["deal_id"] in safe_orders:
             raise ValueError("Invalid or duplicate Playerok order record")
         safe_orders[safe_record["deal_id"]] = safe_record
-    return {"orders": safe_orders}
+    raw_outbox = data.get("core_outbox", [])
+    if not isinstance(raw_outbox, list) or len(raw_outbox) > _MAX_CORE_OUTBOX_EVENTS:
+        raise ValueError("Invalid Playerok core outbox structure")
+    safe_outbox = []
+    seen_outbox_events = set()
+    for event in raw_outbox:
+        if (
+            not isinstance(event, dict)
+            or not {"deal_id", "event_type", "status"}.issubset(event)
+            or not isinstance(event.get("deal_id"), str)
+            or _safe_id(event["deal_id"]) != event["deal_id"]
+            or not isinstance(event.get("event_type"), str)
+            or event.get("event_type") not in _CORE_OUTBOX_TYPES
+            or not isinstance(event.get("status"), str)
+            or event.get("status") not in _CORE_OUTBOX_STATUSES
+        ):
+            raise ValueError("Invalid Playerok core outbox receipt")
+        safe_event = {
+            "deal_id": event["deal_id"],
+            "event_type": event["event_type"],
+            "status": event["status"],
+        }
+        identity = (safe_event["deal_id"], safe_event["event_type"], safe_event["status"])
+        if identity not in seen_outbox_events:
+            safe_outbox.append(safe_event)
+            seen_outbox_events.add(identity)
+    return {"orders": safe_orders, "core_outbox": safe_outbox}
+
+
+def добавить_событие_в_outbox(ledger: dict, event: dict) -> bool:
+    """Сохранить только нормализованные поля, нужные для повтора SQLite inbox."""
+    safe_ledger = _sanitize_ledger(ledger)
+    if not isinstance(event, dict):
+        raise ValueError("Invalid Playerok core outbox receipt")
+    event_fields = {key: event[key] for key in ("deal_id", "event_type", "status") if key in event}
+    safe_event = _sanitize_ledger({"orders": {}, "core_outbox": [event_fields]})["core_outbox"][0]
+    outbox = ledger.setdefault("core_outbox", list(safe_ledger["core_outbox"]))
+    if not isinstance(outbox, list):
+        raise ValueError("Invalid Playerok core outbox structure")
+    identity = (safe_event["deal_id"], safe_event["event_type"], safe_event["status"])
+    if any(
+        isinstance(saved, dict)
+        and (saved.get("deal_id"), saved.get("event_type"), saved.get("status")) == identity
+        for saved in outbox
+    ):
+        return False
+    if len(outbox) >= _MAX_CORE_OUTBOX_EVENTS:
+        raise ValueError("Playerok core outbox is full")
+    outbox.append(safe_event)
+    return True
+
+
+def подтвердить_событие_outbox(ledger: dict, event: dict) -> bool:
+    """Удалить outbox receipt только после durable enqueue SQLite."""
+    safe_event = _sanitize_ledger({"orders": {}, "core_outbox": [event]})["core_outbox"][0]
+    outbox = ledger.get("core_outbox")
+    if not isinstance(outbox, list):
+        raise ValueError("Invalid Playerok core outbox structure")
+    identity = (safe_event["deal_id"], safe_event["event_type"], safe_event["status"])
+    remaining = [
+        saved for saved in outbox
+        if not isinstance(saved, dict)
+        or (saved.get("deal_id"), saved.get("event_type"), saved.get("status")) != identity
+    ]
+    changed = len(remaining) != len(outbox)
+    ledger["core_outbox"] = remaining
+    return changed
 
 
 def load_orders(path: str | os.PathLike[str] = "playerok_orders.json", *, migrate: bool = True) -> dict:
     """Load a local ledger and discard unknown/sensitive fields from old records."""
     target = Path(path)
     if not target.exists():
-        return {"orders": {}}
+        return {"orders": {}, "core_outbox": []}
     with _LOCK:
         with target.open("r", encoding="utf-8") as handle:
             data = json.load(handle)
