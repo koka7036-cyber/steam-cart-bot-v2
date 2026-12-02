@@ -27,7 +27,7 @@ Production-операции не выполнялись. Автовыдача, �
 
 ## Проверки Playerok PR #176
 
-- Текущий локальный профиль Playerok/preflight — **285 passed**; полный набор Python 3.12 — **772 passed**. GitHub Actions для нового изменения ещё не запускался.
+- Текущий локальный профиль Playerok/preflight — **285 passed**; полный набор Python 3.12 — **772 passed**. GitHub Actions run [46844485119](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46844485119) на commit `5d28cdd` прошёл тесты, PowerShell syntax и Playerok SDK smoke.
 - Локальный целевой набор на Python 3.12 для заказов, уведомлений, монитора, inbox и production preflight: **284 passed**.
 - Ранее полный локальный и GitHub regression выявил шесть ошибок изоляции AST-тестов в `tests/test_delivery_lifecycle.py` и `tests/test_telegram_admin_bootstrap.py`: отсутствовали безопасные тестовые зависимости `load_verified_inventory_cache`, `reservation_matches_cache` и `build_admin_start_text`.
 - В `74bd2e6` тестовые namespace дополнены этими stubs; production-код не менялся. Затронутый профиль: **33 passed**; полный локальный набор Python 3.12: **771 passed**; `git diff --check` прошёл.

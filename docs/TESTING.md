@@ -38,7 +38,7 @@ SDK smoke устанавливает только закреплённый optio
 
 ## Последние проверенные результаты
 
-На текущем изменении Playerok pagination hardening: целевой профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_production_preflight.py` — **285 passed**; полный локальный набор Python 3.12 — **772 passed**. GitHub Actions для нового commit ещё не запущен.
+На изменении Playerok pagination hardening (`5d28cdd`): целевой профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_production_preflight.py` — **285 passed**; полный локальный набор Python 3.12 — **772 passed**. GitHub Actions run [46844485119](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46844485119) прошёл regression, PowerShell syntax и Playerok SDK smoke.
 
 На кодовом коммите `1744bf217da98a42d1b0ecbe7156491f3ec720c3` целевые Playerok/preflight-тесты на Python 3.12 прошли: **284 passed**. Исторический полный локальный прогон выявил шесть ошибок fixture; GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) завершился для старого SHA результатом **763 passed, 6 failed, 2 skipped**.
 
