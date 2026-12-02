@@ -3,10 +3,12 @@ import pytest
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 
 
-def candidate(name="cheap", price="10", available=2, lead_hours="1", success="1", returns="0", risk="0", currency="RUB", sale_currency="RUB", sale_price="20", required_quantity=1, wholesale_tiers=None):
+def candidate(name="cheap", price="10", available=2, lead_hours="1", success="1", returns="0", risk="0", currency="RUB", sale_currency="RUB", sale_price="20", required_quantity=1, wholesale_tiers=None, availability_confirmed=None):
     result = {"supplier": name, "price": price, "available": available, "lead_hours": lead_hours, "success": success, "returns": returns, "risk": risk, "currency": currency, "sale_currency": sale_currency, "sale_price": sale_price, "required_quantity": required_quantity}
     if wholesale_tiers is not None:
         result["wholesale_tiers"] = wholesale_tiers
+    if availability_confirmed is not None:
+        result["availability_confirmed"] = availability_confirmed
     return result
 
 
@@ -146,10 +148,25 @@ def test_catalog_preview_shows_documented_wholesale_tiers():
 
 
 def test_supplier_comparison_accepts_explicit_null_unlimited_availability():
-    text = build_supplier_comparison([candidate(available=None)])
+    text = build_supplier_comparison([
+        candidate("unknown", "1", available=None),
+        candidate("confirmed", "12", available=2),
+    ])
 
-    assert "cheap" in text
-    assert "не доминируется" in text
+    assert "unknown" in text and "остаток не подтверждён" in text
+    assert "confirmed" in text and "рекомендация DRY RUN" in text
+    assert "Read-only DRY RUN" in text
+    assert "закупка, оплата" in text
+
+
+def test_supplier_comparison_requires_explicit_confirmation_for_unlimited_stock():
+    text = build_supplier_comparison([
+        candidate("unconfirmed", "1", available=None),
+        candidate("unlimited", "12", available=None, availability_confirmed=True),
+    ])
+
+    assert "unconfirmed" in text and "остаток не подтверждён" in text
+    assert "unlimited" in text and "рекомендация DRY RUN" in text
 
 
 def test_supplier_comparison_uses_wholesale_tier_in_cost_and_explains_the_tier():

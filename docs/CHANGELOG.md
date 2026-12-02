@@ -1,4 +1,51 @@
 # История изменений
+## 2026-12-02 — выделить Steam Trade adapter ответа
+
+- Добавлен `services/steam_trade_adapter.py`, который объединяет одноразовый HTTP transport и fail-closed классификатор ответа; `bot.py` получает нормализованный исход и сохраняет существующие проверки заказа/резерва/получателя и ASF-подтверждение.
+- Ошибка чтения JSON не раскрывается и считается неопределённым исходом; HTTP 408/409/429/5xx не разбирает тело и не повторяет POST.
+- Adapter включён в deployment manifest updater. Тесты используют только фиктивный transport и synthetic ответы; реальные Steam Trade Offers не отправлялись.
+- На исходном SHA `c32dc13` профиль Steam/FunPay был **381 passed**, полный набор Python 3.12 — **2 087 passed, 2 skipped**. GitHub Actions на исходных коммитах PR #199 прошли все перечисленные workflow; PR требует перепроверки на новой интеграционной базе.
+
+## 2026-12-02 — расширить восстановление прерванной выдачи и durable-события
+
+- Локальный fake-адаптер теперь может выбрасывать синтетическое исключение. Тест проверяет перезапуск, восстановление истёкших intent и события, состояние заказа `delivery_uncertain`, ручную блокировку резерва и отсутствие повторного вызова адаптера.
+- Целевой профиль `tests/test_local_shop.py tests/test_sqlite_trading_store.py`: **87 passed**; полный Python 3.12 набор: **2 100 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Изменены только fake-тесты и документация; внешние сервисы и реальные передачи не затронуты.
+
+## 2026-12-02 — синхронизировать документацию текущей SQLite schema v9
+
+- Архитектура, roadmap, recovery и testing docs указывали schema v8, хотя SQLite-код уже использовал v9. Документы теперь фиксируют v9, назначение журнала `supplier_stock_receipts`, атомарность и безопасные границы будущей миграции.
+- Проверка связанного кода миграций: `tests/test_sqlite_trading_store.py tests/test_legacy_migration_rehearsal.py` — 68 passed; `git diff --check` прошёл. В PR #211 проверки Python 3.11/3.12, PowerShell, Playerok smoke, CodeQL и Dependency Review прошли; post-merge Actions для `45ae07c` выполняются. Runtime и схема кода не менялись.
+- Откат — вернуть документационные строки к предыдущему описанию; риска для runtime нет, поскольку изменялись только документы.
+## 2026-12-02 — добавить таймаут fake-адаптера выдачи в сценарии восстановления
+
+- Добавлен тест падения адаптера после фиксации intent: после перезапуска попытка остаётся неопределённой, резерв заблокирован, повторного вызова адаптера нет.
+- Целевой набор `tests/test_local_shop.py tests/test_fake_supplier_shop.py`: 30 passed; полный Python 3.12 regression: 2 094 passed, 2 skipped; compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для отдельной ветки ещё не запускались. Production-код, внешние сервисы и торговые операции не затрагивались. Откат — удалить тест; ограничение — сценарий проверяет fake-адаптер и локальное SQLite-ядро.
+
+## 2026-12-02 — рекомендовать поставщиков только по подтверждённым остаткам
+
+- Добавлен `рекомендовать_поставщиков()`: возвращает все Pareto-варианты по себестоимости, срокам и надёжности без произвольного весового коэффициента и без автоматического выбора единственного продавца.
+- DRY RUN-предпросмотр помечает рекомендации; неизвестная доступность не участвует в сравнении. Безлимитный остаток допускается при явном `availability_confirmed=true`.
+- Targeted: `py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py` — **103 passed**; полный Python 3.12 regression — **2 089 passed, 2 skipped**. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions на SHA `507ad9637fdfd31f4669b0a031f97bc4033d1bb3` прошли: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46851095423`, `46851095357`, `46851095580`). Draft PR #206 направлен в интеграционную ветку; `main` не менялась.
+- Реальные API, закупки, платежи, импорт и изменение склада не выполнялись. Откат: удалить рекомендацию и поле подтверждения доступности, вернуть прежний текст preview и отменить этот раздел и записи в `CURRENT_STATE.md`, `SUPPLIER_SDK.md`, `TESTING.md`.
+
+## 2026-12-02 — блокировать terminal-заказ без связи с выданными единицами
+
+- Состояния `delivered` и `completed` теперь требуют явного списка списанных legacy-активов. Иначе заказ блокируется до создания staging SQLite, чтобы миграция не переносила «выданный» заказ без подтверждённого товара.
+- Добавлены регрессии для обоих состояний; новый тест зафиксировал ложный успех до исправления. Профиль migration audit/rehearsal: **51 passed**; полная Python 3.12 регрессия: **2 093 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. PR #208 объединён в integration коммитом `e6a9713`; проверки PR и post-merge Actions на Python 3.11/3.12, PowerShell, Playerok smoke, CodeQL и Dependency Review прошли.
+- Риск: старые завершённые записи без tombstones требуют подтверждённого ручного сопоставления. Откат — убрать валидатор и регрессию; production и runtime не затронуты.
+
+## 2026-12-02 — репетировать legacy migration в изолированной SQLite
+
+- Добавлены полная явная карта миграции и локальная staging-репетиция в автоматически удаляемой временной базе schema v9. CLI принимает `--migration-map`, проверяет целостность/счётчики и выводит только агрегаты и digest; production readiness всегда `false`, исходники и рабочий runtime не меняются.
+- Исправлено закрытие соединений SQLite до очистки временного каталога, необходимое на Windows. Профиль `tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`: **49 passed**; полная регрессия Python 3.12: **2 091 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions PR #207 прошли Python 3.11/3.12, PowerShell syntax, Playerok smoke, CodeQL и Dependency Review; PR объединён в интеграционную ветку.
+- Откат: убрать модуль репетиции, его тесты, CLI-флаг и роль источника, восстановить соответствующие пояснения `RECOVERY.md`, `TESTING.md`, `ROADMAP.md` и `CURRENT_STATE.md`.
+
+
+## 2026-12-02 — криптографическая проверка поставки при восстановлении
+
+- Добавлен read-only метод проверки защищённой партии: сверяет AEAD, формат каждой единицы и keyed HMAC с квитанцией, возвращает только количество единиц. Проверка не создаёт delivery audit и не использует/меняет одноразовый gate `material_released`.
+- Добавлены тесты успешного восстановления без раскрытия и повреждённого ciphertext. Профиль `tests/test_supplier_delivery_vault.py`: **26 passed**; полный Python 3.12 набор: **2 085 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Draft PR #202; GitHub Actions run `46835769024`, CodeQL `46835768934` и Dependency Review `46835768924` прошли.
+- Откат: удалить метод проверки и два теста, затем вернуть прежнюю формулировку процедуры в `RECOVERY.md`, `SECURITY.md` и `CURRENT_STATE.md`.
 
 ## 2026-12-02 — блокировать Steam-сессию другого профиля
 

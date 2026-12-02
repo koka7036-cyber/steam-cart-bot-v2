@@ -45,7 +45,7 @@ from services.steam_offer_service import (
     validate_trade_recipient,
 )
 from services.steam_trade_transport import SteamTradeTransport
-from services.steam_trade_response import классифицировать_ответ_создания_предложения
+from services.steam_trade_adapter import SteamTradeAdapter
 from services.funpay_order_service import карточка_заказа, панель_funpay
 
 # --- КОНФИГУРАЦИЯ ---
@@ -3403,7 +3403,7 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
                 if not authorized:
                     return "failed", authorization_error, None
-                response = SteamTradeTransport(requests.post).send_offer_form(
+                offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                     data=form_data, cookies=cookies, headers=headers
                 )
         else:
@@ -3411,7 +3411,7 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
             authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
             if not authorized:
                 return "failed", authorization_error, None
-            response = SteamTradeTransport(requests.post).send_offer_form(
+            offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                 data=form_data, cookies=cookies, headers=headers
             )
     except requests.RequestException as exc:
@@ -3419,21 +3419,9 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
         # Quarantine the items and do not automatically repeat the POST.
         return "unknown", f"Связь со Steam прервалась ({type(exc).__name__}); результат неясен.", None
 
-    if response.status_code >= 500 or response.status_code in {408, 409, 429}:
-        classified = классифицировать_ответ_создания_предложения(response.status_code, None)
-        return classified.исход, classified.сообщение, classified.offer_id
-    try:
-        res_json = response.json()
-    except (ValueError, requests.RequestException):
-        classified = классифицировать_ответ_создания_предложения(
-            response.status_code, None, ошибка_разбора=True
-        )
-        return classified.исход, classified.сообщение, classified.offer_id
-
-    classified = классифицировать_ответ_создания_предложения(response.status_code, res_json)
-    if classified.исход != "created":
-        return classified.исход, classified.сообщение, classified.offer_id
-    offer_id = classified.offer_id
+    if offer_result.исход != "created":
+        return offer_result.исход, offer_result.сообщение, offer_result.offer_id
+    offer_id = offer_result.offer_id
     try:
         time.sleep(2)
         confirmation_ok, _confirmation_message = подтвердить_2фа_asf(STEAM_LOGIN)

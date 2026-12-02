@@ -1,4 +1,19 @@
 # Тестирование Steam Cart Bot
+## Таймаут fake-адаптера выдачи после durable intent
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_shop.py tests/test_fake_supplier_shop.py
+```
+
+Сценарий проверяет восстановление после исключения адаптера до фиксации результата: перезапуск переводит незавершённую попытку в неопределённое состояние, удерживает товар в ручной проверке и не повторяет внешний вызов. Используются только временная SQLite и fake-адаптер.
+
+## Сравнение и рекомендации поставщиков в DRY RUN
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py
+```
+
+Проверяются расчёт Pareto-вариантов, исключение неизвестного остатка, явное подтверждение `available=null` и отсутствие закупки/оплаты/изменения склада.
 
 ## Read-only сверка legacy-склада с SQLite-копией
 
@@ -32,6 +47,8 @@ py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py
 ```
 
 Тесты проверяют безопасное перечисление отсутствующих версий key ID после backup и ротации, отсутствие расшифрования при нехватке ключа и пустое хранилище. Используются только временная SQLite и synthetic материалы.
+
+Профиль также включает regression, который передаёт уникальный синтетический код через исключение декодера и проверяет, что код не попадает в безопасную ошибку, `repr`, тестовые логи или SQLite.
 
 ## GitHub Security CI — 2026-12-01
 
@@ -98,6 +115,14 @@ HTTP-граница Steam Trade проверяется локальным fake c
 py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_funpay_orders.py
 ```
 
+Поток Bot → Steam adapter → HTTP transport и fail-closed обработка тела ответа проверяются fake transport-ом; тест также подтверждает deployment manifest для нового модуля:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_adapter.py tests/test_steam_trade_response.py tests/test_steam_trade_transport.py tests/test_updater_deployment_manifest.py
+```
+
+Проверка 2026-12-02 после добавления adapter: расширенный Steam/FunPay и deployment профиль — **381 passed**; полная регрессия `py -3.12 -m pytest -q` — **2 087 passed, 2 skipped**. `py_compile`, pyflakes новых Steam-модулей, `pwsh -NoLogo -NoProfile -File tests/test_update_bot_integrity.ps1` и `git diff --check` прошли. В тестах используется только fake transport. GitHub Actions PR #199 прошли на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46829116860`, `46829116787`, `46829117006`).
+
 Классификатор ответа Trade Offer проверяется без сети на явные отказы, HTTP-конфликты/тайм-ауты, повреждённый JSON, неизвестный формат и корректный offer ID:
 
 ```powershell
@@ -132,6 +157,8 @@ py -3.12 -m pytest -q tests/test_steam_trade_response.py tests/test_steam_trade_
 
 CLI принимает лишь явно заданные `--orders` и `--inventory`. Для ручного запуска используйте временные копии: `python -m scripts.audit_legacy_migration --orders <копия ledger> --inventory <копия inventory cache>`. Код завершения 0 сообщает только о возможности прочитать источники; `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение товарного соответствия отсутствуют. Команда не пишет ни в источники, ни в SQLite. Зарезервированные активы обычно исключены из кэша доступного остатка; именно их повторное присутствие в доступном кэше считается противоречием.
 
+Флаг `--migration-map <json>` выполняет отдельную staging-репетицию на синтетических/доверенных копиях. Проверка строит SQLite только в автоматически удаляемом временном каталоге, требует полных явных карт соответствия, проверяет integrity и число строк, а затем удаляет файл. Состояния `delivered`/`completed` без явной связи со списанными единицами блокируются. Исходники остаются неизменными; `production_ready` всегда `false`. Покрытие — `tests/test_legacy_migration_rehearsal.py`; совместно с preflight CLI: `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`.
+
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → `SQLiteОчередьЗадач` → ledger/catalog reconciliation, включая `INITIAL_SYNC` открытых сделок, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 
 Recovery-маршрут Playerok проверяется в `tests/test_playerok_monitor.py`: после read-only GET и локального обновления синтетического ledger callback получает минимальное `DEAL_STATUS_CHANGED`; при отказе callback сохраняется `core_snapshot_sync_pending`, и следующий recovery повторяет relay без внешнего GET. Успешный relay очищает маркер только если platform status, listing ID и количество всё ещё совпадают; отдельный race-тест меняет listing ID во время callback и подтверждает, что outbox остаётся ожидающим до повторной доставки нового снимка. Проверки используют временный JSON ledger, fake аккаунт и callback.
@@ -162,6 +189,8 @@ Playerok dashboard проверяется с синтетическим корр
 
 ## Сценарии fake-магазина
 
+`tests/test_local_shop.py::test_delivery_transport_crash_is_recovered_without_a_second_attempt` проверяет сбой fake-адаптера после фиксации intent выдачи, но до сохранения результата. После повторного открытия SQLite истёкшие выдача и событие восстанавливаются, заказ остаётся `delivery_uncertain`, единицы заблокированы в `manual_review`, а replay не вызывает адаптер второй раз. Запуск профиля fake-магазина и SQLite: `py -3.12 -m pytest -q tests/test_local_shop.py tests/test_sqlite_trading_store.py`.
+
 Синтетический поставщик и локальный тестовый поток в `tests/fakes/supplier.py` имитируют нормализованный каталог, принятие заказа, GET по ID, точную идемпотентность, отказ API до принятия и потерю ответа после принятия. Поток регистрирует план в отдельном временном SQLite-журнале и восстанавливает его через POST с теми же параметрами либо GET по сохранённому ID. `ЛокальнаяИнтеграцияПоставщика` требует внешний vault и decoder конкретной схемы; после `delivered` она шифрует поставку и добавляет opaque единицы в изолированный общий склад. Сквозные тесты переживают restart и неопределённый исход после commit, не дублируют партию и передают fake-содержимое адаптеру только через активный intent и авторизованный аудитируемый доступ. Отдельная synthetic JSON-array фикстура проходит `processing → delivered` с GET-восстановлением и проверяет quantity=2; она не описывает LittleFox или live API. Профиль:
 
 ```powershell
@@ -189,8 +218,9 @@ Read-only FunPay ping покрыт тестами без обращения к �
 - Недостаток товара не оставляет частичную запись заказа; событие можно безопасно повторить после пополнения тестовой базы.
 - Таймаут опроса площадки не изменяет заказ или склад.
 - Неизвестный результат и перезапуск не приводят к повторному вызову адаптера.
+- Исключение fake-адаптера после начала выдачи: после повторного открытия SQLite прерванная выдача и резерв переходят в ручную проверку, а replay события не запускает адаптер повторно.
 - Потеря ACK после сохранённого успешного результата выдачи: после lease recovery и replay сохранённый intent не вызывает fake-адаптер второй раз.
-- Миграции SQLite v1→v2→v3→v4→v5→v6→v7→v8 сохраняют заказы, резервы, обычный импорт поставок и остатки; v5→v6 делает прежние pending receipts доступными немедленно; v7→v8 создаёт таблицу ciphertext без изменения прежних единиц.
+- Миграции SQLite v1→v2→v3→v4→v5→v6→v7→v8→v9 сохраняют заказы, резервы, обычный импорт поставок и остатки; v5→v6 делает прежние pending receipts доступными немедленно; v7→v8 создаёт таблицу ciphertext без изменения прежних единиц; v8→v9 добавляет журнал квитанций обычного поступления.
 - Durable inbox дедуплицирует точный повтор, отклоняет повтор с изменившимися нормализованными данными и атомарно выдаёт FIFO batch одному consumer.
 - Processing-события возвращаются в очередь после restart только по истёкшему lease. Тестовый clock подтверждает, что действующая аренда переживает recovery, продление меняет deadline, а просроченный token не может ACK/defer/manual-review после reclaim. Недостаток локального товара откладывает событие, а неподдерживаемые/противоречивые события попадают в ручную проверку.
 - `SQLiteОчередьЗадач` сохраняет задачу и расписание повтора после повторного открытия SQLite, дедуплицирует точную повторную постановку, поддерживает claim/ack/defer/manual-review/recovery, экспоненциальный backoff с верхним пределом и отказывает до срока следующей попытки; устаревший fencing token отклоняется. Очередь не исполняет задачу и не хранит произвольный payload.
