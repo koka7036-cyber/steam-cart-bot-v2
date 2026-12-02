@@ -32,7 +32,7 @@ GitHub Actions workflow `Python checks` дополнительно провер�
 
 SDK smoke устанавливает только закреплённый optional `PyPlayerokAPI==1.1.5` и проверяет сигнатуру `get_deals`, размер страницы по умолчанию и модель `ItemDealList.total_count`/alias `totalCount`. Сетевые запросы и авторизация в этом smoke не выполняются.
 
-Проверка 2026-12-02: SDK smoke на временной установке точной версии — PASS; целевой профиль Playerok/preflight — **284 passed**. Для нового commit GitHub Actions ещё не запускались.
+Проверка 2026-12-02: SDK smoke на временной установке точной версии — PASS; целевой профиль Playerok/preflight — **284 passed**. На кодовом commit `416b94a` GitHub Actions run [46826103730](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46826103730): tests, PowerShell syntax и Playerok SDK smoke — PASS.
 
 ## Последние проверенные результаты
 
