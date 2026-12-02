@@ -1,3 +1,9 @@
+## 2026-12-03 — сверять владельца Steam при staging-миграции
+
+- Migration rehearsal проверяет owner и asset ID у явного Steam unit mapping, когда исходный cache содержит `steamid64`; резервы/списания требуют своего owner в ledger, несовпадение блокирует создание staging SQLite.
+- Legacy snapshot без owner поддерживается для прежней изолированной проверки, но не даёт разрешения на production migration.
+- Проверки: migration rehearsal — **24 passed**; полная регрессия Python 3.12 — **2224 passed, 2 skipped**; pyflakes, compileall и `git diff --check` прошли. Данные не менялись.
+
 ## 2026-12-03 — добавить read-only пакет остатков к Steam reader
 
 - Добавлен прямой метод reader, который объединяет preflight/получение нескольких snapshots с account-aware ledger-проекцией и возвращает остатки по каждому SteamID. Модуль проекции включён в application manifest Windows updater-а.

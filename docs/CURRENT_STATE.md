@@ -1,5 +1,11 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — проверять SteamID в карте migration rehearsal
+
+Если legacy inventory snapshot содержит `steamid64`, staging rehearsal теперь проверяет, что каждый `asset_to_unit` — это Steam unit ID соответствующего владельца и с тем же asset ID. Владелец доступного остатка берётся из snapshot, владелец зарезервированной/списанной единицы — из reservation/tombstone ledger. Ownerless legacy reservation/tombstone, чужой аккаунт, неверная Steam-идентичность или несоответствующий asset блокируют репетицию до создания SQLite. Источники без Steam owner сохраняют прежнюю проверку, но это не подтверждает production готовность.
+
+Проверки: migration rehearsal — **24 passed**; полная регрессия Python 3.12 — **2224 passed, 2 skipped**; pyflakes, compileall и `git diff --check` прошли. Данные и production миграция не затрагивались. Откат — убрать сверку Steam unit identity, тесты и эту запись.
+
 ## 2026-12-03 — соединить multi-account reader и read-only остатки
 
 `SteamAccountInventoryReader.получить_несколько_остатков()` теперь выполняет полный read-only путь: сначала preflight всех проверенных сессий и получение целых отдельных snapshots, затем формирует отдельные кэши по владельцам и вычитает общие owner-scoped резервы/ваучеры/tombstone. Метод не сохраняет результат; runtime `update_inventory_cache()` по-прежнему использует только существующую однопрофильную сессию. Модуль проекции добавлен в application manifest `update_bot.ps1`, чтобы его импорт не потерялся при обновлении.

@@ -65,6 +65,53 @@ def test_репетиция_строит_и_проверяет_только_вр
     assert list(tmp_path.iterdir()) == []
 
 
+def test_репетиция_блокирует_asset_unit_другого_steam_аккаунта():
+    steam_id_a = "76561197960265729"
+    steam_id_b = "76561197960265730"
+    inventory = {**_inventory("222"), "steamid64": steam_id_a}
+    mapping = _mapping()
+    mapping["asset_to_unit"]["222"] = f"steam-card:v1:{steam_id_b}:222"
+
+    report = репетировать_миграцию(_orders(), inventory, mapping)
+
+    assert report.готова is False
+    assert report.production_ready is False
+    assert "steam_asset_owner_не_совпадает_с_картой" in report.препятствия
+
+
+def test_репетиция_принимает_asset_unit_того_же_steam_аккаунта():
+    steam_id = "76561197960265729"
+    inventory = {**_inventory("222"), "steamid64": steam_id}
+    mapping = _mapping()
+    mapping["asset_to_unit"] = {
+        "111": f"steam-card:v1:{steam_id}:111",
+        "222": f"steam-card:v1:{steam_id}:222",
+    }
+    orders = _orders()
+    orders["orders"]["ledger-key-private"]["reservation"]["steamid64"] = steam_id
+
+    report = репетировать_миграцию(orders, inventory, mapping)
+
+    assert report.готова is True
+    assert report.production_ready is False
+    assert report.препятствия == ()
+
+
+def test_репетиция_не_назначает_владельца_legacy_резерву_автоматически():
+    steam_id = "76561197960265729"
+    inventory = {**_inventory("222"), "steamid64": steam_id}
+    mapping = _mapping()
+    mapping["asset_to_unit"] = {
+        "111": f"steam-card:v1:{steam_id}:111",
+        "222": f"steam-card:v1:{steam_id}:222",
+    }
+
+    report = репетировать_миграцию(_orders(), inventory, mapping)
+
+    assert report.готова is False
+    assert "steam_owner_legacy_reservation_не_подтверждён" in report.препятствия
+
+
 def test_неполная_карта_блокирует_репетицию_до_создания_sqlite(monkeypatch, tmp_path):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     mapping = _mapping()
