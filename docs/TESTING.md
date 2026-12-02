@@ -86,6 +86,12 @@ py -3.12 -m pytest -q tests/test_steam_offer_service.py tests/test_steam_offer_s
 
 Повторный `offer_id` в двух заказах считается неоднозначным и не подтверждает завершение ни одного из них. Идентичные строки `accepted` для одного offer сворачиваются, а конфликт получателя/числа активов между строками блокирует подтверждение.
 
+`tests/test_steam_session_validation.py` проверяет, что session cookie другого Steam-профиля отклоняется до сетевого GET, что новые auth-ответы с несовпадающим Steam ID блокируются до ASF/финализации и что эквивалентные форматы ID одного профиля совпадают. Используются только fake HTTP-ответы:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_session_validation.py tests/test_steam_web_session_finalization.py
+```
+
 HTTP-граница Steam Trade проверяется локальным fake callable: фиксированный endpoint, форма запроса и отсутствие повтора после timeout. Fake не обращается к Steam и не использует настоящую сессию:
 
 ```powershell
