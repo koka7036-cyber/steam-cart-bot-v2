@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 import json
 import re
+from threading import Lock
 
 from supplier_model import ТоварПоставщика
 from supplier_purchase import (
@@ -102,6 +103,7 @@ class ЛокальныйПоставщик:
         self._потерять_ответ = False
         self._отклонить_заказ = False
         self.чтений_заказа = 0
+        self._заказ_lock = Lock()
 
     def каталог(self) -> tuple[ТоварПоставщика, ...]:
         """Вернуть независимый snapshot каталога с текущим синтетическим остатком."""
@@ -124,6 +126,10 @@ class ЛокальныйПоставщик:
 
     def создать_заказ(self, план: ПланЗакупки) -> dict[str, object]:
         """Принять синтетический заказ; повтор ключа возвращает исходный ответ."""
+        with self._заказ_lock:
+            return self._создать_заказ_под_lock(план)
+
+    def _создать_заказ_под_lock(self, план: ПланЗакупки) -> dict[str, object]:
         товар, проверенный = self._проверить_план(план)
         binding = (
             проверенный.товар_id,
