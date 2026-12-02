@@ -60,7 +60,9 @@ jobs:
           python -m coverage run --source=. -m pytest -q
           python -m coverage report --fail-under=75
       - name: Audit locked dependencies
-        run: python -m pip_audit -r requirements-lock.txt
+        run: |
+          python -m pip_audit -r requirements-lock.txt
+          python -m pip_audit -r requirements-runtime-lock.txt
 
   powershell-syntax:
     runs-on: windows-latest

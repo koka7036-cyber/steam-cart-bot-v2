@@ -4,7 +4,7 @@
 
 Основной проверенный режим — локальный Windows. Рабочий регрессионный Python — 3.12 из `.venv312`. `start.bat`, `run_bot.ps1`, `install_autostart.ps1`, `watchdog_runner.py` и `update_bot.ps1` обслуживают существующий runtime; перед любым обновлением изучите точные аргументы и ограничения соответствующего PowerShell-скрипта. Linux/VPS/Azure deployment не считается принятой конфигурацией.
 
-Установка зависимостей для разработки выполняется по `requirements-lock.txt`; пользовательская установка описана в `setup_windows.ps1`. Не копируйте `.env`, session cookies, Steam-файлы или рабочие журналы в Git и не отправляйте их в поддержку.
+Установка зависимостей для разработки выполняется по `requirements-lock.txt`; пользовательская установка описана в `setup_windows.ps1` и использует отдельный runtime-набор `requirements-runtime-lock.txt` с закреплёнными версиями. CI проверяет оба lock-файла через `pip-audit`. Не копируйте `.env`, session cookies, Steam-файлы или рабочие журналы в Git и не отправляйте их в поддержку.
 
 ## Runtime и торговое ядро
 

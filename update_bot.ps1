@@ -55,11 +55,13 @@ $DeploymentFiles = @($ApplicationFiles + @(
             'requirements.txt', 'requirements-playerok.txt',
             'configure_playerok.bat', 'configure_playerok.ps1',
             'install_autostart.ps1', 'setup_windows.ps1',
+            'requirements-runtime-lock.txt',
             'toggle_autostart_task.ps1', 'repair_updater.bat'
 ))
 
 $RequiredDeploymentFiles = @($ApplicationFiles + @(
     'docs/RUNTIME_BACKUP_RESTORE.md',
+    'requirements-runtime-lock.txt',
     'start.bat', 'run_bot.ps1', 'update_bot.ps1'
 ))
 

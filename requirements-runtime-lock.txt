@@ -1,0 +1,13 @@
+# Закреплённые runtime-зависимости Windows-установки.
+# Обновлять вместе с requirements-lock.txt и после проверки pip-audit.
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==50.0.2
+idna==3.20
+pyasn1==0.6.5
+pycparser==3.12
+pyTelegramBotAPI==4.37.1
+requests==2.34.2
+rsa==4.9.1
+urllib3==2.8.0
