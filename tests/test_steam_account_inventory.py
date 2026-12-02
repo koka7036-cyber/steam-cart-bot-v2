@@ -13,6 +13,8 @@ from steam_inventory import SteamInventoryPaginationError
 
 STEAM_ID = "76561197960265729"
 COOKIE = f"{STEAM_ID}%7C%7CFAKE-INVENTORY-COOKIE"
+STEAM_ID_B = "76561197960265730"
+COOKIE_B = f"{STEAM_ID_B}%7C%7CFAKE-INVENTORY-COOKIE-B"
 
 
 def _asset(asset_id, class_id="100", instance_id="0"):
@@ -92,6 +94,84 @@ def test_reader_follows_pagination_and_keeps_each_asset_bound_to_same_account():
         f"steam-card:v1:{STEAM_ID}:2001",
         f"steam-card:v1:{STEAM_ID}:2002",
     )
+
+
+def test_reader_loads_multiple_accounts_as_separate_owner_scoped_snapshots():
+    registry = SteamSessionRegistry(
+        lambda steam_id, cookie: (steam_id, cookie) in {
+            (STEAM_ID, COOKIE), (STEAM_ID_B, COOKIE_B),
+        }
+    )
+    registry.register(STEAM_ID, COOKIE)
+    registry.register(STEAM_ID_B, COOKIE_B)
+    calls = []
+
+    def fetch_page(steam_id, cookie, cursor):
+        calls.append((steam_id, cookie, cursor))
+        return {
+            "success": 1,
+            "assets": [_asset("9001")],
+            "descriptions": [_description("100")],
+            "more_items": 0,
+        }
+
+    snapshots = SteamAccountInventoryReader(registry, fetch_page).получить_несколько(
+        (STEAM_ID_B, STEAM_ID),
+    )
+
+    assert tuple(snapshot.steamid64 for snapshot in snapshots) == (STEAM_ID_B, STEAM_ID)
+    assert tuple(snapshot.cards[0].unit_id for snapshot in snapshots) == (
+        f"steam-card:v1:{STEAM_ID_B}:9001",
+        f"steam-card:v1:{STEAM_ID}:9001",
+    )
+    assert calls == [(STEAM_ID_B, COOKIE_B, None), (STEAM_ID, COOKIE, None)]
+    assert COOKIE not in repr(snapshots)
+    assert COOKIE_B not in repr(snapshots)
+
+
+def test_reader_preflights_every_account_before_any_multi_account_fetch():
+    registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    registry.register(STEAM_ID, COOKIE)
+    calls = []
+    reader = SteamAccountInventoryReader(registry, lambda *_args: calls.append(True))
+
+    with pytest.raises(ValueError, match="сессия не подтверждена"):
+        reader.получить_несколько((STEAM_ID, STEAM_ID_B))
+
+    assert calls == []
+
+
+def test_reader_rejects_duplicate_multi_account_ids_before_fetch():
+    registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    registry.register(STEAM_ID, COOKIE)
+    calls = []
+    reader = SteamAccountInventoryReader(registry, lambda *_args: calls.append(True))
+
+    with pytest.raises(ValueError, match="повторяется"):
+        reader.получить_несколько((STEAM_ID, STEAM_ID))
+
+    assert calls == []
+
+
+def test_reader_does_not_return_partial_multi_account_batch_on_fetch_failure():
+    registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    registry.register(STEAM_ID, COOKIE)
+    registry.register(STEAM_ID_B, COOKIE_B)
+
+    def fetch_page(steam_id, _cookie, _cursor):
+        if steam_id == STEAM_ID_B:
+            raise RuntimeError("synthetic fetch failure")
+        return {
+            "success": 1,
+            "assets": [_asset("9101")],
+            "descriptions": [_description("100")],
+            "more_items": 0,
+        }
+
+    with pytest.raises(SteamInventoryPaginationError):
+        SteamAccountInventoryReader(registry, fetch_page).получить_несколько(
+            (STEAM_ID, STEAM_ID_B),
+        )
 
 
 def test_reader_does_not_fetch_without_a_validated_session():

@@ -1,12 +1,15 @@
 """Read-only account-scoped projection of Steam Community card inventory."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 import math
 from typing import Any
 
-from services.steam_asset_identity import сформировать_идентификатор_единицы
+from services.steam_asset_identity import (
+    разобрать_идентификатор_единицы,
+    сформировать_идентификатор_единицы,
+)
 from services.steam_session_registry import SteamSessionRegistry
 from steam_inventory import (
     SteamInventoryPaginationError,
@@ -116,6 +119,54 @@ class SteamAccountInventoryReader:
             raise SteamInventoryPaginationError(
                 "Ответ Steam-инвентаря нельзя безопасно преобразовать; результат отброшен."
             ) from None
+
+    def получить_несколько(
+        self,
+        steamid64_values: Iterable[str],
+    ) -> tuple[SteamAccountInventorySnapshot, ...]:
+        """Fetch complete, separate snapshots for several prevalidated accounts.
+
+        All requested sessions are checked before the first network call. The
+        method returns only after every snapshot succeeds and never merges
+        account inventory into the legacy single-owner cache.
+        """
+        if isinstance(steamid64_values, (str, bytes)):
+            raise ValueError("SteamID64 аккаунтов должны быть переданы отдельной последовательностью")
+        try:
+            raw_accounts = tuple(steamid64_values)
+        except TypeError:
+            raise ValueError("SteamID64 аккаунтов должны быть итерируемыми") from None
+        if not raw_accounts:
+            raise ValueError("Для чтения Steam-инвентаря укажи хотя бы один аккаунт")
+
+        accounts: list[str] = []
+        for raw_account in raw_accounts:
+            if not isinstance(raw_account, str):
+                raise ValueError("Каждый Steam-аккаунт должен иметь тип SteamID64")
+            try:
+                account = разобрать_идентификатор_единицы(
+                    сформировать_идентификатор_единицы(raw_account, "1")
+                ).steamid64
+            except (TypeError, ValueError):
+                raise ValueError("Для чтения инвентаря требуется корректный SteamID64") from None
+            if account in accounts:
+                raise ValueError("В списке Steam-аккаунтов повторяется SteamID64")
+            accounts.append(account)
+
+        # Validate every session before touching the network so a missing or
+        # revoked profile cannot produce a misleading partial batch.
+        for account in accounts:
+            try:
+                session = self._session_registry.get(account)
+            except (TypeError, ValueError):
+                session = None
+            if session is None or session.steamid64 != account:
+                raise ValueError("Steam web-сессия не подтверждена для выбранного аккаунта")
+
+        snapshots = tuple(self.получить(account) for account in accounts)
+        if any(snapshot.steamid64 != account for account, snapshot in zip(accounts, snapshots)):
+            raise ValueError("В ответе Steam нарушена привязка снимка к аккаунту")
+        return snapshots
 
 
 def сформировать_кэш_инвентаря(
