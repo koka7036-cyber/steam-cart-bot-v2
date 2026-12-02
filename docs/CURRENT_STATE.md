@@ -3,13 +3,21 @@
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
+## Фоновая сверка Playerok inbox — 2026-12-02
+
+- Добавлен daemon worker с пакетами до 10 durable событий и интервалом 15 секунд. Он запускается только при настроенном Playerok или уже существующем файле БД ядра; повторный старт не создаёт дубликат, shutdown бота выставляет stop event и ждёт поток до 3 секунд. Ошибка создания потока не прекращает запуск остальных функций бота; логируются только класс ошибки.
+- Worker использует read-only consumer: очередь и normalized CAS-снимки могут обновляться, operational-заказы, резервы, общий склад и выдача не затрагиваются. Реальные SDK/API не вызываются.
+- До расширения lifecycle были выполнены профиль: 9 passed; целевые worker/consumer/adapter/updater проверки: 35 passed; полная регрессия: 2 042 passed, 2 skipped. После расширения lifecycle профиль — 11 passed, целевой набор — 39 passed с поддержкой `INITIAL_SYNC`, полная регрессия объединённой базы `py -3.12 -m pytest -q` — 2 046 passed, 2 skipped; `compileall`, `pyflakes` новых файлов и `git diff --check` прошли. GitHub Actions для актуального merge-коммита ещё выполняются; runtime не запускался.
+- Риски: worker сверяет только доступные inbox receipts; JSON-ledger и SQLite по-прежнему отдельные источники/записи, а production switching не выполнялся. Откат — удалить подключение worker, updater manifest entry, модуль, тест и документацию, без изменений схемы/рабочих ledger.
+- Следующий шаг: проверить Draft PR #184 и GitHub Actions на объединённой базе.
+
 ## Начальная синхронизация Playerok в read-only ядро — 2026-12-02
 
 - Событие `INITIAL_SYNC` для открытых сделок теперь проходит через минимальный нормализатор Playerok и durable inbox.
 - Consumer повторно сверяет событие с legacy ledger и точным каталогом, записывает только CAS snapshot; заказ ядра, резерв и выдача не создаются, остаток остаётся свободен.
-- Тесты Playerok adapter/consumer/monitor/orders/catalog: 136 passed. Полный regression Python 3.12: 2 035 passed, 2 skipped. GitHub Actions для кода `3f0303a`: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success. Draft PR #183 не объединён.
+- Тесты Playerok adapter/consumer/monitor/orders/catalog: 136 passed. Полный regression Python 3.12: 2 035 passed, 2 skipped. GitHub Actions для кода `3f0303a`: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success. PR #183 объединён в интеграционную ветку коммитом `388b2c0` после успешного CI актуального head.
 - Terminal-сделки, изменённые startup recovery напрямую в JSON, всё ещё могут не обновить SQLite snapshot до следующего callback; это отдельный оставшийся пробел.
-- Реальный SDK, credentials, runtime и торговые операции не использовались. Откат: убрать `INITIAL_SYNC` из allowlist события и удалить его два fake-теста вместе с этой записью.
+- Реальный SDK, credentials, runtime и торговые операции не использовались. Откат: убрать `INITIAL_SYNC` из allowlist события и удалить его fake-тесты вместе с этой записью.
 
 ## Проверки защищённого склада и keyring — 2026-12-02
 
