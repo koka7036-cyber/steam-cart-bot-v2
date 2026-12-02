@@ -78,6 +78,18 @@ def test_accepts_explicitly_allowed_extension_permission():
     assert registry.получить("catalog").права == ("custom.read",)
 
 
+def test_registry_copies_mutable_permission_allowlist_at_construction():
+    permissions = {"custom.read"}
+    registry = РеестрМодулей(разрешенные_права=permissions)
+    registry.зарегистрировать(manifest(права=("custom.read",)))
+
+    permissions.add("unexpected.write")
+    with pytest.raises(ОшибкаМодуля, match="неподдерживаемые права"):
+        registry.зарегистрировать(
+            manifest(название="unexpected", права=("unexpected.write",)),
+        )
+
+
 def test_invalid_checksum_is_rejected():
     with pytest.raises(ОшибкаМодуля):
         manifest(контрольная_сумма="bad")

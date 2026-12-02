@@ -67,8 +67,13 @@ def хэш_файла(путь: str | Path) -> str:
 
 class РеестрМодулей:
     def __init__(self, *, разрешенные_права: frozenset[str] = frozenset()) -> None:
+        if not isinstance(разрешенные_права, (set, frozenset)) or any(
+            not isinstance(permission, str) or not permission.strip()
+            for permission in разрешенные_права
+        ):
+            raise ОшибкаМодуля("allowlist должен содержать только непустые имена прав")
         self._модули: dict[str, МанифестМодуля] = {}
-        self._разрешенные_права = разрешенные_права
+        self._разрешенные_права = frozenset(разрешенные_права)
 
     def зарегистрировать(self, манифест: МанифестМодуля) -> None:
         if манифест.название in self._модули:
