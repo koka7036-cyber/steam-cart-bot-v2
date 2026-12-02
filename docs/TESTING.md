@@ -7,6 +7,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 Проверяются резервы из переменного числа единиц, атомарный отказ при конфликте, идемпотентный повтор, параллельный доступ, миграция v9→v10 и отсутствие складских ID в аудите. Текущий целевой прогон вместе с тестами поставщика: **118 passed**. Steam runtime и внешние передачи не вызываются.
 
 # Тестирование Steam Cart Bot
+
+## Account-scoped Steam assets и резерв ядра
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py tests/test_steam_asset_identity.py
+```
+
+Проверяются атомарное точное резервирование выбранных asset ID, одинаковые Steam asset ID разных аккаунтов и отказ преобразования резерва для чужого SteamID64/legacy ID. Тесты работают на временной SQLite и не вызывают Steam/ASF. Текущий результат: **33 passed**.
 ## Таймаут fake-адаптера выдачи после durable intent
 
 ```powershell
