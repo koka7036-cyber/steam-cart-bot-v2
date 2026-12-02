@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import json
@@ -29,6 +30,7 @@ _СОСТОЯНИЯ_БЕЗ_РЕЗЕРВА_НЕДОПУСТИМЫ = {
 }
 _ПРИЧИНЫ_REVIEW_ТРЕБУЮЩИЕ_РЕЗЕРВ = {"wrong_recipient", "recipient_unverified"}
 МАКСИМАЛЬНЫЙ_РАЗМЕР_ИСТОЧНИКА = 64 * 1024 * 1024
+МАКСИМАЛЬНЫЙ_РАЗМЕР_SQLITE_СНИМКА = 128 * 1024 * 1024
 
 
 class ОшибкаИсточникаМиграции(ValueError):
@@ -53,21 +55,38 @@ class ОтчётПредварительнойПроверки:
     заказов_с_резервом: int
     заказов_на_ручной_проверке: int
     единиц_инвентаря: int
-    препятствия: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class ОтчётPlayerok:
-    """Безопасные агрегаты read-only проверки Playerok ledger."""
-
-    готово_к_импорту: bool
-    всего_заказов: int
-    ожидающих_receipt: int
+    состояния_заказов: tuple[tuple[str, int], ...]
+    заказов_с_неизвестным_состоянием: int
     препятствия: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class ОтчётСверкиSQLite:
+    """Агрегированная read-only сверка legacy IDs с изолированной SQLite-копией."""
+
+    проверено: bool
+    совпало_заказов: int
+    сопоставлено_единиц: int
+    совпало_резервов: int
+    расхождений: int
+    препятствия: tuple[str, ...]
+
+    @property
+    def сопоставлено_активов(self) -> int:
+        """Совместимое имя агрегата для старого CLI preflight."""
+        return self.сопоставлено_единиц
+
+    @property
+    def совпало_резервов_по_единицам(self) -> int:
+        return self.совпало_резервов
+
+    @property
+    def расхождений_склада(self) -> int:
+        return self.расхождений
+
+
+@dataclass(frozen=True)
+class ОтчётСверкиЗаказовSQLite:
     """Сверка агрегатов и точных FunPay order IDs с изолированным SQLite snapshot."""
 
     проверено: bool
@@ -79,19 +98,7 @@ class ОтчётСверкиSQLite:
     единиц_sqlite: int
     препятствия: tuple[str, ...]
 
-
-@dataclass(frozen=True)
-class ОтчётСверкиСклада:
-    """Сверка явного asset→unit mapping с известными legacy единицами."""
-
-    проверено: bool
-    сопоставлено_активов: int
-    совпало_резервов_по_единицам: int
-    расхождений_склада: int
-    препятствия: tuple[str, ...]
-
-
-def сверить_со_sqlite_snapshot(заказы: object, путь: str | Path) -> ОтчётСверкиSQLite:
+def сверить_со_sqlite_snapshot(заказы: object, путь: str | Path) -> ОтчётСверкиЗаказовSQLite:
     """Сравнить FunPay order IDs и количество зарезервированных asset IDs с SQLite.
 
     База открывается immutable/read-only и не мигрируется. Asset ID не сравниваются
@@ -100,7 +107,7 @@ def сверить_со_sqlite_snapshot(заказы: object, путь: str | Pa
     препятствия: list[str] = []
     legacy = заказы.get("orders") if isinstance(заказы, Mapping) else None
     if not isinstance(legacy, Mapping):
-        return ОтчётСверкиSQLite(False, 0, 0, 0, 0, 0, 0, ("неподдерживаемая_структура_ledger",))
+        return ОтчётСверкиЗаказовSQLite(False, 0, 0, 0, 0, 0, 0, ("неподдерживаемая_структура_ledger",))
     expected_orders = {str(key) for key in legacy}
     expected_reservations: dict[str, int] = {}
     for order_id, record in legacy.items():
@@ -118,7 +125,7 @@ def сверить_со_sqlite_snapshot(заказы: object, путь: str | Pa
             raise ValueError
         if Path(str(db_path) + "-wal").exists() or Path(str(db_path) + "-shm").exists():
             препятствия.append("sqlite_snapshot_сопровождается_wal_или_shm")
-            return ОтчётСверкиSQLite(False, 0, 0, 0, 0, 0, 0, tuple(препятствия))
+            return ОтчётСверкиЗаказовSQLite(False, 0, 0, 0, 0, 0, 0, tuple(препятствия))
         uri = db_path.resolve().as_uri() + "?mode=ro&immutable=1"
         connection = sqlite3.connect(uri, uri=True, timeout=2)
         connection.row_factory = sqlite3.Row
@@ -136,7 +143,7 @@ def сверить_со_sqlite_snapshot(заказы: object, путь: str | Pa
         if integrity != "ok":
             препятствия.append("sqlite_snapshot_не_прошёл_quick_check")
     except (OSError, sqlite3.Error, ValueError, RuntimeError):
-        return ОтчётСверкиSQLite(False, 0, 0, 0, 0, 0, 0, ("sqlite_snapshot_недоступен_или_неподдерживаем",))
+        return ОтчётСверкиЗаказовSQLite(False, 0, 0, 0, 0, 0, 0, ("sqlite_snapshot_недоступен_или_неподдерживаем",))
 
     matched_orders = expected_orders & sqlite_orders
     matched_reservations = sum(
@@ -154,219 +161,328 @@ def сверить_со_sqlite_snapshot(заказы: object, путь: str | Pa
     if reservation_mismatches:
         препятствия.append("количество_или_идентичность_резервов_расходится")
     препятствия.append("соответствие_asset_id_и_sqlite_unit_id_не_задано")
-    return ОтчётСверкиSQLite(
+    return ОтчётСверкиЗаказовSQLite(
         True, len(matched_orders), len(expected_orders - sqlite_orders),
         len(sqlite_orders - expected_orders), matched_reservations,
         reservation_mismatches, unit_count, tuple(dict.fromkeys(препятствия)),
     )
 
+@dataclass(frozen=True)
+class ОтчётPlayerok:
+    """Безопасные агрегаты read-only проверки Playerok ledger."""
+
+    готово_к_импорту: bool
+    всего_заказов: int
+    ожидающих_receipt: int
+    препятствия: tuple[str, ...]
+
+def проверить_playerok_структуру(ledger: object) -> ОтчётPlayerok:
+    """Проверить форму Playerok JSON без изменения данных или импорта.
+
+    Используется тот же allowlist-нормализатор, что и legacy ledger loader.
+    Любая нормализация означает, что источник требует отдельного разбора.
+    Даже каноничная структура не подтверждает product mapping или source of
+    truth и потому никогда не открывает gate миграции.
+    """
+    from playerok_orders import _sanitize_ledger
+
+    if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
+        return ОтчётPlayerok(
+            False, 0, 0,
+            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
+        )
+    orders = ledger["orders"]
+    try:
+        normalized = _sanitize_ledger(ledger)
+    except (TypeError, ValueError, OverflowError):
+        return ОтчётPlayerok(
+            False, len(orders), 0,
+            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
+        )
+
+    blockers: list[str] = []
+    if normalized != ledger:
+        blockers.append("playerok_ledger_требует_нормализации")
+    if any(receipt["deal_id"] not in orders for receipt in normalized["core_outbox"]):
+        blockers.append("playerok_outbox_без_сделки")
+    if orders:
+        blockers.append("идентичность_playerok_товара_не_подтверждена")
+    blockers.extend((
+        "источник_playerok_ledger_не_подтверждён",
+        "импорт_в_sqlite_не_реализован",
+    ))
+    return ОтчётPlayerok(
+        готово_к_импорту=False,
+        всего_заказов=len(orders),
+        ожидающих_receipt=len(normalized["core_outbox"]),
+        препятствия=tuple(dict.fromkeys(blockers)),
+    )
+
 
 def сверить_склад_со_sqlite_snapshot(
-    заказы: object, инвентарь: object, asset_to_unit: object, путь: str | Path,
-) -> ОтчётСверкиСклада:
-    """Сверить явный mapping всех известных legacy asset IDs с SQLite units.
+    заказы: object,
+    инвентарь: object,
+    asset_unit_map: object,
+    sqlite_snapshot: str | Path,
+) -> ОтчётСверкиSQLite:
+    """Сверить явную asset→unit карту, заказы и резервы без записи в источники.
 
-    Mapping является входным подтверждением оператора. Функция проверяет его
-    биекцию, наличие units, состояние доступных/списанных единиц и точный состав
-    резервов по FunPay order ID. Никаких соответствий по догадке не строится.
+    Путь должен указывать на закрытую SQLite-копию без WAL/SHM. Соответствие
+    площадочного заказа конкретному товару эта проверка не доказывает.
     """
     blockers: list[str] = []
-    issues = 0
-    known: dict[str, str] = {}
-    reserved_by_order: dict[str, set[str]] = {}
-    reservation_owner_by_asset: dict[str, str] = {}
-    raw_orders = заказы.get("orders") if isinstance(заказы, Mapping) else None
-    games = инвентарь.get("games") if isinstance(инвентарь, Mapping) else None
-    mapping = asset_to_unit.get("asset_to_unit") if isinstance(asset_to_unit, Mapping) else None
-    if not isinstance(raw_orders, Mapping) or not isinstance(games, Mapping) or not isinstance(mapping, Mapping):
-        return ОтчётСверкиСклада(False, 0, 0, 0, ("неподдерживаемая_структура_для_mapping_сверки",))
+    mismatches = 0
+    legacy_orders = заказы.get("orders") if isinstance(заказы, Mapping) else None
+    legacy_games = инвентарь.get("games") if isinstance(инвентарь, Mapping) else None
+    raw_mapping = asset_unit_map.get("asset_to_unit") if isinstance(asset_unit_map, Mapping) else None
+    if not isinstance(legacy_orders, Mapping) or not isinstance(legacy_games, Mapping) or not isinstance(raw_mapping, Mapping):
+        return ОтчётСверкиSQLite(False, 0, 0, 0, 1, ("неподдерживаемая_структура_для_сверки",))
+
+    known_assets: dict[str, tuple[str, str | None]] = {}
 
     def add_asset(value: Any, state: str, owner: str | None = None) -> None:
-        nonlocal issues
+        nonlocal mismatches
         asset_id = _идентификатор_актива(value)
-        if asset_id is None or asset_id in known:
-            issues += 1
-            blockers.append("повреждённые_или_конфликтующие_legacy_asset_id")
+        if asset_id is None:
+            mismatches += 1
+            blockers.append("некорректный_asset_id")
             return
-        known[asset_id] = state
-        if owner is not None:
-            reserved_by_order.setdefault(owner, set()).add(asset_id)
-            reservation_owner_by_asset[asset_id] = owner
+        prior = known_assets.get(asset_id)
+        # The top-level consumed list may mirror the same per-order tombstone.
+        if (
+            prior is not None and prior[0] == state == "consumed"
+            and (prior[1] is None or owner is None or prior[1] == owner)
+        ):
+            if prior[1] is None and owner is not None:
+                known_assets[asset_id] = (state, owner)
+            return
+        if prior is not None:
+            mismatches += 1
+            blockers.append("дубликат_или_конфликт_legacy_asset_id")
+            return
+        known_assets[asset_id] = (state, owner)
 
-    for game_cards in games.values():
+    for game_cards in legacy_games.values():
         if not isinstance(game_cards, Mapping):
-            issues += 1
+            mismatches += 1
             blockers.append("повреждённая_структура_инвентаря")
             continue
         for card_assets in game_cards.values():
             if not isinstance(card_assets, list):
-                issues += 1
+                mismatches += 1
                 blockers.append("повреждённая_структура_инвентаря")
                 continue
             for asset_id in card_assets:
                 add_asset(asset_id, "available")
 
-    for order_id, record in raw_orders.items():
+    expected_reserved: dict[str, set[str]] = {}
+    expected_order_ids = {str(order_id) for order_id in legacy_orders}
+    for order_id, record in legacy_orders.items():
+        order_key = str(order_id)
         if not isinstance(record, Mapping):
-            issues += 1
+            mismatches += 1
             blockers.append("повреждённая_запись_заказа")
             continue
+        status = record.get("status")
+        if not isinstance(status, str) or status not in _ИЗВЕСТНЫЕ_СОСТОЯНИЯ:
+            mismatches += 1
+            blockers.append("неизвестное_состояние_заказа")
         reservation = record.get("reservation")
         if reservation is not None:
-            if (
-                not isinstance(reservation, Mapping)
-                or not isinstance(reservation.get("asset_ids"), list)
-                or not reservation["asset_ids"]
-            ):
-                issues += 1
-                blockers.append("повреждённый_резерв_в_legacy")
+            if not isinstance(reservation, Mapping):
+                mismatches += 1
+                blockers.append("повреждённая_структура_резерва")
             else:
-                for asset_id in reservation["asset_ids"]:
-                    add_asset(asset_id, "reserved", str(order_id))
-
-    consumed: set[str] = set()
-    consumed_lists = [заказы.get("consumed_asset_ids", [])]
-    consumed_lists.extend(
-        record.get("consumed_asset_ids", []) for record in raw_orders.values()
-        if isinstance(record, Mapping) and "consumed_asset_ids" in record
-    )
-    for values in consumed_lists:
-        if not isinstance(values, (list, tuple)):
-            issues += 1
+                assets = _список_активов(reservation.get("asset_ids"))
+                if assets is None:
+                    mismatches += 1
+                    blockers.append("некорректный_asset_id")
+                else:
+                    expected_reserved[order_key] = set(assets)
+                    for asset_id in assets:
+                        add_asset(asset_id, "reserved", order_key)
+        consumed = record.get("consumed_asset_ids", [])
+        if not isinstance(consumed, list):
+            mismatches += 1
             blockers.append("повреждённый_список_списанных_единиц")
-            continue
-        for value in values:
-            asset_id = _идентификатор_актива(value)
-            if asset_id is None:
-                issues += 1
-                blockers.append("некорректный_asset_id")
-            else:
-                consumed.add(asset_id)
-    for asset_id in consumed:
-        if asset_id in known:
-            issues += 1
-            blockers.append("legacy_asset_одновременно_доступен_или_зарезервирован_и_списан")
         else:
-            known[asset_id] = "consumed"
+            for asset_id in consumed:
+                add_asset(asset_id, "consumed", order_key)
+    global_consumed = заказы.get("consumed_asset_ids", [])
+    if not isinstance(global_consumed, list):
+        mismatches += 1
+        blockers.append("повреждённый_список_списанных_единиц")
+    else:
+        for asset_id in global_consumed:
+            add_asset(asset_id, "consumed")
 
     normalized_mapping: dict[str, str] = {}
-    for raw_asset, raw_unit in mapping.items():
+    seen_asset_ids: set[str] = set()
+    for raw_asset, raw_unit in raw_mapping.items():
         asset_id = _идентификатор_актива(raw_asset)
         unit_id = raw_unit.strip() if isinstance(raw_unit, str) else ""
-        if asset_id is None or not unit_id or len(unit_id) > 256 or any(ord(char) < 32 for char in unit_id):
-            issues += 1
+        if (
+            asset_id is None or asset_id in seen_asset_ids or not unit_id
+            or len(unit_id) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in unit_id)
+        ):
+            mismatches += 1
             blockers.append("некорректная_запись_asset_unit_mapping")
             continue
+        seen_asset_ids.add(asset_id)
         normalized_mapping[asset_id] = unit_id
-    unit_values = tuple(normalized_mapping.values())
-    if len(unit_values) != len(set(unit_values)):
-        issues += 1
-        blockers.append("mapping_asset_id_не_является_биекцией")
-    missing_mapping = set(known) - set(normalized_mapping)
-    extra_mapping = set(normalized_mapping) - set(known)
-    if missing_mapping:
-        issues += len(missing_mapping)
+    if len(set(normalized_mapping.values())) != len(normalized_mapping):
+        mismatches += 1
+        blockers.append("mapping_asset_unit_не_является_взаимно_однозначным")
+    missing = set(known_assets) - set(normalized_mapping)
+    extra = set(normalized_mapping) - set(known_assets)
+    if missing:
+        mismatches += len(missing)
         blockers.append("legacy_asset_id_без_mapping")
-    if extra_mapping:
-        issues += len(extra_mapping)
+    if extra:
+        mismatches += len(extra)
         blockers.append("mapping_содержит_лишний_asset_id")
 
+    matched_orders = 0
+    matched_units = 0
+    matched_reservations = 0
     try:
-        db_path = Path(путь).expanduser()
-        if not db_path.is_absolute() or db_path.is_symlink() or not db_path.is_file():
+        db_path = Path(sqlite_snapshot).expanduser()
+        if not db_path.is_absolute():
+            db_path = Path.cwd() / db_path
+        if ".." in db_path.parts:
             raise ValueError
-        if Path(str(db_path) + "-wal").exists() or Path(str(db_path) + "-shm").exists():
-            return ОтчётСверкиСклада(False, 0, 0, issues, tuple(dict.fromkeys(
-                [*blockers, "sqlite_snapshot_сопровождается_wal_или_shm"])))
-        connection = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True, timeout=2)
-        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not {"inventory_units", "reservations", "reservation_units"}.issubset(tables):
-            connection.close()
-            raise ValueError
-        units = {
-            row[0]: {"state": row[1], "reservation_id": row[2], "order_platform": row[3], "order_id": row[4]}
-            for row in connection.execute(
-                "SELECT unit_id, state, reservation_id, order_platform, order_id FROM inventory_units"
-            )
-        }
-        actual_reservations: dict[str, list[tuple[str, str]]] = {}
-        for order_id, reservation_id, unit_id in connection.execute(
-            """SELECT r.order_id, r.reservation_id, ru.unit_id FROM reservations r
-               LEFT JOIN reservation_units ru ON ru.reservation_id=r.reservation_id
-               WHERE r.order_platform='FunPay'"""
+        for parent in reversed(db_path.parents):
+            if _ссылка_или_точка_перекрепления(parent.lstat()):
+                raise ValueError
+        path_info = db_path.lstat()
+        if (
+            _ссылка_или_точка_перекрепления(path_info)
+            or not stat.S_ISREG(path_info.st_mode)
+            or path_info.st_size > МАКСИМАЛЬНЫЙ_РАЗМЕР_SQLITE_СНИМКА
         ):
-            linked_units = actual_reservations.setdefault(order_id, [])
-            if unit_id is not None:
-                linked_units.append((unit_id, reservation_id))
-        integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
-        foreign_key_error = connection.execute("PRAGMA foreign_key_check").fetchone()
-        connection.close()
+            raise ValueError
+        resolved_db_path = db_path.resolve(strict=True)
+        if resolved_db_path != db_path:
+            raise ValueError
+        for sidecar in (Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")):
+            try:
+                sidecar.lstat()
+            except FileNotFoundError:
+                continue
+            else:
+                return ОтчётСверкиSQLite(
+                    False, 0, 0, 0, mismatches + 1,
+                    tuple(dict.fromkeys([*blockers, "sqlite_snapshot_содержит_wal_или_shm"])),
+                )
+        if path_info.st_size < 16:
+            raise ValueError
+        with db_path.open("rb") as snapshot_stream:
+            if snapshot_stream.read(16) != b"SQLite format 3\x00":
+                raise ValueError
+        if _идентичность_файла(path_info) != _идентичность_файла(db_path.lstat()):
+            raise ValueError
+        uri = resolved_db_path.as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as connection:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            required_tables = {"orders", "inventory_units", "reservations", "reservation_units"}
+            if not required_tables.issubset(tables):
+                raise ValueError
+            sqlite_orders = {
+                row[0] for row in connection.execute(
+                    "SELECT order_id FROM orders WHERE platform='FunPay'"
+                )
+            }
+            units = {
+                row[0]: (row[1], row[2], row[3], row[4])
+                for row in connection.execute(
+                    "SELECT unit_id, state, reservation_id, order_platform, order_id FROM inventory_units"
+                )
+            }
+            actual_reservations: dict[str, tuple[int, set[str]]] = {}
+            for row in connection.execute(
+                "SELECT order_id, reservation_id, quantity FROM reservations WHERE order_platform='FunPay'"
+            ):
+                actual_reservations[row[0]] = (int(row[2]), set())
+            for order_id, reservation_id, unit_id in connection.execute(
+                """SELECT r.order_id, r.reservation_id, ru.unit_id
+                   FROM reservations AS r LEFT JOIN reservation_units AS ru
+                     ON ru.reservation_id = r.reservation_id
+                   WHERE r.order_platform='FunPay'"""
+            ):
+                if unit_id is not None and order_id in actual_reservations:
+                    actual_reservations[order_id][1].add(unit_id)
+            integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+            foreign_key_error = connection.execute("PRAGMA foreign_key_check").fetchone()
         if integrity != "ok":
-            issues += 1
+            mismatches += 1
             blockers.append("sqlite_snapshot_не_прошёл_quick_check")
         if foreign_key_error is not None:
-            issues += 1
+            mismatches += 1
             blockers.append("sqlite_snapshot_нарушает_внешние_ключи")
-    except (OSError, sqlite3.Error, ValueError, RuntimeError):
-        return ОтчётСверкиСклада(False, 0, 0, issues, tuple(dict.fromkeys(
-            [*blockers, "sqlite_snapshot_недоступен_или_неподдерживаем"])))
+        if _идентичность_файла(path_info) != _идентичность_файла(db_path.lstat()):
+            raise ValueError
+        matched_orders = len(expected_order_ids & sqlite_orders)
+        if expected_order_ids != sqlite_orders:
+            mismatches += len(expected_order_ids ^ sqlite_orders)
+            blockers.append("идентификаторы_funpay_заказов_расходятся")
 
-    matched_assets = 0
-    for asset_id, expected_state in known.items():
-        unit_id = normalized_mapping.get(asset_id)
-        if unit_id is None:
-            continue
-        unit = units.get(unit_id)
-        if unit is None:
-            issues += 1
-            blockers.append("mapping_unit_id_отсутствует_в_sqlite")
-            continue
-        matched_assets += 1
-        if expected_state == "available" and unit["state"] != "available":
-            issues += 1
-            blockers.append("состояние_доступной_единицы_расходится")
-        elif expected_state == "consumed" and unit["state"] != "consumed":
-            issues += 1
-            blockers.append("состояние_списанной_единицы_расходится")
-        elif expected_state == "reserved":
-            if unit["state"] not in {"reserved", "manual_review"}:
-                issues += 1
-                blockers.append("состояние_зарезервированной_единицы_расходится")
-            if (
-                unit["order_platform"] != "FunPay"
-                or unit["order_id"] != reservation_owner_by_asset.get(asset_id)
+        for asset_id, expected in known_assets.items():
+            unit = units.get(normalized_mapping.get(asset_id, ""))
+            if unit is None:
+                mismatches += 1
+                blockers.append("mapping_unit_id_отсутствует_в_sqlite")
+                continue
+            matched_units += 1
+            state, reservation_id, platform, order_id = unit
+            expected_state, expected_owner = expected
+            if expected_state == "available" and (state != "available" or reservation_id is not None):
+                mismatches += 1
+                blockers.append("состояние_доступной_единицы_расходится")
+            elif expected_state == "reserved" and (
+                state not in {"reserved", "manual_review"}
+                or platform != "FunPay" or order_id != expected_owner or reservation_id is None
             ):
-                issues += 1
-                blockers.append("владелец_зарезервированной_unit_расходится")
+                mismatches += 1
+                blockers.append("владелец_или_состояние_резерва_расходится")
+            elif expected_state == "consumed" and state != "consumed":
+                mismatches += 1
+                blockers.append("состояние_списанной_единицы_расходится")
 
-    matched_reservations = 0
-    expected_orders = set(reserved_by_order) | set(actual_reservations)
-    for order_id in expected_orders:
-        expected_units = {
-            normalized_mapping[asset_id]
-            for asset_id in reserved_by_order.get(order_id, set())
-            if asset_id in normalized_mapping
+        expected_reservation_units = {
+            order_id: {normalized_mapping[asset_id] for asset_id in assets if asset_id in normalized_mapping}
+            for order_id, assets in expected_reserved.items()
         }
-        actual_units = actual_reservations.get(order_id, [])
-        actual_unit_ids = [unit_id for unit_id, _reservation_id in actual_units]
-        invalid_owners = any(
-            units.get(unit_id, {}).get("reservation_id") != reservation_id
-            or units.get(unit_id, {}).get("order_platform") != "FunPay"
-            or units.get(unit_id, {}).get("order_id") != order_id
-            for unit_id, reservation_id in actual_units
+        for order_id in expected_reservation_units.keys() | actual_reservations.keys():
+            expected_units = expected_reservation_units.get(order_id, set())
+            actual = actual_reservations.get(order_id)
+            if actual is None:
+                actual_units: set[str] = set()
+            else:
+                quantity, actual_units = actual
+                if quantity != len(actual_units):
+                    mismatches += 1
+                    blockers.append("количество_единиц_резерва_расходится")
+            if expected_units == actual_units and order_id in expected_reservation_units:
+                matched_reservations += 1
+            else:
+                mismatches += 1
+                blockers.append("состав_резерва_по_unit_id_расходится")
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        return ОтчётСверкиSQLite(
+            False, 0, 0, 0, mismatches + 1,
+            tuple(dict.fromkeys([*blockers, "sqlite_snapshot_недоступен_или_неподдерживаем"])),
         )
-        if (
-            expected_units == set(actual_unit_ids)
-            and len(actual_unit_ids) == len(set(actual_unit_ids))
-            and order_id in reserved_by_order
-            and not invalid_owners
-        ):
-            matched_reservations += 1
-        else:
-            issues += 1
-            blockers.append("состав_резерва_по_unit_id_расходится")
-    return ОтчётСверкиСклада(
-        True, matched_assets, matched_reservations, issues, tuple(dict.fromkeys(blockers)),
+
+    # Asset→unit identity does not prove which marketplace product the listing means.
+    blockers.append("товарная_идентичность_не_подтверждена")
+    blockers.append("sqlite_snapshot_не_подтверждён_как_источник_истины")
+    return ОтчётСверкиSQLite(
+        True, matched_orders, matched_units, matched_reservations,
+        mismatches, tuple(dict.fromkeys(blockers)),
     )
 
 
@@ -397,7 +513,7 @@ def прочитать_json_источник(
     путь: str | Path, роль: str,
 ) -> tuple[Any, МетаданныеИсточника]:
     """Прочитать один явно заданный файл и вернуть digest именно разобранных байтов."""
-    if роль not in {"orders", "inventory", "playerok_orders", "asset_unit_map"}:
+    if роль not in {"orders", "inventory", "playerok_orders", "asset_unit_map", "migration_map"}:
         raise ОшибкаИсточникаМиграции("Неизвестная роль источника")
     try:
         источник = Path(путь).expanduser()
@@ -449,49 +565,6 @@ def прочитать_json_источник(
     return документ, метаданные
 
 
-def проверить_playerok_структуру(ledger: object) -> ОтчётPlayerok:
-    """Проверить форму Playerok JSON без изменения данных или импорта.
-
-    Используется тот же allowlist-нормализатор, что и legacy ledger loader.
-    Любая нормализация означает, что источник требует отдельного разбора.
-    Даже каноничная структура не подтверждает product mapping или source of
-    truth и потому никогда не открывает gate миграции.
-    """
-    from playerok_orders import _sanitize_ledger
-
-    if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
-        return ОтчётPlayerok(
-            False, 0, 0,
-            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
-        )
-    orders = ledger["orders"]
-    try:
-        normalized = _sanitize_ledger(ledger)
-    except (TypeError, ValueError, OverflowError):
-        return ОтчётPlayerok(
-            False, len(orders), 0,
-            ("повреждённая_структура_playerok_ledger", "импорт_в_sqlite_не_реализован"),
-        )
-
-    blockers: list[str] = []
-    if normalized != ledger:
-        blockers.append("playerok_ledger_требует_нормализации")
-    if any(receipt["deal_id"] not in orders for receipt in normalized["core_outbox"]):
-        blockers.append("playerok_outbox_без_сделки")
-    if orders:
-        blockers.append("идентичность_playerok_товара_не_подтверждена")
-    blockers.extend((
-        "источник_playerok_ledger_не_подтверждён",
-        "импорт_в_sqlite_не_реализован",
-    ))
-    return ОтчётPlayerok(
-        готово_к_импорту=False,
-        всего_заказов=len(orders),
-        ожидающих_receipt=len(normalized["core_outbox"]),
-        препятствия=tuple(dict.fromkeys(blockers)),
-    )
-
-
 def _идентификатор_актива(значение: Any) -> str | None:
     if isinstance(значение, bool) or not isinstance(значение, (str, int)):
         return None
@@ -535,6 +608,8 @@ def проверить_структуры(заказы: object, инвентар
     владельцы_списаний: dict[str, int] = {}
     id_инвентаря: set[str] = set()
     единиц_по_содержимому = 0
+    количества_состояний: dict[str, int] = {}
+    неизвестных_состояний = 0
 
     def добавить_списанные_единицы(значения: Any, владелец: int | None = None) -> None:
         if not isinstance(значения, list):
@@ -568,8 +643,10 @@ def проверить_структуры(заказы: object, инвентар
         состояние = запись.get("status")
         if not isinstance(состояние, str) or состояние not in _ИЗВЕСТНЫЕ_СОСТОЯНИЯ:
             препятствия.append("неизвестное_состояние_заказа")
+            неизвестных_состояний += 1
             состояние_известно = False
         else:
+            количества_состояний[состояние] = количества_состояний.get(состояние, 0) + 1
             состояние_известно = True
         if состояние_известно and состояние in _АКТИВНЫЕ_СОСТОЯНИЯ:
             активных += 1
@@ -652,5 +729,7 @@ def проверить_структуры(заказы: object, инвентар
         заказов_с_резервом=с_резервом,
         заказов_на_ручной_проверке=ручная_проверка,
         единиц_инвентаря=len(id_инвентаря),
+        состояния_заказов=tuple(sorted(количества_состояний.items())),
+        заказов_с_неизвестным_состоянием=неизвестных_состояний,
         препятствия=tuple(dict.fromkeys(препятствия)),
     )

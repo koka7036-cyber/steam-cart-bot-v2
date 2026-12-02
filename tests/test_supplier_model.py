@@ -12,12 +12,13 @@ from supplier_model import (
     СтупеньОптовойЦены,
     объединить_каталоги,
     получить_каталог_безопасно,
+    рекомендовать_поставщиков,
     сравнить_поставщиков,
 )
 
 
-def candidate(name, price, available=10, speed="1", success="1", returns="0", risk="0", wholesale_tiers=()):
-    return КандидатПоставщика(name, Decimal(price), available, Decimal(speed), Decimal(success), Decimal(returns), Decimal(risk), "RUB", wholesale_tiers)
+def candidate(name, price, available=10, speed="1", success="1", returns="0", risk="0", wholesale_tiers=(), availability_confirmed=None):
+    return КандидатПоставщика(name, Decimal(price), available, Decimal(speed), Decimal(success), Decimal(returns), Decimal(risk), "RUB", wholesale_tiers, availability_confirmed)
 
 
 @pytest.mark.parametrize("name", [None, 7])
@@ -31,6 +32,44 @@ def test_сравнение_исключает_недоступного_пост
     result = сравнить_поставщиков(candidates, РасходыТовара(0), Decimal(20), 1, "RUB")
     assert [x.кандидат.имя for x in result] == ["cheap", "fast"]
     assert all(not x.доминируется for x in result)
+
+
+def test_рекомендация_не_считает_неизвестный_остаток_доступным():
+    candidates = [
+        candidate("подтверждённый", "12", available=2),
+        candidate("остаток_неизвестен", "1", available=None),
+    ]
+
+    result = рекомендовать_поставщиков(
+        candidates, РасходыТовара(0), Decimal("20"), 2, "RUB",
+    )
+
+    assert [item.кандидат.имя for item in result] == ["подтверждённый"]
+
+
+def test_рекомендация_принимает_явно_подтверждённый_безлимитный_остаток():
+    candidates = [candidate("безлимит", "10", available=None, availability_confirmed=True)]
+
+    result = рекомендовать_поставщиков(
+        candidates, РасходыТовара(0), Decimal("20"), 500, "RUB",
+    )
+
+    assert [item.кандидат.имя for item in result] == ["безлимит"]
+
+
+def test_рекомендация_возвращает_все_недоминируемые_варианты():
+    candidates = [
+        candidate("дешевле", "10", available=2, success="0.8"),
+        candidate("надёжнее", "12", available=2, success="1"),
+        candidate("хуже", "13", available=2, success="0.7", speed="2"),
+    ]
+
+    result = рекомендовать_поставщиков(
+        candidates, РасходыТовара(0), Decimal("20"), 2, "RUB",
+    )
+
+    assert [item.кандидат.имя for item in result] == ["дешевле", "надёжнее"]
+    assert all(not item.доминируется for item in result)
 
 
 def test_явно_худший_поставщик_помечается_доминируемым():
@@ -142,10 +181,38 @@ def test_сравнение_запрещает_дублирование_заку
 
 
 def test_supplier_comparison_blocks_mixed_currency_candidates():
-    import pytest
-    usd = КандидатПоставщика("usd", "1", 10, "1", "1", "0", "0", "USD")
-    with pytest.raises(ValueError, match="Валюты предложений"):
-        сравнить_поставщиков([candidate("rub", "90"), usd], РасходыТовара(0), Decimal(100), 1, "RUB")
+    usd = КандидатПоставщика(
+        "usd", "1", 10, "1", "1", "0", "0", "USD",
+        курс_к_валюте_продажи="90",
+    )
+    result = сравнить_поставщиков(
+        [candidate("rub", "95"), usd], РасходыТовара(0), Decimal(100), 1, "RUB",
+    )
+
+    assert [item.себестоимость for item in result] == [Decimal("95"), Decimal("90")]
+    assert result[1].прибыль == Decimal("10")
+    assert result[1].курс_к_валюте_продажи == Decimal("90")
+    assert result[0].доминируется is True
+    assert result[1].доминируется is False
+
+
+@pytest.mark.parametrize("rate", [None, "0", "-1", "NaN", "Infinity", True])
+def test_сравнение_иностранной_валюты_требует_корректный_явный_курс(rate):
+    with pytest.raises(ValueError):
+        supplier = КандидатПоставщика(
+            "usd", "1", 10, "1", "1", "0", "0", "USD",
+            курс_к_валюте_продажи=rate,
+        )
+        сравнить_поставщиков([supplier], РасходыТовара(0), Decimal(100), 1, "RUB")
+
+
+def test_same_currency_supplier_rejects_an_unnecessary_non_unit_exchange_rate():
+    supplier = КандидатПоставщика(
+        "rub", "1", 10, "1", "1", "0", "0", "RUB",
+        курс_к_валюте_продажи="90",
+    )
+    with pytest.raises(ValueError, match="курс"):
+        сравнить_поставщиков([supplier], РасходыТовара(0), Decimal(100), 1, "RUB")
 
 def test_read_only_каталог_нормализует_валюту_и_ищет_товар():
     item = ТоварПоставщика("api-a", "product-1", "Card set", "10.50", "rub", 3)

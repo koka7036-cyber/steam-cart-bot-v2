@@ -904,6 +904,18 @@ class SQLiteТорговоеХранилище:
             bytes(row["delivery_hmac"]) if row["delivery_hmac"] is not None else None,
         )
 
+    def версии_ключей_защищённых_поставок(self) -> tuple[str, ...]:
+        """Вернуть только ID версий, на которые ссылаются receipt или ciphertext."""
+        with self._транзакция() as connection:
+            rows = connection.execute(
+                """SELECT key_id AS key_id FROM supplier_delivery_materials
+                   UNION
+                   SELECT delivery_key_id AS key_id FROM supplier_inventory_imports
+                   WHERE delivery_key_id IS NOT NULL
+                   ORDER BY key_id""",
+            ).fetchall()
+        return tuple(row["key_id"] for row in rows)
+
     def записать_аудит_доступа_к_материалу(
         self, резерв_id: str, actor: str, *, разрешён: bool,
     ) -> None:

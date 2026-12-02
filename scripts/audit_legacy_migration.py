@@ -14,6 +14,7 @@ from services.legacy_migration_audit import (
     сверить_со_sqlite_snapshot,
     сверить_склад_со_sqlite_snapshot,
 )
+from services.legacy_migration_rehearsal import репетировать_миграцию
 
 
 class ОшибкаАргументовКоманды(ValueError):
@@ -31,56 +32,37 @@ def main() -> int:
     )
     разборщик.add_argument("--orders", required=True, help="Явный путь к FunPay order ledger JSON")
     разборщик.add_argument("--inventory", required=True, help="Явный путь к Steam inventory cache JSON")
-    разборщик.add_argument(
-        "--playerok-orders", help="Дополнительный явный путь к Playerok order ledger JSON",
-    )
-    разборщик.add_argument(
-        "--sqlite-snapshot", help="Явный путь к закрытой checkpointed SQLite-копии для read-only сверки",
-    )
-    разборщик.add_argument(
-        "--asset-unit-map", help="JSON с явным asset_to_unit mapping для полной сверки склада",
-    )
+    разборщик.add_argument("--playerok-orders", help="Дополнительный явный путь к Playerok order ledger JSON")
+    разборщик.add_argument("--sqlite-snapshot", help="Явный путь к закрытой SQLite-копии для read-only сверки")
+    разборщик.add_argument("--asset-unit-map", help="JSON с явным asset_to_unit mapping для сверки склада")
+    разборщик.add_argument("--migration-map", help="JSON с явными связями для временной SQLite-репетиции")
     try:
         аргументы = разборщик.parse_args()
     except ОшибкаАргументовКоманды:
-        print(
-            json.dumps({"ошибка": "Параметры команды заданы неверно."}, ensure_ascii=False),
-            file=sys.stderr,
-        )
+        print(json.dumps({"ошибка": "Параметры команды заданы неверно."}, ensure_ascii=False), file=sys.stderr)
         return 2
 
-    if аргументы.asset_unit_map is not None and аргументы.sqlite_snapshot is None:
-        print(
-            json.dumps({"ошибка": "--asset-unit-map требует явный --sqlite-snapshot."}, ensure_ascii=False),
-            file=sys.stderr,
-        )
+    if аргументы.asset_unit_map and not аргументы.sqlite_snapshot:
+        print(json.dumps({"ошибка": "--asset-unit-map требует явный --sqlite-snapshot."}, ensure_ascii=False), file=sys.stderr)
         return 2
 
     try:
         заказы, метаданные_заказов = прочитать_json_источник(аргументы.orders, "orders")
         инвентарь, метаданные_инвентаря = прочитать_json_источник(аргументы.inventory, "inventory")
         if аргументы.playerok_orders is not None:
-            playerok, метаданные_playerok = прочитать_json_источник(
-                аргументы.playerok_orders, "playerok_orders",
-            )
+            playerok, метаданные_playerok = прочитать_json_источник(аргументы.playerok_orders, "playerok_orders")
         else:
-            playerok = None
-            метаданные_playerok = None
+            playerok = метаданные_playerok = None
         if аргументы.asset_unit_map is not None:
-            asset_unit_map, метаданные_mapping = прочитать_json_источник(
-                аргументы.asset_unit_map, "asset_unit_map",
-            )
+            asset_map, метаданные_asset_map = прочитать_json_источник(аргументы.asset_unit_map, "asset_unit_map")
         else:
-            asset_unit_map = None
-            метаданные_mapping = None
+            asset_map = метаданные_asset_map = None
+        if аргументы.migration_map is not None:
+            migration_map, метаданные_migration_map = прочитать_json_источник(аргументы.migration_map, "migration_map")
+        else:
+            migration_map = метаданные_migration_map = None
     except ОшибкаИсточникаМиграции:
-        print(
-            json.dumps(
-                {"ошибка": "Источник недоступен, повреждён или не прошёл безопасную проверку."},
-                ensure_ascii=False,
-            ),
-            file=sys.stderr,
-        )
+        print(json.dumps({"ошибка": "Источник недоступен, повреждён или не прошёл безопасную проверку."}, ensure_ascii=False), file=sys.stderr)
         return 2
 
     отчет = asdict(проверить_структуры(заказы, инвентарь))
@@ -96,13 +78,21 @@ def main() -> int:
     }
     if метаданные_playerok is not None:
         отчет["источники"]["playerok_orders"] = asdict(метаданные_playerok)
-    if аргументы.sqlite_snapshot is not None:
+    if аргументы.sqlite_snapshot:
         отчет["sqlite_snapshot"] = asdict(сверить_со_sqlite_snapshot(заказы, аргументы.sqlite_snapshot))
-    if asset_unit_map is not None:
-        отчет["сверка_склада"] = asdict(сверить_склад_со_sqlite_snapshot(
-            заказы, инвентарь, asset_unit_map, аргументы.sqlite_snapshot,
+    if asset_map is not None:
+        сверка = asdict(сверить_склад_со_sqlite_snapshot(
+            заказы, инвентарь, asset_map, аргументы.sqlite_snapshot,
         ))
-        отчет["источники"]["asset_unit_map"] = asdict(метаданные_mapping)
+        сверка["сопоставлено_активов"] = сверка["сопоставлено_единиц"]
+        сверка["совпало_резервов_по_единицам"] = сверка["совпало_резервов"]
+        сверка["расхождений_склада"] = сверка["расхождений"]
+        отчет["сверка_sqlite"] = сверка
+        отчет["сверка_склада"] = сверка
+        отчет["источники"]["asset_unit_map"] = asdict(метаданные_asset_map)
+    if migration_map is not None:
+        отчет["репетиция_sqlite"] = asdict(репетировать_миграцию(заказы, инвентарь, migration_map))
+        отчет["источники"]["migration_map"] = asdict(метаданные_migration_map)
     print(json.dumps(отчет, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 
