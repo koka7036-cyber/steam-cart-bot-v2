@@ -8,6 +8,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Playerok: конфликтующие повторы сделки при старте
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_monitor.py
+```
+
+Проверяются идентичные повторы и конфликтующие deal snapshot между страницами; конфликт item ID, статуса, названия лота, чата или количества сетов останавливает начальную сверку до запуска listener. После обновления интеграционной базы связанный Playerok/migration/SQLite профиль прошёл **239 тестов**. Реальный SDK и сделки не вызываются.
+
 ## Привязка ASF-профиля к Steam web-сессии
 
 ```powershell

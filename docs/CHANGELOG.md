@@ -1,3 +1,9 @@
+## 2026-12-02 — обновить Draft PR #172 на актуальную интеграцию
+
+PR #172 обновлён merge-коммитом `8908c13` поверх интеграции с PR #220 и #219. При начальной пагинации Playerok повторный `deal_id` сравнивается по нормализованному статусу, item ID, названию лота, чату и количеству сетов: идентичный повтор пропускается, конфликт fail-closed завершает сверку и не запускает listener.
+
+Связанный профиль Playerok/migration/SQLite — **239 passed**; полный Python 3.12 набор — **2172 passed, 2 skipped**. Compileall, pyflakes Playerok monitor и `git diff --check` прошли. GitHub Actions для head `8908c13` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46913225846`, `46913206455`, CodeQL `46913225372`, Dependency Review `46913225294`). PR остаётся Draft и не объединяется согласно Issue #82; реальные площадки, ledger, выдача и `main` не затрагивались.
+
 ## 2026-12-02 — сохранять staging-копию SQLite миграции
 
 - Добавлен явный CLI-экспорт `--staging-output ... --staging-confirmed` поверх полной `--migration-map`. По умолчанию временная репетиция по-прежнему удаляет базу после отчёта.
