@@ -32,10 +32,10 @@ if (($pythonMajor -lt 3) -or (($pythonMajor -eq 3) -and ($pythonMinor -lt 11))) 
 }
 Write-Host "[OK] $versionText"
 
-Write-Host 'Устанавливаю библиотеки из requirements.txt...'
+Write-Host 'Устанавливаю закреплённые runtime-библиотеки из requirements-runtime-lock.txt...'
 & py -3 -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось обновить pip.' }
-& py -3 -m pip install -r (Join-Path $PSScriptRoot 'requirements.txt')
+& py -3 -m pip install -r (Join-Path $PSScriptRoot 'requirements-runtime-lock.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости.' }
 
 function Read-RequiredValue([string]$Label, [string]$Name, [bool]$Secret = $false) {
