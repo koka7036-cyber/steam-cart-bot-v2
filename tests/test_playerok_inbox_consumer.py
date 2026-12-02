@@ -222,6 +222,25 @@ def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
     assert store.забрать_события(1)[0].заказ_id == "deal-1"
 
 
+def test_consumer_defers_entire_claimed_batch_after_unexpected_loader_error(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store, "deal-1")
+    _queue(store, "deal-2")
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: (_ for _ in ()).throw(RuntimeError("temporary reader error")),
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    result = consumer.обработать(2)
+
+    assert (result.проверено, result.завершено, result.отложено) == (2, 0, 2)
+    assert {event.заказ_id for event in store.забрать_события(2)} == {"deal-1", "deal-2"}
+
+
 def test_consumer_defers_inbox_event_on_snapshot_identity_conflict(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)

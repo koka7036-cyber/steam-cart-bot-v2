@@ -122,7 +122,9 @@ class PlayerokInboxConsumer:
                     manual += 1
                 else:
                     deferred += 1
-            except (OSError, TypeError, ValueError, KeyError):
+            except Exception:
+                # Сбой чтения или проекции не должен оставлять остальные
+                # уже захваченные события в ожидании истечения lease.
                 self._очередь.отложить(event)
                 deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
