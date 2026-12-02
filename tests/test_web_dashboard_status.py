@@ -95,6 +95,9 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "Доступные полные Steam-сеты" in page
     assert "Записи в журнале заказов FunPay" in page
     assert "Подключаемые модули" in page
+    assert "Сравнение цен и наличия в режиме DRY RUN" in page
+    assert "fetch('/api/suppliers/compare'" in script
+    assert "comparison.textContent = data.текст" in script
     assert "item.textContent = `${plugin.название}" in script
     assert "innerHTML" not in script
 
@@ -132,6 +135,72 @@ def test_dashboard_api_shows_read_only_plugin_catalog():
     assert payload["модули"]["доступность"] == "доступна"
     assert payload["модули"]["манифесты"][0]["название"] == "catalog"
     assert payload["модули"]["манифесты"][0]["статус"] == "только манифест"
+
+
+def test_supplier_comparison_endpoint_is_authenticated_and_returns_plain_text():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_сравнения=lambda: "📦 <b>Сравнение</b>\nПоставщик: &lt;fake&gt;",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/suppliers/compare"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["текст"] == "📦 Сравнение\nПоставщик: <fake>"
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_supplier_comparison_is_unavailable_without_provider_and_hides_provider_errors(web_server):
+    request = urllib.request.Request(
+        f"{web_server}/api/suppliers/compare",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+    assert error.value.code == 503
+    assert "Сравнение поставщиков временно недоступно" in error.value.read().decode("utf-8")
+
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+
+    def broken_provider():
+        raise RuntimeError("SUPPLIER_PRIVATE_SECRET")
+
+    server = создать_сервер(
+        lambda: snapshot, ТОКЕН, порт=0, поставщик_сравнения=broken_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "SUPPLIER_PRIVATE_SECRET" not in body
 
 
 def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():

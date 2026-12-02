@@ -44,6 +44,8 @@ from services.steam_offer_service import (
     normalize_steam_account_id,
     validate_trade_recipient,
 )
+from services.steam_trade_transport import SteamTradeTransport
+from services.steam_trade_adapter import SteamTradeAdapter
 from services.funpay_order_service import карточка_заказа, панель_funpay
 
 # --- КОНФИГУРАЦИЯ ---
@@ -749,6 +751,8 @@ pending_funpay_input_selections = {}
 playerok_orders_lock = threading.RLock()
 _playerok_core_store_lock = threading.Lock()
 _playerok_core_store = None
+_playerok_core_worker_stop = threading.Event()
+_playerok_core_worker_thread = None
 playerok_monitor = None
 
 def get_fp_session():
@@ -1006,6 +1010,7 @@ from product_catalog import (
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.playerok_inbox_worker import PlayerokInboxWorker
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from integrations.funpay_cardinal.steam_cart_bridge import (
     preview_catalog_mapping_for_order,
@@ -2670,9 +2675,24 @@ def _check_low_stock_and_notify():
 
 # --- МОДУЛЬ 3: STEAM & ASF ---
 
+def _steam_profile_ids_match(expected_id, actual_id):
+    expected_account = normalize_steam_account_id(expected_id)
+    actual_account = normalize_steam_account_id(actual_id)
+    return bool(expected_account and actual_account and expected_account == actual_account)
+
+
+def _steam_cookie_matches_configured_profile(cookie_value):
+    """Require a session cookie bound to the configured inventory account."""
+    if not isinstance(cookie_value, str) or not cookie_value:
+        return False
+    prefix = re.split(r"%7c%7c|\|\|", cookie_value, maxsplit=1, flags=re.IGNORECASE)[0]
+    cookie_steam_id = urllib.parse.unquote(prefix)
+    return _steam_profile_ids_match(STEAM_ID, cookie_steam_id)
+
+
 def _steam_session_cookie_is_valid(cookie_value):
     """Validate an old saved cookie against the authenticated Steam profile page."""
-    if not isinstance(cookie_value, str) or not cookie_value:
+    if not _steam_cookie_matches_configured_profile(cookie_value):
         return False
     web = requests.Session()
     web.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36"})
@@ -2755,10 +2775,12 @@ def get_steam_session(force_new=False, password_override=None):
 
         client_id = r2.get("client_id")
         request_id = r2.get("request_id")
-        steamid = r2.get("steamid", STEAM_ID)
         if not client_id:
             print("[Steam] [ERR] Steam не создал сессию авторизации; проверь пароль, логин и возможные ограничения входа.", flush=True)
             return None, "Steam отклонил автологин."
+        steamid = str(r2.get("steamid") or "").strip()
+        if not _steam_profile_ids_match(STEAM_ID, steamid):
+            return None, "Steam отклонил сессию: ID авторизованного профиля не совпадает с настроенным STEAM_ID."
 
         print("[Steam] [3/3] Запрос принят. Проверяю подтверждение Steam Guard через ASF...", flush=True)
         ok, asf_res = получить_код_2фа_asf(STEAM_LOGIN)
@@ -3383,54 +3405,25 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
                 if not authorized:
                     return "failed", authorization_error, None
-                response = requests.post(
-                    "https://steamcommunity.com/tradeoffer/new/send",
-                    data=form_data, cookies=cookies, headers=headers, timeout=20
+                offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
+                    data=form_data, cookies=cookies, headers=headers
                 )
         else:
             # Re-read reservation state immediately before crossing the POST boundary.
             authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
             if not authorized:
                 return "failed", authorization_error, None
-            response = requests.post(
-                "https://steamcommunity.com/tradeoffer/new/send",
-                data=form_data, cookies=cookies, headers=headers, timeout=20
+            offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
+                data=form_data, cookies=cookies, headers=headers
             )
     except requests.RequestException as exc:
         # A read timeout can happen after Steam has already created the offer.
         # Quarantine the items and do not automatically repeat the POST.
         return "unknown", f"Связь со Steam прервалась ({type(exc).__name__}); результат неясен.", None
 
-    if response.status_code >= 500 or response.status_code in {408, 409, 429}:
-        if response.status_code == 429:
-            return "unknown", "Steam вернул HTTP 429 (ограничение частоты); результат создания предложения неясен.", None
-        if response.status_code == 408:
-            return "unknown", "Steam вернул HTTP 408 (тайм-аут запроса); результат создания предложения неясен.", None
-        if response.status_code == 409:
-            return "unknown", "Steam вернул HTTP 409 (конфликт состояния); результат создания предложения неясен.", None
-        return "unknown", f"Steam вернул HTTP {response.status_code}; результат создания предложения неясен.", None
-    try:
-        res_json = response.json()
-    except (ValueError, requests.RequestException):
-        if response.status_code >= 400:
-            return "failed", f"Steam отклонил запрос (HTTP {response.status_code}).", None
-        return "unknown", "Steam вернул непонятный ответ; результат создания предложения неясен.", None
-
-    if response.status_code >= 400:
-        return "failed", f"Steam отклонил запрос (HTTP {response.status_code}).", None
-    if not isinstance(res_json, dict):
-        return "unknown", "Steam вернул ответ неподдерживаемого формата; результат создания предложения неясен.", None
-    if "tradeofferid" not in res_json:
-        error_text = str(res_json.get("strError") or "").strip()[:240]
-        if error_text:
-            return "failed", "Steam отклонил создание предложения. Проверь trade-ссылку и доступность инвентаря.", None
-        # A successful HTTP response without an offer ID is not proof that the
-        # offer was rejected. Keep the result quarantined and never retry automatically.
-        return "unknown", "Steam не вернул ID предложения и не сообщил явный отказ; результат неясен.", None
-
-    offer_id = str(res_json["tradeofferid"])
-    if not offer_id.isascii() or not offer_id.isdigit() or len(offer_id) > 32:
-        return "unknown", "Steam вернул некорректный ID предложения; результат создания предложения неясен.", None
+    if offer_result.исход != "created":
+        return offer_result.исход, offer_result.сообщение, offer_result.offer_id
+    offer_id = offer_result.offer_id
     try:
         time.sleep(2)
         confirmation_ok, _confirmation_message = подтвердить_2фа_asf(STEAM_LOGIN)
@@ -3917,6 +3910,60 @@ def _process_playerok_core_inbox(limit=1):
         загрузить_каталог=load_products,
     )
     return consumer.обработать(limit)
+
+
+def start_playerok_core_inbox_worker():
+    """Запустить локальную read-only сверку, если Playerok уже используется."""
+    global _playerok_core_worker_thread
+    configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
+    database_exists = os.path.isfile(TRADING_CORE_DB_FILE)
+    if not configured and not database_exists:
+        return False
+    if (
+        _playerok_core_worker_thread is not None
+        and _playerok_core_worker_thread.is_alive()
+    ):
+        return True
+    _playerok_core_worker_stop.clear()
+    try:
+        worker = PlayerokInboxWorker(
+            _process_playerok_core_inbox,
+            batch_size=10,
+            interval_seconds=15,
+            logger=logging.getLogger(__name__),
+        )
+        thread = threading.Thread(
+            target=worker.run,
+            args=(_playerok_core_worker_stop,),
+            name="playerok-core-inbox",
+            daemon=True,
+        )
+        thread.start()
+    except Exception as exc:
+        _playerok_core_worker_stop.set()
+        _playerok_core_worker_thread = None
+        logging.error(
+            "Не удалось запустить фоновую сверку очереди Playerok (%s)",
+            type(exc).__name__,
+        )
+        return False
+    _playerok_core_worker_thread = thread
+    return True
+
+
+def _stop_playerok_core_inbox_worker():
+    """Попросить worker остановиться и ограниченно дождаться завершения."""
+    _playerok_core_worker_stop.set()
+    thread = _playerok_core_worker_thread
+    if thread is None:
+        return
+    try:
+        thread.join(timeout=3)
+    except Exception as exc:
+        logging.warning(
+            "Не удалось штатно дождаться остановки Playerok worker (%s)",
+            type(exc).__name__,
+        )
 
 
 def handle_playerok_monitor_status(status):
@@ -7695,6 +7742,7 @@ def run_bot():
             logger=logging.getLogger(__name__),
         ).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
+        start_playerok_core_inbox_worker()
         start_playerok_monitor()
         try:
             from web_dashboard import запустить_если_включена, запустить_в_потоке
@@ -7702,6 +7750,9 @@ def run_bot():
             dashboard_server = запустить_если_включена(
                 _collect_store_status_snapshot,
                 поставщик_манифестов=lambda: load_plugin_manifests(PLUGINS_FILE),
+                поставщик_сравнения=lambda: build_supplier_comparison(
+                    load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)
+                ),
             )
             if dashboard_server is not None:
                 dashboard_thread = запустить_в_потоке(dashboard_server)
@@ -7719,6 +7770,7 @@ def run_bot():
         if restart_requested:
             raise SystemExit(43 if update_restart_requested else 42)
     finally:
+        _stop_playerok_core_inbox_worker()
         if dashboard_server is not None:
             try:
                 dashboard_server.shutdown()

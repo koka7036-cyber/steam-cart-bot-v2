@@ -203,6 +203,7 @@ def test_json_saver_registers_new_credentials_before_first_use(tmp_path, monkeyp
 
 def test_status_command_renders_read_only_diagnostics(monkeypatch):
     outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: False)
     monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
     monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda cookie: False)
     monkeypatch.setattr(bot, "get_installed_revision", lambda: "abc1234567890")

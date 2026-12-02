@@ -20,6 +20,8 @@ class КандидатПоставщика:
     риск: Decimal
     валюта: str
     оптовые_цены: tuple[СтупеньОптовойЦены, ...] = ()
+    доступность_подтверждена: bool | None = None
+    курс_к_валюте_продажи: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.имя, str) or not self.имя.strip():
@@ -33,6 +35,10 @@ class КандидатПоставщика:
             success = Decimal(str(self.успешность))
             returns = Decimal(str(self.возвраты))
             risk = Decimal(str(self.риск))
+            exchange_rate = (
+                None if self.курс_к_валюте_продажи is None
+                else Decimal(str(self.курс_к_валюте_продажи))
+            )
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("Числовые поля поставщика должны быть корректными") from None
         if not is_within_monetary_range(цена) or цена < 0:
@@ -41,6 +47,12 @@ class КандидатПоставщика:
             not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0
         ):
             raise ValueError("Доступное количество должно быть null или неотрицательным целым числом")
+        confirmed = self.доступность_подтверждена
+        if confirmed is None:
+            confirmed = self.доступно is not None
+        elif not isinstance(confirmed, bool):
+            raise ValueError("Подтверждение доступности должно быть логическим значением")
+        object.__setattr__(self, "доступность_подтверждена", confirmed)
         try:
             tiers = tuple(self.оптовые_цены)
         except TypeError:
@@ -57,12 +69,17 @@ class КандидатПоставщика:
         for name, value in (("успешность", success), ("возвраты", returns), ("риск", risk)):
             if not value.is_finite() or not (Decimal("0") <= value <= Decimal("1")):
                 raise ValueError(f"{name} должен быть в диапазоне 0..1")
+        if exchange_rate is not None and (
+            not is_within_monetary_range(exchange_rate) or exchange_rate <= 0
+        ):
+            raise ValueError("Курс к валюте продажи должен быть положительным числом в допустимом диапазоне")
         object.__setattr__(self, "цена_единицы", цена)
         object.__setattr__(self, "срок_часов", срок)
         object.__setattr__(self, "успешность", success)
         object.__setattr__(self, "возвраты", returns)
         object.__setattr__(self, "риск", risk)
         object.__setattr__(self, "оптовые_цены", tuple(sorted(tiers, key=lambda tier: tier.минимальное_количество)))
+        object.__setattr__(self, "курс_к_валюте_продажи", exchange_rate)
 
     def ступень_для_количества(self, количество: int) -> СтупеньОптовойЦены | None:
         if not isinstance(количество, int) or isinstance(количество, bool) or количество < 1:
@@ -79,6 +96,7 @@ class ОценкаПоставщика:
     доминируется: bool
     применённая_цена: Decimal | None = None
     порог_опта: int | None = None
+    курс_к_валюте_продажи: Decimal = Decimal("1")
 
 
 def сравнить_поставщиков(
@@ -102,26 +120,33 @@ def сравнить_поставщиков(
     if not isinstance(валюта_продажи, str) or not валюта_продажи.strip():
         raise ValueError("Валюта продажи обязательна")
     expected_currency = валюта_продажи.strip().upper()
-    if any(candidate.валюта != expected_currency for candidate in кандидаты):
-        raise ValueError("Валюты предложений должны совпадать с валютой продажи")
     if другие_расходы.закупка != 0:
         raise ValueError("другие_расходы должны содержать закупку=0; цена поставщика берётся из кандидата")
     оценки = []
     calculation_precision = 2 * MAX_SIGNIFICANT_DIGITS + len(str(требуемое_количество)) + 4
     for candidate in кандидаты:
+        exchange_rate = candidate.курс_к_валюте_продажи
+        if candidate.валюта == expected_currency:
+            if exchange_rate is not None and exchange_rate != Decimal("1"):
+                raise ValueError("Для одинаковой валюты курс должен быть равен 1")
+            exchange_rate = Decimal("1")
+        elif exchange_rate is None:
+            raise ValueError("Для иностранной валюты нужен явный курс к валюте продажи")
         if candidate.доступно is not None and candidate.доступно < требуемое_количество:
             continue
         tier = candidate.ступень_для_количества(требуемое_количество)
-        unit_price = tier.цена_единицы if tier is not None else candidate.цена_единицы
+        supplier_unit_price = tier.цена_единицы if tier is not None else candidate.цена_единицы
         with localcontext() as context:
             context.prec = max(context.prec, calculation_precision)
+            unit_price = supplier_unit_price * exchange_rate
             стоимость = другие_расходы.себестоимость + unit_price * требуемое_количество
             прибыль = другие_расходы.прибыль(цена_продажи) * требуемое_количество - unit_price * требуемое_количество
         if not is_within_monetary_range(стоимость) or not is_within_monetary_range(прибыль):
             raise ValueError("Результат сравнения вне поддерживаемого денежного диапазона")
         оценки.append(ОценкаПоставщика(
             candidate, стоимость, прибыль, False,
-            unit_price, tier.минимальное_количество if tier is not None else None,
+            supplier_unit_price, tier.минимальное_количество if tier is not None else None,
+            exchange_rate,
         ))
     result = []
     for item in оценки:
@@ -131,9 +156,40 @@ def сравнить_поставщиков(
         )
         result.append(ОценкаПоставщика(
             item.кандидат, item.себестоимость, item.прибыль, dominated,
-            item.применённая_цена, item.порог_опта,
+            item.применённая_цена, item.порог_опта, item.курс_к_валюте_продажи,
         ))
     return tuple(result)
+
+
+def рекомендовать_поставщиков(
+    кандидаты: list[КандидатПоставщика] | tuple[КандидатПоставщика, ...],
+    другие_расходы: РасходыТовара,
+    цена_продажи: Decimal,
+    требуемое_количество: int,
+    валюта_продажи: str,
+) -> tuple[ОценкаПоставщика, ...]:
+    """Вернуть Pareto-варианты с подтверждённым остатком для DRY RUN.
+
+    Неизвестный остаток не считается безлимитным для рекомендации. Если
+    остались несколько равноценных направлений, возвращаются все: функция
+    не задаёт произвольные веса и не запускает закупку.
+    """
+    if (
+        not isinstance(требуемое_количество, int)
+        or isinstance(требуемое_количество, bool)
+        or требуемое_количество < 1
+    ):
+        raise ValueError("Требуемое количество должно быть положительным")
+    подтверждённые = tuple(
+        кандидат for кандидат in кандидаты
+        if кандидат.доступность_подтверждена
+        and (кандидат.доступно is None or кандидат.доступно >= требуемое_количество)
+    )
+    оценки = сравнить_поставщиков(
+        подтверждённые, другие_расходы, цена_продажи,
+        требуемое_количество, валюта_продажи,
+    )
+    return tuple(оценка for оценка in оценки if not оценка.доминируется)
 
 
 def _доминирует(left: ОценкаПоставщика, right: ОценкаПоставщика) -> bool:

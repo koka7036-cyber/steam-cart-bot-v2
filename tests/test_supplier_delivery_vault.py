@@ -248,6 +248,32 @@ def test_vault_rejects_unknown_format_and_wrong_quantity_without_partial_import(
     assert store.свободные_единицы("digital-key") == ()
 
 
+def test_vault_import_failure_never_exposes_supplier_material_in_errors_or_repr(tmp_path, caplog):
+    secret = "SYNTHETIC-VAULT-SECRET-DO-NOT-LOG"
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store_vault = vault(store)
+
+    class SecretRaisingDecoder:
+        поставщик_id = "LittleFox"
+        товар_поставщика_id = 42
+        схема_id = "fake-secret-error-v1"
+
+        def декодировать(self, данные, количество):
+            raise RuntimeError(f"provider payload contains {secret}")
+
+    with pytest.raises(ОшибкаХранилищаВыдачи) as error:
+        store_vault.импортировать_поставку(
+            "LittleFox", ответ(), товар_поставщика_id=42,
+            локальный_товар_id="digital-key", декодер=SecretRaisingDecoder(),
+        )
+
+    assert secret not in str(error.value)
+    assert secret not in repr(error.value)
+    assert secret not in caplog.text
+    assert secret.encode("ascii") not in (tmp_path / "trading.sqlite3").read_bytes()
+    assert store.свободные_единицы("digital-key") == ()
+
+
 def test_vault_rejects_decoder_not_bound_to_exact_supplier_product_or_schema(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     store_vault = vault(store)
@@ -428,6 +454,56 @@ def test_ciphertext_restores_from_sqlite_backup_when_external_key_is_retained(tm
     assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
 
 
+def test_vault_recovery_check_verifies_material_without_releasing_or_auditing_it(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    order = Заказ(
+        "FakeMarket", "recovery-check", "digital-key", 2,
+        СостояниеЗаказа.ОПЛАЧЕН, "recovery-check:key",
+    )
+    reserve = store.создать(order, 2)
+    store.начать_выдачу(order, reserve.идентификатор, "deliver:recovery-check")
+
+    assert store_vault.проверить_криптографическую_целостность_поставки(
+        "LittleFox", "LF-VAULT-0001",
+    ) == 2
+    with sqlite3.connect(path) as connection:
+        released = connection.execute(
+            "SELECT material_released FROM delivery_attempts WHERE order_id = ?",
+            ("recovery-check",),
+        ).fetchone()[0]
+    assert released == 0
+    assert "supplier_delivery_access_allowed" not in store.аудит_заказа(
+        "FakeMarket", "recovery-check",
+    )
+    assert b"FAKE-CODE-ALPHA-SECRET" not in path.read_bytes()
+
+
+def test_vault_recovery_check_fails_closed_for_corrupt_ciphertext(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE supplier_delivery_materials SET ciphertext = zeroblob(length(ciphertext))",
+        )
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="Целостность не подтверждена"):
+        store_vault.проверить_криптографическую_целостность_поставки(
+            "LittleFox", "LF-VAULT-0001",
+        )
+    assert "FAKE-CODE-ALPHA-SECRET" not in repr(store_vault)
+
+
 def test_restored_backup_uses_environment_keyring_and_requires_retained_old_key(tmp_path):
     original_path = tmp_path / "trading.sqlite3"
     backup_path = tmp_path / "trading-backup.sqlite3"
@@ -504,6 +580,59 @@ def test_restored_backup_uses_environment_keyring_and_requires_retained_old_key(
     assert tuple(sorted(item.материал for item in material)) == tuple(sorted(СЕКРЕТЫ))
     assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
     assert restored.проверить_целостность().здорово is True
+
+
+def test_restore_key_preflight_reports_only_missing_key_versions_without_decrypting(tmp_path):
+    original_path = tmp_path / "trading.sqlite3"
+    backup_path = tmp_path / "trading-backup.sqlite3"
+    store = SQLiteТорговоеХранилище(original_path)
+    первая_версия = vault(store, key=b"A" * 32)
+    первая_версия.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    rotated = ЗашифрованноеХранилищеВыдачи(
+        store,
+        keyring={"test-v1": b"A" * 32, "test-v2": b"B" * 32},
+        текущий_ключ_id="test-v2",
+        проверить_доступ=lambda *_args: True,
+    )
+    rotated.ротировать_ключ("LittleFox", "LF-VAULT-0001")
+    with sqlite3.connect(original_path) as source, sqlite3.connect(backup_path) as destination:
+        source.backup(destination)
+
+    restored = SQLiteТорговоеХранилище(backup_path)
+    incomplete = ЗашифрованноеХранилищеВыдачи(
+        restored,
+        keyring={"test-v1": b"A" * 32},
+        текущий_ключ_id="test-v1",
+        проверить_доступ=lambda *_args: True,
+    )
+    report = incomplete.проверить_ключи_для_восстановления()
+
+    assert report.готово is False
+    assert report.требуемые_версии == ("test-v2",)
+    assert report.отсутствующие_версии == ("test-v2",)
+    assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
+    assert "FAKE-CODE-ALPHA-SECRET" not in repr(report)
+
+    complete = ЗашифрованноеХранилищеВыдачи(
+        restored,
+        keyring={"test-v1": b"A" * 32, "test-v2": b"B" * 32},
+        текущий_ключ_id="test-v2",
+        проверить_доступ=lambda *_args: True,
+    )
+    assert complete.проверить_ключи_для_восстановления().готово is True
+
+
+def test_restore_key_preflight_is_ready_for_store_without_supplier_material(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "empty-trading.sqlite3")
+
+    report = vault(store).проверить_ключи_для_восстановления()
+
+    assert report.готово is True
+    assert report.требуемые_версии == ()
+    assert report.отсутствующие_версии == ()
 
 
 def test_delivery_material_read_requires_a_live_delivery_intent(tmp_path):

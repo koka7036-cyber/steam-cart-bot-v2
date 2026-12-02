@@ -9,6 +9,10 @@ import pytest
 import playerok_monitor
 from playerok_monitor import PlayerokMonitor
 from playerok_orders import load_orders, save_orders, upsert_deal
+from product_model import Product
+from services.playerok_event_adapter import нормализовать_playerok_событие
+from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
 class StopAfterListenerStart(Exception):
@@ -137,15 +141,24 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert state["listener"] is not None
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
-    assert len(state["events"]) == 3
-    event = state["events"][0]
+    assert len(state["events"]) == 4
+    recovery_event = state["events"][0]
+    assert recovery_event == {
+        "event_type": "DEAL_STATUS_CHANGED",
+        "deal_id": "d",
+        "status": "confirmed",
+        "item_id": "one",
+        "sets": 1,
+        "is_recovery_sync": True,
+    }
+    event = state["events"][1]
     assert event["is_initial_sync"] is True
     assert event["deal_id"] == "open-deal-1"
     assert event["sets"] == 1
     assert "tradeoffer/new" not in event["item_name"]
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
-    assert [event["has_trade_url"] for event in state["events"][1:]] == [False, True]
+    assert [event["has_trade_url"] for event in state["events"][2:]] == [False, True]
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
 
@@ -244,7 +257,6 @@ def test_live_event_persistence_failure_stops_listener(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda _event: False)
     async def invoke():
-        publish = None
         # Exercise the same fail-closed callback contract directly.
         result = await asyncio.to_thread(monitor._on_event, {"deal_id": "d"})
         if result is False:
@@ -317,6 +329,140 @@ def test_recovery_applies_valid_snapshot_once(recovery_ledger, initial, status, 
     assert load_orders(path) == {"orders": {"d": record}}
     assert path.stat().st_mtime_ns == file_version.st_mtime_ns
     assert calls == (["d", "d"] if expected == "sent" else ["d"])
+
+
+def test_recovery_retries_terminal_snapshot_relay_after_callback_failure(recovery_ledger):
+    _, path, lock, seed = recovery_ledger
+    seed("PAID")
+    delivered = []
+
+    def reject_once(event):
+        delivered.append(event)
+        return False
+
+    monitor = PlayerokMonitor(
+        token="test", recovery_ledger=(path, lock), on_event=reject_once,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryEventProcessingFailed"
+    record = load_orders(path)["orders"]["d"]
+    assert record["platform_status"] == "confirmed"
+    assert record["core_snapshot_sync_pending"] is True
+    assert delivered == [{
+        "event_type": "DEAL_STATUS_CHANGED",
+        "deal_id": "d",
+        "status": "confirmed",
+        "item_id": "one",
+        "sets": 1,
+        "is_recovery_sync": True,
+    }]
+
+    accepted = []
+    retry_monitor = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=lambda event: accepted.append(event) or True,
+    )
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Закреплённое событие уже содержит статус для повторной отправки")
+
+    assert asyncio.run(retry_monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
+    assert accepted == delivered
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_recovered_terminal_event_reaches_readonly_core_snapshot_without_reservation(tmp_path):
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    with lock:
+        ledger = {"orders": {}}
+        upsert_deal(ledger["orders"], deal_id="d", status="PAID", item_id="one", sets=1)
+        save_orders(ledger, path)
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="one", playerok_sets_per_item=1,
+    )
+
+    def relay(event):
+        normalized = нормализовать_playerok_событие(event)
+        if normalized is None:
+            return False
+        store.принять_событие(normalized)
+        consumer = PlayerokInboxConsumer(
+            store,
+            загрузить_ledger=lambda: load_orders(path, migrate=False),
+            загрузить_каталог=lambda: (product,),
+        )
+        return consumer.обработать(1).завершено == 1
+
+    monitor = PlayerokMonitor(
+        token="test", recovery_ledger=(path, lock), on_event=relay,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
+    snapshot = store.получить_снимок_заказа("Playerok", "d")
+    assert snapshot is not None
+    assert snapshot.заказ.состояние.value == "completed"
+    assert store.получить_заказ("Playerok", "d") is None
+    assert store.получить_резерв_заказа("Playerok", "d") is None
+    assert store.забрать_события(10, источник="Playerok") == ()
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_recovery_keeps_outbox_pending_when_ledger_changes_during_relay(recovery_ledger):
+    _, path, lock, seed = recovery_ledger
+    seed("PAID")
+    events = []
+
+    def update_mapping_during_callback(event):
+        events.append(event)
+        if len(events) == 1:
+            with lock:
+                ledger = load_orders(path, migrate=False)
+                ledger["orders"]["d"]["item_id"] = "operator-corrected-listing"
+                save_orders(ledger, path)
+        return True
+
+    monitor = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=update_mapping_during_callback,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryRecordChanged"
+    record = load_orders(path)["orders"]["d"]
+    assert record["platform_status"] == "confirmed"
+    assert record["item_id"] == "operator-corrected-listing"
+    assert record["core_snapshot_sync_pending"] is True
+
+    retry = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=lambda event: events.append(event) or True,
+    )
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Повторный relay должен использовать outbox без сетевого GET")
+
+    assert asyncio.run(retry._recover_known_deals(NoMarketplaceRead(), set())) is None
+    assert events[-1]["item_id"] == "operator-corrected-listing"
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
 
 
 @pytest.mark.parametrize(("initial", "status"), [

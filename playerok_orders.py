@@ -339,6 +339,7 @@ def _sanitize_record(record: Any, fallback_id: Any = None) -> dict | None:
         "trade_url_received": record.get("trade_url_received") is True,
         "created_at": _safe_timestamp(record.get("created_at")),
         "updated_at": _safe_timestamp(record.get("updated_at")),
+        "core_snapshot_sync_pending": record.get("core_snapshot_sync_pending") is True,
     }
     if record.get("mapping_conflict") is True:
         safe_record["mapping_conflict"] = True
