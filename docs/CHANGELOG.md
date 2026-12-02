@@ -1,3 +1,9 @@
+## 2026-12-03 — восстанавливать Playerok relay после сбоя между хранилищами
+
+- Добавлен write-ahead `core_snapshot_sync_pending` в JSON-ledger до enqueue события в SQLite; флаг снимается только после принятия события и успешной записи ledger. Ошибка enqueue или сохранения очистки оставляет его для повторного безопасного relay.
+- Перед очисткой сравниваются поля snapshot, чтобы старый callback не снимал маркер более нового события. Идентификатор inbox включает проверенные listing ID и комплекты, при этом значения не сохраняются в самом событии.
+- Целевой профиль `tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_inbox_consumer.py`: **63 passed**; полная Python 3.12 регрессия: **2184 passed, 2 skipped**; compileall и `git diff --check` прошли. Consumer проверяет форму digest и idempotency key без доступа к скрытым listing ID/количеству. GitHub Actions для нового коммита ещё не запускались. Использованы синтетические данные и mocks; real Playerok, Telegram и выдача не запускались. Откат — вернуть callback/нормализатор/проверку consumer и удалить регрессионные тесты/эту запись; JSON-данные не удалять.
+
 ## 2026-12-03 — изолировать сбой Telegram от Playerok listener
 
 - Уведомления из `handle_playerok_event()` проходят через защитную функцию: сбой отправки логируется без текста исключения и не прерывает callback после durable обработки события. Ошибки записи ledger и enqueue по-прежнему возвращаются как отказ.

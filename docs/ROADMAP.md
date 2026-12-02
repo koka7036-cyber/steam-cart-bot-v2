@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обновление 2026-12-03 — восстанавливать Playerok relay после сбоя между хранилищами
+
+Добавлен JSON outbox-флаг `core_snapshot_sync_pending` вокруг записи минимального события в SQLite inbox. Повторный запуск Playerok monitor уже умеет передать такие снимки в ядро; обработчик теперь оставляет флаг до подтверждённого enqueue и его записи в ledger, включая случай ошибки очистки и гонку с более новым snapshot. Дедупликация учитывает listing ID и допустимое количество без раскрытия их в payload; consumer проверяет полученный digest без доступа к отредактированным полям. Целевой профиль Playerok: 63 passed; полный Python 3.12 набор: 2184 passed, 2 skipped; `compileall` и `git diff --check` прошли. GitHub Actions для нового коммита ещё не запускались. Этот механизм закрывает потерю relay в промежутке между двумя локальными хранилищами, но не является общей транзакцией и не подключает operational выдачу.
+
 ## Обновление 2026-12-03 — сохранять работу Playerok при сбое уведомлений
 
 `handle_playerok_event()` теперь не прерывает listener из-за ошибки Telegram после записи callback в legacy ledger и durable inbox; отказ persistence/enqueue по-прежнему приводит к ошибке callback. Профиль Playerok — 41 passed, полный Python 3.12 regression — 2178 passed и 2 skipped. Это улучшает восстановление событий, но не включает live выдачу и не делает Playerok write-интеграцию.

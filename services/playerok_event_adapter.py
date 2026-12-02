@@ -38,7 +38,23 @@ def нормализовать_playerok_событие(event: Any) -> Торго
         or status not in _СТАТУСЫ
     ):
         return None
-    identity = f"{deal_id}\0{event_type}\0{status}".encode("utf-8")
+    item_id = event.get("item_id")
+    if item_id is not None:
+        if not isinstance(item_id, (str, int)) or isinstance(item_id, bool):
+            return None
+        item_id = str(item_id).strip()
+        if (
+            not item_id
+            or len(item_id) > 128
+            or "http://" in item_id.lower()
+            or "https://" in item_id.lower()
+            or any(ord(char) < 32 or ord(char) == 127 for char in item_id)
+        ):
+            return None
+    sets = event.get("sets")
+    if sets is not None and not (isinstance(sets, int) and not isinstance(sets, bool) and sets in (1, 5)):
+        return None
+    identity = "\0".join((deal_id, event_type, status, item_id or "", str(sets or ""))).encode("utf-8")
     event_id = sha256(identity).hexdigest()
     return ТорговоеСобытие(
         источник="Playerok",

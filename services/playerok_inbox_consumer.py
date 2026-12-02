@@ -1,6 +1,7 @@
 """Read-only reconciliation consumer for normalized Playerok inbox events."""
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -134,4 +135,12 @@ class PlayerokInboxConsumer:
             "event_type": event_type.upper(),
             "status": status,
         })
-        return normalized == event
+        # Listing ID and quantity contribute to the digest but are deliberately
+        # not persisted in the minimal inbox event, so validate its shape and
+        # digest linkage instead of recomputing the full identity here.
+        return bool(
+            normalized is not None
+            and normalized.тип == event.тип
+            and re.fullmatch(r"[0-9a-f]{64}", event.идентификатор)
+            and event.ключ_идемпотентности == f"Playerok:{event.идентификатор}"
+        )

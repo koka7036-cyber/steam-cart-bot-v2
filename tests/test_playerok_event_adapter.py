@@ -32,6 +32,25 @@ def test_playerok_status_transition_has_distinct_event_id():
     assert paid.заказ_id == sent.заказ_id
 
 
+def test_playerok_listing_or_quantity_change_has_distinct_event_id():
+    original = {
+        "deal_id": "deal-17", "event_type": "DEAL_STATUS_CHANGED", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    }
+    changed_listing = {**original, "item_id": "listing-2"}
+    changed_quantity = {**original, "sets": 5}
+
+    event = нормализовать_playerok_событие(original)
+    listing_event = нормализовать_playerok_событие(changed_listing)
+    quantity_event = нормализовать_playerok_событие(changed_quantity)
+
+    assert event.идентификатор != listing_event.идентификатор
+    assert event.идентификатор != quantity_event.идентификатор
+    assert listing_event.тип == event.тип == quantity_event.тип
+    assert "listing-1" not in repr(event)
+    assert "listing-2" not in repr(listing_event)
+
+
 def test_playerok_initial_sync_becomes_minimal_read_only_reconciliation_event():
     event = нормализовать_playerok_событие({
         "deal_id": "deal-existing",

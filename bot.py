@@ -3808,8 +3808,10 @@ def handle_playerok_event(event):
 
     event_type = str(event.get("event_type") or "UNKNOWN")
     deal_id = event.get("deal_id")
+    core_event = нормализовать_playerok_событие(event)
     trade_link_result = None
     record = None
+    outbox_snapshot = None
     created = False
     changed = False
     conflict_deal_id = None
@@ -3839,6 +3841,18 @@ def handle_playerok_event(event):
                 if matched is not None:
                     record = matched
                     changed = changed or trade_link_result == "recorded"
+            if core_event is not None and record is not None:
+                if created or changed:
+                    # Write-ahead marker bridges the JSON ledger and SQLite inbox.
+                    # A crash between these writes is repaired by monitor recovery.
+                    record["core_snapshot_sync_pending"] = True
+                if record.get("core_snapshot_sync_pending") is True:
+                    outbox_snapshot = {
+                        key: record.get(key) for key in (
+                            "deal_id", "platform_status", "item_id", "sets",
+                            "fulfillment_status", "mapping_conflict", "updated_at",
+                        )
+                    }
             if created or changed:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
@@ -3857,6 +3871,35 @@ def handle_playerok_event(event):
                 "⚠️ Событие сохранено в журнал Playerok, но не попало в очередь ядра. Проверь локальную базу и статус повторного мониторинга."
             )
         return False
+
+    if core_event is not None and record is not None:
+        try:
+            with playerok_orders_lock:
+                ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+                current = ledger["orders"].get(record["deal_id"])
+                if isinstance(current, dict) and current.get("core_snapshot_sync_pending") is True:
+                    current_snapshot = {
+                        key: current.get(key) for key in (
+                            "deal_id", "platform_status", "item_id", "sets",
+                            "fulfillment_status", "mapping_conflict", "updated_at",
+                        )
+                    }
+                    # Do not clear a marker written by a newer concurrent event.
+                    if outbox_snapshot is None or current_snapshot == outbox_snapshot:
+                        current["core_snapshot_sync_pending"] = False
+                        try:
+                            save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
+                        except Exception:
+                            current["core_snapshot_sync_pending"] = True
+                            raise
+        except Exception as exc:
+            logging.error("Playerok inbox принят, но маркер восстановления не очищен (%s)", type(exc).__name__)
+            if admin_id:
+                notify_admin(
+                    "⚠️ Событие Playerok уже записано в очередь ядра, но отметка восстановления не очищена. "
+                    "При перезапуске событие будет безопасно отправлено повторно."
+                )
+            return False
 
     try:
         reconciliation = _process_playerok_core_inbox(1)

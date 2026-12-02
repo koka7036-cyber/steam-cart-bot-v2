@@ -62,6 +62,22 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
     ) is False
 
 
+def test_consumer_accepts_identity_digest_with_redacted_listing_and_quantity(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    })
+    assert event is not None
+    assert "listing-1" not in repr(event)
+    store.принять_событие(event)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.ручная_проверка) == (1, 1, 0)
+
+
 def test_consumer_reconciles_initial_sync_as_snapshot_without_operational_order(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     store.добавить_единицы("cards-1", ["asset-synthetic"])

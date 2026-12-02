@@ -426,6 +426,7 @@ def test_playerok_callback_signals_ledger_write_failure():
         "load_playerok_orders": lambda *_: {"orders": {}},
         "upsert_deal": upsert_deal,
         "_enqueue_playerok_core_event": lambda _event: True,
+        "нормализовать_playerok_событие": lambda _event: object(),
         "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
         "save_playerok_orders": Mock(side_effect=OSError("test failure")),
         "logging": Mock(),
@@ -454,6 +455,7 @@ def test_playerok_telegram_notification_failure_does_not_abort_durable_event():
         "load_playerok_orders": lambda *_: ledger,
         "upsert_deal": upsert_deal,
         "_enqueue_playerok_core_event": lambda event: enqueued.append(event) or True,
+        "нормализовать_playerok_событие": lambda _event: object(),
         "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
         "save_playerok_orders": Mock(),
         "logging": Mock(),
@@ -471,6 +473,173 @@ def test_playerok_telegram_notification_failure_does_not_abort_durable_event():
     assert len(enqueued) == 1
     assert bot.send_message.call_count == 1
     assert "telegram unavailable" not in str(namespace["logging"].warning.call_args).lower()
+
+
+def test_playerok_core_outbox_marker_brackets_durable_enqueue():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    saves = []
+    enqueued = []
+
+    def save(snapshot, _path):
+        saves.append(snapshot["orders"]["d"].get("core_snapshot_sync_pending"))
+
+    def enqueue(_event):
+        enqueued.append(ledger["orders"]["d"].get("core_snapshot_sync_pending"))
+        return True
+
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": enqueue,
+        "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
+        "save_playerok_orders": save,
+        "нормализовать_playerok_событие": lambda _event: object(),
+        "logging": Mock(),
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    result = namespace["handle_playerok_event"]({
+        "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
+        "item_id": "one", "sets": 1,
+    })
+
+    assert result is None
+    assert saves == [True, False]
+    assert enqueued == [True]
+    assert ledger["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_playerok_core_outbox_marker_survives_enqueue_failure_and_clears_on_retry():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    saves = []
+    outcomes = iter((False, True))
+
+    def save(snapshot, _path):
+        saves.append(snapshot["orders"]["d"].get("core_snapshot_sync_pending"))
+
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": lambda _event: next(outcomes),
+        "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
+        "save_playerok_orders": save,
+        "нормализовать_playerok_событие": lambda _event: object(),
+        "logging": Mock(),
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    event = {
+        "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
+        "item_id": "one", "sets": 1,
+    }
+
+    assert namespace["handle_playerok_event"](event) is False
+    assert ledger["orders"]["d"]["core_snapshot_sync_pending"] is True
+    assert namespace["handle_playerok_event"](event) is None
+    assert saves == [True, False]
+    assert ledger["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_playerok_core_outbox_marker_survives_failure_to_persist_clear():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    saves = []
+
+    def save(snapshot, _path):
+        marker = snapshot["orders"]["d"].get("core_snapshot_sync_pending")
+        saves.append(marker)
+        if len(saves) == 2:
+            raise OSError("synthetic clear failure")
+
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": lambda _event: True,
+        "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
+        "save_playerok_orders": save,
+        "нормализовать_playerok_событие": lambda _event: object(),
+        "logging": Mock(),
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    result = namespace["handle_playerok_event"]({
+        "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
+        "item_id": "one", "sets": 1,
+    })
+
+    assert result is False
+    assert saves == [True, False]
+    assert ledger["orders"]["d"]["core_snapshot_sync_pending"] is True
+
+
+def test_playerok_older_callback_does_not_clear_newer_outbox_marker():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    newer_snapshot = {}
+
+    def enqueue(_event):
+        record = ledger["orders"]["d"]
+        record["platform_status"] = "sent"
+        record["fulfillment_status"] = "sent"
+        record["updated_at"] += 1
+        newer_snapshot.update(record)
+        return True
+
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": enqueue,
+        "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
+        "save_playerok_orders": Mock(),
+        "нормализовать_playerok_событие": lambda _event: object(),
+        "logging": Mock(),
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["handle_playerok_event"]({
+        "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
+        "item_id": "one", "sets": 1,
+    })
+
+    assert newer_snapshot["core_snapshot_sync_pending"] is True
+    assert ledger["orders"]["d"]["core_snapshot_sync_pending"] is True
 
 
 def test_playerok_dashboard_reads_orders_from_a_valid_ledger():
@@ -534,6 +703,7 @@ def test_mapping_conflict_notifies_admin_once():
         "load_playerok_orders": lambda *_: ledger,
         "upsert_deal": upsert_deal,
         "_enqueue_playerok_core_event": lambda _event: True,
+        "нормализовать_playerok_событие": lambda _event: object(),
         "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
         "save_playerok_orders": Mock(),
         "logging": Mock(),
@@ -578,6 +748,7 @@ def test_playerok_restart_preserves_state_and_ignores_replay(tmp_path, platform_
             "load_playerok_orders": load_orders,
             "upsert_deal": upsert_deal,
             "_enqueue_playerok_core_event": lambda _event: True,
+            "нормализовать_playerok_событие": lambda _event: object(),
             "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
             "mark_trade_url_received": mark_trade_url_received,
             "save_playerok_orders": save,
