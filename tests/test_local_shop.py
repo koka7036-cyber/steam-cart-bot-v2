@@ -263,6 +263,39 @@ def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
     assert restarted_delivery.вызовы == 0
 
 
+def test_delivery_transport_crash_is_recovered_without_a_second_attempt(tmp_path):
+    path = tmp_path / "shop.sqlite3"
+    now = [100.0]
+    store, market, delivery, shop = магазин(
+        path, outcomes=[RuntimeError("synthetic crash after request start")],
+        clock=lambda: now[0],
+    )
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("delivery-crash")
+    market.добавить(paid)
+
+    with pytest.raises(RuntimeError, match="synthetic crash after request start"):
+        shop.обработать_следующее()
+
+    assert delivery.вызовы == 1
+    assert store.получить_выдачу_заказа("FakeMarket", "delivery-crash").состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    now[0] = 161.0
+    assert restarted_store.восстановить_прерванные_выдачи() == 1
+    assert restarted_store.восстановить_прерванные_события() == 1
+    restarted_market.повторить(paid)
+
+    assert restarted_shop.обработать_следующее() == "требуется_проверка"
+    assert restarted_store.получить_заказ("FakeMarket", "delivery-crash").состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert restarted_store.получить_резерв_заказа("FakeMarket", "delivery-crash").состояние.value == "manual_review"
+    assert restarted_store.свободные_единицы("steam-set") == ()
+    assert delivery.вызовы == 1
+    assert restarted_delivery.вызовы == 0
+
+
 def test_confirmed_delivery_is_not_repeated_when_queue_ack_is_lost(tmp_path):
     path = tmp_path / "ack-lost.sqlite3"
     now = [100.0]
