@@ -805,6 +805,45 @@ def collect_consumed_asset_ids(orders: dict, ledger_asset_ids=()) -> list[str] |
     return sorted(merged)
 
 
+def collect_consumed_asset_ids_by_steamid(orders: dict, ledger_by_owner=None) -> dict[str, list[str]] | None:
+    """Merge sold-asset tombstones by validated Steam account ownership."""
+    from services.steam_offer_service import STEAM_ID64_BASE, normalize_steam_account_id
+
+    if not isinstance(orders, dict) or (ledger_by_owner is not None and not isinstance(ledger_by_owner, dict)):
+        return None
+    merged: dict[str, set[str]] = {}
+
+    def add(owner_value, values):
+        try:
+            owner = normalize_steam_account_id(owner_value)
+        except (TypeError, ValueError):
+            return False
+        if not owner or not isinstance(values, (list, tuple)) or not values:
+            return False
+        normalized = [str(value) for value in values]
+        if (
+            any(not value.isascii() or not value.isdigit() for value in normalized)
+            or len(set(normalized)) != len(normalized)
+        ):
+            return False
+        canonical_owner = str(STEAM_ID64_BASE + int(owner))
+        merged.setdefault(canonical_owner, set()).update(normalized)
+        return True
+
+    for owner, values in (ledger_by_owner or {}).items():
+        if not add(owner, values):
+            return None
+    for record in orders.values():
+        if not isinstance(record, dict):
+            return None
+        values = record.get("consumed_asset_ids", [])
+        if not isinstance(values, (list, tuple)):
+            return None
+        if values and not add(record.get("consumed_steamid64"), values):
+            return None
+    return {owner: sorted(values) for owner, values in sorted(merged.items())}
+
+
 def filter_reserved_assets(cache_data: dict, orders: dict | None = None,
                           vouchers: dict | None = None, consumed_asset_ids=()) -> dict:
     """Return a stock cache with assets belonging to pending/uncertain offers removed."""

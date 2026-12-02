@@ -674,6 +674,28 @@ def test_collect_consumed_asset_ids_rejects_corrupt_tombstones():
     assert collect_consumed_asset_ids({"completed": {"consumed_asset_ids": None}}) is None
 
 
+def test_collect_consumed_asset_ids_by_steamid_merges_owned_tombstones():
+    from funpay_orders import collect_consumed_asset_ids_by_steamid
+
+    collected = collect_consumed_asset_ids_by_steamid(
+        {"sold": {"consumed_steamid64": "76561197960265729", "consumed_asset_ids": ["1002"]}},
+        {"76561197960265730": ["1001"]},
+    )
+
+    assert collected == {
+        "76561197960265729": ["1002"],
+        "76561197960265730": ["1001"],
+    }
+
+
+def test_collect_consumed_asset_ids_by_steamid_rejects_unknown_legacy_owner():
+    from funpay_orders import collect_consumed_asset_ids_by_steamid
+
+    assert collect_consumed_asset_ids_by_steamid(
+        {"legacy": {"consumed_asset_ids": ["1001"]}}
+    ) is None
+
+
 @pytest.mark.parametrize(
     "reservation",
     ("malformed", {}, {"asset_ids": "5"}, {"asset_ids": []},
@@ -5281,7 +5303,7 @@ def make_funpay_admin_command_namespace():
     import html
     import time
     from types import SimpleNamespace
-    from funpay_orders import collect_consumed_asset_ids
+    from funpay_orders import collect_consumed_asset_ids, collect_consumed_asset_ids_by_steamid
 
     log_funpay_audit, audit_logging = load_funpay_audit_function()
     namespace = load_funpay_admin_commands()
@@ -5301,6 +5323,7 @@ def make_funpay_admin_command_namespace():
             "normalize_steam_account_id": normalize_steam_account_id,
             "consume_reservation_from_cache": lambda _reservation: True,
             "collect_consumed_asset_ids": collect_consumed_asset_ids,
+            "collect_consumed_asset_ids_by_steamid": collect_consumed_asset_ids_by_steamid,
         "os": __import__("os"),
             "save_json": lambda *args, **kwargs: None,
             "time": time,
@@ -6718,6 +6741,50 @@ def test_fpcoldstart_backup_preserves_consumed_asset_tombstones(tmp_path):
     assert cleared["orders"] == {}
     assert cleared["terminal_order_keys"]["order-1"] == "completed"
     assert cleared["consumed_asset_ids"] == ["1001", "1002"]
+
+
+def test_fpcoldstart_backup_preserves_owner_scoped_consumed_tombstones(tmp_path):
+    import json
+    from pathlib import Path
+
+    namespace, _audit = make_funpay_admin_command_namespace()
+    ledger_path = tmp_path / "funpay_orders.json"
+    ledger_path.write_text(json.dumps({
+        "orders": {"order-1": {
+            "status": "completed",
+            "reservation": None,
+            "consumed_asset_ids": ["1001"],
+            "consumed_steamid64": "76561197960265729",
+        }},
+        "refunds": {},
+        "terminal_order_keys": {},
+    }), encoding="utf-8")
+    namespace.update(
+        FP_ORDERS_FILE=str(ledger_path),
+        load_funpay_orders=lambda: json.loads(ledger_path.read_text(encoding="utf-8")),
+        save_json=lambda path, data: Path(path).write_text(json.dumps(data), encoding="utf-8"),
+        funpay_cold_start_blockers=funpay_cold_start_blockers,
+    )
+
+    namespace["funpay_cold_start_cmd"](make_admin_message("/fpcoldstart CONFIRM"))
+
+    cleared = json.loads(ledger_path.read_text(encoding="utf-8"))
+    assert cleared["consumed_asset_ids"] == ["1001"]
+    assert cleared["consumed_asset_ids_by_steamid"] == {"76561197960265729": ["1001"]}
+
+
+def test_record_consumed_asset_ids_persists_reservation_owner():
+    namespace = load_funpay_admin_commands()
+    order = {"consumed_asset_ids": ["99"], "consumed_steamid64": "76561197960265729"}
+
+    recorded = namespace["record_consumed_asset_ids"](
+        order,
+        {"steamid64": "76561197960265729", "asset_ids": ["1001"]},
+    )
+
+    assert recorded is True
+    assert order["consumed_asset_ids"] == ["99", "1001"]
+    assert order["consumed_steamid64"] == "76561197960265729"
 
 
 def test_fpcoldstart_backup_never_overwrites_existing_archive(tmp_path):

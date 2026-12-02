@@ -978,7 +978,7 @@ def send_funpay_chat_message(node_id, text):
 from order_parser import (detect_order_sets_and_quantity, is_funpay_completion_notification,
                           is_funpay_refund_notification, is_paid_order_notification)
 from funpay_orders import count_reserved_sets, count_sold_sets, reservation_assets_are_unique
-from services.funpay_service import (compact_funpay_text, collect_consumed_asset_ids, consume_reserved_assets, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+from services.funpay_service import (compact_funpay_text, collect_consumed_asset_ids, collect_consumed_asset_ids_by_steamid, consume_reserved_assets, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import format_sales_summary, summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
@@ -1241,6 +1241,17 @@ def record_consumed_asset_ids(order, reservation):
         return False
     asset_ids = reservation.get("asset_ids")
     previous = order.get("consumed_asset_ids", [])
+    owner = reservation.get("steamid64")
+    if owner is not None:
+        try:
+            from services.steam_offer_service import normalize_steam_account_id
+            owner_key = normalize_steam_account_id(owner)
+            previous_owner = order.get("consumed_steamid64")
+            previous_owner_key = normalize_steam_account_id(previous_owner) if previous_owner is not None else ""
+        except (TypeError, ValueError):
+            return False
+        if not owner_key or (previous and previous_owner_key != owner_key):
+            return False
     if (
         not isinstance(asset_ids, list)
         or not asset_ids
@@ -1253,6 +1264,8 @@ def record_consumed_asset_ids(order, reservation):
     order["consumed_asset_ids"] = list(dict.fromkeys(
         [str(value) for value in previous] + [str(value) for value in asset_ids]
     ))
+    if owner is not None:
+        order["consumed_steamid64"] = str(owner)
     return True
 
 
@@ -5570,10 +5583,15 @@ def funpay_cold_start_cmd(message):
             and not record.get("reservation")
         })
         cleared_data = {**data, "orders": {}, "terminal_order_keys": terminal_keys}
+        retained_by_owner = collect_consumed_asset_ids_by_steamid(
+            orders, data.get("consumed_asset_ids_by_steamid", {})
+        )
         if retained_consumed_ids:
             cleared_data["consumed_asset_ids"] = retained_consumed_ids
         else:
             cleared_data.pop("consumed_asset_ids", None)
+        if retained_by_owner:
+            cleared_data["consumed_asset_ids_by_steamid"] = retained_by_owner
         save_json(FP_ORDERS_FILE, cleared_data)
         log_funpay_audit(
             "",

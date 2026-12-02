@@ -1,3 +1,9 @@
+## 2026-12-03 — учитывать Steam asset ID в пределах владельца
+
+- Добавлена проверяемая проекция остатков одного Steam-профиля: одинаковые числовые asset ID другого профиля больше не должны интерпретироваться как его резерв. Ownerless legacy reservation/tombstone/voucher fail-closed блокируют проекцию.
+- Новые tombstone записывают SteamID из reservation; архивирование журнала переносит безопасно сопоставимые ID в `consumed_asset_ids_by_steamid`, сохраняя исходный плоский список для обратной совместимости. Проекция ещё не подключена к runtime складу.
+- Целевой набор — **373 passed**, полный набор Python 3.12 — **2 218 passed, 2 skipped**; compileall и `git diff --check` прошли. Никакие реальные аккаунты или операции выдачи не использовались. Откат — удалить projection service/тесты и связанный owner-map код.
+
 ## 2026-12-03 — привязать runtime Steam cache к профилю
 
 - `update_inventory_cache()` переведён на `SteamAccountInventoryReader`, который получает все страницы через текущую проверенную single-account cookie, оставляет обычные карточки и формирует совместимый JSON-кэш с владельцем `steamid64`. Picker отклоняет кэш без owner или другого профиля до чтения/резервирования asset ID.
