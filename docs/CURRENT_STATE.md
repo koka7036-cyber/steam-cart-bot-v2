@@ -2,7 +2,7 @@
 
 ## 2026-12-02 — рекомендовать поставщиков по подтверждённым данным
 
-Добавлена read-only DRY RUN-рекомендация всех Pareto-вариантов по итоговой себестоимости, срокам, успешности, возвратам и риску. Неизвестный остаток исключается; `available=null` допускается к рекомендации только с явным `availability_confirmed=true`, поэтому подтверждённый безлимит LittleFox остаётся поддержан. При равных/несравнимых вариантах система показывает все рекомендации и оставляет решение оператору. Профиль `tests/test_supplier_model.py tests/test_supplier_preview.py`: 103 passed; полная Python 3.12 регрессия: 2 089 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли. CI для новой ветки ещё не запускался.
+Добавлена read-only DRY RUN-рекомендация всех Pareto-вариантов по итоговой себестоимости, срокам, успешности, возвратам и риску. Неизвестный остаток исключается; `available=null` допускается к рекомендации только с явным `availability_confirmed=true`, поэтому подтверждённый безлимит LittleFox остаётся поддержан. При равных/несравнимых вариантах система показывает все рекомендации и оставляет решение оператору. Профиль `tests/test_supplier_model.py tests/test_supplier_preview.py`: 103 passed; полная Python 3.12 регрессия: 2 089 passed, 2 skipped. Compileall, pyflakes и `git diff --check` прошли. Draft PR [#206](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/206); GitHub Actions прошли на SHA `507ad9637fdfd31f4669b0a031f97bc4033d1bb3` (оба Python 3.11/3.12 набора, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review). `main` не менялась.
 
 ## 2026-12-02 — проверять целостность vault при восстановлении без раскрытия
 
