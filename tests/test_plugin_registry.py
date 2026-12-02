@@ -42,10 +42,22 @@ def test_rejects_blocked_duplicate_and_missing_dependency():
         registry.зарегистрировать(manifest(название="other", зависимости=("missing",)))
 
 
-@pytest.mark.parametrize("право", ["secrets.read", "financial.write", "marketplace.write"])
+@pytest.mark.parametrize(
+    "право", ["secrets.read", "financial.write", "marketplace.write", "payments.write"],
+)
 def test_rejects_sensitive_permissions_by_default(право):
     with pytest.raises(ОшибкаМодуля):
         РеестрМодулей().зарегистрировать(manifest(права=(право,)))
+
+
+@pytest.mark.parametrize(
+    "право", ["secrets.read", "financial.write", "marketplace.write", "payments.write"],
+)
+def test_sensitive_permissions_cannot_be_enabled_by_registry_allowlist(право):
+    registry = РеестрМодулей(разрешенные_права=frozenset({право}))
+
+    with pytest.raises(ОшибкаМодуля, match="опасные права"):
+        registry.зарегистрировать(manifest(права=(право,)))
 
 
 @pytest.mark.parametrize("право", ["inventory.raw-write", "secrets.export", "unknown.permission"])
