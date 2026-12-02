@@ -10,6 +10,9 @@ from services.steam_asset_identity import (
 from services.trading_core import Заказ, МенеджерРезервов, Резерв
 
 
+КАРТ_НА_НАБОРЕ = 5
+
+
 class SteamInventoryReservationAdapter:
     """Связывает Steam ID аккаунта, asset ID и атомарный резерв ядра.
 
@@ -39,6 +42,29 @@ class SteamInventoryReservationAdapter:
         )
         return self._менеджер_резервов.зарезервировать_точные_единицы(
             заказ, резерв_id, unit_ids
+        )
+
+    def зарезервировать_наборы(
+        self,
+        заказ: Заказ,
+        резерв_id: str,
+        steamid64: str,
+        asset_ids: Iterable[str | int],
+    ) -> Резерв:
+        """Зарезервировать ровно пять Steam assets на каждый набор заказа."""
+        if isinstance(asset_ids, (str, bytes)):
+            raise ValueError("Steam asset ID должны быть переданы отдельным списком")
+        try:
+            selected_assets = tuple(asset_ids)
+        except TypeError:
+            raise ValueError("Steam asset ID должны быть итерируемыми") from None
+        expected_count = заказ.количество * КАРТ_НА_НАБОРЕ
+        if len(selected_assets) != expected_count:
+            raise ValueError("Требуется пять Steam asset ID на каждый набор заказа")
+        if len(set(selected_assets)) != len(selected_assets):
+            raise ValueError("В выбранном Steam-комплекте повторяется asset ID")
+        return self.зарезервировать_активы(
+            заказ, резерв_id, steamid64, selected_assets
         )
 
     @staticmethod
