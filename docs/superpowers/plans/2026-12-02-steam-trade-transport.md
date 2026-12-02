@@ -49,3 +49,12 @@
 - [x] Обновить AST fixture и границу тестов; тестами подтверждены FunPay lock через POST, отказ до POST и единственный call site.
 - [x] Целевой Steam/FunPay профиль: 390 passed; полный Python 3.12 regression: 2 035 passed, 2 skipped; compileall, PowerShell updater integrity, deployment manifest, pyflakes новых файлов и `git diff --check` прошли. Старые unused-import warnings в `tests/test_funpay_orders.py` перечислены в `docs/CURRENT_STATE.md`.
 - [x] Проверить итоговый diff, создать локальный commit и отправить ветку в GitHub; открыть Draft PR #182 в интеграционную ветку, не объединять; Python checks run 1401 и CodeQL run 140 завершились успешно, Dependency Review run 70 завершился успешно.
+
+### Task 2: Чистая классификация Steam ответа
+
+**Files:** `services/steam_trade_response.py`, `bot.py`, `tests/test_steam_trade_response.py`, `tests/test_funpay_orders.py`, `update_bot.ps1`, документация.
+
+- [x] Зафиксировать матрицу transient HTTP, явного отказа, ошибки разбора, невалидного JSON, отсутствующего/некорректного ID и валидного offer ID; новый тест сначала подтвердил отсутствие классификатора.
+- [x] Вынести fail-closed классификацию, оставив один POST, исключения транспорта и ASF confirmation на прежних границах.
+- [x] Проверить deployment manifest и полную регрессию: **2 047 passed, 2 skipped**; Steam/FunPay профиль — **365 passed**; compileall, updater integrity, pyflakes новых файлов и `git diff --check` прошли.
+- [ ] Создать commit/push среза классификатора и проверить CI обновлённого Draft PR #182.

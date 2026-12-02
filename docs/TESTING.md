@@ -51,6 +51,12 @@ HTTP-граница Steam Trade проверяется локальным fake c
 py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_funpay_orders.py
 ```
 
+Классификатор ответа Trade Offer проверяется без сети на явные отказы, HTTP-конфликты/тайм-ауты, повреждённый JSON, неизвестный формат и корректный offer ID:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_response.py tests/test_steam_trade_transport.py
+```
+
 Для проверки изолированного торгового ядра:
 
 ```powershell

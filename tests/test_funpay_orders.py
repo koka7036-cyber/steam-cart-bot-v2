@@ -1693,6 +1693,7 @@ def load_send_trade_offer_function():
     import urllib.parse
     from pathlib import Path
     from services.steam_trade_transport import SteamTradeTransport
+    from services.steam_trade_response import классифицировать_ответ_создания_предложения
 
     class FakeRequests:
         class RequestException(Exception):
@@ -1715,6 +1716,7 @@ def load_send_trade_offer_function():
         "urllib": urllib,
         "requests": FakeRequests,
         "SteamTradeTransport": SteamTradeTransport,
+        "классифицировать_ответ_создания_предложения": классифицировать_ответ_создания_предложения,
         "STEAM_LOGIN": "test-login",
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),

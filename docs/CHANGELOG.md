@@ -1,5 +1,11 @@
 # История изменений
 
+## 2026-12-02 — Выделить классификацию ответа Steam Trade
+
+- Добавлен `services/steam_trade_response.py`; отправитель сохраняет существующие outcome для explicit refusal, transient HTTP/неопределённых ответов и валидного offer ID. Для валидного ID ASF confirmation выполняется прежним кодом.
+- Новый модуль включён в updater manifest. Тесты новой классификации и регрессия Steam/FunPay: **365 passed**; полная регрессия Python 3.12: **2 047 passed, 2 skipped**. Compileall, updater integrity, pyflakes новых файлов и `git diff --check` прошли. CI для этого нового коммита ещё ожидается.
+- Откат: вернуть блок разбора ответа в `send_trade_offer()`, удалить модуль и его тест, убрать manifest entry и документационные ссылки.
+
 ## 2026-12-02 — Выделить transport Steam Trade
 
 - В `services/steam_trade_transport.py` создана тестируемая HTTP-граница с фиксированным endpoint и единственным POST. Авторизация заказа/получателя/резерва, FunPay lock, ASF confirmation и обработка неопределённого исхода остались в существующем отправителе.
