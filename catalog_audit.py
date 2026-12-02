@@ -87,7 +87,14 @@ def _append_catalog_event_unlocked(path: str | Path, event: str, product_id: str
             stream.write(output.encode("utf-8"))
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, target)
+        for attempt in range(5):
+            try:
+                os.replace(temporary, target)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.01 * (2 ** attempt))
     finally:
         try:
             os.unlink(temporary)
