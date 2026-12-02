@@ -32,7 +32,7 @@ GitHub Actions workflow `Python checks` дополнительно провер�
 
 ## Последние проверенные результаты
 
-В рабочей ветке `codex/playerok-total-count-guard-2026-12-02`, stacked поверх Draft PR #181, выполнен целевой набор `tests/test_playerok_monitor.py tests/test_playerok_orders.py`: **259 passed**. Добавленные тесты до исправления воспроизводили успешный статус сверки при расхождении `total_count` и при изменении этого значения между страницами; после исправления оба сценария завершаются ошибкой неполной/несогласованной сверки. Это локальный результат: push и GitHub Actions для этой ветки ещё не выполнялись.
+В рабочей ветке `codex/playerok-total-count-guard-2026-12-02`, stacked поверх Draft PR #181, выполнен целевой набор `tests/test_playerok_monitor.py tests/test_playerok_orders.py`: **259 passed**. Добавленные тесты до исправления воспроизводили успешный статус сверки при расхождении `total_count` и при изменении этого значения между страницами; после исправления оба сценария завершаются ошибкой неполной/несогласованной сверки. Полный Python 3.12 набор: **774 passed**. Изменение опубликовано Draft PR [#197](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/197); при последней проверке GitHub Actions jobs ещё выполнялись.
 
 На кодовом коммите `1744bf217da98a42d1b0ecbe7156491f3ec720c3` целевые Playerok/preflight-тесты на Python 3.12 прошли: **284 passed**. Исторический полный локальный прогон выявил шесть ошибок fixture; GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) завершился для старого SHA результатом **763 passed, 6 failed, 2 skipped**.
 
