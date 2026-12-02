@@ -985,6 +985,8 @@ from system_status import (
     КомпонентСостояния,
     Состояние,
     СводкаОчереди,
+    компонент_playerok,
+    подпись_состояния_playerok,
     собрать_снимок,
     собрать_снимок_магазина,
 )
@@ -5010,6 +5012,7 @@ def ai_consultant_cmd(message):
     components = [
         КомпонентСостояния("FunPay", Состояние.ОК if _funpay_connection_is_fresh() else Состояние.НЕИЗВЕСТНО),
         КомпонентСостояния("Steam", Состояние.НЕИЗВЕСТНО),
+        компонент_playerok(_get_playerok_monitor_status()),
         КомпонентСостояния("Telegram", Состояние.ОК),
         КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
         КомпонентСостояния("заказы", Состояние.НЕИЗВЕСТНО),
@@ -5082,8 +5085,13 @@ def faq_preview_cmd(message):
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
-def _collect_store_status_snapshot(*, steam_session_valid=None):
+def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=None):
     """Собрать общий read-only снимок для Telegram и локальной веб-панели."""
+    if playerok_state is None:
+        try:
+            playerok_state = _get_playerok_monitor_status()
+        except Exception:
+            playerok_state = {"state": "error"}
     if steam_session_valid is None:
         steam_session = load_json(SESSION_FILE, {})
         steam_session_valid = bool(
@@ -5112,6 +5120,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None):
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,
+        playerok_state=playerok_state,
         ошибки=queue_errors,
         сводка_очереди=queue_summary,
         доступные_сеты=available_sets,
@@ -5184,7 +5193,11 @@ def status_cmd(message):
     steam_status = "подтверждена сервером" if steam_session_valid else "отсутствует или устарела"
     installed_revision = get_installed_revision()
     revision_text = installed_revision[:12] if installed_revision else "не определена"
-    status_snapshot = _collect_store_status_snapshot(steam_session_valid=steam_session_valid)
+    playerok_state = _get_playerok_monitor_status()
+    status_snapshot = _collect_store_status_snapshot(
+        steam_session_valid=steam_session_valid,
+        playerok_state=playerok_state,
+    )
     # Never construct a store here: construction can run migrations.
     queue_status = "не подключена"
     if status_snapshot.сводка_очереди is not None:
@@ -5205,7 +5218,7 @@ def status_cmd(message):
         f"Доступные полные Steam-сеты: {status_snapshot.доступные_сеты if status_snapshot.доступные_сеты is not None else 'не подтверждено'}\n"
         f"Записи в журнале заказов FunPay: {status_snapshot.записи_заказов_funpay if status_snapshot.записи_заказов_funpay is not None else 'не подтверждено'}\n"
         f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; ключ {'настроен' if str(cfg.get('golden_key', '')).strip() else 'не задан'}\n"
-        f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}\n"
+        f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
         f"Очередь ядра Playerok: {queue_status}\n"
         "ℹ️ Read-only: операции, изменения цен и выдача не выполнялись."
     )
@@ -7420,7 +7433,11 @@ def handle_all_messages(message):
                 steam_status = "не найдена; нужна авторизация"
             installed_revision = get_installed_revision()
             revision_text = installed_revision[:12] if installed_revision else "не определена"
-            status_snapshot = _collect_store_status_snapshot(steam_session_valid=steam_session_valid)
+            playerok_state = _get_playerok_monitor_status()
+            status_snapshot = _collect_store_status_snapshot(
+                steam_session_valid=steam_session_valid,
+                playerok_state=playerok_state,
+            )
             queue_status = "не подключена"
             if status_snapshot.сводка_очереди is not None:
                 counts = status_snapshot.сводка_очереди
@@ -7439,7 +7456,7 @@ def handle_all_messages(message):
                 f"Кэш склада: {cache_status}\n"
                 f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; "
                 f"{'ключ настроен' if str(cfg.get('golden_key', '')).strip() else 'ключ не задан'}\n"
-                f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}\n"
+                f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
                 f"Очередь ядра Playerok: {queue_status}\n"
                 f"Автозапуск Windows: {'включён' if is_autostart_enabled() else 'выключен'}\n"
                 f"Автоподнятие лотов: {fp_state.get('last_raise', 'Нет данных')}\n"

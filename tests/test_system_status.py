@@ -47,12 +47,33 @@ def test_store_status_builder_keeps_unverified_inventory_orders_and_apis_unknown
     states = {item.имя: item.состояние for item in snapshot.компоненты}
     assert states == {
         "FunPay": Состояние.НЕИЗВЕСТНО,
+        "Playerok": Состояние.НЕИЗВЕСТНО,
         "Steam": Состояние.ОК,
         "Telegram": Состояние.ОК,
         "склад": Состояние.НЕИЗВЕСТНО,
         "заказы": Состояние.НЕИЗВЕСТНО,
         "внешние API": Состояние.НЕИЗВЕСТНО,
     }
+
+
+def test_store_status_builder_uses_playerok_monitor_state_without_raw_error_details():
+    listening = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=False,
+        playerok_state={"state": "listening", "last_error": "private diagnostic"},
+    )
+    failed = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=False,
+        playerok_state={"state": "error", "last_error": "synthetic secret-bearing error"},
+    )
+
+    listening_component = next(item for item in listening.компоненты if item.имя == "Playerok")
+    failed_component = next(item for item in failed.компоненты if item.имя == "Playerok")
+    assert listening_component.состояние is Состояние.ОК
+    assert failed_component.состояние is Состояние.ОШИБКА
+    assert failed_component.ошибка == "Слушатель Playerok остановлен или недоступен."
+    assert "secret" not in failed_component.ошибка
 
 
 def test_store_status_builder_leaves_external_api_unknown_without_live_probe():

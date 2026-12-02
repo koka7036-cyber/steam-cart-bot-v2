@@ -1,6 +1,7 @@
 """Нормализованный read-only снимок состояния магазина."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -110,6 +111,7 @@ def собрать_снимок_магазина(
     *,
     funpay_online: bool,
     steam_session_valid: bool,
+    playerok_state: Mapping[str, object] | None = None,
     очередь: int | None = None,
     ошибки: int | None = None,
     сводка_очереди: СводкаОчереди | None = None,
@@ -131,6 +133,7 @@ def собрать_снимок_магазина(
                 "Steam",
                 Состояние.ОК if steam_session_valid else Состояние.ПРЕДУПРЕЖДЕНИЕ,
             ),
+            компонент_playerok(playerok_state),
             КомпонентСостояния("Telegram", Состояние.ОК),
             КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
             КомпонентСостояния("заказы", Состояние.НЕИЗВЕСТНО),
@@ -142,3 +145,40 @@ def собрать_снимок_магазина(
         доступные_сеты=доступные_сеты,
         записи_заказов_funpay=записи_заказов_funpay,
     )
+
+
+def компонент_playerok(playerok_state: Mapping[str, object] | None) -> КомпонентСостояния:
+    """Нормализовать только сохранённый статус Playerok без сетевых проверок."""
+    state = playerok_state.get("state") if isinstance(playerok_state, Mapping) else None
+    components = {
+        "listening": КомпонентСостояния("Playerok", Состояние.ОК),
+        "connecting": КомпонентСостояния("Playerok", Состояние.ПРЕДУПРЕЖДЕНИЕ),
+        "stopped": КомпонентСостояния("Playerok", Состояние.ПРЕДУПРЕЖДЕНИЕ),
+        "not_configured": КомпонентСостояния("Playerok", Состояние.НЕИЗВЕСТНО),
+        "missing_dependency": КомпонентСостояния(
+            "Playerok", Состояние.ОШИБКА,
+            ошибка="Не установлена дополнительная библиотека Playerok.",
+        ),
+        "error": КомпонентСостояния(
+            "Playerok", Состояние.ОШИБКА,
+            ошибка="Слушатель Playerok остановлен или недоступен.",
+        ),
+    }
+    if not isinstance(state, str):
+        return КомпонентСостояния("Playerok", Состояние.НЕИЗВЕСТНО)
+    return components.get(state, КомпонентСостояния("Playerok", Состояние.НЕИЗВЕСТНО))
+
+
+def подпись_состояния_playerok(playerok_state: Mapping[str, object] | None) -> str:
+    """Короткая локализованная подпись без раскрытия исключений SDK."""
+    state = playerok_state.get("state") if isinstance(playerok_state, Mapping) else None
+    if not isinstance(state, str):
+        return "состояние не подтверждено"
+    return {
+        "listening": "слушатель запущен",
+        "connecting": "подключается",
+        "stopped": "остановлен",
+        "not_configured": "не настроен",
+        "missing_dependency": "нет дополнительной библиотеки",
+        "error": "ошибка слушателя",
+    }.get(state, "состояние не подтверждено")
