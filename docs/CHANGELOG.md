@@ -2,6 +2,7 @@
 
 - Загрузчик конфигурации теперь проверяет, что `active` — строка до поиска ключа в словаре аккаунтов. Некорректный массив/объект приводит к существующему fallback на первый проверенный профиль; конфигурация не переписывается.
 - Регрессии воспроизвели `TypeError` до исправления и подтвердили fallback для JSON array/object без изменения файла. Профиль Steam account — **10 passed**; полный Python 3.12 набор — **2242 passed, 2 skipped**.
+- GitHub Actions для `43731db9269b6af3ed3e8f150ffe73558a5fe977`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **PASS**.
 - Изменения не касаются Steam-сессий, ASF, runtime и внешних операций.
 
 ## 2026-12-03 — принимать только явную карту Steam unit к товару каталога

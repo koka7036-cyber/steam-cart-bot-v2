@@ -40,4 +40,4 @@
 - [x] Guard dictionary membership with `isinstance(active, str)` and preserve fallback order.
 - [x] Run the focused account tests, compile check, and `git diff --check`.
 - [x] Update Russian state/changelog/roadmap with actual verification results.
-- [ ] Inspect diff, commit, push, update Draft PR #223, and verify CI.
+- [x] Inspect diff, commit, push, update Draft PR #223, and verify CI.
