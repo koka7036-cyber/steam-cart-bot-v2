@@ -1,4 +1,28 @@
+## Точные резервы физических единиц для составного заказа
+
+```powershell
+py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_trading_store.py tests/test_trading_core.py
+```
+
+Проверяются резервы из переменного числа единиц, атомарный отказ при конфликте, идемпотентный повтор, параллельный доступ, миграция v9→v10 и отсутствие складских ID в аудите. Текущий целевой прогон вместе с тестами поставщика: **118 passed**. Steam runtime и внешние передачи не вызываются.
+
 # Тестирование Steam Cart Bot
+
+## Привязка ASF-профиля к Steam web-сессии
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_accounts.py tests/test_steam_session_validation.py tests/test_funpay_orders.py tests/test_steam_trade_adapter.py
+```
+
+Проверяются совпадение SteamID выбранного ASF-бота с настроенным `STEAM_ID`, отказ при несовпадении до сессии/POST, выбор привязанного бота для Steam Guard и подтверждения. Только synthetic данные и mocks; реальные Steam/ASF не вызываются. Текущий результат: **372 passed**.
+
+## Account-scoped Steam assets и резерв ядра
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py tests/test_steam_asset_identity.py
+```
+
+Проверяются атомарное точное резервирование выбранных asset ID, одинаковые Steam asset ID разных аккаунтов и отказ преобразования резерва для чужого SteamID64/legacy ID. Тесты работают на временной SQLite и не вызывают Steam/ASF. Текущий результат: **33 passed**.
 ## Таймаут fake-адаптера выдачи после durable intent
 
 ```powershell
@@ -211,7 +235,7 @@ CLI принимает только явно заданные `--orders` и `--i
 
 Если для каждого asset подготовлен вручную проверенный JSON mapping вида `{"asset_to_unit":{"123456":"opaque-unit-id"}}`, его можно передать вместе с `--sqlite-snapshot` через `--asset-unit-map <путь>`. Эта сверка требует mapping для всех активов из доступного cache, legacy резерва и consumed tombstones; проверяет отсутствие повторных/лишних пар, наличие SQLite units, состояния доступных и списанных единиц и точный состав `reservation_units` по FunPay order ID. Она также выполняет `foreign_key_check`. Сам mapping не считается истинным автоматически: его происхождение и product mapping должны быть подтверждены отдельно; тестовый или рабочий источник не редактируется.
 
-Флаг `--migration-map <json>` выполняет отдельную staging-репетицию на синтетических/доверенных копиях. Проверка строит SQLite только в автоматически удаляемом временном каталоге, требует полных явных карт соответствия, проверяет integrity и число строк, а затем удаляет файл. Состояния `delivered`/`completed` без явной связи со списанными единицами блокируются. Исходники остаются неизменными; `production_ready` всегда `false`. Покрытие — `tests/test_legacy_migration_rehearsal.py`; совместно с preflight CLI: `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`.
+Флаг `--migration-map <json>` выполняет staging-репетицию на синтетических/доверенных копиях. По умолчанию проверенная SQLite удаляется после отчёта. Явный экспорт требует вместе `--staging-output <новый абсолютный .sqlite3>` и `--staging-confirmed`; публикация выполняется atomic no-overwrite hard link после полной проверки. CLI отклоняет совпадение выходного пути с любым источником, а сервис блокирует существующий файл и sidecar, symlink/reparse path, относительный путь и неправильное расширение. Оба режима требуют полных явных карт, проверяют целостность и число строк, не изменяют источники и всегда возвращают `production_ready=false`. Состояния `delivered`/`completed` без явной связи со списанными единицами блокируются. Покрытие — `tests/test_legacy_migration_rehearsal.py`; совместно с preflight CLI: `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`.
 
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → `SQLiteОчередьЗадач` → ledger/catalog reconciliation, включая `INITIAL_SYNC` открытых сделок, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 

@@ -375,7 +375,7 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 9
+    assert first.версия_схемы() == second.версия_схемы() == 10
 
 
 def test_v7_stock_receipt_schema_migrates_to_import_and_vault_tables(tmp_path):
@@ -391,7 +391,7 @@ def test_v7_stock_receipt_schema_migrates_to_import_and_vault_tables(tmp_path):
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 9
+    assert migrated.версия_схемы() == 10
     assert migrated.свободные_единицы("steam-set") == ("existing-unit",)
     assert migrated.проверить_целостность().здорово is True
 
@@ -480,7 +480,7 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 9
+    assert migrated.версия_схемы() == 10
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ("asset-2",)
     assert migrated.проверить_целостность().здорово is True
@@ -502,7 +502,7 @@ def test_v2_schema_migrates_to_v8_without_losing_reservation(tmp_path):
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 9
+    assert migrated.версия_схемы() == 10
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True
 
@@ -533,7 +533,7 @@ def test_v4_schema_migration_adds_claim_lease_columns_without_losing_state(tmp_p
 
     with sqlite3.connect(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(marketplace_events)")}
-    assert migrated.версия_схемы() == 9
+    assert migrated.версия_схемы() == 10
     assert {"claim_token", "lease_until", "available_at"}.issubset(columns)
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ()
@@ -558,7 +558,7 @@ def test_v5_migration_adds_immediately_available_retry_schedule(tmp_path):
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 9
+    assert migrated.версия_схемы() == 10
     with sqlite3.connect(path) as connection:
         available_at = connection.execute(
             "SELECT available_at FROM marketplace_events WHERE event_id = ?",

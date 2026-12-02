@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from collections.abc import Iterable
 from typing import Protocol
 
 
@@ -192,6 +193,10 @@ class МенеджерРезервов(Protocol):
     """Резервирование предоставлено только владельцем складского ядра."""
 
     def создать(self, заказ: Заказ, количество_единиц: int) -> Резерв: ...
+
+    def зарезервировать_точные_единицы(
+        self, заказ: Заказ, резерв_id: str, unit_ids: Iterable[str],
+    ) -> Резерв: ...
 
     def получить(self, резерв_id: str) -> Резерв | None: ...
 

@@ -123,6 +123,8 @@ def test_new_auth_session_rejects_a_profile_id_mismatch_before_steam_guard(monke
 
 
 def test_asf_guard_error_response_is_not_echoed_to_caller(monkeypatch):
+    from unittest.mock import Mock
+
     import bot
 
     monkeypatch.setattr(bot, "load_json", lambda *_args: {})
@@ -138,13 +140,16 @@ def test_asf_guard_error_response_is_not_echoed_to_caller(monkeypatch):
         })()),
     }))
     monkeypatch.setattr(bot.rsa, "encrypt", lambda *_args: b"encrypted")
-    monkeypatch.setattr(bot, "получить_код_2фа_asf", lambda *_args: (False, "Steam Guard code=ASF_SECRET"))
+    monkeypatch.setattr(bot, "_steam_asf_bot_for_configured_session", lambda: "bound-asf-account")
+    get_code = Mock(return_value=(False, "Steam Guard code=ASF_SECRET"))
+    monkeypatch.setattr(bot, "получить_код_2фа_asf", get_code)
 
     cookie, error = bot.get_steam_session(force_new=True)
 
     assert cookie is None
     assert "ASF_SECRET" not in error
     assert error == "Не удалось получить код Steam Guard из ASF. Проверь состояние ASF и повтори авторизацию."
+    get_code.assert_called_once_with("bound-asf-account")
 
 
 def test_steam_password_is_not_used_if_telegram_cannot_delete_message(monkeypatch):
