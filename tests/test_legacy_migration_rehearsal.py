@@ -3,6 +3,8 @@ import json
 import sys
 import tempfile
 
+import pytest
+
 from services.legacy_migration_rehearsal import репетировать_миграцию
 
 
@@ -92,6 +94,38 @@ def test_неизвестное_состояние_не_угадывается()
 
     assert report.готова is False
     assert "состояние_не_сопоставлено" in report.препятствия
+
+
+@pytest.mark.parametrize(
+    ("legacy_status", "core_state"),
+    (("completed", "completed"), ("delivered", "delivered")),
+)
+def test_успешный_заказ_без_списанных_единиц_не_попадает_в_staging(
+    monkeypatch, tmp_path, legacy_status, core_state,
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    orders = {"orders": {"ledger-key-private": {
+        "funpay_order_number": "ABCD1234",
+        "status": legacy_status,
+        "reservation": None,
+        "consumed_asset_ids": [],
+    }}}
+    inventory = _inventory()
+    mapping = {
+        "asset_to_unit": {},
+        "asset_to_product": {},
+        "order_to_product": {"ledger-key-private": "product-steam-private"},
+        "order_to_quantity": {"ledger-key-private": 1},
+        "status_to_core_state": {legacy_status: core_state},
+        "order_to_reservation_state": {},
+    }
+
+    report = репетировать_миграцию(orders, inventory, mapping)
+
+    assert report.готова is False
+    assert "выданный_заказ_без_списанных_единиц" in report.препятствия
+    assert report.sqlite_sha256 is None
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_ошибка_проверки_целостности_не_возвращает_успех(monkeypatch, tmp_path):
