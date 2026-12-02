@@ -31,7 +31,7 @@ from shared_storage_lock import SharedDataLockError
 from steam_accounts import account_cache_name, is_account_cache_name
 
 
-_DATA_FILES = (
+_LEGACY_DATA_FILES = (
     "asset_release_transactions.json",
     "asset_release_recovery_audit.json",
     "funpay_orders.json",
@@ -40,10 +40,12 @@ _DATA_FILES = (
     ".vouchers.json.initialized",
     "inventory_cache.json",
 )
+_DATA_FILES = _LEGACY_DATA_FILES + ("playerok_orders.json",)
 _FILE_ROLES = {
     "asset_release_transactions.json": "write-ahead журнал",
     "asset_release_recovery_audit.json": "аудит ручного восстановления",
     "funpay_orders.json": "FunPay ledger, lifecycle и аудит сверки",
+    "playerok_orders.json": "Playerok ledger, очередь событий и уведомлений",
     ".funpay_orders.json.initialized": "маркер инициализации FunPay ledger",
     "vouchers.json": "резервы voucher-кодов",
     ".vouchers.json.initialized": "маркер инициализации voucher-резервов",
@@ -83,7 +85,7 @@ _LIFECYCLE_STATES = {
     "refunded_cancelled",
     "failed",
 }
-_MANIFEST_VERSION = 1
+_MANIFEST_VERSION = 2
 
 
 def _data_files(data_dir: Path) -> tuple[str, ...]:
@@ -843,10 +845,15 @@ def verify_backup(backup_dir: str | os.PathLike[str]) -> dict:
             "files_checked": 0,
             "issues": ["manifest.json отсутствует или повреждён."],
         }
+    manifest_version = manifest.get("version") if isinstance(manifest, dict) else None
+    required_files = (
+        _LEGACY_DATA_FILES if manifest_version == 1 else _DATA_FILES
+    )
     if (
         not isinstance(manifest, dict)
         or set(manifest) != {"version", "created_at", "source_directory", "files"}
-        or manifest.get("version") != _MANIFEST_VERSION
+        or type(manifest_version) is not int
+        or manifest_version not in {1, _MANIFEST_VERSION}
         or not isinstance(manifest.get("files"), list)
     ):
         return {
@@ -860,7 +867,7 @@ def verify_backup(backup_dir: str | os.PathLike[str]) -> dict:
     names = [entry.get("file") for entry in entries if isinstance(entry, dict)]
     if (
         len(names) != len(entries)
-        or not set(_DATA_FILES).issubset(names)
+        or not set(required_files).issubset(names)
         or any(
             name not in _DATA_FILES and name != "steam_accounts.json"
             and not is_account_cache_name(name) for name in names

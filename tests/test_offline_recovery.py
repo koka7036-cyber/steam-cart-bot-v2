@@ -32,6 +32,7 @@ def _sample_runtime(data_dir: Path):
         data_dir / "inventory_cache.json",
         {"games": {}, "total_cards": 0},
     )
+    _write_json(data_dir / "playerok_orders.json", {"orders": {}})
 
 
 def _create_backup_worker(data_dir, destination, barrier, results):
@@ -256,14 +257,51 @@ def test_backup_and_verify_check_completeness_and_hashes(tmp_path):
 
     assert created["valid"] is True
     assert verified["valid"] is True
-    assert verified["files_checked"] == 5
+    assert verified["files_checked"] == 6
     manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
-    assert len(manifest["files"]) == 7
+    assert len(manifest["files"]) == 8
     assert all(
         (destination / entry["file"]).exists()
         for entry in manifest["files"]
         if entry["present"]
     )
+
+
+def test_backup_contains_playerok_ledger_and_verifies_it(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    lock = offline_recovery.InterProcessFileLock(tmp_path / "runtime.lock", timeout=3)
+    backup_dir = tmp_path / "backup"
+
+    result = offline_recovery.create_backup(data_dir, backup_dir, lock=lock)
+
+    assert result["valid"]
+    assert (backup_dir / "playerok_orders.json").read_bytes() == (
+        data_dir / "playerok_orders.json"
+    ).read_bytes()
+    manifest = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert "playerok_orders.json" in {entry["file"] for entry in manifest["files"]}
+
+
+def test_verify_remains_compatible_with_legacy_manifest_without_playerok(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    backup_dir = tmp_path / "backup"
+    offline_recovery.create_backup(
+        data_dir,
+        backup_dir,
+        lock=offline_recovery.InterProcessFileLock(tmp_path / "runtime.lock", timeout=3),
+    )
+    manifest_path = backup_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["version"] = 1
+    manifest["files"] = [
+        entry for entry in manifest["files"] if entry["file"] != "playerok_orders.json"
+    ]
+    (backup_dir / "playerok_orders.json").unlink()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    assert offline_recovery.verify_backup(backup_dir)["valid"]
 
 
 def test_verify_rejects_missing_files_and_checksum_mismatch(tmp_path):
