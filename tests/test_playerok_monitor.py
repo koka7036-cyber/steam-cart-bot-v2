@@ -304,6 +304,94 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
     assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
 
 
+def test_initial_sync_preserves_event_before_failed_callback(monkeypatch, tmp_path):
+    from playerok_orders import event_spool_path_for_ledger, list_pending_events
+
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="spooled-deal", status="PAID", item=types.SimpleNamespace(id="one", name="One-set lot"), chat=types.SimpleNamespace(id="chat-1"))],
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    def failed_callback(_event):
+        raise OSError("private storage path must not be logged")
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="one", on_event=failed_callback,
+        recovery_ledger=(path, lock),
+    )
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "OSError")
+    spool_path = event_spool_path_for_ledger(path)
+    pending = list_pending_events(spool_path)
+    assert len(pending) == 1
+    assert pending[0][1]["deal_id"] == "spooled-deal"
+
+    replayed = []
+    restarted = PlayerokMonitor(token="test", on_event=replayed.append, recovery_ledger=(path, lock))
+    assert asyncio.run(restarted._replay_pending_events()) is None
+    assert replayed == [pending[0][1]]
+    assert list_pending_events(spool_path) == []
+
+
+def test_startup_replays_local_event_before_playerok_profile_request(monkeypatch, tmp_path):
+    from playerok_orders import event_spool_path_for_ledger, queue_pending_event
+
+    class StopAfterProfile(Exception):
+        pass
+
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    event = {
+        "event_type": "ITEM_PAID",
+        "deal_id": "spooled-before-profile",
+        "status": "paid",
+        "item_id": "one",
+        "item_name": "One-set lot",
+        "chat_id": "chat-1",
+        "sets": 1,
+        "has_trade_url": False,
+        "seen_at": 123,
+    }
+    queue_pending_event(event, event_spool_path_for_ledger(path))
+    replayed = []
+
+    class AccountClient:
+        def __init__(self, *, token, user_agent):
+            assert token == "test-token"
+
+        @property
+        def me(self):
+            async def load_profile():
+                assert replayed == [event]
+                raise StopAfterProfile()
+            return load_profile()
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = AccountClient
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = object
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+
+    monitor = PlayerokMonitor(
+        token="test-token", on_event=replayed.append, recovery_ledger=(path, lock),
+    )
+    with pytest.raises(StopAfterProfile):
+        asyncio.run(monitor._run())
+
+
 @pytest.fixture
 def recovery_ledger(tmp_path):
     path = tmp_path / "playerok_orders.json"

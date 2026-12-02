@@ -235,6 +235,7 @@ funpay_pending_inputs.json
 funpay_cardinal_inbox/
 funpay_lot_mapping.json
 playerok_orders.json
+playerok_orders.pending-events.json
 steam_inventory_cooldown.json
 watchdog_restarts.json
 steam_account_selection.json

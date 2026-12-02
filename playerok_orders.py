@@ -5,6 +5,7 @@ cookies, and buyer credentials must never be written to this ledger.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,22 @@ CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "pro
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
 _LOCK = RLock()
+_MAX_PENDING_EVENTS = 500
+_ALLOWED_EVENT_TYPES = {
+    "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT", "DEAL_CONFIRMED",
+    "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK", "DEAL_HAS_PROBLEM",
+    "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED", "INITIAL_SYNC",
+}
+_ALLOWED_EVENT_STATUSES = {
+    "unknown", "paid", "pending", "sent", "confirmed", "rolled_back",
+    "problem", "problem_resolved",
+}
+
+
+def event_spool_path_for_ledger(ledger_path: str | os.PathLike[str]) -> Path:
+    """Keep the event spool beside the ledger but in a downgrade-safe sidecar."""
+    ledger = Path(ledger_path)
+    return ledger.with_name(f"{ledger.stem}.pending-events.json")
 
 
 def _safe_text(value: Any, limit: int = 180) -> str | None:
@@ -346,6 +363,95 @@ def _sanitize_record(record: Any, fallback_id: Any = None) -> dict | None:
     return safe_record
 
 
+def _sanitize_pending_event(event: Any) -> dict | None:
+    if not isinstance(event, dict) or event.get("event_type") not in _ALLOWED_EVENT_TYPES:
+        return None
+    deal_id = _safe_id(event.get("deal_id"))
+    if not deal_id and event.get("event_type") != "NEW_MESSAGE":
+        return None
+    status = normalize_platform_status(event.get("status"))
+    if status not in _ALLOWED_EVENT_STATUSES:
+        return None
+    sets = event.get("sets")
+    if sets is not None and not (isinstance(sets, int) and not isinstance(sets, bool) and sets in (1, 5)):
+        return None
+    has_trade_url = event.get("has_trade_url")
+    seen_at = event.get("seen_at")
+    if not isinstance(has_trade_url, bool) or not isinstance(seen_at, int) or isinstance(seen_at, bool) or seen_at <= 0:
+        return None
+
+    safe_event = {
+        "event_type": event["event_type"],
+        "deal_id": deal_id,
+        "status": status,
+        "item_id": _safe_id(event.get("item_id")),
+        "item_name": _safe_text(event.get("item_name")),
+        "chat_id": _safe_id(event.get("chat_id")),
+        "sets": sets,
+        "has_trade_url": has_trade_url,
+        "seen_at": seen_at,
+    }
+    for flag in ("is_initial_sync", "is_recovery_sync"):
+        if flag in event:
+            if not isinstance(event[flag], bool):
+                return None
+            safe_event[flag] = event[flag]
+    return safe_event
+
+
+def _pending_event_key(event: dict) -> str:
+    identity = {key: value for key, value in event.items() if key != "seen_at"}
+    encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def queue_pending_event(event: dict, path: str | os.PathLike[str] = "playerok_orders.json") -> str:
+    """Durably queue a redacted Playerok event before applying it to the ledger."""
+    safe_event = _sanitize_pending_event(event)
+    if safe_event is None:
+        raise ValueError("Invalid pending Playerok event")
+    event_id = _pending_event_key(safe_event)
+    with _LOCK:
+        ledger = load_orders(path, migrate=False)
+        pending = ledger.setdefault("pending_events", {})
+        if event_id not in pending and len(pending) >= _MAX_PENDING_EVENTS:
+            raise ValueError("Playerok event spool is full")
+        if event_id not in pending:
+            pending[event_id] = {"queued_at_ns": time.time_ns(), "event": safe_event}
+            save_orders(ledger, path)
+    return event_id
+
+
+def list_pending_events(
+    path: str | os.PathLike[str] = "playerok_orders.json",
+) -> list[tuple[str, dict]]:
+    """Return pending normalized events in durable arrival order."""
+    with _LOCK:
+        pending = load_orders(path, migrate=False).get("pending_events", {})
+    return [
+        (event_id, dict(entry["event"]))
+        for event_id, entry in sorted(pending.items(), key=lambda item: (item[1]["queued_at_ns"], item[0]))
+    ]
+
+
+def acknowledge_pending_event(
+    event_id: str, path: str | os.PathLike[str] = "playerok_orders.json",
+) -> bool:
+    """Remove a queued event only after the normal handler confirms persistence."""
+    if not isinstance(event_id, str) or len(event_id) != 64 or any(char not in "0123456789abcdef" for char in event_id):
+        return False
+    with _LOCK:
+        ledger = load_orders(path, migrate=False)
+        pending = ledger.get("pending_events", {})
+        if event_id not in pending:
+            return False
+        del pending[event_id]
+        if not pending:
+            ledger.pop("pending_events", None)
+        save_orders(ledger, path)
+    return True
+
+
 def _sanitize_ledger(data: Any) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("orders"), dict):
         raise ValueError("Invalid Playerok order ledger structure")
@@ -355,7 +461,30 @@ def _sanitize_ledger(data: Any) -> dict:
         if not safe_record or _safe_id(key) != safe_record["deal_id"] or safe_record["deal_id"] in safe_orders:
             raise ValueError("Invalid or duplicate Playerok order record")
         safe_orders[safe_record["deal_id"]] = safe_record
-    return {"orders": safe_orders}
+    result = {"orders": safe_orders}
+    if "pending_events" in data:
+        pending = data["pending_events"]
+        if not isinstance(pending, dict) or len(pending) > _MAX_PENDING_EVENTS:
+            raise ValueError("Invalid Playerok event spool")
+        safe_pending = {}
+        for event_id, entry in pending.items():
+            if not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{64}", event_id):
+                raise ValueError("Invalid Playerok event ID")
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid Playerok event entry")
+            queued_at_ns = entry.get("queued_at_ns")
+            event = _sanitize_pending_event(entry.get("event"))
+            if (
+                not isinstance(queued_at_ns, int)
+                or isinstance(queued_at_ns, bool)
+                or queued_at_ns <= 0
+                or event is None
+                or _pending_event_key(event) != event_id
+            ):
+                raise ValueError("Invalid Playerok event entry")
+            safe_pending[event_id] = {"queued_at_ns": queued_at_ns, "event": event}
+        result["pending_events"] = safe_pending
+    return result
 
 
 def load_orders(path: str | os.PathLike[str] = "playerok_orders.json", *, migrate: bool = True) -> dict:

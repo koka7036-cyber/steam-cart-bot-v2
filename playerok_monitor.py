@@ -19,7 +19,16 @@ from pathlib import Path
 from typing import AbstractSet, Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from playerok_orders import load_orders, map_item_to_sets, normalize_platform_status, save_orders
+from playerok_orders import (
+    acknowledge_pending_event,
+    event_spool_path_for_ledger,
+    list_pending_events,
+    load_orders,
+    map_item_to_sets,
+    normalize_platform_status,
+    queue_pending_event,
+    save_orders,
+)
 
 
 _TRADE_URL_RE = re.compile(
@@ -140,6 +149,46 @@ class PlayerokMonitor:
                 self._on_status(current)
             except Exception:
                 logging.exception("Playerok status callback failed")
+
+    async def _deliver_event(self, event: dict) -> bool:
+        """Persist a redacted event before applying it through the legacy handler."""
+        event_id = None
+        if self._recovery_ledger is not None:
+            path, lock = self._recovery_ledger
+            spool_path = event_spool_path_for_ledger(path)
+            with lock:
+                event_id = queue_pending_event(event, spool_path)
+        result = await asyncio.to_thread(self._on_event, event)
+        if result is False:
+            return False
+        if event_id is not None:
+            path, lock = self._recovery_ledger
+            with lock:
+                # Another identical callback may already have acknowledged it.
+                acknowledge_pending_event(event_id, event_spool_path_for_ledger(path))
+        return True
+
+    async def _replay_pending_events(self) -> str | None:
+        if self._recovery_ledger is None:
+            return None
+        path, lock = self._recovery_ledger
+        spool_path = event_spool_path_for_ledger(path)
+        try:
+            with lock:
+                pending = list_pending_events(spool_path)
+        except Exception as exc:
+            return type(exc).__name__
+        for event_id, event in pending:
+            try:
+                result = await asyncio.to_thread(self._on_event, event)
+                if result is False:
+                    return "PendingEventProcessingFailed"
+                with lock:
+                    if not acknowledge_pending_event(event_id, spool_path):
+                        return "PendingEventAcknowledgementFailed"
+            except Exception as exc:
+                return type(exc).__name__
+        return None
 
     def start(self) -> bool:
         if not self._token:
@@ -377,7 +426,7 @@ class PlayerokMonitor:
                         "seen_at": int(time.time()),
                     }
                     # The callback stores only safe fields and deduplicates by deal ID.
-                    if await asyncio.to_thread(self._on_event, payload) is False:
+                    if not await self._deliver_event(payload):
                         return scanned, "EventProcessingFailed"
                     scanned += 1
 
@@ -405,6 +454,14 @@ class PlayerokMonitor:
             return scanned, type(exc).__name__
 
     async def _run(self) -> None:
+        self._set_status("connecting")
+        spool_error = await self._replay_pending_events()
+        if spool_error is not None:
+            with self._lock:
+                self._state["last_sync_error"] = spool_error
+            self._set_status("error", error=spool_error)
+            return
+
         try:
             from PyPlayerokAPI.account import AccountClient
             from PyPlayerokAPI.stream import PlayerokAccountListener
@@ -412,7 +469,6 @@ class PlayerokMonitor:
             self._set_status("missing_dependency", error="OptionalSdkNotInstalled")
             return
 
-        self._set_status("connecting")
         account = AccountClient(token=self._token, user_agent=self._user_agent)
         profile = await asyncio.wait_for(
             account.me,
@@ -488,8 +544,8 @@ class PlayerokMonitor:
                 "has_trade_url": has_trade_url,
                 "seen_at": int(time.time()),
             }
-            result = await asyncio.to_thread(self._on_event, payload)
-            if result is False:
+            delivered = await self._deliver_event(payload)
+            if not delivered:
                 # A failed ledger write must stop the listener rather than
                 # acknowledging an event that was not durably recorded.
                 raise RuntimeError("EventProcessingFailed")

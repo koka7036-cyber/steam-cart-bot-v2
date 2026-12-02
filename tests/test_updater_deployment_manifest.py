@@ -105,7 +105,7 @@ def test_updater_manifest_excludes_runtime_state_and_credentials():
     forbidden = {
         "vouchers.json", "inventory_cache.json", "steam_session.json",
         "steam_accounts.json", "funpay_config.json", "funpay_orders.json",
-        "playerok_orders.json", "bot_heartbeat.json", "watchdog_restarts.json",
+        "playerok_orders.json", "playerok_orders.pending-events.json", "bot_heartbeat.json", "watchdog_restarts.json",
         "products.json", "catalog_audit.jsonl", "stock_thresholds.json",
         "financial_records.json", "supplier_candidates.json", "purchase_candidates.json",
     }
