@@ -9,6 +9,10 @@ import pytest
 import playerok_monitor
 from playerok_monitor import PlayerokMonitor
 from playerok_orders import load_orders, save_orders, upsert_deal
+from product_model import Product
+from services.playerok_event_adapter import нормализовать_playerok_событие
+from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
 class StopAfterListenerStart(Exception):
@@ -370,6 +374,49 @@ def test_recovery_retries_terminal_snapshot_relay_after_callback_failure(recover
 
     assert asyncio.run(retry_monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
     assert accepted == delivered
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_recovered_terminal_event_reaches_readonly_core_snapshot_without_reservation(tmp_path):
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    with lock:
+        ledger = {"orders": {}}
+        upsert_deal(ledger["orders"], deal_id="d", status="PAID", item_id="one", sets=1)
+        save_orders(ledger, path)
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="one", playerok_sets_per_item=1,
+    )
+
+    def relay(event):
+        normalized = нормализовать_playerok_событие(event)
+        if normalized is None:
+            return False
+        store.принять_событие(normalized)
+        consumer = PlayerokInboxConsumer(
+            store,
+            загрузить_ledger=lambda: load_orders(path, migrate=False),
+            загрузить_каталог=lambda: (product,),
+        )
+        return consumer.обработать(1).завершено == 1
+
+    monitor = PlayerokMonitor(
+        token="test", recovery_ledger=(path, lock), on_event=relay,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
+    snapshot = store.получить_снимок_заказа("Playerok", "d")
+    assert snapshot is not None
+    assert snapshot.заказ.состояние.value == "completed"
+    assert store.получить_заказ("Playerok", "d") is None
+    assert store.получить_резерв_заказа("Playerok", "d") is None
+    assert store.забрать_события(10, источник="Playerok") == ()
     assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
 
 

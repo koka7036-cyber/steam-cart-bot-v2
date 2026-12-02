@@ -77,11 +77,15 @@ CLI принимает лишь явно заданные `--orders` и `--inven
 
 Recovery-маршрут Playerok проверяется в `tests/test_playerok_monitor.py`: после read-only GET и локального обновления синтетического ledger callback получает минимальное `DEAL_STATUS_CHANGED`; при отказе callback сохраняется `core_snapshot_sync_pending`, и следующий recovery повторяет relay без внешнего GET. Успешный relay очищает маркер только если platform status, listing ID и количество всё ещё совпадают. Проверки используют временный JSON ledger, fake аккаунт и callback.
 
+Сквозной fake-тест дополнительно проводит recovered terminal-событие через нормализатор, временный SQLite inbox и `PlayerokInboxConsumer`, затем проверяет CAS snapshot состояния `completed`, пустой inbox и отсутствие operational заказа/резерва.
+
 Профиль Playerok event relay, read-only consumer и legacy ledger:
 
 ```powershell
 py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_inbox_consumer.py tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_catalog_command.py
 ```
+
+Фоновый Playerok inbox worker проверяется командой `py -3.12 -m pytest -q tests/test_playerok_inbox_worker.py`: тесты используют fake stop event/thread и проверяют продолжение после временной ошибки, остановку без busy loop, валидацию размера пакета/интервала, условный запуск только при конфигурации или существующей БД, единственный daemon-поток, безопасный отказ при ошибке старта и lifecycle shutdown с ограниченным join. Ни SDK, ни runtime-БД, ни внешние торговые API не запускаются.
 
 ## Защищённое содержимое поставок
 

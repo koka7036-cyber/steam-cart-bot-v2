@@ -749,6 +749,8 @@ pending_funpay_input_selections = {}
 playerok_orders_lock = threading.RLock()
 _playerok_core_store_lock = threading.Lock()
 _playerok_core_store = None
+_playerok_core_worker_stop = threading.Event()
+_playerok_core_worker_thread = None
 playerok_monitor = None
 
 def get_fp_session():
@@ -1004,6 +1006,7 @@ from product_catalog import (
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.playerok_inbox_worker import PlayerokInboxWorker
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from integrations.funpay_cardinal.steam_cart_bridge import (
     preview_catalog_mapping_for_order,
@@ -3915,6 +3918,60 @@ def _process_playerok_core_inbox(limit=1):
         загрузить_каталог=load_products,
     )
     return consumer.обработать(limit)
+
+
+def start_playerok_core_inbox_worker():
+    """Запустить локальную read-only сверку, если Playerok уже используется."""
+    global _playerok_core_worker_thread
+    configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
+    database_exists = os.path.isfile(TRADING_CORE_DB_FILE)
+    if not configured and not database_exists:
+        return False
+    if (
+        _playerok_core_worker_thread is not None
+        and _playerok_core_worker_thread.is_alive()
+    ):
+        return True
+    _playerok_core_worker_stop.clear()
+    try:
+        worker = PlayerokInboxWorker(
+            _process_playerok_core_inbox,
+            batch_size=10,
+            interval_seconds=15,
+            logger=logging.getLogger(__name__),
+        )
+        thread = threading.Thread(
+            target=worker.run,
+            args=(_playerok_core_worker_stop,),
+            name="playerok-core-inbox",
+            daemon=True,
+        )
+        thread.start()
+    except Exception as exc:
+        _playerok_core_worker_stop.set()
+        _playerok_core_worker_thread = None
+        logging.error(
+            "Не удалось запустить фоновую сверку очереди Playerok (%s)",
+            type(exc).__name__,
+        )
+        return False
+    _playerok_core_worker_thread = thread
+    return True
+
+
+def _stop_playerok_core_inbox_worker():
+    """Попросить worker остановиться и ограниченно дождаться завершения."""
+    _playerok_core_worker_stop.set()
+    thread = _playerok_core_worker_thread
+    if thread is None:
+        return
+    try:
+        thread.join(timeout=3)
+    except Exception as exc:
+        logging.warning(
+            "Не удалось штатно дождаться остановки Playerok worker (%s)",
+            type(exc).__name__,
+        )
 
 
 def handle_playerok_monitor_status(status):
@@ -7678,6 +7735,7 @@ def run_bot():
             logger=logging.getLogger(__name__),
         ).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
+        start_playerok_core_inbox_worker()
         start_playerok_monitor()
         try:
             from web_dashboard import запустить_если_включена, запустить_в_потоке
@@ -7702,6 +7760,7 @@ def run_bot():
         if restart_requested:
             raise SystemExit(43 if update_restart_requested else 42)
     finally:
+        _stop_playerok_core_inbox_worker()
         if dashboard_server is not None:
             try:
                 dashboard_server.shutdown()

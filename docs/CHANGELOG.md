@@ -4,14 +4,21 @@
 
 - Recovery monitor теперь передаёт восстановленный статус в core callback через минимальное нормализуемое событие. Additive allowlist ledger хранит `core_snapshot_sync_pending`; если callback не принял событие, следующая startup-сверка повторяет его из локальной записи без нового API GET. Маркер сбрасывается только после принятого callback и проверки, что заказ не изменился.
 - Это синхронизирует JSON ledger и CAS snapshot после recovery terminal-статуса; operational-заказ, резерв и выдача не создаются.
-- Проверка профиля `tests/test_playerok_monitor.py tests/test_playerok_orders.py`: 84 passed; полная регрессия Python 3.12: 2 036 passed, 2 skipped; `compileall`, `pyflakes` затронутых Python-файлов и `git diff --check` прошли. GitHub Actions для этого среза ещё не выполнялись.
+- Проверка профиля `tests/test_playerok_monitor.py tests/test_playerok_orders.py`: 85 passed. Сквозной fake recovery → inbox → CAS snapshot проходит без операционного заказа и резерва. Полная регрессия Python 3.12 совместной базы worker/recovery — 2 048 passed, 2 skipped; `compileall`, `pyflakes` затронутых Python-файлов и `git diff --check` прошли. GitHub Actions для финального среза ещё выполняются.
 - Откат — удалить relay/outbox-логику из monitor, поле из sanitizer ledger, fake-тесты и эту документацию; уже сохранённые false-маркеры безвредны и могут остаться до обычной записи ledger.
+
+## 2026-12-02 — фоновая сверка Playerok inbox
+
+- Добавлен управляемый периодический worker durable inbox Playerok: пакеты до 10 событий каждые 15 секунд, запуск только при настроенном Playerok или уже существующей БД ядра, ограниченная остановка вместе с ботом. Ошибка старта не срывает запуск остальных функций; сообщения логов не раскрывают текст исключений. Consumer остаётся read-only: обновляет очередь и CAS-снимки, не создавая operational-заказы, резервы и выдачи.
+- Базовая проверка профиля `tests/test_playerok_inbox_worker.py`: 9 passed; целевые worker/consumer/adapter/updater проверки: 39 passed; полная регрессия Python 3.12 — 2 046 passed, 2 skipped. GitHub Actions для head `9e2c6c7`: Python checks run 1419, CodeQL run 158 и Dependency Review run 79 — success. PR #184 объединён в интеграционную ветку коммитом `462098b`.
+- Откат: убрать вызов worker и его shutdown из `bot.py`, импорт и globals, модуль, запись в updater manifest, тесты и соответствующие разделы документации. Существующие ledger и схема SQLite не меняются.
 
 ## 2026-12-02 — Начальная синхронизация Playerok в read-only ядро
 
 - Минимальный event adapter теперь принимает `INITIAL_SYNC` для открытых сделок, полученных монитором из PAID/PENDING listing. Durable consumer сверяет их с legacy ledger и точным каталогом и сохраняет CAS snapshot.
 - Изменение не создаёт operational order/reservation/delivery и не списывает склад; неизвестное соответствие остаётся в ручной проверке.
 - Playerok профиль: 136 passed; полная регрессия Python 3.12 — 2 035 passed, 2 skipped. Для кода `3f0303a` GitHub Actions: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success.
+- PR #183 объединён в интеграционную ветку коммитом `388b2c0` после успешных Python checks, CodeQL и Dependency Review.
 - Откат: убрать `INITIAL_SYNC` из allowlist `services/playerok_event_adapter.py`, удалить тесты адаптера/consumer и связанные записи документации.
 
 ## 2026-12-02 — Объединить проверки защищённого склада в интеграционной ветке
