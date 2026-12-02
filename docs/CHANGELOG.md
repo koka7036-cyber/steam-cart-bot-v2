@@ -2,6 +2,7 @@
 
 - Добавлен read-only `SteamAccountInventoryReader`: он использует текущую session validation, получает все страницы через внедрённый transport, оставляет только обычные карточки и строит для них unit ID с SteamID64 владельца. Snapshot не содержит cookie и не пишет в общий cache/store.
 - Проверен сквозной fake-путь «валидированная сессия → страницы inventory → account-scoped ID → точный резерв»; профиль registry/inventory/reservation — **22 passed**, compileall, pyflakes и `git diff --check` прошли.
+- GitHub Actions для функционального commit `f2e9fa5`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke и CodeQL/Python — **success**. Внешний отдельный status `CodeQL` остался `queued` без связанного Actions run.
 - Runtime transport и подключения к действующим session/cache файлам нет. Реальный Steam API не вызывался; откат — удалить reader, тесты и записи документации.
 
 ## 2026-12-02 — связывать Steam-сессию с точным резервом

@@ -4,7 +4,7 @@
 
 `services/steam_account_inventory.py` читает полный многостраничный Steam inventory через внедрённый fetcher и session registry, преобразует только обычные trading cards в account-scoped unit ID. Связанный тестовый путь передаёт эти ID в точный SQLite reservation adapter; другой аккаунт, отсутствующая или отозванная сессия закрывают резервирование. Результат не содержит cookie и не меняет общий cache/store.
 
-Проверки registry/inventory/reservation — **22 passed**; compileall, pyflakes и `git diff --check` прошли. Тесты используют fake API, синтетическую session и временную SQLite. Runtime HTTP transport и текущая JSON inventory cache интеграция пока не подключены. Реальный Steam API и Trade Offers не вызывались. Изменения находятся в Draft PR #223, CI для последнего commit запущен. Откат — удалить reader и тесты; схема и рабочие данные не меняются.
+Проверки registry/inventory/reservation — **22 passed**; compileall, pyflakes и `git diff --check` прошли. Тесты используют fake API, синтетическую session и временную SQLite. Для функционального commit `f2e9fa5` GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke и CodeQL/Python завершились успешно; отдельный status `CodeQL` остаётся queued без связанного Actions run. Runtime HTTP transport и текущая JSON inventory cache интеграция пока не подключены. Реальный Steam API и Trade Offers не вызывались. Изменения находятся в Draft PR #223. Откат — удалить reader и тесты; схема и рабочие данные не меняются.
 
 ## 2026-12-02 — связывать проверенную Steam-сессию с точным резервом
 
