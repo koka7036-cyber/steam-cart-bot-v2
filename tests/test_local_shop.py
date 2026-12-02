@@ -247,6 +247,41 @@ def test_marketplace_timeout_does_not_mutate_order_or_inventory(tmp_path):
     assert delivery.вызовы == 0
 
 
+def test_delivery_adapter_exception_is_quarantined_after_restart_without_retry(tmp_path):
+    path = tmp_path / "delivery-exception.sqlite3"
+    now = [100.0]
+    store, market, delivery, shop = магазин(path, clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    paid = событие("adapter-exception")
+    market.добавить(paid)
+
+    def adapter_crash(_attempt):
+        delivery.вызовы += 1
+        raise TimeoutError("synthetic adapter timeout after intent")
+
+    delivery.выполнить = adapter_crash
+    with pytest.raises(TimeoutError, match="synthetic adapter timeout"):
+        shop.обработать_следующее()
+
+    attempt = store.получить_выдачу_заказа("FakeMarket", "adapter-exception")
+    assert attempt.состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+    assert store.свободные_единицы("steam-set") == ()
+    assert delivery.вызовы == 1
+
+    restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
+        path, clock=lambda: now[0],
+    )
+    assert restarted_store.восстановить_прерванные_выдачи() == 1
+    restarted_market.повторить(paid)
+
+    assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
+    recovered = restarted_store.получить_выдачу_заказа("FakeMarket", "adapter-exception")
+    assert recovered.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert restarted_store.свободные_единицы("steam-set") == ()
+    assert restarted_delivery.вызовы == 0
+    assert restarted_store.проверить_целостность().здорово is True
+
+
 def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
     path = tmp_path / "shop.sqlite3"
     store, market, delivery, shop = магазин(path, outcomes=[СостояниеВыдачи.НЕИЗВЕСТНО])
