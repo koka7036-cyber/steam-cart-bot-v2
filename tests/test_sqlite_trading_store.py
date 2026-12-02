@@ -243,6 +243,22 @@ def test_unknown_future_schema_version_is_rejected_without_modification(tmp_path
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 999
 
 
+def test_stale_store_instance_refuses_transactions_after_schema_version_changes(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["asset-before-change"])
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA user_version = 9")
+
+    with pytest.raises(ОшибкаТорговогоХранилища, match="Версия схемы изменилась"):
+        store.добавить_единицы("steam-set", ["asset-after-change"])
+
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT unit_id FROM inventory_units ORDER BY unit_id").fetchall() == [
+            ("asset-before-change",)
+        ]
+
+
 def test_failed_schema_migration_rolls_back_all_ddl(tmp_path):
     path = tmp_path / "trading.sqlite3"
     with sqlite3.connect(path) as connection:

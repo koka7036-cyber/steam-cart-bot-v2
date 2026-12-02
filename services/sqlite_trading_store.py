@@ -143,6 +143,7 @@ class SQLiteТорговоеХранилище:
         if not callable(clock):
             raise ValueError("Часы SQLite должны быть вызываемыми")
         self._clock = clock
+        self._schema_ready = False
         self.путь.parent.mkdir(parents=True, exist_ok=True)
         self._применить_миграции()
 
@@ -162,6 +163,12 @@ class SQLiteТорговоеХранилище:
         connection = self._подключиться()
         try:
             connection.execute("BEGIN IMMEDIATE" if запись else "BEGIN")
+            if self._schema_ready:
+                version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                if version != _ВЕРСИЯ_СХЕМЫ:
+                    raise ОшибкаТорговогоХранилища(
+                        "Версия схемы изменилась после открытия хранилища; транзакция остановлена"
+                    )
             yield connection
             connection.commit()
         except Exception:
@@ -587,6 +594,7 @@ class SQLiteТорговоеХранилище:
                     raise ОшибкаТорговогоХранилища(
                         "Попытка выдачи не содержит одноразовый gate защищённого содержимого"
                     )
+        self._schema_ready = True
 
     @staticmethod
     def _аудит(
