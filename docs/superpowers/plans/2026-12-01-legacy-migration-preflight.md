@@ -58,4 +58,5 @@
 
 - [x] Отвергать непарное использование `--sqlite-snapshot`/`--asset-unit-map`, WAL/SHM, неподдерживаемые структуры и повторные ссылки на unit.
 - [x] Проверить read-only поведение, несовпадение резервного состава, отсутствующий mapping, зеркальные consumed tombstones и отсутствие чувствительных ID в отчёте.
-- [x] Запустить focused tests (**43 passed**), полную регрессию Python 3.12 (**2 081 passed, 2 skipped**), compileall, целевой pyflakes и `git diff --check`; запуск GitHub CI ожидает публикации этой ветки.
+- [x] Запустить focused tests (**43 passed**), полную регрессию Python 3.12 (**2 081 passed, 2 skipped**), compileall и целевой pyflakes.
+- [x] Объединить PR #192 в integration коммитом `69983f2567b7e53d438492ac5e7f4889e1ffbcd2`; post-merge Python 3.11/3.12, PowerShell, Playerok smoke, CodeQL и Dependency Review прошли.
