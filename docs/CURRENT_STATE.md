@@ -7,7 +7,7 @@
 
 - Событие `INITIAL_SYNC` для открытых сделок теперь проходит через минимальный нормализатор Playerok и durable inbox.
 - Consumer повторно сверяет событие с legacy ledger и точным каталогом, записывает только CAS snapshot; заказ ядра, резерв и выдача не создаются, остаток остаётся свободен.
-- Тесты Playerok adapter/consumer/monitor/orders/catalog: 136 passed. Полный regression Python 3.12: 2 035 passed, 2 skipped; GitHub CI и итоговая фиксация ещё ожидаются.
+- Тесты Playerok adapter/consumer/monitor/orders/catalog: 136 passed. Полный regression Python 3.12: 2 035 passed, 2 skipped. GitHub Actions для кода `3f0303a`: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success. Draft PR #183 не объединён.
 - Terminal-сделки, изменённые startup recovery напрямую в JSON, всё ещё могут не обновить SQLite snapshot до следующего callback; это отдельный оставшийся пробел.
 - Реальный SDK, credentials, runtime и торговые операции не использовались. Откат: убрать `INITIAL_SYNC` из allowlist события и удалить его два fake-теста вместе с этой записью.
 
