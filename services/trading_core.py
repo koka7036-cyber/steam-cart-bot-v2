@@ -141,9 +141,10 @@ class Выдача:
         provider, reference = provider.strip(), reference.strip()
         if bool(provider) != bool(reference):
             raise ValueError("Провайдер и внешняя ссылка выдачи задаются вместе")
-        if any(
-            len(value) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in value)
-            for value in (provider, reference)
+        if (
+            len(provider) > 64
+            or len(reference) > 256
+            or any(ord(char) < 32 or ord(char) == 127 for value in (provider, reference) for char in value)
         ):
             raise ValueError("Внешняя ссылка выдачи задана некорректно")
         object.__setattr__(self, "внешний_провайдер", provider)

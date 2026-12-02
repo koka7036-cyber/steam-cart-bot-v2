@@ -10,7 +10,7 @@ from services.sqlite_trading_store import (
     НедостаточноЕдиниц,
     SQLiteТорговоеХранилище,
 )
-from services.trading_core import Заказ, СостояниеЗаказа
+from services.trading_core import Заказ, Выдача, СостояниеЗаказа, СостояниеВыдачи, СостояниеРезерва
 
 
 def _заказ(
@@ -46,6 +46,25 @@ def test_exact_reservation_tracks_order_sets_separately_from_asset_units(
     assert store.получить_заказ("FunPay", f"set-order-{sets}").количество == sets
     for card_type in range(cards_per_set):
         assert store.свободные_единицы(f"game-card-{card_type}") == ()
+    assert store.проверить_целостность().здорово
+
+
+def test_confirmed_exact_delivery_consumes_all_five_cards_in_one_set(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    unit_ids = tuple(f"steam-card:{index}" for index in range(5))
+    store.добавить_единицы("steam-card-set", unit_ids)
+    order = _заказ("exact-delivery", quantity=1)
+    reserve = store.зарезервировать_точные_единицы(order, "exact-delivery-reserve", unit_ids)
+    attempt, should_send = store.начать_выдачу(order, reserve.идентификатор, "delivery:exact-delivery")
+    result = Выдача(
+        attempt.идентификатор, attempt.заказ_id, attempt.резерв_id,
+        attempt.ключ_идемпотентности, СостояниеВыдачи.ВЫПОЛНЕНА,
+    )
+
+    assert should_send is True
+    assert store.зафиксировать_результат_выдачи(result) is True
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.ИСПОЛЬЗОВАН
+    assert store.свободные_единицы("steam-card-set") == ()
     assert store.проверить_целостность().здорово
 
 

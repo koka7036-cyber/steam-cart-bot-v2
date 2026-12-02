@@ -811,6 +811,152 @@ def test_external_delivery_reference_requires_unresolved_attempt(tmp_path):
     assert store.получить_выдачу(attempt.идентификатор).внешняя_ссылка == ""
 
 
+def test_manual_external_reconciliation_confirms_delivery_and_is_idempotent(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    unit_ids = tuple(f"manual-reconcile-card-{index}" for index in range(5))
+    store.добавить_единицы("steam-set", unit_ids)
+    order = заказ("manual-reconcile-delivered")
+    reserve = store.зарезервировать_точные_единицы(
+        order, "manual-reconcile-reserve", unit_ids,
+    )
+    attempt, _ = store.начать_выдачу(
+        order, reserve.идентификатор, "delivery:manual-reconcile-delivered",
+    )
+    store.привязать_внешнюю_ссылку(
+        attempt.идентификатор, "steam_trade_offer", "1234567001",
+    )
+    assert store.восстановить_прерванные_выдачи() == 1
+
+    reconciled = store.сверить_внешнюю_выдачу(
+        attempt.идентификатор, "steam_trade_offer", "1234567001", СостояниеВыдачи.ВЫПОЛНЕНА,
+    )
+    repeated = store.сверить_внешнюю_выдачу(
+        attempt.идентификатор, "steam_trade_offer", "1234567001", СостояниеВыдачи.ВЫПОЛНЕНА,
+    )
+
+    assert reconciled is True
+    assert repeated is False
+    assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.ВЫПОЛНЕНА
+    assert store.получить_выдачу(attempt.идентификатор).внешняя_ссылка == "1234567001"
+    assert store.получить_заказ(order.площадка, order.идентификатор).состояние is СостояниеЗаказа.ВЫДАН
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.ИСПОЛЬЗОВАН
+    assert store.свободные_единицы(order.товар_id) == ()
+    assert store.проверить_целостность().здорово is True
+    with sqlite3.connect(tmp_path / "trading.sqlite3") as connection:
+        details = connection.execute(
+            "SELECT details_json FROM audit_log WHERE action = 'delivery_reconciled_confirmed'"
+        ).fetchone()[0]
+    assert "steam_trade_offer" not in details
+    assert "1234567001" not in details
+
+
+def test_manual_external_reconciliation_failure_keeps_stock_locked(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    order, reserve = _оплаченный_резерв(store, "manual-reconcile-failed")
+    attempt, _ = store.начать_выдачу(
+        order, reserve.идентификатор, "delivery:manual-reconcile-failed",
+    )
+    store.привязать_внешнюю_ссылку(
+        attempt.идентификатор, "steam_trade_offer", "1234567002",
+    )
+    store.восстановить_прерванные_выдачи()
+
+    assert store.сверить_внешнюю_выдачу(
+        attempt.идентификатор, "steam_trade_offer", "1234567002", СостояниеВыдачи.ОШИБКА,
+    ) is True
+    retry, should_send = store.начать_выдачу(
+        order, reserve.идентификатор, "delivery:manual-reconcile-failed",
+    )
+
+    assert retry.состояние is СостояниеВыдачи.ОШИБКА
+    assert should_send is False
+    assert store.получить_заказ(order.площадка, order.идентификатор).состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.РУЧНАЯ_ПРОВЕРКА
+    assert store.свободные_единицы(order.товар_id) == ()
+    assert store.проверить_целостность().здорово is True
+
+
+@pytest.mark.parametrize(
+    ("provider", "reference", "state"),
+    (
+        ("other_provider", "1234567003", СостояниеВыдачи.ВЫПОЛНЕНА),
+        ("steam_trade_offer", "wrong-reference", СостояниеВыдачи.ВЫПОЛНЕНА),
+        ("steam_trade_offer", "1234567003", СостояниеВыдачи.НЕИЗВЕСТНО),
+        ("steam_trade_offer", "1234567003", СостояниеВыдачи.РУЧНАЯ_ПРОВЕРКА),
+    ),
+)
+def test_manual_external_reconciliation_rejects_mismatch_and_unresolved_states(
+    tmp_path, provider, reference, state,
+):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    order, reserve = _оплаченный_резерв(store, "manual-reconcile-invalid")
+    attempt, _ = store.начать_выдачу(
+        order, reserve.идентификатор, "delivery:manual-reconcile-invalid",
+    )
+    store.привязать_внешнюю_ссылку(
+        attempt.идентификатор, "steam_trade_offer", "1234567003",
+    )
+    store.восстановить_прерванные_выдачи()
+
+    with pytest.raises((КонфликтРезервирования, ValueError)):
+        store.сверить_внешнюю_выдачу(attempt.идентификатор, provider, reference, state)
+
+    assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert store.получить_заказ(order.площадка, order.идентификатор).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.РУЧНАЯ_ПРОВЕРКА
+
+
+def test_manual_external_reconciliation_only_accepts_unknown_attempt(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    order, reserve = _оплаченный_резерв(store, "manual-reconcile-sending")
+    attempt, _ = store.начать_выдачу(
+        order, reserve.идентификатор, "delivery:manual-reconcile-sending",
+    )
+    store.привязать_внешнюю_ссылку(
+        attempt.идентификатор, "steam_trade_offer", "1234567004",
+    )
+
+    with pytest.raises(КонфликтРезервирования):
+        store.сверить_внешнюю_выдачу(
+            attempt.идентификатор, "steam_trade_offer", "1234567004", СостояниеВыдачи.ВЫПОЛНЕНА,
+        )
+
+    assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+    assert store.получить_заказ(order.площадка, order.идентификатор).состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+
+
+def test_manual_external_reconciliation_rolls_back_on_partial_unit_mismatch(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    unit_ids = tuple(f"manual-reconcile-rollback-{index}" for index in range(5))
+    store.добавить_единицы("steam-set", unit_ids)
+    order = заказ("manual-reconcile-rollback")
+    reserve = store.зарезервировать_точные_единицы(order, "manual-reconcile-rollback-reserve", unit_ids)
+    attempt, _ = store.начать_выдачу(order, reserve.идентификатор, "delivery:manual-reconcile-rollback")
+    store.привязать_внешнюю_ссылку(attempt.идентификатор, "steam_trade_offer", "1234567005")
+    store.восстановить_прерванные_выдачи()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE inventory_units SET state = 'available' WHERE unit_id = ?", (unit_ids[0],)
+        )
+
+    with pytest.raises(ОшибкаТорговогоХранилища, match="физического резерва"):
+        store.сверить_внешнюю_выдачу(
+            attempt.идентификатор, "steam_trade_offer", "1234567005", СостояниеВыдачи.ВЫПОЛНЕНА,
+        )
+
+    assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert store.получить_заказ(order.площадка, order.идентификатор).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.РУЧНАЯ_ПРОВЕРКА
+    with sqlite3.connect(path) as connection:
+        unit_states = dict(connection.execute(
+            "SELECT unit_id, state FROM inventory_units WHERE reservation_id = ?",
+            (reserve.идентификатор,),
+        ))
+    assert unit_states[unit_ids[0]] == "available"
+    assert all(unit_states[unit_id] == "manual_review" for unit_id in unit_ids[1:])
+
+
 def test_v10_delivery_attempt_migrates_without_losing_state_or_identity(tmp_path):
     path = tmp_path / "schema-v10.sqlite3"
     store = SQLiteТорговоеХранилище(path)

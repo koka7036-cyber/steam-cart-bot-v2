@@ -8,6 +8,15 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Ручная сверка неопределённой выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py -k "manual_external_reconciliation"
+py -3.12 -m pytest -q tests/test_exact_unit_reservations.py -k "confirmed_exact_delivery"
+```
+
+Проверяются переход только из `unknown`, exact provider/reference match, идемпотентный повтор, атомарное потребление комплекта из пяти физических карточек, сохранение блокировки после подтверждённого отказа и rollback при рассогласованном складе. Используются synthetic IDs и временная SQLite; Steam/ASF не вызываются.
+
 ## Durable внешняя ссылка попытки выдачи
 
 ```powershell

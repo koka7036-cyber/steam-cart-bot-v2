@@ -57,7 +57,7 @@ def test_delivery_normalizes_paired_external_reference():
 
 @pytest.mark.parametrize(
     ("provider", "reference"),
-    (("steam", ""), ("", "123"), ("steam", "bad\nreference"), ("x" * 257, "1")),
+    (("steam", ""), ("", "123"), ("steam", "bad\nreference"), ("x" * 65, "1"), ("steam", "r" * 257)),
 )
 def test_delivery_rejects_malformed_external_reference(provider, reference):
     with pytest.raises(ValueError):
