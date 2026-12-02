@@ -4,7 +4,7 @@
 
 - Ветка Playerok inbox worker обновлена merge-коммитом базы `91604541028182cab39a4def889b1837091e39d1` без force-push; документационные конфликты разрешены с сохранением обеих записей.
 - Синхронный профиль Playerok consumer/inbox, fake-магазина и vault: 126 passed; полный Python 3.12 набор: 2 087 passed, 2 skipped; `git diff --check` прошёл.
-- PR остаётся Draft и не объединяется согласно issue #82; CI обновлённого head запускается. Runtime, `main`, рабочие ledger и внешние операции не затрагивались.
+- PR остаётся Draft и не объединяется согласно issue #82. GitHub Actions head `fa05322` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46785934944`, `46785934991`, `46785935055`). Runtime, `main`, рабочие ledger и внешние операции не затрагивались.
 - Откат — отменить merge-коммит обновления базы в PR-ветке после review.
 
 ## 2026-12-02 — Закрыть пограничные случаи атомарной сверки Playerok
