@@ -8,8 +8,14 @@ from pathlib import Path
 import sys
 
 import pytest
+import sqlite3
 
-from services.legacy_migration_audit import проверить_структуры
+from services.legacy_migration_audit import (
+    проверить_структуры,
+    сверить_склад_со_sqlite_snapshot,
+)
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.trading_core import Заказ, СостояниеЗаказа
 
 
 def _заказы(*, состояние="completed", резерв=None, **поля):
@@ -48,9 +54,19 @@ def test_чистая_структура_возвращает_агрегаты_�
 
 
 def test_неизвестное_состояние_заказа_закрывает_проверку():
-    отчет = проверить_структуры(_заказы(состояние="unexpected_state"), _инвентарь("12345"))
+    отчет = проверить_структуры(
+        {"orders": {
+            "one": {"status": "completed"},
+            "two": {"status": "delivery_uncertain"},
+            "three": {"status": "BUYER_PRIVATE_STATUS_SENTINEL"},
+        }},
+        _инвентарь("12345"),
+    )
 
     assert "неизвестное_состояние_заказа" in отчет.препятствия
+    assert dict(отчет.состояния_заказов) == {"completed": 1, "delivery_uncertain": 1}
+    assert отчет.заказов_с_неизвестным_состоянием == 1
+    assert "BUYER_PRIVATE_STATUS_SENTINEL" not in json.dumps(asdict(отчет))
 
 
 @pytest.mark.parametrize(("инвентарь", "ожидаемое_препятствие"), [
@@ -462,3 +478,183 @@ def test_читатель_отклоняет_подмену_пути_между_
 
     with pytest.raises(legacy_migration_audit.ОшибкаИсточникаМиграции):
         legacy_migration_audit.прочитать_json_источник(путь, "orders")
+
+
+def test_readonly_mapping_matches_available_and_reserved_units_in_sqlite_snapshot(tmp_path):
+    база = tmp_path / "trading.sqlite3"
+    склад = SQLiteТорговоеХранилище(база)
+    склад.добавить_единицы("steam-set", ("a-unit-reserved", "z-unit-available"))
+    заказ = Заказ(
+        "FunPay", "order-secret-123", "steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "migration-check:order-secret-123",
+    )
+    резерв = склад.создать(заказ, 1)
+    заказы = _заказы(
+        состояние="reserved", резерв={"asset_ids": ["111"]},
+    )
+    инвентарь = _инвентарь("222")
+    карта = {"asset_to_unit": {"111": резерв.единицы[0], "222": "z-unit-available"}}
+    исходные_байты = база.read_bytes()
+
+    отчет = сверить_склад_со_sqlite_snapshot(заказы, инвентарь, карта, база)
+
+    assert отчет.проверено is True
+    assert отчет.сопоставлено_единиц == 2
+    assert отчет.совпало_резервов == 1
+    assert отчет.расхождений == 0
+    assert "товарная_идентичность_не_подтверждена" in отчет.препятствия
+    assert база.read_bytes() == исходные_байты
+    assert "order-secret-123" not in repr(отчет)
+    assert "111" not in repr(отчет)
+
+
+def test_readonly_mapping_rejects_duplicate_or_missing_asset_unit_links(tmp_path):
+    база = tmp_path / "trading.sqlite3"
+    склад = SQLiteТорговоеХранилище(база)
+    склад.добавить_единицы("steam-set", ("unit-1", "unit-2"))
+    заказы = _заказы(состояние="completed")
+    инвентарь = _инвентарь("111", "222")
+
+    отчет = сверить_склад_со_sqlite_snapshot(
+        заказы, инвентарь, {"asset_to_unit": {"111": "unit-1", "222": "unit-1"}}, база,
+    )
+
+    assert отчет.проверено is True
+    assert отчет.расхождений > 0
+    assert "mapping_asset_unit_не_является_взаимно_однозначным" in отчет.препятствия
+
+
+def test_readonly_mapping_requires_a_link_for_every_legacy_inventory_asset(tmp_path):
+    база = tmp_path / "trading.sqlite3"
+    склад = SQLiteТорговоеХранилище(база)
+    склад.добавить_единицы("steam-set", ("unit-1", "unit-2"))
+
+    отчет = сверить_склад_со_sqlite_snapshot(
+        _заказы(состояние="completed"), _инвентарь("111", "222"),
+        {"asset_to_unit": {"111": "unit-1"}}, база,
+    )
+
+    assert отчет.проверено is True
+    assert "legacy_asset_id_без_mapping" in отчет.препятствия
+
+
+def test_readonly_mapping_detects_different_reservation_unit_composition(tmp_path):
+    база = tmp_path / "trading.sqlite3"
+    склад = SQLiteТорговоеХранилище(база)
+    склад.добавить_единицы("steam-set", ("a-unit-reserved", "z-unit-available"))
+    резерв = склад.создать(
+        Заказ("FunPay", "order-secret-123", "steam-set", 1,
+              СостояниеЗаказа.ОПЛАЧЕН, "migration-check:order-secret-123"),
+        1,
+    )
+    with sqlite3.connect(база) as соединение:
+        соединение.execute(
+            "UPDATE reservation_units SET unit_id='z-unit-available' WHERE unit_id=?",
+            (резерв.единицы[0],),
+        )
+
+    отчет = сверить_склад_со_sqlite_snapshot(
+        _заказы(состояние="reserved", резерв={"asset_ids": ["111"]}),
+        _инвентарь("222"),
+        {"asset_to_unit": {"111": резерв.единицы[0], "222": "z-unit-available"}},
+        база,
+    )
+
+    assert отчет.проверено is True
+    assert отчет.расхождений > 0
+    assert "состав_резерва_по_unit_id_расходится" in отчет.препятствия
+
+
+def test_readonly_mapping_rejects_sqlite_database_with_wal_sidecar(tmp_path):
+    база = tmp_path / "trading.sqlite3"
+    склад = SQLiteТорговоеХранилище(база)
+    склад.добавить_единицы("steam-set", ("unit-1",))
+    (tmp_path / "trading.sqlite3-wal").write_bytes(b"not-a-checkpointed-snapshot")
+
+    отчет = сверить_склад_со_sqlite_snapshot(
+        _заказы(), _инвентарь("111"), {"asset_to_unit": {"111": "unit-1"}}, база,
+    )
+
+    assert отчет.проверено is False
+    assert "sqlite_snapshot_содержит_wal_или_shm" in отчет.препятствия
+
+
+def test_readonly_mapping_allows_mirrored_consumed_tombstone(tmp_path):
+    база = tmp_path / "trading.sqlite3"
+    склад = SQLiteТорговоеХранилище(база)
+    склад.добавить_единицы("steam-set", ("consumed-unit",))
+    with sqlite3.connect(база) as соединение:
+        соединение.execute(
+            """INSERT INTO orders(platform, order_id, product_id, quantity, state, idempotency_key)
+               VALUES ('FunPay', 'order-secret-123', 'steam-set', 1, 'completed', 'test:consumed')"""
+        )
+        соединение.execute(
+            """UPDATE inventory_units SET state='consumed', order_platform='FunPay',
+               order_id='order-secret-123' WHERE unit_id='consumed-unit'"""
+        )
+    заказы = _заказы(состояние="completed", consumed_asset_ids=["333"])
+    заказы["consumed_asset_ids"] = ["333"]
+
+    отчет = сверить_склад_со_sqlite_snapshot(
+        заказы, _инвентарь(), {"asset_to_unit": {"333": "consumed-unit"}}, база,
+    )
+
+    assert отчет.сопоставлено_единиц == 1
+    assert отчет.расхождений == 0
+
+
+def test_cli_accepts_explicit_sqlite_snapshot_and_mapping_without_writing(tmp_path, monkeypatch, capsys):
+    from scripts.audit_legacy_migration import main
+
+    база = tmp_path / "trading.sqlite3"
+    склад = SQLiteТорговоеХранилище(база)
+    склад.добавить_единицы("steam-set", ("a-unit-reserved", "z-unit-available"))
+    склад.создать(
+        Заказ("FunPay", "order-secret-123", "steam-set", 1,
+              СостояниеЗаказа.ОПЛАЧЕН, "migration-check:order-secret-123"),
+        1,
+    )
+    файлы = {
+        "orders": _заказы(состояние="reserved", резерв={"asset_ids": ["111"]}),
+        "inventory": _инвентарь("222"),
+        "mapping": {"asset_to_unit": {"111": "a-unit-reserved", "222": "z-unit-available"}},
+    }
+    paths = {name: tmp_path / f"{name}.json" for name in файлы}
+    for name, value in файлы.items():
+        paths[name].write_text(json.dumps(value), encoding="utf-8")
+    before = {path: path.read_bytes() for path in [база, *paths.values()]}
+    monkeypatch.setattr(sys, "argv", [
+        "audit", "--orders", str(paths["orders"]), "--inventory", str(paths["inventory"]),
+        "--sqlite-snapshot", str(база), "--asset-unit-map", str(paths["mapping"]),
+    ])
+
+    assert main() == 0
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    comparison = report["сверка_sqlite"]
+    assert comparison["проверено"] is True
+    assert comparison["совпало_заказов"] == 1
+    assert comparison["сопоставлено_единиц"] == 2
+    assert comparison["совпало_резервов"] == 1
+    assert comparison["расхождений"] == 0
+    assert "order-secret-123" not in output
+    assert "a-unit-reserved" not in output
+    assert {path: path.read_bytes() for path in before} == before
+
+
+def test_cli_requires_sqlite_snapshot_and_mapping_together(tmp_path, monkeypatch, capsys):
+    from scripts.audit_legacy_migration import main
+
+    orders = tmp_path / "orders.json"
+    inventory = tmp_path / "inventory.json"
+    orders.write_text(json.dumps(_заказы()), encoding="utf-8")
+    inventory.write_text(json.dumps(_инвентарь()), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "audit", "--orders", str(orders), "--inventory", str(inventory),
+        "--sqlite-snapshot", str(tmp_path / "missing.sqlite3"),
+    ])
+
+    assert main() == 2
+    result = capsys.readouterr()
+    assert "нужно задавать вместе" in result.err
+    assert str(tmp_path) not in result.err

@@ -42,10 +42,22 @@ def test_rejects_blocked_duplicate_and_missing_dependency():
         registry.зарегистрировать(manifest(название="other", зависимости=("missing",)))
 
 
-@pytest.mark.parametrize("право", ["secrets.read", "financial.write", "marketplace.write"])
+@pytest.mark.parametrize(
+    "право", ["secrets.read", "financial.write", "marketplace.write", "payments.write"],
+)
 def test_rejects_sensitive_permissions_by_default(право):
     with pytest.raises(ОшибкаМодуля):
         РеестрМодулей().зарегистрировать(manifest(права=(право,)))
+
+
+@pytest.mark.parametrize(
+    "право", ["secrets.read", "financial.write", "marketplace.write", "payments.write"],
+)
+def test_sensitive_permissions_cannot_be_enabled_by_registry_allowlist(право):
+    registry = РеестрМодулей(разрешенные_права=frozenset({право}))
+
+    with pytest.raises(ОшибкаМодуля, match="опасные права"):
+        registry.зарегистрировать(manifest(права=(право,)))
 
 
 @pytest.mark.parametrize("право", ["inventory.raw-write", "secrets.export", "unknown.permission"])
@@ -64,6 +76,18 @@ def test_accepts_explicitly_allowed_extension_permission():
     registry = РеестрМодулей(разрешенные_права=frozenset({"custom.read"}))
     registry.зарегистрировать(manifest(права=("custom.read",)))
     assert registry.получить("catalog").права == ("custom.read",)
+
+
+def test_registry_copies_mutable_permission_allowlist_at_construction():
+    permissions = {"custom.read"}
+    registry = РеестрМодулей(разрешенные_права=permissions)
+    registry.зарегистрировать(manifest(права=("custom.read",)))
+
+    permissions.add("unexpected.write")
+    with pytest.raises(ОшибкаМодуля, match="неподдерживаемые права"):
+        registry.зарегистрировать(
+            manifest(название="unexpected", права=("unexpected.write",)),
+        )
 
 
 def test_invalid_checksum_is_rejected():

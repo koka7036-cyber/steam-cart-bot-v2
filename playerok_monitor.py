@@ -174,7 +174,7 @@ class PlayerokMonitor:
             with lock:
                 snapshots = [
                     record for record in load_orders(path, migrate=False)["orders"].values()
-                    if (
+                    if record.get("core_snapshot_sync_pending") is True or (
                         record["platform_status"] in {"paid", "pending"}
                         and record["fulfillment_status"] in {"awaiting_trade_url", "needs_review", "manual_review"}
                     ) or (
@@ -195,6 +195,13 @@ class PlayerokMonitor:
             deal_id = snapshot["deal_id"]
             # Only a valid no-op or a successful write permits the list fallback.
             blocked_ids.add(deal_id)
+            if snapshot.get("core_snapshot_sync_pending") is True:
+                relay_error = self._relay_recovered_snapshot(snapshot, path, lock)
+                if relay_error is not None:
+                    issue = relay_error
+                    continue
+                blocked_ids.discard(deal_id)
+                continue
             try:
                 with lock:
                     before_get = path.stat()
@@ -266,11 +273,52 @@ class PlayerokMonitor:
                     if current["fulfillment_status"] not in {"needs_review", "manual_review"}:
                         current["fulfillment_status"] = target
                     current["updated_at"] = int(time.time())
+                    current["core_snapshot_sync_pending"] = True
                     save_orders(ledger, path)
+                    recovered_snapshot = dict(current)
             except (OSError, ValueError):
                 return "RecoveryLedgerUpdateFailed"
+            relay_error = self._relay_recovered_snapshot(recovered_snapshot, path, lock)
+            if relay_error is not None:
+                issue = relay_error
+                continue
             blocked_ids.discard(deal_id)
         return issue
+
+    def _relay_recovered_snapshot(self, snapshot: dict, path: Path, lock: RLock) -> str | None:
+        """Durably relay a recovered status into the core before clearing its outbox marker."""
+        event = {
+            "event_type": "DEAL_STATUS_CHANGED",
+            "deal_id": snapshot["deal_id"],
+            "status": snapshot["platform_status"],
+            "item_id": snapshot.get("item_id"),
+            "sets": snapshot.get("sets"),
+            "is_recovery_sync": True,
+        }
+        try:
+            if self._on_event(event) is False:
+                return "RecoveryEventProcessingFailed"
+        except Exception:
+            return "RecoveryEventProcessingFailed"
+
+        try:
+            with lock:
+                ledger = load_orders(path, migrate=False)
+                current = ledger["orders"].get(snapshot["deal_id"])
+                if (
+                    not isinstance(current, dict)
+                    or current.get("core_snapshot_sync_pending") is not True
+                    or current.get("platform_status") != snapshot.get("platform_status")
+                    or current.get("item_id") != snapshot.get("item_id")
+                    or current.get("sets") != snapshot.get("sets")
+                ):
+                    return "RecoveryRecordChanged"
+                current["core_snapshot_sync_pending"] = False
+                current["updated_at"] = int(time.time())
+                save_orders(ledger, path)
+        except (OSError, ValueError):
+            return "RecoveryLedgerUpdateFailed"
+        return None
 
     async def _sync_open_deals(
         self, account: Any, blocked_ids: AbstractSet[str] = frozenset(),

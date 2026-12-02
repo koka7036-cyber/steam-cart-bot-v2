@@ -133,6 +133,18 @@ class ВыдаваемыйМатериал:
     материал: str | bytes = field(repr=False)
 
 
+@dataclass(frozen=True)
+class ОтчётКлючейВосстановления:
+    """Безопасная сводка доступности версий без проверки или раскрытия материала."""
+
+    требуемые_версии: tuple[str, ...]
+    отсутствующие_версии: tuple[str, ...]
+
+    @property
+    def готово(self) -> bool:
+        return not self.отсутствующие_версии
+
+
 class ЗашифрованноеХранилищеВыдачи:
     """AEAD vault: ключи передаются снаружи, склад хранит только UUID и ciphertext."""
 
@@ -166,6 +178,65 @@ class ЗашифрованноеХранилищеВыдачи:
         self._ключи = keys
         self._текущий_ключ_id = текущий_ключ_id
         self._проверить_доступ = проверить_доступ
+
+    def проверить_ключи_для_восстановления(self) -> ОтчётКлючейВосстановления:
+        """Сверить key ID SQLite-копии с внешним keyring без расшифрования."""
+        try:
+            required = self._хранилище.версии_ключей_защищённых_поставок()
+        except Exception:
+            raise ОшибкаХранилищаВыдачи(
+                "Не удалось проверить версии ключей защищённого склада"
+            ) from None
+        missing = tuple(key_id for key_id in required if key_id not in self._ключи)
+        return ОтчётКлючейВосстановления(required, missing)
+
+    def проверить_криптографическую_целостность_поставки(
+        self, поставщик_id: str, заказ_поставщика_id: str,
+    ) -> int:
+        """Проверить AEAD и keyed HMAC, не возвращая содержимое и не меняя выдачу."""
+        try:
+            receipt = self._хранилище.получить_метаданные_защищённой_поставки(
+                поставщик_id, заказ_поставщика_id,
+            )
+            if (
+                receipt is None or receipt.ключ_id is None
+                or receipt.material_hmac is None or receipt.количество <= 0
+            ):
+                raise ОшибкаХранилищаВыдачи("Защищённая поставка не найдена")
+            master_key = self._ключи.get(receipt.ключ_id)
+            if master_key is None:
+                raise ОшибкаХранилищаВыдачи("Ключ версии недоступен")
+            encryption_key, hmac_key = self._derive(master_key, receipt.ключ_id)
+            records = self._хранилище.получить_зашифрованные_единицы_поставки(
+                поставщик_id, заказ_поставщика_id,
+            )
+            if len(records) != receipt.количество:
+                raise ОшибкаХранилищаВыдачи("Состав поставки не совпадает с квитанцией")
+            materials: list[str | bytes] = []
+            for record in records:
+                if record.ключ_id != receipt.ключ_id or record.товар_id != receipt.товар_id:
+                    raise ОшибкаХранилищаВыдачи("Метаданные единиц поставки расходятся")
+                aad = self._aad(
+                    record.поставщик_id, record.заказ_поставщика_id,
+                    record.товар_id, record.единица_id,
+                )
+                try:
+                    packed = AESGCM(encryption_key).decrypt(
+                        record.nonce, record.ciphertext, aad,
+                    )
+                except (InvalidTag, ValueError):
+                    raise ОшибкаХранилищаВыдачи("Целостность не подтверждена") from None
+                materials.append(self._unpack(packed))
+            actual_hmac = self._digest(hmac_key, materials)
+            if not hmac.compare_digest(receipt.material_hmac, actual_hmac):
+                raise ОшибкаХранилищаВыдачи("Квитанция поставки не совпадает с содержимым")
+            return len(materials)
+        except ОшибкаХранилищаВыдачи:
+            raise
+        except Exception:
+            raise ОшибкаХранилищаВыдачи(
+                "Не удалось проверить целостность защищённой поставки",
+            ) from None
 
     def импортировать_поставку(
         self,

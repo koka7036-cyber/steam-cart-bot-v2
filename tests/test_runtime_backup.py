@@ -84,6 +84,39 @@ def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
     assert recovered.проверить_целостность().здорово is True
 
 
+def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp_path):
+    database_path = tmp_path / "active-trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+    anchor = sqlite3.connect(database_path)
+    anchor.execute("BEGIN")
+    anchor.execute("SELECT COUNT(*) FROM inventory_units").fetchone()
+    try:
+        store.добавить_единицы("steam-set", ("online-unit-1", "online-unit-2"))
+        order = Заказ(
+            "FakeMarket", "online-backup-order", "steam-set", 1,
+            СостояниеЗаказа.ОПЛАЧЕН, "online-backup:key",
+        )
+        reserve = store.создать(order, 1)
+        wal_path = database_path.with_name(database_path.name + "-wal")
+        assert wal_path.exists() and wal_path.stat().st_size > 0
+
+        backup_file = tmp_path / "online-trading.scbkp"
+        restored_dir = tmp_path / "online-restored"
+        created = backup.create_sqlite_backup(database_path, backup_file, PASSPHRASE)
+        assert created["files"] == 1
+        assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1
+        backup.restore_backup(backup_file, restored_dir, PASSPHRASE)
+
+        restored = SQLiteТорговоеХранилище(restored_dir / "trading.sqlite3")
+        assert restored.получить(reserve.идентификатор) == reserve
+        assert restored.свободные_единицы("steam-set") == ("online-unit-2",)
+        assert restored.проверить_целостность().здорово is True
+    finally:
+        anchor.close()
+
+
 def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path):
     runtime = tmp_path / "runtime-with-corrupt-database"
     runtime.mkdir()
@@ -346,3 +379,32 @@ def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_pat
         "create", "--data-dir", str(_make_runtime(tmp_path)),
         "--output", str(tmp_path / "portable.scbkp"),
     ]) == 1
+
+
+def test_cli_sqlite_backup_requires_explicit_confirmation_before_prompting(monkeypatch, tmp_path):
+    database_path = tmp_path / "trading.sqlite3"
+    SQLiteТорговоеХранилище(database_path)
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
+
+    assert backup.main([
+        "create-sqlite", "--database", str(database_path),
+        "--output", str(tmp_path / "trading.scbkp"),
+    ]) == 1
+
+
+def test_cli_creates_encrypted_online_sqlite_snapshot_in_russian(monkeypatch, tmp_path, capsys):
+    database_path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-set", ("online-cli-unit",))
+    backup_file = tmp_path / "trading.scbkp"
+    answers = iter((PASSPHRASE, PASSPHRASE))
+    monkeypatch.setattr(backup, "getpass", lambda *_args: next(answers))
+
+    result = backup.main([
+        "create-sqlite", "--database", str(database_path),
+        "--output", str(backup_file), "--online-confirmed",
+    ])
+
+    assert result == 0
+    assert "Создана зашифрованная SQLite-копия" in capsys.readouterr().out
+    assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1

@@ -39,7 +39,11 @@ $ApplicationFiles = @(
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/sqlite_trading_store.py',
     'services/sqlite_task_queue.py', 'services/playerok_inbox_consumer.py',
+    'services/playerok_inbox_worker.py',
     'services/steam_account_service.py', 'services/steam_offer_service.py', 'services/steam_service.py',
+    'services/steam_trade_transport.py',
+    'services/steam_trade_adapter.py',
+    'services/steam_trade_response.py',
     'steam_accounts.py', 'steam_asf.py', 'steam_inventory.py', 'stock_model.py',
     'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py',
     'supplier_littlefox_http.py', 'supplier_model.py',
@@ -54,11 +58,13 @@ $DeploymentFiles = @($ApplicationFiles + @(
             'requirements.txt', 'requirements-playerok.txt',
             'configure_playerok.bat', 'configure_playerok.ps1',
             'install_autostart.ps1', 'setup_windows.ps1',
+            'requirements-runtime-lock.txt',
             'toggle_autostart_task.ps1', 'repair_updater.bat'
 ))
 
 $RequiredDeploymentFiles = @($ApplicationFiles + @(
     'docs/RUNTIME_BACKUP_RESTORE.md',
+    'requirements-runtime-lock.txt',
     'start.bat', 'run_bot.ps1', 'update_bot.ps1'
 ))
 

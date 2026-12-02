@@ -51,3 +51,12 @@
 - [x] Добавить документацию о режиме чтения, запрете импорта, проверке инцидента и будущем миграционном gate.
 - [x] Запустить focused tests (35 passed), полную регрессию (1 825 passed, 2 skipped; покрытие 90%), compileall, targeted pyflakes, проверки репозитория и `git diff --check`.
 - [x] Зафиксировать отдельным коммитом и отправить рабочую ветку `feat/sqlite-migration-preflight`; Draft PR #135 открыт в интеграционную ветку. GitHub Actions run `46494929324` для HEAD `0ca2ff99cba61429f0c37d1b85bc03b308f54178` завершился успешно: Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke.
+
+### Последующий этап: read-only сверка с SQLite-копией
+
+На текущем integration head расширен исходный диагностический план без импорта: оператор передаёт закрытую SQLite-копию и отдельный `asset_to_unit` JSON. Проверка агрегированно сравнивает FunPay order IDs, известные asset/unit IDs, состояния единиц, состав резервов и базовые SQLite integrity/FK проверки. Она не доказывает товарную идентичность, production source of truth или готовность к cutover.
+
+- [x] Отвергать непарное использование `--sqlite-snapshot`/`--asset-unit-map`, WAL/SHM, неподдерживаемые структуры и повторные ссылки на unit.
+- [x] Проверить read-only поведение, несовпадение резервного состава, отсутствующий mapping, зеркальные consumed tombstones и отсутствие чувствительных ID в отчёте.
+- [x] Запустить focused tests (**43 passed**), полную регрессию Python 3.12 (**2 081 passed, 2 skipped**), compileall и целевой pyflakes.
+- [x] Объединить PR #192 в integration коммитом `69983f2567b7e53d438492ac5e7f4889e1ffbcd2`; post-merge Python 3.11/3.12, PowerShell, Playerok smoke, CodeQL и Dependency Review прошли.

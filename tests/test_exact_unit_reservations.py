@@ -1,0 +1,191 @@
+"""Тесты точного атомарного резерва для наборов из нескольких SKU."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import sqlite3
+
+import pytest
+
+from services.sqlite_trading_store import (
+    КонфликтРезервирования,
+    НедостаточноЕдиниц,
+    SQLiteТорговоеХранилище,
+)
+from services.trading_core import Заказ, СостояниеЗаказа
+
+
+def _заказ(
+    order_id: str,
+    *,
+    product_id: str = "steam-card-set",
+    quantity: int = 1,
+    state=СостояниеЗаказа.ОПЛАЧЕН,
+):
+    return Заказ("FunPay", order_id, product_id, quantity, state, f"FunPay:{order_id}")
+
+
+@pytest.mark.parametrize(("sets", "cards_per_set"), [(1, 5), (5, 5)])
+def test_exact_reservation_tracks_order_sets_separately_from_asset_units(
+    tmp_path, sets, cards_per_set,
+):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    unit_ids = tuple(f"steam-card:v1:76561198000000001:{index}" for index in range(sets * cards_per_set))
+    for card_type in range(cards_per_set):
+        store.добавить_единицы(
+            f"game-card-{card_type}",
+            unit_ids[card_type::cards_per_set],
+        )
+
+    reserve = store.зарезервировать_точные_единицы(
+        _заказ(f"set-order-{sets}", quantity=sets),
+        f"reserve-{sets}",
+        unit_ids,
+    )
+
+    assert reserve.единицы == unit_ids
+    assert len(reserve.единицы) == sets * cards_per_set
+    assert store.получить_заказ("FunPay", f"set-order-{sets}").количество == sets
+    for card_type in range(cards_per_set):
+        assert store.свободные_единицы(f"game-card-{card_type}") == ()
+    assert store.проверить_целостность().здорово
+
+
+def test_exact_reservation_replay_requires_the_same_ordered_unit_list(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    unit_ids = ("card-a", "card-b", "card-c", "card-d", "card-e")
+    store.добавить_единицы("card-type", unit_ids + ("other-card",))
+
+    original = store.зарезервировать_точные_единицы(_заказ("order-1"), "reserve-1", unit_ids)
+    replay = store.зарезервировать_точные_единицы(_заказ("order-1"), "unused-id", unit_ids)
+
+    assert replay == original
+    with pytest.raises(КонфликтРезервирования):
+        store.зарезервировать_точные_единицы(
+            _заказ("order-1"), "reserve-2", (*unit_ids[:-1], "other-card")
+        )
+    assert store.свободные_единицы("card-type") == ("other-card",)
+    assert store.проверить_целостность().здорово
+
+
+@pytest.mark.parametrize(
+    "unit_ids",
+    [
+        ("card-a", "card-a"),
+        ("card-a", "missing-card"),
+    ],
+)
+def test_invalid_exact_unit_list_leaves_order_and_inventory_unchanged(tmp_path, unit_ids):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.добавить_единицы("card-a-sku", ["card-a"])
+
+    with pytest.raises((ValueError, КонфликтРезервирования, НедостаточноЕдиниц)):
+        store.зарезервировать_точные_единицы(_заказ("order-1"), "reserve-1", unit_ids)
+
+    assert store.получить_заказ("FunPay", "order-1") is None
+    assert store.получить_резерв("reserve-1") is None
+    assert store.свободные_единицы("card-a-sku") == ("card-a",)
+    assert store.проверить_целостность().здорово
+
+
+def test_exact_reservation_cannot_reuse_unit_reserved_by_another_order(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.добавить_единицы("card-sku", ["card-a", "card-b"])
+    store.зарезервировать_точные_единицы(_заказ("order-1"), "reserve-1", ("card-a",))
+
+    with pytest.raises(НедостаточноЕдиниц):
+        store.зарезервировать_точные_единицы(_заказ("order-2"), "reserve-2", ("card-a",))
+
+    assert store.получить_заказ("FunPay", "order-2") is None
+    assert store.свободные_единицы("card-sku") == ("card-b",)
+    assert store.проверить_целостность().здорово
+
+
+def test_exact_reservation_cannot_be_replayed_through_sku_quantity_api(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    unit_ids = tuple(f"card-{index}" for index in range(5))
+    store.добавить_единицы("card-sku", unit_ids + ("extra",))
+    store.зарезервировать_точные_единицы(_заказ("order-1"), "reserve-1", unit_ids)
+
+    with pytest.raises(КонфликтРезервирования):
+        store.зарезервировать(_заказ("order-1"), "reserve-2", 1)
+
+    assert store.свободные_единицы("card-sku") == ("extra",)
+
+
+def test_exact_reservations_cannot_allocate_overlapping_units_concurrently(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    units = tuple(f"card-{index}" for index in range(5))
+    store.добавить_единицы("card-sku", units)
+
+    def reserve(order_id):
+        try:
+            return store.зарезервировать_точные_единицы(
+                _заказ(order_id), f"reserve-{order_id}", units
+            )
+        except НедостаточноЕдиниц:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(reserve, ("order-1", "order-2")))
+
+    successful = [item for item in results if item is not None]
+    assert len(successful) == 1
+    assert successful[0].единицы == units
+    assert store.проверить_целостность().здорово
+
+
+def test_exact_reservation_audit_does_not_store_asset_identifiers(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    unit_ids = tuple(f"steam-card:v1:76561198000000001:{index}" for index in range(1, 6))
+    store.добавить_единицы("card-sku", unit_ids)
+    store.зарезервировать_точные_единицы(_заказ("order-1"), "reserve-1", unit_ids)
+
+    with sqlite3.connect(path) as connection:
+        details = connection.execute(
+            "SELECT details_json FROM audit_log WHERE order_id = 'order-1'"
+        ).fetchone()[0]
+        reservation_unit_count = connection.execute(
+            "SELECT unit_count FROM reservations WHERE reservation_id = 'reserve-1'"
+        ).fetchone()[0]
+
+    assert json.loads(details) == {"product_id": "steam-card-set", "quantity": 1, "unit_count": 5}
+    assert reservation_unit_count == 5
+    assert all(unit_id not in details for unit_id in unit_ids)
+
+
+def test_schema_v9_migration_preserves_existing_reservation_unit_count(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["asset-1", "asset-2", "asset-3"])
+    reservation = store.зарезервировать(
+        _заказ("legacy-order", product_id="steam-set", quantity=2), "legacy-reserve", 2
+    )
+
+    with sqlite3.connect(path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(reservations)")}
+        if "unit_count" in columns:
+            connection.execute("ALTER TABLE reservations DROP COLUMN unit_count")
+        connection.execute("PRAGMA user_version = 9")
+
+    migrated = SQLiteТорговоеХранилище(path)
+
+    assert migrated.версия_схемы() == 10
+    assert migrated.получить_резерв("legacy-reserve") == reservation
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT unit_count FROM reservations WHERE reservation_id = 'legacy-reserve'"
+        ).fetchone()[0] == 2
+    assert migrated.проверить_целостность().здорово
+
+
+def test_unpaid_order_cannot_use_exact_unit_reservation(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store.добавить_единицы("card-sku", ["card-a"])
+    unpaid = _заказ("order-1", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
+
+    with pytest.raises(КонфликтРезервирования):
+        store.зарезервировать_точные_единицы(unpaid, "reserve-1", ("card-a",))
+
+    assert store.получить_заказ("FunPay", "order-1") is None
+    assert store.свободные_единицы("card-sku") == ("card-a",)

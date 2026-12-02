@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+from html.parser import HTMLParser
 import json
 import os
 import threading
@@ -15,6 +16,27 @@ from system_status import СнимокСостояния
 
 
 _TOKEN_MIN_LENGTH = 32
+_MAX_SUPPLIER_COMPARISON_CHARS = 3500
+
+
+class _ТекстовыйРендерер(HTMLParser):
+    """Преобразовать доверенный HTML-предпросмотр в безопасный обычный текст."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _только_текст(value: str) -> str:
+    parser = _ТекстовыйРендерер()
+    parser.feed(value)
+    parser.close()
+    return "".join(parser.parts)
+
+
 _HTML = """<!doctype html>
 <html lang="ru">
 <head>
@@ -57,6 +79,12 @@ _HTML = """<!doctype html>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
     </div>
+    <h2>Поставщики</h2>
+    <div class="card">
+      <p>Сравнение цен и наличия в режиме DRY RUN. Закупки и импорт не выполняются.</p>
+      <button id="показать-сравнение" type="button">Показать сравнение</button>
+      <pre id="сравнение-поставщиков">Сравнение ещё не загружено.</pre>
+    </div>
     <h2>Подключаемые модули</h2>
     <div class="card">
       <p id="статус-модулей">Список модулей не загружен.</p>
@@ -72,6 +100,8 @@ const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
 const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
+const comparisonButton = document.querySelector('#показать-сравнение');
+const comparison = document.querySelector('#сравнение-поставщиков');
 tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
 
@@ -145,6 +175,27 @@ form.addEventListener('submit', async (event) => {
     message.textContent = 'Не удалось подключиться к локальной панели.';
   }
 });
+
+comparisonButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  comparison.textContent = 'Загружаю сравнение…';
+  try {
+    const response = await fetch('/api/suppliers/compare', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      comparison.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Сравнение поставщиков временно недоступно.';
+      return;
+    }
+    const data = await response.json();
+    comparison.textContent = data.текст;
+  } catch {
+    comparison.textContent = 'Не удалось получить сравнение поставщиков.';
+  }
+});
 """
 
 
@@ -153,6 +204,7 @@ def создать_сервер(
     токен: str,
     *,
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
+    поставщик_сравнения: Callable[[], str] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -167,6 +219,8 @@ def создать_сервер(
         raise ValueError("Токен веб-панели должен состоять из ASCII-букв, цифр и символов -._~")
     if not callable(поставщик_снимка):
         raise ValueError("Для веб-панели нужен источник состояния")
+    if поставщик_сравнения is not None and not callable(поставщик_сравнения):
+        raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -229,6 +283,32 @@ def создать_сервер(
                 return
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path == "/api/suppliers/compare":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_сравнения is None:
+                    self._ответ(
+                        503,
+                        "Сравнение поставщиков временно недоступно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    preview = поставщик_сравнения()
+                    if not isinstance(preview, str) or len(preview) > _MAX_SUPPLIER_COMPARISON_CHARS:
+                        raise ValueError("Недопустимый предпросмотр")
+                    payload = {"текст": _только_текст(preview)}
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Сравнение поставщиков временно недоступно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path != "/api/status":
                 self._ответ(404, b"Not found", "text/plain; charset=utf-8")
@@ -306,6 +386,7 @@ def запустить_если_включена(
     поставщик_снимка: Callable[[], СнимокСостояния],
     *,
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
+    поставщик_сравнения: Callable[[], str] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -323,6 +404,7 @@ def запустить_если_включена(
         поставщик_снимка,
         token,
         поставщик_манифестов=поставщик_манифестов,
+        поставщик_сравнения=поставщик_сравнения,
         адрес="127.0.0.1",
         порт=port,
     )

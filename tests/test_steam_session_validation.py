@@ -43,28 +43,113 @@ def test_valid_saved_cookie_refreshes_timestamp(monkeypatch):
     assert saved[0][1]["timestamp"] > 1
 
 
+def test_saved_session_cookie_for_another_steam_profile_is_rejected_before_network(monkeypatch):
+    import bot
+
+    expected_id = "76561198000000001"
+    wrong_cookie = "76561198000000000%7C%7Csynthetic-token"
+    calls = []
+
+    class FakeWeb:
+        headers = {}
+
+        class Cookies:
+            @staticmethod
+            def set(*_args, **_kwargs):
+                return None
+
+        cookies = Cookies()
+
+        def get(self, *_args, **_kwargs):
+            calls.append("get")
+            return type("Response", (), {
+                "status_code": 200,
+                "url": "https://steamcommunity.com/my/profile",
+                "text": "g_rgProfileData = {}",
+            })()
+
+    monkeypatch.setattr(bot, "STEAM_ID", expected_id)
+    monkeypatch.setattr(bot.requests, "Session", FakeWeb)
+
+    assert bot._steam_session_cookie_is_valid(wrong_cookie) is False
+    assert calls == []
+
+
+def test_steam_session_cookie_profile_binding_accepts_matching_id_encodings(monkeypatch):
+    import bot
+
+    steam_id64 = "76561197960265729"
+    monkeypatch.setattr(bot, "STEAM_ID", steam_id64)
+
+    assert bot._steam_cookie_matches_configured_profile(f"{steam_id64}%7c%7csynthetic-token") is True
+    assert bot._steam_cookie_matches_configured_profile("1||synthetic-token") is True
+    assert bot._steam_cookie_matches_configured_profile("not-a-steam-id%7C%7Csynthetic-token") is False
+
+
+def test_new_auth_session_rejects_a_profile_id_mismatch_before_steam_guard(monkeypatch):
+    from unittest.mock import Mock
+
+    import bot
+
+    class FakeResponse:
+        def json(self):
+            return {"response": {
+                "publickey_mod": "11",
+                "publickey_exp": "3",
+                "timestamp": "1",
+                "client_id": "synthetic-client",
+                "request_id": "synthetic-request",
+                "steamid": "76561198000000000",
+            }}
+
+    twofa = Mock(return_value=(False, "synthetic 2FA path reached"))
+    finalize = Mock(return_value=("synthetic-cookie", None))
+    monkeypatch.setattr(bot, "STEAM_ID", "76561198000000001")
+    monkeypatch.setattr(bot, "STEAM_LOGIN", "synthetic-login")
+    monkeypatch.setattr(bot, "STEAM_PASSWORD", "synthetic-password")
+    monkeypatch.setattr(bot, "load_json", lambda *_args: {})
+    monkeypatch.setattr(bot.requests, "get", lambda *_args, **_kwargs: FakeResponse())
+    monkeypatch.setattr(bot.requests, "post", lambda *_args, **_kwargs: FakeResponse())
+    monkeypatch.setattr(bot.rsa, "encrypt", lambda *_args: b"synthetic-encrypted-password")
+    monkeypatch.setattr(bot, "получить_код_2фа_asf", twofa)
+    monkeypatch.setattr(bot, "_finalize_steam_web_session", finalize)
+
+    cookie, error = bot.get_steam_session(force_new=True)
+
+    assert cookie is None
+    assert "STEAM_ID" in error
+    twofa.assert_not_called()
+    finalize.assert_not_called()
+
+
 def test_asf_guard_error_response_is_not_echoed_to_caller(monkeypatch):
+    from unittest.mock import Mock
+
     import bot
 
     monkeypatch.setattr(bot, "load_json", lambda *_args: {})
     monkeypatch.setattr(bot, "STEAM_LOGIN", "test-login")
     monkeypatch.setattr(bot, "STEAM_PASSWORD", "test-password")
+    monkeypatch.setattr(bot, "STEAM_ID", "76561198000000000")
     monkeypatch.setattr(bot, "requests", type("Requests", (), {
         "get": staticmethod(lambda *_args, **_kwargs: type("Response", (), {
             "json": lambda self: {"response": {"publickey_mod": "11", "publickey_exp": "3", "timestamp": "1"}}
         })()),
         "post": staticmethod(lambda *_args, **_kwargs: type("Response", (), {
-            "json": lambda self: {"response": {"client_id": "client", "request_id": "request", "steamid": "1"}}
+            "json": lambda self: {"response": {"client_id": "client", "request_id": "request", "steamid": "76561198000000000"}}
         })()),
     }))
     monkeypatch.setattr(bot.rsa, "encrypt", lambda *_args: b"encrypted")
-    monkeypatch.setattr(bot, "получить_код_2фа_asf", lambda *_args: (False, "Steam Guard code=ASF_SECRET"))
+    monkeypatch.setattr(bot, "_steam_asf_bot_for_configured_session", lambda: "bound-asf-account")
+    get_code = Mock(return_value=(False, "Steam Guard code=ASF_SECRET"))
+    monkeypatch.setattr(bot, "получить_код_2фа_asf", get_code)
 
     cookie, error = bot.get_steam_session(force_new=True)
 
     assert cookie is None
     assert "ASF_SECRET" not in error
     assert error == "Не удалось получить код Steam Guard из ASF. Проверь состояние ASF и повтори авторизацию."
+    get_code.assert_called_once_with("bound-asf-account")
 
 
 def test_steam_password_is_not_used_if_telegram_cannot_delete_message(monkeypatch):

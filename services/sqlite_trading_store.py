@@ -31,7 +31,7 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 9
+_ВЕРСИЯ_СХЕМЫ = 10
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
@@ -513,6 +513,22 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 9")
                 version = 9
+            if version < 10:
+                reservation_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(reservations)")
+                }
+                if "unit_count" not in reservation_columns:
+                    connection.execute(
+                        """ALTER TABLE reservations ADD COLUMN unit_count INTEGER
+                           NOT NULL DEFAULT 0 CHECK (unit_count >= 0)"""
+                    )
+                # Значение 0 было допустимым только как временный default при
+                # добавлении столбца; реальные резервы всегда имеют quantity > 0.
+                connection.execute(
+                    "UPDATE reservations SET unit_count = quantity WHERE unit_count = 0"
+                )
+                connection.execute("PRAGMA user_version = 10")
+                version = 10
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -537,6 +553,13 @@ class SQLiteТорговоеХранилище:
                 if not required_tables.issubset(tables):
                     raise ОшибкаТорговогоХранилища(
                         "Схема торгового хранилища неполная; автоматическое исправление запрещено"
+                    )
+                reservation_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(reservations)")
+                }
+                if "unit_count" not in reservation_columns:
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема резерва не содержит числа физических единиц"
                     )
                 event_columns = {
                     row["name"]
@@ -903,6 +926,18 @@ class SQLiteТорговоеХранилище:
             row["product_id"], row["quantity"], row["delivery_key_id"],
             bytes(row["delivery_hmac"]) if row["delivery_hmac"] is not None else None,
         )
+
+    def версии_ключей_защищённых_поставок(self) -> tuple[str, ...]:
+        """Вернуть только ID версий, на которые ссылаются receipt или ciphertext."""
+        with self._транзакция() as connection:
+            rows = connection.execute(
+                """SELECT key_id AS key_id FROM supplier_delivery_materials
+                   UNION
+                   SELECT delivery_key_id AS key_id FROM supplier_inventory_imports
+                   WHERE delivery_key_id IS NOT NULL
+                   ORDER BY key_id""",
+            ).fetchall()
+        return tuple(row["key_id"] for row in rows)
 
     def записать_аудит_доступа_к_материалу(
         self, резерв_id: str, actor: str, *, разрешён: bool,
@@ -1283,7 +1318,7 @@ class SQLiteТорговоеХранилище:
 
         with self._транзакция(запись=True) as connection:
             existing = connection.execute(
-                """SELECT r.reservation_id, r.product_id, r.quantity, r.state
+                """SELECT r.reservation_id, r.product_id, r.quantity, r.unit_count, r.state
                    FROM reservations r
                    WHERE r.order_platform = ? AND r.order_id = ?""",
                 (заказ.площадка, заказ.идентификатор),
@@ -1292,6 +1327,7 @@ class SQLiteТорговоеХранилище:
                 if (
                     existing["product_id"] != заказ.товар_id
                     or existing["quantity"] != количество_единиц
+                    or existing["unit_count"] != количество_единиц
                     or existing["state"] != "reserved"
                 ):
                     raise КонфликтРезервирования(
@@ -1333,9 +1369,13 @@ class SQLiteТорговоеХранилище:
             try:
                 connection.execute(
                     """INSERT INTO reservations(
-                           reservation_id, order_platform, order_id, product_id, quantity, state
-                       ) VALUES (?, ?, ?, ?, ?, 'reserved')""",
-                    (reservation_id, заказ.площадка, заказ.идентификатор, заказ.товар_id, количество_единиц),
+                           reservation_id, order_platform, order_id, product_id,
+                           quantity, state, unit_count
+                       ) VALUES (?, ?, ?, ?, ?, 'reserved', ?)""",
+                    (
+                        reservation_id, заказ.площадка, заказ.идентификатор,
+                        заказ.товар_id, количество_единиц, количество_единиц,
+                    ),
                 )
             except sqlite3.IntegrityError as exc:
                 raise КонфликтРезервирования("Идентификатор резерва уже использован") from exc
@@ -1359,6 +1399,134 @@ class SQLiteТорговоеХранилище:
                 заказ.идентификатор,
                 "reservation_created",
                 {"product_id": заказ.товар_id, "quantity": количество_единиц},
+            )
+            return self._собрать_резерв(connection, reservation_id)
+
+    def зарезервировать_точные_единицы(
+        self,
+        заказ: Заказ,
+        резерв_id: str,
+        unit_ids: Iterable[str],
+    ) -> Резерв:
+        """Атомарно закрепить конкретные складские ID для составного заказа."""
+        if not isinstance(заказ, Заказ):
+            raise ValueError("Требуется нормализованный заказ")
+        _идентификатор(заказ.площадка, "Площадка заказа")
+        _идентификатор(заказ.идентификатор, "Идентификатор заказа")
+        _идентификатор(заказ.товар_id, "Идентификатор товара")
+        _идентификатор(заказ.ключ_идемпотентности, "Ключ идемпотентности", maximum=512)
+        reservation_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        if isinstance(unit_ids, (str, bytes)):
+            raise ValueError("Точные единицы резерва должны быть списком идентификаторов")
+        try:
+            iterator = iter(unit_ids)
+        except TypeError:
+            raise ValueError("Точные единицы резерва должны быть итерируемыми") from None
+        collected: list[str] = []
+        for unit_id in iterator:
+            if len(collected) >= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+                raise ValueError("Превышен лимит 10 000 единиц на один точный резерв")
+            collected.append(_идентификатор(unit_id, "Идентификатор складской единицы"))
+        if not collected:
+            raise ValueError("Нужно передать хотя бы одну точную складскую единицу")
+        unit_ids_tuple = tuple(collected)
+        if len(unit_ids_tuple) != len(set(unit_ids_tuple)):
+            raise КонфликтРезервирования("В точном резерве повторяется идентификатор единицы")
+        if заказ.состояние.value not in {"paid", "processing"}:
+            raise КонфликтРезервирования("Резервирование разрешено только после оплаты заказа")
+
+        with self._транзакция(запись=True) as connection:
+            existing = connection.execute(
+                """SELECT reservation_id, product_id, quantity, unit_count, state
+                   FROM reservations WHERE order_platform = ? AND order_id = ?""",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["product_id"] != заказ.товар_id
+                    or existing["quantity"] != заказ.количество
+                    or existing["state"] != "reserved"
+                ):
+                    raise КонфликтРезервирования(
+                        "Повторный заказ не совпадает с действующим резервом или резерв уже закрыт"
+                    )
+                saved_order = connection.execute(
+                    "SELECT idempotency_key FROM orders WHERE platform = ? AND order_id = ?",
+                    (заказ.площадка, заказ.идентификатор),
+                ).fetchone()
+                if saved_order is None or saved_order["idempotency_key"] != заказ.ключ_идемпотентности:
+                    raise КонфликтРезервирования("Ключ идемпотентности заказа изменился")
+                saved_reservation = self._собрать_резерв(connection, existing["reservation_id"])
+                if saved_reservation.единицы != unit_ids_tuple:
+                    raise КонфликтРезервирования(
+                        "Повторный точный резерв содержит другой список складских единиц"
+                    )
+                return saved_reservation
+
+            try:
+                connection.execute(
+                    """INSERT INTO orders(platform, order_id, product_id, quantity, state, idempotency_key)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (
+                        заказ.площадка, заказ.идентификатор, заказ.товар_id,
+                        заказ.количество, заказ.состояние.value, заказ.ключ_идемпотентности,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования("Заказ или ключ идемпотентности уже используется") from exc
+
+            for unit_id in unit_ids_tuple:
+                row = connection.execute(
+                    "SELECT state FROM inventory_units WHERE unit_id = ?", (unit_id,)
+                ).fetchone()
+                if row is None or row["state"] != "available":
+                    raise НедостаточноЕдиниц(
+                        "Одна или несколько точных складских единиц недоступны для резерва"
+                    )
+
+            try:
+                connection.execute(
+                    """INSERT INTO reservations(
+                           reservation_id, order_platform, order_id, product_id,
+                           quantity, state, unit_count
+                       ) VALUES (?, ?, ?, ?, ?, 'reserved', ?)""",
+                    (
+                        reservation_id, заказ.площадка, заказ.идентификатор,
+                        заказ.товар_id, заказ.количество, len(unit_ids_tuple),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования("Идентификатор резерва уже использован") from exc
+
+            for unit_id in unit_ids_tuple:
+                cursor = connection.execute(
+                    """UPDATE inventory_units SET state = 'reserved', reservation_id = ?,
+                           order_platform = ?, order_id = ?
+                       WHERE unit_id = ? AND state = 'available'""",
+                    (reservation_id, заказ.площадка, заказ.идентификатор, unit_id),
+                )
+                if cursor.rowcount != 1:
+                    raise НедостаточноЕдиниц(
+                        "Одна или несколько точных складских единиц недоступны для резерва"
+                    )
+            connection.execute(
+                "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
+                (СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value, заказ.площадка, заказ.идентификатор),
+            )
+            connection.executemany(
+                "INSERT INTO reservation_units(reservation_id, unit_id, ordinal) VALUES (?, ?, ?)",
+                ((reservation_id, unit_id, index) for index, unit_id in enumerate(unit_ids_tuple)),
+            )
+            self._аудит(
+                connection,
+                заказ.площадка,
+                заказ.идентификатор,
+                "reservation_created",
+                {
+                    "product_id": заказ.товар_id,
+                    "quantity": заказ.количество,
+                    "unit_count": len(unit_ids_tuple),
+                },
             )
             return self._собрать_резерв(connection, reservation_id)
 
@@ -2067,7 +2235,7 @@ class SQLiteТорговоеХранилище:
                     """SELECT 1 FROM reservations r
                        LEFT JOIN reservation_units ru ON ru.reservation_id = r.reservation_id
                        GROUP BY r.reservation_id
-                       HAVING COUNT(ru.unit_id) != r.quantity LIMIT 1"""
+                       HAVING COUNT(ru.unit_id) != r.unit_count LIMIT 1"""
                 ).fetchone() is not None:
                     errors.append("количество единиц не совпадает с резервом")
                 if connection.execute(

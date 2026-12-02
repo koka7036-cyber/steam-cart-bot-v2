@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+import json
+import re
+from threading import Lock
 
 from supplier_model import ТоварПоставщика
 from supplier_purchase import (
@@ -17,6 +20,63 @@ from supplier_purchase_journal import (
     КонфликтЗакупки,
     SQLiteЖурналЗакупок,
 )
+
+
+@dataclass(frozen=True)
+class ДекодерЛокальногоПоставщика:
+    """Тестовый decoder для явной одноединичной/JSON-массив схемы fake API.
+
+    Quantity 1 возвращает строку как есть. Для нескольких единиц fake API
+    возвращает JSON-массив строк; неизвестная форма и неверное число отказаны.
+    Это фиктивный контракт тестового поставщика, не LittleFox и не live API.
+    """
+
+    товар_поставщика_id: int
+    поставщик_id: str = field(default="local-fake-supplier", init=False)
+    схема_id: str = field(default="local-fake-json-array-v1", init=False)
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.товар_поставщика_id, bool)
+            or not isinstance(self.товар_поставщика_id, int)
+            or not 1 <= self.товар_поставщика_id <= 2**31 - 1
+        ):
+            raise ValueError("ID fake-товара должен быть положительным целым числом")
+
+    def декодировать(self, данные: object, количество: int) -> tuple[str, ...]:
+        if isinstance(количество, bool) or not isinstance(количество, int) or not 1 <= количество <= 100:
+            raise ValueError("Количество fake-поставки вне допустимого диапазона")
+        if not isinstance(данные, str) or not данные or len(данные) > 1024 * 1024:
+            raise ValueError("Данные fake-поставки имеют недопустимый формат")
+        if количество == 1:
+            if re.fullmatch(r"FAKE-DELIVERY-[0-9]{6}", данные, flags=re.ASCII) is None:
+                raise ValueError("Неизвестный формат одноединичной fake-поставки")
+            return (данные,)
+        try:
+            values = json.loads(данные)
+        except (json.JSONDecodeError, RecursionError):
+            raise ValueError("Ожидался JSON-массив fake-поставки") from None
+        if not isinstance(values, list) or len(values) != количество:
+            raise ValueError("Размер JSON-массива не совпадает с количеством fake-поставки")
+        if any(
+            not isinstance(value, str)
+            or re.fullmatch(r"FAKE-DELIVERY-[0-9]{6}-UNIT-[0-9]{3}", value, flags=re.ASCII) is None
+            for value in values
+        ):
+            raise ValueError("JSON-массив содержит неизвестную единицу fake-поставки")
+        if len(set(values)) != len(values):
+            raise ValueError("JSON-массив содержит повторяющиеся fake-единицы")
+        return tuple(values)
+
+
+def _данные_fake_поставки(sequence: int, quantity: int) -> str:
+    if quantity == 1:
+        return f"FAKE-DELIVERY-{sequence:06d}"
+    units = [
+        f"FAKE-DELIVERY-{sequence:06d}-UNIT-{number:03d}"
+        for number in range(1, quantity + 1)
+    ]
+    return json.dumps(units, ensure_ascii=True, separators=(",", ":"))
 
 
 class ЛокальныйПоставщик:
@@ -43,6 +103,7 @@ class ЛокальныйПоставщик:
         self._потерять_ответ = False
         self._отклонить_заказ = False
         self.чтений_заказа = 0
+        self._заказ_lock = Lock()
 
     def каталог(self) -> tuple[ТоварПоставщика, ...]:
         """Вернуть независимый snapshot каталога с текущим синтетическим остатком."""
@@ -65,6 +126,10 @@ class ЛокальныйПоставщик:
 
     def создать_заказ(self, план: ПланЗакупки) -> dict[str, object]:
         """Принять синтетический заказ; повтор ключа возвращает исходный ответ."""
+        with self._заказ_lock:
+            return self._создать_заказ_под_lock(план)
+
+    def _создать_заказ_под_lock(self, план: ПланЗакупки) -> dict[str, object]:
         товар, проверенный = self._проверить_план(план)
         binding = (
             проверенный.товар_id,
@@ -103,8 +168,8 @@ class ЛокальныйПоставщик:
             },
         }
         if self._исходный_статус is СостояниеЗакупки.ВЫДАН:
-            response["data"]["delivery_data"] = (
-                f"FAKE-DELIVERY-{len(self._заказы_по_id) + 1:06d}"
+            response["data"]["delivery_data"] = self._данные_выдачи(
+                len(self._заказы_по_id) + 1, проверенный.количество,
             )
         self._заказы_по_id[order_id] = response
         self._заказы_по_ключу[проверенный.ключ_идемпотентности] = (binding, response)
@@ -140,12 +205,18 @@ class ЛокальныйПоставщик:
             raise ValueError("Синтетический заказ содержит неизвестный статус") from None
         if not проверить_переход(previous, статус):
             raise ValueError("Недопустимый переход статуса синтетического заказа")
-        data["status"] = статус.value
+        delivery_data = None
         if статус is СостояниеЗакупки.ВЫДАН:
             sequence = int(заказ_id.rsplit("-", 1)[-1])
-            data["delivery_data"] = f"FAKE-DELIVERY-{sequence:06d}"
-        else:
+            quantity = data.get("quantity")
+            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+                raise ValueError("Синтетический заказ содержит недопустимое количество")
+            delivery_data = self._данные_выдачи(sequence, quantity)
+        data["status"] = статус.value
+        if delivery_data is None:
             data.pop("delivery_data", None)
+        else:
+            data["delivery_data"] = delivery_data
 
     def _проверить_план(self, план: ПланЗакупки) -> tuple[ТоварПоставщика, ПланЗакупки]:
         if not isinstance(план, ПланЗакупки):
@@ -175,8 +246,24 @@ class ЛокальныйПоставщик:
             raise ValueError("План не соответствует каталогу и безопасному режиму")
         return товар, проверенный
 
+
+
+
     def _доступно(self, товар_id: str) -> int | None:
         return self._товары[товар_id].доступно
+
+    @staticmethod
+    def _данные_выдачи(sequence: int, _quantity: int) -> str:
+        """Сохранить прежнюю форму выдачи общего fake-поставщика."""
+        return f"FAKE-DELIVERY-{sequence:06d}"
+
+
+class ЛокальныйМультиЕдиничныйПоставщик(ЛокальныйПоставщик):
+    """Явный synthetic provider для тестовой JSON-схемы multi-unit ответа."""
+
+    @staticmethod
+    def _данные_выдачи(sequence: int, quantity: int) -> str:
+        return _данные_fake_поставки(sequence, quantity)
 
 
 class ЛокальнаяЗакупка:
