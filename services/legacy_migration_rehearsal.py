@@ -221,6 +221,11 @@ def репетировать_миграцию(
                 blockers.add("смешанные_состояния_резерва_неподдерживаются")
                 continue
             order_assets = reservation_assets or consumed_assets
+            if core_state in {
+                СостояниеЗаказа.ВЫДАН.value,
+                СостояниеЗаказа.ЗАВЕРШЁН.value,
+            } and not order_assets:
+                blockers.add("выданный_заказ_без_списанных_единиц")
             reservation_state: str | None = None
             if order_assets:
                 order_keys_with_units.add(ledger_key)
