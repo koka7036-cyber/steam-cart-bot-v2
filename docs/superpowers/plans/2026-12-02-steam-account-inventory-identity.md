@@ -47,4 +47,4 @@
 - [x] Implement the minimal pure helper with strict ASCII numeric validation and fixed version prefix.
 - [x] Run focused Steam identity tests and related account/inventory/adapter tests (56 passed), full Python 3.12 suite (2,136 passed, 2 skipped), compile check, pyflakes, and `git diff --check`.
 - [x] Document that runtime routing remains disconnected; record actual test results and risk.
-- [ ] Commit, push the feature branch, create a Draft PR against the integration branch, and verify CI.
+- [x] Commit and push the feature branch; open Draft PR #215 against the integration branch; verify all CI checks pass.

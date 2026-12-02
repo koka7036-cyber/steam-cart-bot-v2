@@ -2,7 +2,7 @@
 
 ## 2026-12-02 — учитывать аккаунт в идентичности Steam asset
 
-Добавлен чистый helper `services/steam_asset_identity.py`: общий склад может хранить один и тот же числовой `assetid` разных SteamID64 без коллизии; parser проверяет версию, диапазоны и каноническую форму. Модуль пока не подключён к inventory cache, SQLite или выдаче; реальные сессии, API и Trade Offers не затрагивались. Профиль Steam asset/accounts/inventory/adapter: **56 passed**; полный Python 3.12 набор: **2 136 passed, 2 skipped**. Compileall, pyflakes целевых файлов и `git diff --check` прошли. GitHub Actions для нового PR ещё не запускались. Риск: адресация account-scoped unit ID не доказывает авторизацию/доступность инвентаря; отдельная маршрутизация Steam web-session к выбранному профилю всё ещё требуется.
+Добавлен чистый helper `services/steam_asset_identity.py`: общий склад может хранить один и тот же числовой `assetid` разных SteamID64 без коллизии; parser проверяет версию, диапазоны и каноническую форму. Модуль пока не подключён к inventory cache, SQLite или выдаче; реальные сессии, API и Trade Offers не затрагивались. Профиль Steam asset/accounts/inventory/adapter: **56 passed**; полный Python 3.12 набор: **2 136 passed, 2 skipped**. Compileall, pyflakes целевых файлов и `git diff --check` прошли. CI PR #215: Python 3.11/3.12, CodeQL, Dependency Review, PowerShell и Playerok smoke — **pass**. Риск: адресация account-scoped unit ID не доказывает авторизацию/доступность инвентаря; отдельная маршрутизация Steam web-session к выбранному профилю всё ещё требуется.
 
 ## Повторно проверить рекомендации поставщиков на актуальной интеграции
 
