@@ -4,7 +4,7 @@
 
 - Добавлен read-only отчёт, который сопоставляет версии ключей из SQLite receipts/ciphertext с внешним keyring до расшифрования. Отчёт содержит только ID требуемых и отсутствующих версий; при пропуске ключа восстановление считается неполным.
 - Проверка не подтверждает значение ключа или целостность AEAD и не подключена к runtime; после неё всё ещё нужны `integrity_check` и изолированная проверка восстановления.
-- Профиль `tests/test_supplier_delivery_vault.py`: **24 passed**. Полный Python 3.12 набор: **2 065 passed, 2 skipped**; `git diff --check` прошёл. GitHub Actions для рабочей ветки будут запущены после публикации.
+- Профиль `tests/test_supplier_delivery_vault.py`: **24 passed**. Полный Python 3.12 набор: **2 065 passed, 2 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions на feature SHA `0cf95b1` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46806939425`, `46806903803`, `46806939833`, `46806903703`, `46806939481`).
 - Откат: убрать `версии_ключей_защищённых_поставок()`, `проверить_ключи_для_восстановления()`, тесты и соответствующие разделы `RECOVERY.md` и `SUPPLIER_SDK.md`.
 
 ## 2026-12-02 — агрегировать legacy-статусы в migration preflight
