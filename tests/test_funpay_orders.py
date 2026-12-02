@@ -1693,7 +1693,7 @@ def load_send_trade_offer_function():
     import urllib.parse
     from pathlib import Path
     from services.steam_trade_transport import SteamTradeTransport
-    from services.steam_trade_response import классифицировать_ответ_создания_предложения
+    from services.steam_trade_adapter import SteamTradeAdapter
 
     class FakeRequests:
         class RequestException(Exception):
@@ -1716,7 +1716,7 @@ def load_send_trade_offer_function():
         "urllib": urllib,
         "requests": FakeRequests,
         "SteamTradeTransport": SteamTradeTransport,
-        "классифицировать_ответ_создания_предложения": классифицировать_ответ_создания_предложения,
+        "SteamTradeAdapter": SteamTradeAdapter,
         "STEAM_LOGIN": "test-login",
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),
@@ -1781,11 +1781,23 @@ def test_trade_offer_endpoint_is_confined_to_transport_called_by_authorized_send
         if any(
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "send_offer_form"
+            and node.func.attr == "create_offer"
             for node in ast.walk(function)
         ):
             call_sites.append(function.name)
     assert call_sites == ["send_trade_offer"]
+
+    adapter_tree = ast.parse((root / "services/steam_trade_adapter.py").read_text(encoding="utf-8"))
+    transport_call_sites = []
+    for function in (node for node in adapter_tree.body if isinstance(node, ast.ClassDef) for node in node.body):
+        if isinstance(function, ast.FunctionDef) and any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "send_offer_form"
+            for node in ast.walk(function)
+        ):
+            transport_call_sites.append(function.name)
+    assert transport_call_sites == ["create_offer"]
 
 
 def test_send_trade_offer_without_reservation_is_blocked_before_network(monkeypatch):
