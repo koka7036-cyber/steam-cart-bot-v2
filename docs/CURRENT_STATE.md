@@ -1,5 +1,13 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## Recovery-события Playerok повторно доставляются в ядро — 2026-12-02
+
+- После read-only восстановления статуса сделки monitor публикует минимальный `DEAL_STATUS_CHANGED` callback в core inbox. В legacy ledger сохраняется `core_snapshot_sync_pending`; при ошибке callback маркер остаётся, и следующий запуск повторяет relay без дополнительного сетевого запроса. После успешного callback запись повторно проверяется под lock, и флаг очищается лишь при совпадении статуса, listing ID и количества.
+- Охват: успешный read-only GET уже обновляет legacy JSON; теперь event/snapshot ядра получает повторяемую доставку. Резервирование, выдача, реальные API-записи и runtime данные не меняются.
+- Профиль monitor/orders: 84 passed. Полная регрессия Python 3.12: 2 036 passed, 2 skipped. `compileall`, `pyflakes` затронутых Python-файлов и `git diff --check` прошли; GitHub Actions для этого среза ещё не выполнялись.
+- Риск: outbox маркер хранится в том же legacy ledger и требует работающего recovery monitor при следующем старте; отдельного worker для offline backlog нет. Откат — убрать relay и allowlist-поле, удалить тесты/документацию; переключение хранилища не затрагивается.
+- Следующий шаг: открыть Draft PR, проверить GitHub Actions и затем добавить fake-сценарий полной цепочки callback → inbox → CAS snapshot для recovery-события.
+
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 

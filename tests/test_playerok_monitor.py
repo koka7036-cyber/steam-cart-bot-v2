@@ -137,15 +137,24 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert state["listener"] is not None
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
-    assert len(state["events"]) == 3
-    event = state["events"][0]
+    assert len(state["events"]) == 4
+    recovery_event = state["events"][0]
+    assert recovery_event == {
+        "event_type": "DEAL_STATUS_CHANGED",
+        "deal_id": "d",
+        "status": "confirmed",
+        "item_id": "one",
+        "sets": 1,
+        "is_recovery_sync": True,
+    }
+    event = state["events"][1]
     assert event["is_initial_sync"] is True
     assert event["deal_id"] == "open-deal-1"
     assert event["sets"] == 1
     assert "tradeoffer/new" not in event["item_name"]
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
-    assert [event["has_trade_url"] for event in state["events"][1:]] == [False, True]
+    assert [event["has_trade_url"] for event in state["events"][2:]] == [False, True]
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
 
@@ -244,7 +253,6 @@ def test_live_event_persistence_failure_stops_listener(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda _event: False)
     async def invoke():
-        publish = None
         # Exercise the same fail-closed callback contract directly.
         result = await asyncio.to_thread(monitor._on_event, {"deal_id": "d"})
         if result is False:
@@ -317,6 +325,52 @@ def test_recovery_applies_valid_snapshot_once(recovery_ledger, initial, status, 
     assert load_orders(path) == {"orders": {"d": record}}
     assert path.stat().st_mtime_ns == file_version.st_mtime_ns
     assert calls == (["d", "d"] if expected == "sent" else ["d"])
+
+
+def test_recovery_retries_terminal_snapshot_relay_after_callback_failure(recovery_ledger):
+    _, path, lock, seed = recovery_ledger
+    seed("PAID")
+    delivered = []
+
+    def reject_once(event):
+        delivered.append(event)
+        return False
+
+    monitor = PlayerokMonitor(
+        token="test", recovery_ledger=(path, lock), on_event=reject_once,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryEventProcessingFailed"
+    record = load_orders(path)["orders"]["d"]
+    assert record["platform_status"] == "confirmed"
+    assert record["core_snapshot_sync_pending"] is True
+    assert delivered == [{
+        "event_type": "DEAL_STATUS_CHANGED",
+        "deal_id": "d",
+        "status": "confirmed",
+        "item_id": "one",
+        "sets": 1,
+        "is_recovery_sync": True,
+    }]
+
+    accepted = []
+    retry_monitor = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=lambda event: accepted.append(event) or True,
+    )
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Закреплённое событие уже содержит статус для повторной отправки")
+
+    assert asyncio.run(retry_monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
+    assert accepted == delivered
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
 
 
 @pytest.mark.parametrize(("initial", "status"), [

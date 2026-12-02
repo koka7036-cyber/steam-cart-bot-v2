@@ -1,5 +1,12 @@
 # История изменений
 
+## 2026-12-02 — надёжный relay статусов Playerok recovery
+
+- Recovery monitor теперь передаёт восстановленный статус в core callback через минимальное нормализуемое событие. Additive allowlist ledger хранит `core_snapshot_sync_pending`; если callback не принял событие, следующая startup-сверка повторяет его из локальной записи без нового API GET. Маркер сбрасывается только после принятого callback и проверки, что заказ не изменился.
+- Это синхронизирует JSON ledger и CAS snapshot после recovery terminal-статуса; operational-заказ, резерв и выдача не создаются.
+- Проверка профиля `tests/test_playerok_monitor.py tests/test_playerok_orders.py`: 84 passed; полная регрессия Python 3.12: 2 036 passed, 2 skipped; `compileall`, `pyflakes` затронутых Python-файлов и `git diff --check` прошли. GitHub Actions для этого среза ещё не выполнялись.
+- Откат — удалить relay/outbox-логику из monitor, поле из sanitizer ledger, fake-тесты и эту документацию; уже сохранённые false-маркеры безвредны и могут остаться до обычной записи ledger.
+
 ## 2026-12-02 — Начальная синхронизация Playerok в read-only ядро
 
 - Минимальный event adapter теперь принимает `INITIAL_SYNC` для открытых сделок, полученных монитором из PAID/PENDING listing. Durable consumer сверяет их с legacy ledger и точным каталогом и сохраняет CAS snapshot.
