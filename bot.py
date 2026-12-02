@@ -7728,6 +7728,9 @@ def run_bot():
             dashboard_server = запустить_если_включена(
                 _collect_store_status_snapshot,
                 поставщик_манифестов=lambda: load_plugin_manifests(PLUGINS_FILE),
+                поставщик_сравнения=lambda: build_supplier_comparison(
+                    load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)
+                ),
             )
             if dashboard_server is not None:
                 dashboard_thread = запустить_в_потоке(dashboard_server)

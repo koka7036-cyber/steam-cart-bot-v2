@@ -1,5 +1,13 @@
 # Тестирование Steam Cart Bot
 
+## Локальный Web Dashboard и сравнение поставщиков
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py
+```
+
+Профиль проверяет локальную привязку, токен, отсутствие токена в URL, read-only HTTP методы, безопасный статус модулей и поставщиков, generic errors и plain-text вывод сравнения. Используются только тестовые callbacks; реальные каталоги/поставщики не вызываются. Текущий результат: **14 passed**; полный regression Python 3.12: **2 093 passed, 2 skipped**. GitHub Actions для среза с новым endpoint ещё не запускались.
+
 ## Read-only сверка legacy-склада с SQLite-копией
 
 ```powershell
