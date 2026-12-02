@@ -57,4 +57,4 @@
 - [x] Зафиксировать матрицу transient HTTP, явного отказа, ошибки разбора, невалидного JSON, отсутствующего/некорректного ID и валидного offer ID; новый тест сначала подтвердил отсутствие классификатора.
 - [x] Вынести fail-closed классификацию, оставив один POST, исключения транспорта и ASF confirmation на прежних границах.
 - [x] Проверить deployment manifest и полную регрессию: **2 047 passed, 2 skipped**; Steam/FunPay профиль — **365 passed**; compileall, updater integrity, pyflakes новых файлов и `git diff --check` прошли.
-- [ ] Создать commit/push среза классификатора и проверить CI обновлённого Draft PR #182.
+- [x] Срез классификатора отправлен коммитом `86ed9b0` в Draft PR #182; Python checks run 1405, CodeQL run 144 и Dependency Review run 72 прошли успешно.
