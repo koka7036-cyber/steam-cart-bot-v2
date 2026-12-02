@@ -32,6 +32,22 @@ def test_playerok_status_transition_has_distinct_event_id():
     assert paid.заказ_id == sent.заказ_id
 
 
+def test_playerok_initial_sync_becomes_minimal_read_only_reconciliation_event():
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-existing",
+        "event_type": "INITIAL_SYNC",
+        "status": "paid",
+        "item_id": "private-listing",
+        "trade_url": "https://steamcommunity.com/token=synthetic-secret",
+    })
+
+    assert event is not None
+    assert event.тип == "initial_sync:paid"
+    assert event.заказ_id == "deal-existing"
+    assert "private-listing" not in repr(event)
+    assert "synthetic-secret" not in repr(event)
+
+
 def test_playerok_chat_only_and_unknown_callbacks_are_not_order_events():
     assert нормализовать_playerok_событие({
         "event_type": "NEW_MESSAGE", "status": "unknown",

@@ -3,6 +3,14 @@
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
+## Начальная синхронизация Playerok в read-only ядро — 2026-12-02
+
+- Событие `INITIAL_SYNC` для открытых сделок теперь проходит через минимальный нормализатор Playerok и durable inbox.
+- Consumer повторно сверяет событие с legacy ledger и точным каталогом, записывает только CAS snapshot; заказ ядра, резерв и выдача не создаются, остаток остаётся свободен.
+- Тесты Playerok adapter/consumer/monitor/orders/catalog: 136 passed. Полный regression Python 3.12: 2 035 passed, 2 skipped. GitHub Actions для кода `3f0303a`: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success. Draft PR #183 не объединён.
+- Terminal-сделки, изменённые startup recovery напрямую в JSON, всё ещё могут не обновить SQLite snapshot до следующего callback; это отдельный оставшийся пробел.
+- Реальный SDK, credentials, runtime и торговые операции не использовались. Откат: убрать `INITIAL_SYNC` из allowlist события и удалить его два fake-теста вместе с этой записью.
+
 ## Проверки защищённого склада и keyring — 2026-12-02
 
 - PR #175 с изолированными fake-сценариями зашифрованной выдачи и восстановления объединён в интеграционную ветку коммитом `d0e10d8345de5c12d11d7b6753f0c48051447c8d`; post-merge Python checks, CodeQL и Dependency Review прошли (runs `46782535075`, `46782534850`, `46782534930`).
