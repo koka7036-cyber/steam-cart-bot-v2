@@ -13,7 +13,7 @@
 - [x] Сохранить безопасное состояние склада: delivered потребляет фактический `unit_count`; failed оставляет резерв на ручной проверке без повтора.
 - [x] Запустить целевые тесты (**138 passed**), полный набор (**2262 passed, 2 skipped**), compileall, pyflakes и `git diff --check`.
 - [x] Обновить русскую документацию и выполнить self-review.
-- [ ] Создать commit/push, обновить Draft PR и проверить все CI jobs.
+- [x] Создать commit/push, обновить Draft PR и проверить все CI jobs: Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли на `1c1c83d`.
 
 ## Ограничения
 
