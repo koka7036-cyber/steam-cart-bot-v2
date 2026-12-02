@@ -31,14 +31,14 @@ Production-операции не выполнялись. Автовыдача, �
 
 - Сверка вызывает закреплённый `PyPlayerokAPI==1.1.5` с `statuses=None`, чтобы получить сделки всех шести документированных SDK статусов, включая `SENT`, `CONFIRMED`, `CONFIRMED_AUTOMATICALLY` и `ROLLED_BACK`.
 - Тест с потерянным callback до записи ledger подтверждает read-only восстановление трёх уже завершённых синтетических сделок. Изменения статусов площадки и выдача не вызываются.
-- Профиль Playerok monitor/orders: 257 passed; полный Python 3.12 regression: **772 passed**. `git diff --check` прошёл; GitHub Actions для нового PR ещё ожидаются.
+- Профиль Playerok monitor/orders: 257 passed; полный локальный Python 3.12 regression: **772 passed**. GitHub Actions run [46789623535](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46789623535) прошёл: **770 passed, 2 skipped**, PowerShell syntax и Playerok SDK smoke — PASS.
 - Пагинация остаётся ограниченной пятью страницами; получение данных за пределами 120 сделок не подтверждено и остаётся открытым ограничением.
 
 ## Публикация
 
 - Базовая ветка Playerok: `playerok-autonomous-development`, Draft PR [#176](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/176), base `codex/luna-review-2026-11-27`.
 - Текущий срез: Draft PR [#181](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/181), ветка `codex/playerok-status-recovery-2026-12-02`, base `playerok-autonomous-development`.
-- Кодовый коммит текущего среза: `6942a52434f1785dcaf262842d6549b2a271d99a`; GitHub Actions ещё выполняются.
+- Кодовый коммит текущего среза: `6942a52434f1785dcaf262842d6549b2a271d99a`; GitHub Actions run `46789623535` прошёл на head `982a64a23af6c44df715233a7569effdb0dc2775`.
 - Оба PR остаются Draft и не объединены. `main` не изменялась.
 
 ## Критические пробелы до готовности 3.0
