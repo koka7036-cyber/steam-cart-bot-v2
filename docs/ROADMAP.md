@@ -2,7 +2,9 @@
 
 ## Обновление 2026-12-03 — склад по Steam-профилям
 
-Добавлены owner-aware проекция остатков и read-only composer полного пакета inventory snapshots с раздельными результатами по SteamID. Новые consumed tombstone сохраняют владельца; очистка FunPay ledger переносит их в owner-map. Legacy tombstone без достоверного владельца блокирует multi-account проекцию. Следующий шаг — проверять composer на fake reader/ledgers, после чего проектировать отдельный безопасный runtime routing gate до любого резервирования. Реальная выдача и переключение production остаются закрыты.
+Добавлены owner-aware проекция остатков и read-only composer полного пакета inventory snapshots с раздельными результатами по SteamID. Composer уже проверяется fake reader/ledgers в тестах `test_steam_account_inventory.py` и `test_steam_account_inventory_projection.py`. Реализован изолированный `SteamAccountReservationRouter`: он требует явный порядок профилей, свежий owner-scoped snapshot (не старше 120 секунд), активную сессию и точную карту `unit_id -> product_id`, затем атомарно резервирует ровно пять единиц на набор в локальном ядре. После конфликта резерва профиль не меняется автоматически. Модуль включён в Windows updater, но не подключён к runtime. Следующий шаг — подготовить и проверить доверенный источник каталожной карты unit→product; без него маршрут отклоняется. Переключение production и реальная выдача остаются закрыты.
+
+Аудит метаданных `C:\CardBot` не подтвердил production-источник legacy ledger: по именам файлов обнаружены только два `dispatcher-preflight-*/sqlite-probe.db`. Они не используются для миграции; source of truth, backup и восстановление production данных остаются неподтверждёнными.
 
 ## 1. Главная цель
 

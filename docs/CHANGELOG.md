@@ -1,3 +1,10 @@
+## 2026-12-03 — зарезервировать Steam-набор через явную маршрутизацию аккаунта
+
+- Добавлен изолированный маршрутизатор: явный приоритет профилей, свежесть snapshot до 120 секунд, проверка владельца/сессии и точная product-карта по account-scoped `unit_id`; резерв атомарный, без автоматического перехода на другой аккаунт после конфликта.
+- Добавлены тесты выбора профиля, stale snapshot, revalidation сессии, неверного mapping, чужого snapshot и конфликта; модуль добавлен в application manifest Windows updater-а. Runtime не подключён.
+- Метаданные `C:\CardBot` не подтвердили production ledger: обнаружены только два `sqlite-probe.db`; эти файлы не использовались.
+- Проверки: профиль routing/inventory/reservation/updater — **60 passed**; полная регрессия Python 3.12 — **2233 passed, 2 skipped**; целевые pyflakes, compileall и diff-check прошли.
+
 ## 2026-12-03 — разрешить ручной запуск полного Python CI
 
 - Для Python checks добавлен `workflow_dispatch`, чтобы вручную проверять выбранную ветку, если GitHub не создал запуск на push/PR. Состав и правила самих CI jobs не менялись.

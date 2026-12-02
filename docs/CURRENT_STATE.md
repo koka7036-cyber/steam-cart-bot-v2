@@ -1,5 +1,13 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — изолированная маршрутизация Steam-резерва
+
+Добавлен `SteamAccountReservationRouter`: он идёт по явно переданному приоритету аккаунтов, принимает только свежий (до 120 секунд) кэш с совпадающим SteamID64, проверяет живую web-сессию и требует явную точную карту `Steam unit ID -> product_id`. При успехе через `SteamInventoryReservationAdapter` создаёт точный SQLite-резерв из пяти карточек на набор. Сессия перепроверяется непосредственно перед резервированием; если ядро отклоняет точные единицы, второй аккаунт автоматически не пробуется. Это предотвращает скрытый переход профиля после конфликта.
+
+Модуль включён в `update_bot.ps1`, но не подключён к runtime: действующая `SESSION_FILE` и `update_inventory_cache()` остаются однопрофильными, а авторитетный источник product mapping ещё не определён. Тесты используют fake cookies и временную SQLite. Метаданные `C:\CardBot` не подтвердили production ledger: name-filter нашёл только два `dispatcher-preflight-*/sqlite-probe.db`; их содержимое не открывалось и для миграции они не применялись.
+
+Профиль Steam routing/inventory/reservation/updater — **60 passed**; полная регрессия Python 3.12 — **2233 passed, 2 skipped**; целевые pyflakes, compileall и `git diff --check` прошли.
+
 ## 2026-12-03 — ручной запуск Python CI
 
 Workflow `Python checks` получил `workflow_dispatch`: выбранную ветку можно явно проверить полным CI, если автоматический запуск отсутствует. Состав jobs и фильтры push/PR сохранены. GitHub Actions run **46945226597** на кодовом SHA `e59660a` завершился успешно для Python 3.11/3.12, Windows PowerShell и Playerok SDK smoke; CodeQL run **46945907626** на SHA `05347a9` также завершился успешно. Этот запуск Python CI проверил кодовый workflow commit; последующий коммит только записывает результат в документацию. Изменение trigger проверено `git diff --check` и проверкой наличия одного manual trigger; actionlint недоступен в текущей среде.
