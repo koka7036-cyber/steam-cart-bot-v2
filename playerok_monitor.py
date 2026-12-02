@@ -156,6 +156,10 @@ class PlayerokMonitor:
         self._listener: Any = None
         self._stop_error: str | None = None
         self._listening_since: float | None = None
+        self._sync_cursor: str | None = None
+        self._sync_seen_ids: set[str] = set()
+        self._sync_seen_cursors: set[str] = set()
+        self._sync_expected_total: int | None = None
         self._state = {
             "state": "not_configured" if not self._token else "stopped",
             "username": None,
@@ -389,6 +393,12 @@ class PlayerokMonitor:
         except BaseException as exc:
             return type(exc).__name__
 
+    def _reset_sync_progress(self) -> None:
+        self._sync_cursor = None
+        self._sync_seen_ids.clear()
+        self._sync_seen_cursors.clear()
+        self._sync_expected_total = None
+
     async def _sync_open_deals(self, account: Any, *, is_initial_sync: bool = True) -> tuple[int, str | None]:
         """Reconcile seller deals of every status without marketplace writes."""
         try:
@@ -396,11 +406,11 @@ class PlayerokMonitor:
         except ImportError:
             return 0, "DealStatusTypesUnavailable"
 
-        seen_ids = set()
-        seen_cursors = set()
+        seen_ids = set(self._sync_seen_ids)
+        seen_cursors = set(self._sync_seen_cursors)
         scanned = 0
-        expected_total = None
-        cursor = None
+        expected_total = self._sync_expected_total
+        cursor = self._sync_cursor
         try:
             # The SDK limits each page to 24. Cap reconciliation to five pages so
             # a very old account cannot trigger a large scan during bot startup.
@@ -428,17 +438,21 @@ class PlayerokMonitor:
                     if expected_total is None:
                         expected_total = page_total
                     elif expected_total != page_total:
+                        self._reset_sync_progress()
                         return scanned, "InconsistentDealCount"
                 incomplete = False
+                page_ids = set()
+                duplicate_id = False
                 for deal in deals:
                     deal_id = _get(deal, "id")
                     if not _safe_id(deal_id):
                         incomplete = True
                         continue
-                    if deal_id in seen_ids:
+                    if deal_id in seen_ids or deal_id in page_ids:
                         incomplete = True
+                        duplicate_id = True
                         continue
-                    seen_ids.add(deal_id)
+                    page_ids.add(deal_id)
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
                     item_id = _get(item, "id")
@@ -472,14 +486,22 @@ class PlayerokMonitor:
                     scanned += 1
 
                 if incomplete:
+                    if duplicate_id:
+                        # A cursor that overlaps an earlier page may reflect a
+                        # moving snapshot. Restart the walk; inbox deduplication
+                        # makes replay safe and avoids pinning the bad cursor.
+                        self._reset_sync_progress()
                     return scanned, "IncompleteDealPage"
                 page_info = _get(page, "page_info", "pageInfo")
                 has_next = _get(page_info, "has_next_page", "hasNextPage")
                 if not isinstance(has_next, bool):
                     return scanned, "IncompleteDealPage"
+                complete_ids = seen_ids | page_ids
                 if not has_next:
-                    if expected_total is not None and scanned != expected_total:
+                    if expected_total is not None and len(complete_ids) != expected_total:
+                        self._reset_sync_progress()
                         return scanned, "IncompleteDealCount"
+                    self._reset_sync_progress()
                     return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
                 if (
@@ -491,6 +513,11 @@ class PlayerokMonitor:
                     return scanned, "IncompletePagination"
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
+                seen_ids.update(page_ids)
+                self._sync_seen_ids = seen_ids
+                self._sync_seen_cursors = seen_cursors
+                self._sync_expected_total = expected_total
+                self._sync_cursor = cursor
             return scanned, "SyncPageLimitReached"
         except Exception as exc:
             # Keep streaming events even if the initial reconciliation endpoint fails.

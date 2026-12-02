@@ -331,6 +331,92 @@ def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "SyncPageLimitReached")
 
 
+def test_sync_resumes_large_reconciliation_and_validates_total_across_passes(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursor = kwargs["after_cursor"]
+            cursors.append(cursor)
+            page_number = int(cursor or 0) + 1
+            start = (page_number - 1) * 24
+            end = min(start + 24, 130)
+            deals = [
+                types.SimpleNamespace(id=f"deal-{index}", status="PAID")
+                for index in range(start, end)
+            ]
+            return types.SimpleNamespace(
+                deals=deals,
+                total_count=130,
+                page_info=types.SimpleNamespace(
+                    has_next_page=end < 130,
+                    end_cursor=str(page_number) if end < 130 else None,
+                ),
+            )
+
+    monitor = PlayerokMonitor(token="synthetic")
+    account = Account()
+    assert asyncio.run(monitor._sync_open_deals(account)) == (120, "SyncPageLimitReached")
+    # A process restart starts safely from the head; only the durable inbox is
+    # expected to deduplicate the repeated events in the real callback chain.
+    restarted_monitor = PlayerokMonitor(token="synthetic")
+    assert asyncio.run(restarted_monitor._sync_open_deals(account)) == (
+        120, "SyncPageLimitReached",
+    )
+    assert asyncio.run(monitor._sync_open_deals(account, is_initial_sync=False)) == (10, None)
+    assert asyncio.run(monitor._sync_open_deals(account, is_initial_sync=False)) == (
+        120, "SyncPageLimitReached",
+    )
+    assert cursors == [
+        None, "1", "2", "3", "4",
+        None, "1", "2", "3", "4",
+        "5",
+        None, "1", "2", "3", "4",
+    ]
+
+
+def test_sync_restarts_walk_when_total_changes_between_passes(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursor = kwargs["after_cursor"]
+            cursors.append(cursor)
+            page_number = int(cursor or 0) + 1
+            total = 130 if len(cursors) <= 5 else 131
+            start = (page_number - 1) * 24
+            end = min(start + 24, total)
+            deals = [
+                types.SimpleNamespace(id=f"deal-{index}", status="PAID")
+                for index in range(start, end)
+            ]
+            return types.SimpleNamespace(
+                deals=deals,
+                total_count=total,
+                page_info=types.SimpleNamespace(
+                    has_next_page=end < total,
+                    end_cursor=str(page_number) if end < total else None,
+                ),
+            )
+
+    monitor = PlayerokMonitor(token="synthetic")
+    account = Account()
+    assert asyncio.run(monitor._sync_open_deals(account)) == (120, "SyncPageLimitReached")
+    assert asyncio.run(monitor._sync_open_deals(account, is_initial_sync=False)) == (
+        0, "InconsistentDealCount",
+    )
+    assert asyncio.run(monitor._sync_open_deals(account, is_initial_sync=False)) == (
+        120, "SyncPageLimitReached",
+    )
+    assert cursors[5:7] == ["5", None]
+
+
 def test_page_limit_keeps_all_published_deals_and_reports_incomplete(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
