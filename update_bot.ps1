@@ -43,6 +43,7 @@ $ApplicationFiles = @(
     'services/steam_account_inventory.py', 'services/steam_asset_identity.py',
     'services/steam_session_registry.py', 'services/steam_account_service.py',
     'services/steam_account_routing.py',
+    'services/steam_product_mapping.py',
     'services/steam_offer_service.py', 'services/steam_service.py',
     'services/steam_trade_transport.py',
     'services/steam_trade_adapter.py',

@@ -8,6 +8,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Явная карта Steam unit ID к товару каталога
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_product_mapping.py tests/test_steam_account_routing.py::test_updater_deploys_steam_account_routing_gate
+```
+
+Проверяются пустое состояние при отсутствии файла, точные канонические unit ID, принадлежность product ID каталогу, запрет дублирующихся ключей, ограничение размера, неизменяемость результата и включение модуля в Windows updater. Файл карты не читается из рабочего `C:\CardBot`; используются только временные fixture.
+
 ## Привязка ASF-профиля к Steam web-сессии
 
 ```powershell
