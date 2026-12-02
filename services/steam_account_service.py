@@ -30,7 +30,7 @@ def загрузить_аккаунты(path: str | Path) -> dict[str, Any]:
         if not isinstance(name, str) or not name or not isinstance(raw, dict):
             continue
         steam_id, asf_bot = str(raw.get("steam_id", "")).strip(), str(raw.get("asf_bot", "")).strip()
-        if steam_id.isdigit() and len(steam_id) == 17 and asf_bot and all(c.isalnum() or c in "_-" for c in asf_bot):
+        if steam_id.isascii() and steam_id.isdigit() and len(steam_id) == 17 and asf_bot and all(c.isalnum() or c in "_-" for c in asf_bot):
             accounts[name] = {"display_name": str(raw.get("display_name", name))[:80], "steam_id": steam_id, "asf_bot": asf_bot}
     active = data.get("active") if data.get("active") in accounts else next(iter(accounts), None)
     return {"active": active, "accounts": accounts}
@@ -41,3 +41,20 @@ def выбрать_аккаунт(config: dict[str, Any], name: str) -> dict[str
     if not isinstance(account, dict):
         raise ValueError("Steam-аккаунт не найден")
     return {"name": name, "display_name": str(account["display_name"]), "steam_id": str(account["steam_id"]), "asf_bot": str(account["asf_bot"])}
+
+
+def asf_бот_для_steam_id(
+    config: dict[str, Any], account_name: str, configured_steam_id: str,
+) -> str:
+    """Разрешить ASF-бота только для профиля настроенной Steam web-сессии."""
+    if (
+        not isinstance(configured_steam_id, str)
+        or len(configured_steam_id) != 17
+        or not configured_steam_id.isascii()
+        or not configured_steam_id.isdigit()
+    ):
+        raise ValueError("Настроенный STEAM_ID задан некорректно")
+    account = выбрать_аккаунт(config, account_name)
+    if account["steam_id"] != configured_steam_id:
+        raise ValueError("Профиль ASF не совпадает с настроенным STEAM_ID")
+    return account["asf_bot"]
