@@ -14,7 +14,7 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_orders.py
 ```
 
-Профиль проверяет Playerok ledger, повторные события, восстановление после перезапуска, сохранение события при отказе Telegram, write-ahead outbox-маркер, восстановление при ошибках enqueue/очистки, защиту маркера от более нового callback и дедупликацию по статусу, listing ID и количеству. Проверяется и consumer с отредактированным payload. Используются синтетические события и mocks; внешние сделки и выдача не выполняются. Текущий результат: **63 passed**; полная Python 3.12 регрессия — **2184 passed, 2 skipped**.
+Профиль проверяет Playerok ledger, повторные события, восстановление после перезапуска, сохранение события при отказе Telegram, write-ahead outbox-маркер, восстановление при ошибках enqueue/очистки, защиту маркера от более нового callback и дедупликацию по статусу, listing ID и количеству. Проверяется и consumer с отредактированным payload. Используются синтетические события и mocks; внешние сделки и выдача не выполняются. Текущий результат: **63 passed**; полная Python 3.12 регрессия — **2184 passed, 2 skipped**; Actions для коммита `bafde045` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
 
 ## Привязка ASF-профиля к Steam web-сессии
 
