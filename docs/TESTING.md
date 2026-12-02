@@ -1,5 +1,13 @@
 # Тестирование Steam Cart Bot
 
+## Read-only сверка legacy-склада с SQLite-копией
+
+```powershell
+py -3.12 -m pytest -q tests/test_legacy_migration_audit.py
+```
+
+Профиль проверяет явный asset→unit mapping, совпадение FunPay order ID и резервов, состояния available/reserved/consumed, отказ при WAL/SHM, пропущенных или конфликтных связях, приватность агрегированного отчёта и неизменность всех источников. Используется только временная SQLite; preflight всегда запрещает импорт.
+
 ## Зашифрованный онлайн-снимок SQLite
 
 ```powershell

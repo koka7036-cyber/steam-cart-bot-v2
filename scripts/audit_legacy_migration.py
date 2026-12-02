@@ -10,6 +10,7 @@ from services.legacy_migration_audit import (
     ОшибкаИсточникаМиграции,
     проверить_структуры,
     прочитать_json_источник,
+    сверить_склад_со_sqlite_snapshot,
 )
 
 
@@ -28,6 +29,12 @@ def main() -> int:
     )
     разборщик.add_argument("--orders", required=True, help="Явный путь к FunPay order ledger JSON")
     разборщик.add_argument("--inventory", required=True, help="Явный путь к Steam inventory cache JSON")
+    разборщик.add_argument(
+        "--sqlite-snapshot", help="Закрытая SQLite-копия без WAL/SHM для read-only сверки",
+    )
+    разборщик.add_argument(
+        "--asset-unit-map", help="JSON с явной картой asset_to_unit для read-only сверки",
+    )
     try:
         аргументы = разборщик.parse_args()
     except ОшибкаАргументовКоманды:
@@ -37,9 +44,26 @@ def main() -> int:
         )
         return 2
 
+    if bool(аргументы.sqlite_snapshot) != bool(аргументы.asset_unit_map):
+        print(
+            json.dumps(
+                {"ошибка": "--sqlite-snapshot и --asset-unit-map нужно задавать вместе."},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+
     try:
         заказы, метаданные_заказов = прочитать_json_источник(аргументы.orders, "orders")
         инвентарь, метаданные_инвентаря = прочитать_json_источник(аргументы.inventory, "inventory")
+        if аргументы.asset_unit_map:
+            карта, метаданные_карты = прочитать_json_источник(
+                аргументы.asset_unit_map, "asset_unit_map",
+            )
+        else:
+            карта = None
+            метаданные_карты = None
     except ОшибкаИсточникаМиграции:
         print(
             json.dumps(
@@ -55,6 +79,11 @@ def main() -> int:
         "orders": asdict(метаданные_заказов),
         "inventory": asdict(метаданные_инвентаря),
     }
+    if карта is not None:
+        отчет["сверка_sqlite"] = asdict(сверить_склад_со_sqlite_snapshot(
+            заказы, инвентарь, карта, аргументы.sqlite_snapshot,
+        ))
+        отчет["источники"]["asset_unit_map"] = asdict(метаданные_карты)
     print(json.dumps(отчет, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 
