@@ -219,6 +219,8 @@ Recovery-маршрут Playerok проверяется в `tests/test_playerok_
 
 Сквозной fake-тест дополнительно проводит recovered terminal-событие через нормализатор, временный SQLite inbox и `PlayerokInboxConsumer`, затем проверяет CAS snapshot состояния `completed`, пустой inbox и отсутствие operational заказа/резерва.
 
+Профиль поставщика проверяет encrypted facade, LittleFox decoder, vault, повторный импорт, отказ открытого SQLite API, восстановление ключей, одноразовую авторизацию выдачи, повреждение ciphertext и отсутствие plaintext в БД/аудите. Импорт использует fake material и временную SQLite; production supplier не вызывается.
+
 Профиль Playerok event relay, read-only consumer и legacy ledger:
 
 ```powershell

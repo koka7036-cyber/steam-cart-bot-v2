@@ -413,7 +413,7 @@ def test_v7_database_migrates_to_v8_without_changing_existing_stock_or_reservati
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
     store.добавить_единицы("steam-set", ("steam-asset-1", "steam-asset-2"))
-    store.импортировать_поставку(
+    store._импортировать_legacy_поставку(
         "FakeSupplier", "legacy-v7-delivery", "voucher", ("opaque-legacy-v7",),
     )
     order = Заказ(
@@ -755,7 +755,7 @@ def test_key_rotation_keeps_unit_ids_and_changes_only_encrypted_material(tmp_pat
 
 def test_legacy_plaintext_import_cannot_be_replayed_as_encrypted_supply(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
-    store.импортировать_поставку(
+    store._импортировать_legacy_поставку(
         "LittleFox", "LF-VAULT-0001", "digital-key", ("opaque-legacy-id-1", "opaque-legacy-id-2"),
     )
     store_vault = vault(store)

@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обновление 2026-12-03 — запретить открытый импорт материала поставщика
+
+Публичный SQLite импорт caller-provided unit ID закрыт, а supplier facade теперь требует decoder и AES-GCM vault. Это устраняет простой путь, который мог записать `delivery_data` в общий склад как plaintext ID. Тесты vault и facade — **33 passed**; полный Python 3.12 набор — **2206 passed, 2 skipped**. CI для нового commit запускается после отправки ветки. Мигрированные legacy строки не изменяются и требуют отдельного audit перед любым production cutover.
+
 ## Обновление 2026-12-03 — восстанавливать пакет Playerok inbox после ошибок
 
 Consumer теперь откладывает конкретное событие при неожиданной обычной ошибке ledger/catalog/projection и продолжает обработку остальных событий уже захваченного пакета. Это предотвращает лишнее ожидание lease для непроцессированных событий. Новый тест покрывает ошибку loader при двух receipts; consumer профиль — **16 passed**, полный набор — **2209 passed, 2 skipped**. Для кода `f0f8686a4eb2d0f747baa0d7f0d7318a908cc13e` GitHub Actions Python checks, CodeQL и Dependency Review прошли. Live runtime не затрагивался.
