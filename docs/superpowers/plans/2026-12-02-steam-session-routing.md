@@ -51,3 +51,15 @@
 - [x] Добавить методы, которые извлекают только SteamID из активной записи реестра; cookie не выходит из реестра.
 - [x] Проверить вместе с реестром: **17 passed**, compileall, pyflakes и diff-check прошли.
 - [x] Документировать ограничения: runtime инвентарь/ledger/выдача не подключены.
+
+### Task 3: Read-only account-scoped snapshot Steam inventory
+
+**Files:** `services/steam_account_inventory.py`, `tests/test_steam_account_inventory.py`, `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/CURRENT_STATE.md`, `docs/CHANGELOG.md`, `docs/ROADMAP.md`.
+
+**Interfaces:** `SteamAccountInventoryReader(registry, fetch_page)`; `получить(steamid64) -> SteamAccountInventorySnapshot`. Fetcher получает только выбранные `steamid64`, cookie и cursor; результат содержит карточки с opaque account-scoped unit ID и не содержит cookie.
+
+- [x] Написать synthetic tests для account binding, pagination, missing session, sanitized transport failure и полного fake пути до точного резерва.
+- [x] Сначала увидеть RED из-за отсутствующего reader.
+- [x] Реализовать read-only reader поверх общего fail-closed paginator; shared store/cache не меняется.
+- [x] Профиль registry/inventory/reservation — **22 passed**, compileall, pyflakes и diff-check прошли.
+- [x] Обновить документы; live runtime transport ещё не подключён.

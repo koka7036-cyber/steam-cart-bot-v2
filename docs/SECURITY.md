@@ -2,6 +2,8 @@
 
 Новый `SteamSessionRegistry` хранит cookie только в оперативной памяти и требует внедрённую повторную проверку при каждом чтении. Account-aware методы `SteamInventoryReservationAdapter` требуют такой реестр для точного резерва и чтения asset ID. Они не подключены к runtime и не меняют файлы сессий; live inventory, FunPay reservation и Trade Offer остаются однопрофильными, пока не будут связываться с владельцем SteamID64.
 
+`SteamAccountInventoryReader` передаёт cookie только fetcher-у после проверки реестром; результат snapshot содержит account-scoped ID, но не cookie. Ошибки fetcher-а и преобразования не возвращают сырые сообщения, чтобы не раскрыть секрет. Reader не пишет в runtime cache/store и не отправляет изменяющие Steam запросы.
+
 ## Обязательные инварианты
 
 - Секреты, cookies, session data, токены и приватные пользовательские данные не коммитятся, не печатаются и не включаются в обычный аудит.
