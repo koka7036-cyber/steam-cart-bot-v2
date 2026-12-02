@@ -1,3 +1,9 @@
+## 2026-12-03 — изолировать сбой Telegram от Playerok listener
+
+- Уведомления из `handle_playerok_event()` проходят через защитную функцию: сбой отправки логируется без текста исключения и не прерывает callback после durable обработки события. Ошибки записи ledger и enqueue по-прежнему возвращаются как отказ.
+- Regression симулирует недоступный Telegram при событии новой оплаченной сделки и проверяет, что запись ledger и inbox остаётся успешной.
+- Проверка профиля `tests/test_playerok_orders.py`: **41 passed**; полная Python 3.12 регрессия: **2178 passed, 2 skipped**; `git diff --check` прошёл. pyflakes на `bot.py` по-прежнему сообщает два предупреждения в старом коде, вне diff. Реальный Telegram, Playerok и выдача не запускались.
+
 ## 2026-12-02 — проверять cookie для явно выбранного Steam-профиля
 
 - Добавлен `_steam_session_cookie_is_valid_for_profile()` для явного SteamID; старый `_steam_session_cookie_is_valid(cookie_value)` сохраняет совместимость и использует настроенный `STEAM_ID`.

@@ -8,6 +8,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Устойчивость уведомлений Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_orders.py
+```
+
+Профиль проверяет Playerok ledger, повторные события, восстановление после перезапуска и сохранение durable события при отказе Telegram-уведомления. Используются временные файлы и mocks; внешние сделки и выдача не выполняются.
+
 ## Привязка ASF-профиля к Steam web-сессии
 
 ```powershell

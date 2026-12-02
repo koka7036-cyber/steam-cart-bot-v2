@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обновление 2026-12-03 — сохранять работу Playerok при сбое уведомлений
+
+`handle_playerok_event()` теперь не прерывает listener из-за ошибки Telegram после записи callback в legacy ledger и durable inbox; отказ persistence/enqueue по-прежнему приводит к ошибке callback. Профиль Playerok — 41 passed, полный Python 3.12 regression — 2178 passed и 2 skipped. Это улучшает восстановление событий, но не включает live выдачу и не делает Playerok write-интеграцию.
+
 ## 1. Главная цель
 
 Проект развивается не как бот только для Steam Cards, а как универсальный цифровой магазин и торговая система.

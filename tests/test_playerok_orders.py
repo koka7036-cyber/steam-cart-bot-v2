@@ -437,6 +437,42 @@ def test_playerok_callback_signals_ledger_write_failure():
     namespace["bot"].send_message.assert_called_once()
 
 
+def test_playerok_telegram_notification_failure_does_not_abort_durable_event():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    enqueued = []
+    bot = SimpleNamespace(send_message=Mock(side_effect=RuntimeError("telegram unavailable")))
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": lambda event: enqueued.append(event) or True,
+        "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
+        "save_playerok_orders": Mock(),
+        "logging": Mock(),
+        "html": html,
+        "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["handle_playerok_event"]({
+        "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
+        "item_id": "one", "sets": 1,
+    })
+
+    assert ledger["orders"]["d"]["platform_status"] == "paid"
+    assert len(enqueued) == 1
+    assert bot.send_message.call_count == 1
+    assert "telegram unavailable" not in str(namespace["logging"].warning.call_args).lower()
+
+
 def test_playerok_dashboard_reads_orders_from_a_valid_ledger():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     function = next(

@@ -3795,6 +3795,17 @@ def handle_playerok_event(event):
     """Persist a redacted Playerok event and notify only the configured admin."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
+
+    def notify_admin(text, **kwargs):
+        if not admin_id:
+            return False
+        try:
+            bot.send_message(admin_id, text, **kwargs)
+            return True
+        except Exception as exc:
+            logging.warning("Не удалось отправить уведомление Playerok (%s)", type(exc).__name__)
+            return False
+
     event_type = str(event.get("event_type") or "UNKNOWN")
     deal_id = event.get("deal_id")
     trade_link_result = None
@@ -3833,7 +3844,7 @@ def handle_playerok_event(event):
     except Exception as exc:
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
         if admin_id:
-            bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
+            notify_admin("⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
         return False
 
     try:
@@ -3842,20 +3853,15 @@ def handle_playerok_event(event):
     except Exception as exc:
         logging.error("Событие Playerok сохранено в основном журнале, но не попало во inbox ядра (%s)", type(exc).__name__)
         if admin_id:
-            try:
-                bot.send_message(
-                    admin_id,
-                    "⚠️ Событие сохранено в журнал Playerok, но не попало в очередь ядра. Проверь локальную базу и статус повторного мониторинга.",
-                )
-            except Exception:
-                logging.exception("Не удалось уведомить администратора об ошибке inbox Playerok")
+            notify_admin(
+                "⚠️ Событие сохранено в журнал Playerok, но не попало в очередь ядра. Проверь локальную базу и статус повторного мониторинга."
+            )
         return False
 
     try:
         reconciliation = _process_playerok_core_inbox(1)
         if reconciliation.ручная_проверка and admin_id:
-            bot.send_message(
-                admin_id,
+            notify_admin(
                 "⚠️ Событие Playerok не прошло сверку с локальным журналом и каталогом; "
                 "оно переведено в ручную проверку. Используй /playerok_core_preview для диагностики.",
             )
@@ -3868,8 +3874,7 @@ def handle_playerok_event(event):
     if not admin_id:
         return
     if conflict_deal_id:
-        bot.send_message(
-            admin_id,
+        notify_admin(
             f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
             parse_mode="HTML",
         )
@@ -3877,28 +3882,25 @@ def handle_playerok_event(event):
         sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
         item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
         review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
-        bot.send_message(
-            admin_id,
+        notify_admin(
             f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
             parse_mode="HTML",
         )
     elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem"}:
-        bot.send_message(
-            admin_id,
+        notify_admin(
             f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.",
             parse_mode="HTML",
         )
     if event.get("has_trade_url") and trade_link_result:
         if trade_link_result == "recorded":
-            bot.send_message(
-                admin_id,
+            notify_admin(
                 f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
                 parse_mode="HTML",
             )
         elif trade_link_result == "ambiguous":
-            bot.send_message(admin_id, "⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
+            notify_admin("⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
         elif trade_link_result == "unmatched":
-            bot.send_message(admin_id, "⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
+            notify_admin("⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
 
 
 def _get_playerok_core_store():
