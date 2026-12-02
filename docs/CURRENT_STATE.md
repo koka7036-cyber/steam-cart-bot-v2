@@ -10,6 +10,7 @@
 - Новый модуль включён в updater deployment manifest. Regression полного набора сначала нашёл этот пропуск; после исправления тест deployment manifest и transport-профиль прошли.
 - Профиль Steam/FunPay после изменения: 390 passed. Полный regression Python 3.12 после добавления модуля в `$ApplicationFiles`: **2 035 passed, 2 skipped**. `compileall`, `git diff --check`, updater manifest tests и `tests/test_update_bot_integrity.ps1` прошли; `pyflakes` новых transport-файлов прошёл.
 - Целевой `pyflakes` для существующего `tests/test_funpay_orders.py` вывел unused-import warnings в старых местах (строки 5, 1256, 1288, 1327, 1572 и 5804); эти места не менялись. CI workflow игнорирует существующие unused-import warnings, но завершится ошибкой при undefined name.
+- Draft PR #182 открыт в интеграционную ветку. GitHub Actions для опубликованного коммита: Python checks run 1401 — success, CodeQL run 140 — success, Dependency Review run 70 — success. PR не объединён.
 - Проверки используют синтетические данные и fake HTTP callable; реальные offers, Steam-сессии и рабочие данные не затрагивались. Автовыдача не включалась.
 - Откат — вернуть два вызова в `send_trade_offer()` к `requests.post`, удалить transport/тест и убрать новый модуль из updater manifest и документации.
 

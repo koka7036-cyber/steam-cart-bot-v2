@@ -48,4 +48,4 @@
 - [x] Перенаправить два защищённых HTTP call site `send_trade_offer` через transport, не меняя проверки или формирование запроса.
 - [x] Обновить AST fixture и границу тестов; тестами подтверждены FunPay lock через POST, отказ до POST и единственный call site.
 - [x] Целевой Steam/FunPay профиль: 390 passed; полный Python 3.12 regression: 2 035 passed, 2 skipped; compileall, PowerShell updater integrity, deployment manifest, pyflakes новых файлов и `git diff --check` прошли. Старые unused-import warnings в `tests/test_funpay_orders.py` перечислены в `docs/CURRENT_STATE.md`.
-- [ ] Проверить итоговый diff, создать локальный commit и отправить ветку в GitHub; открыть Draft PR в интеграционную ветку, не объединять; проверить Actions.
+- [x] Проверить итоговый diff, создать локальный commit и отправить ветку в GitHub; открыть Draft PR #182 в интеграционную ветку, не объединять; Python checks run 1401 и CodeQL run 140 завершились успешно, Dependency Review run 70 завершился успешно.
