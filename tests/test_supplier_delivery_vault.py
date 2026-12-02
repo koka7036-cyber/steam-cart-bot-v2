@@ -506,6 +506,59 @@ def test_restored_backup_uses_environment_keyring_and_requires_retained_old_key(
     assert restored.проверить_целостность().здорово is True
 
 
+def test_restore_key_preflight_reports_only_missing_key_versions_without_decrypting(tmp_path):
+    original_path = tmp_path / "trading.sqlite3"
+    backup_path = tmp_path / "trading-backup.sqlite3"
+    store = SQLiteТорговоеХранилище(original_path)
+    первая_версия = vault(store, key=b"A" * 32)
+    первая_версия.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    rotated = ЗашифрованноеХранилищеВыдачи(
+        store,
+        keyring={"test-v1": b"A" * 32, "test-v2": b"B" * 32},
+        текущий_ключ_id="test-v2",
+        проверить_доступ=lambda *_args: True,
+    )
+    rotated.ротировать_ключ("LittleFox", "LF-VAULT-0001")
+    with sqlite3.connect(original_path) as source, sqlite3.connect(backup_path) as destination:
+        source.backup(destination)
+
+    restored = SQLiteТорговоеХранилище(backup_path)
+    incomplete = ЗашифрованноеХранилищеВыдачи(
+        restored,
+        keyring={"test-v1": b"A" * 32},
+        текущий_ключ_id="test-v1",
+        проверить_доступ=lambda *_args: True,
+    )
+    report = incomplete.проверить_ключи_для_восстановления()
+
+    assert report.готово is False
+    assert report.требуемые_версии == ("test-v2",)
+    assert report.отсутствующие_версии == ("test-v2",)
+    assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
+    assert "FAKE-CODE-ALPHA-SECRET" not in repr(report)
+
+    complete = ЗашифрованноеХранилищеВыдачи(
+        restored,
+        keyring={"test-v1": b"A" * 32, "test-v2": b"B" * 32},
+        текущий_ключ_id="test-v2",
+        проверить_доступ=lambda *_args: True,
+    )
+    assert complete.проверить_ключи_для_восстановления().готово is True
+
+
+def test_restore_key_preflight_is_ready_for_store_without_supplier_material(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "empty-trading.sqlite3")
+
+    report = vault(store).проверить_ключи_для_восстановления()
+
+    assert report.готово is True
+    assert report.требуемые_версии == ()
+    assert report.отсутствующие_версии == ()
+
+
 def test_delivery_material_read_requires_a_live_delivery_intent(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     store_vault = vault(store)
