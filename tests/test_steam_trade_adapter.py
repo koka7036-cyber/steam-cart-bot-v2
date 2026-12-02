@@ -65,3 +65,23 @@ def test_adapter_classifies_json_parser_errors_without_leaking_provider_text():
     assert result.исход == "unknown"
     assert "synthetic-secret-response" not in result.сообщение
     assert len(transport.calls) == 1
+
+
+def test_adapter_classifies_transport_failure_as_unknown_without_retry_or_leak():
+    class _FailingTransport:
+        def __init__(self):
+            self.calls = 0
+
+        def send_offer_form(self, *, data, cookies, headers):
+            self.calls += 1
+            raise TimeoutError("synthetic-session-secret")
+
+    transport = _FailingTransport()
+    adapter = _adapter_type()(transport)
+
+    result = adapter.create_offer(data={}, cookies={}, headers={})
+
+    assert result.исход == "unknown"
+    assert result.offer_id is None
+    assert "synthetic-session-secret" not in result.сообщение
+    assert transport.calls == 1
