@@ -8,6 +8,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Привязка ASF-профиля к Steam web-сессии
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_accounts.py tests/test_steam_session_validation.py tests/test_funpay_orders.py tests/test_steam_trade_adapter.py
+```
+
+Проверяются совпадение SteamID выбранного ASF-бота с настроенным `STEAM_ID`, отказ при несовпадении до сессии/POST, выбор привязанного бота для Steam Guard и подтверждения. Только synthetic данные и mocks; реальные Steam/ASF не вызываются. Текущий результат: **372 passed**.
+
 ## Account-scoped Steam assets и резерв ядра
 
 ```powershell

@@ -1720,6 +1720,7 @@ def load_send_trade_offer_function():
         "STEAM_LOGIN": "test-login",
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),
+        "_steam_asf_bot_for_configured_session": lambda: "test-login",
         "проверить_доступность_asf": lambda: (True, "ok"),
         "получить_код_2фа_asf": lambda имя: (True, "A1B2C"),
         "подтвердить_2фа_asf": lambda имя: (True, "ok"),
@@ -2605,6 +2606,31 @@ def test_send_trade_offer_preserves_known_id_when_asf_confirmation_raises(monkey
     assert "synthetic-secret-cookie" not in str(logger.mock_calls)
     post.assert_called_once()
     confirm.assert_called_once_with("test-login")
+
+
+def test_send_trade_offer_blocks_asf_profile_mismatch_before_session_or_network():
+    from unittest.mock import Mock
+
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    namespace["_steam_asf_bot_for_configured_session"] = Mock(
+        side_effect=ValueError("профиль не совпадает")
+    )
+    session = Mock()
+    post = Mock()
+    namespace["get_steam_session"] = session
+    namespace["requests"].post = post
+
+    outcome, message, offer_id = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=12345678&token=ABCDEF12",
+        ["12345"],
+        "FunPay-123",
+    )
+
+    assert outcome == "failed"
+    assert "ASF" in message and "STEAM_ID" in message
+    assert offer_id is None
+    session.assert_not_called()
+    post.assert_not_called()
 
 
 def load_reserve_and_refund_functions():
