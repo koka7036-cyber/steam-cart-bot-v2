@@ -283,6 +283,40 @@ def test_backup_contains_playerok_ledger_and_verifies_it(tmp_path):
     assert "playerok_orders.json" in {entry["file"] for entry in manifest["files"]}
 
 
+def test_backup_excludes_credentials_and_steam_session_files(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    secrets = {
+        "steam_session.json": '{"steamLoginSecure":"synthetic-steam-cookie"}',
+        "funpay_config.json": '{"golden_key":"synthetic-funpay-key"}',
+    }
+    for name, content in secrets.items():
+        (data_dir / name).write_text(content, encoding="utf-8")
+    sessions = data_dir / "steam_sessions"
+    sessions.mkdir()
+    (sessions / "account.json").write_text(
+        '{"steamLoginSecure":"synthetic-account-cookie"}', encoding="utf-8",
+    )
+
+    backup_dir = tmp_path / "backup"
+    offline_recovery.create_backup(
+        data_dir,
+        backup_dir,
+        lock=offline_recovery.InterProcessFileLock(tmp_path / "runtime.lock", timeout=3),
+    )
+
+    manifest = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8"))
+    backed_up_names = {entry["file"] for entry in manifest["files"]}
+    backup_bytes = b"".join(
+        path.read_bytes() for path in backup_dir.rglob("*") if path.is_file()
+    )
+    assert not (set(secrets) & backed_up_names)
+    assert "steam_sessions/account.json" not in backed_up_names
+    assert b"synthetic-steam-cookie" not in backup_bytes
+    assert b"synthetic-account-cookie" not in backup_bytes
+    assert b"synthetic-funpay-key" not in backup_bytes
+
+
 def test_verify_remains_compatible_with_legacy_manifest_without_playerok(tmp_path):
     data_dir = tmp_path / "runtime"
     _sample_runtime(data_dir)
