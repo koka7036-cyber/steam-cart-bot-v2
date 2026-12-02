@@ -2,7 +2,7 @@
 
 ## 2026-12-03 — ручной запуск Python CI
 
-Workflow `Python checks` получил `workflow_dispatch`: выбранную ветку можно явно проверить полным CI, если автоматический запуск отсутствует. Состав jobs и фильтры push/PR сохранены. GitHub Actions run **46945226597** на кодовом SHA `e59660a` завершился успешно для Python 3.11/3.12, Windows PowerShell и Playerok SDK smoke. Этот запуск проверил workflow commit; последующий коммит только записывает результат в документацию. Изменение trigger проверено `git diff --check` и проверкой наличия одного manual trigger; actionlint недоступен в текущей среде.
+Workflow `Python checks` получил `workflow_dispatch`: выбранную ветку можно явно проверить полным CI, если автоматический запуск отсутствует. Состав jobs и фильтры push/PR сохранены. GitHub Actions run **46945226597** на кодовом SHA `e59660a` завершился успешно для Python 3.11/3.12, Windows PowerShell и Playerok SDK smoke; CodeQL run **46945907626** на SHA `05347a9` также завершился успешно. Этот запуск Python CI проверил кодовый workflow commit; последующий коммит только записывает результат в документацию. Изменение trigger проверено `git diff --check` и проверкой наличия одного manual trigger; actionlint недоступен в текущей среде.
 
 ## 2026-12-03 — проверять SteamID в карте migration rehearsal
 

@@ -1,7 +1,7 @@
 ## 2026-12-03 — разрешить ручной запуск полного Python CI
 
 - Для Python checks добавлен `workflow_dispatch`, чтобы вручную проверять выбранную ветку, если GitHub не создал запуск на push/PR. Состав и правила самих CI jobs не менялись.
-- Проверка конфигурации: наличие единственного manual trigger и `git diff --check`; actionlint в рабочей среде не установлен. GitHub Actions run **46945226597** на кодовом SHA `e59660a` завершился успешно: Python 3.11/3.12, Windows PowerShell и Playerok SDK smoke.
+- Проверка конфигурации: наличие единственного manual trigger и `git diff --check`; actionlint в рабочей среде не установлен. GitHub Actions run **46945226597** на кодовом SHA `e59660a` завершился успешно: Python 3.11/3.12, Windows PowerShell и Playerok SDK smoke. CodeQL run **46945907626** на SHA `05347a9` также завершился успешно.
 
 ## 2026-12-03 — сверять владельца Steam при staging-миграции
 
