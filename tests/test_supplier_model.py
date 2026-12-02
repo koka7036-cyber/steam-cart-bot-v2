@@ -181,10 +181,38 @@ def test_сравнение_запрещает_дублирование_заку
 
 
 def test_supplier_comparison_blocks_mixed_currency_candidates():
-    import pytest
-    usd = КандидатПоставщика("usd", "1", 10, "1", "1", "0", "0", "USD")
-    with pytest.raises(ValueError, match="Валюты предложений"):
-        сравнить_поставщиков([candidate("rub", "90"), usd], РасходыТовара(0), Decimal(100), 1, "RUB")
+    usd = КандидатПоставщика(
+        "usd", "1", 10, "1", "1", "0", "0", "USD",
+        курс_к_валюте_продажи="90",
+    )
+    result = сравнить_поставщиков(
+        [candidate("rub", "95"), usd], РасходыТовара(0), Decimal(100), 1, "RUB",
+    )
+
+    assert [item.себестоимость for item in result] == [Decimal("95"), Decimal("90")]
+    assert result[1].прибыль == Decimal("10")
+    assert result[1].курс_к_валюте_продажи == Decimal("90")
+    assert result[0].доминируется is True
+    assert result[1].доминируется is False
+
+
+@pytest.mark.parametrize("rate", [None, "0", "-1", "NaN", "Infinity", True])
+def test_сравнение_иностранной_валюты_требует_корректный_явный_курс(rate):
+    with pytest.raises(ValueError):
+        supplier = КандидатПоставщика(
+            "usd", "1", 10, "1", "1", "0", "0", "USD",
+            курс_к_валюте_продажи=rate,
+        )
+        сравнить_поставщиков([supplier], РасходыТовара(0), Decimal(100), 1, "RUB")
+
+
+def test_same_currency_supplier_rejects_an_unnecessary_non_unit_exchange_rate():
+    supplier = КандидатПоставщика(
+        "rub", "1", 10, "1", "1", "0", "0", "RUB",
+        курс_к_валюте_продажи="90",
+    )
+    with pytest.raises(ValueError, match="курс"):
+        сравнить_поставщиков([supplier], РасходыТовара(0), Decimal(100), 1, "RUB")
 
 def test_read_only_каталог_нормализует_валюту_и_ищет_товар():
     item = ТоварПоставщика("api-a", "product-1", "Card set", "10.50", "rub", 3)

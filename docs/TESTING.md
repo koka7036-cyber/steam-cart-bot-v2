@@ -15,6 +15,14 @@ py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.p
 
 Проверяются расчёт Pareto-вариантов, исключение неизвестного остатка, явное подтверждение `available=null` и отсутствие закупки/оплаты/изменения склада.
 
+## Локальный Web Dashboard и сравнение поставщиков
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py
+```
+
+Профиль проверяет локальную привязку, токен, отсутствие токена в URL, read-only HTTP методы, безопасный статус модулей и поставщиков, generic errors и plain-text вывод сравнения. Используются только тестовые callbacks; реальные каталоги/поставщики не вызываются. Текущий результат: **14 passed**; полный regression Python 3.12: **2 093 passed, 2 skipped**. GitHub Actions для среза с новым endpoint ещё не запускались.
+
 ## Read-only сверка legacy-склада с SQLite-копией
 
 ```powershell
@@ -47,6 +55,14 @@ py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py
 ```
 
 Тесты проверяют безопасное перечисление отсутствующих версий key ID после backup и ротации, отсутствие расшифрования при нехватке ключа и пустое хранилище. Используются только временная SQLite и synthetic материалы.
+
+## Сравнение поставщиков с явным валютным курсом
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py
+```
+
+Профиль проверяет пересчёт себестоимости в валюту продажи по указанному оператором курсу, его отображение, влияние на Pareto-доминирование и отказ при отсутствующем/некорректном курсе. Сеть и закупки не используются. Текущий результат: **107 passed**; полный набор Python 3.12: **2 091 passed, 2 skipped**. Для кода `c4bc5a3` GitHub Actions прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
 
 Профиль также включает regression, который передаёт уникальный синтетический код через исключение декодера и проверяет, что код не попадает в безопасную ошибку, `repr`, тестовые логи или SQLite.
 
@@ -278,3 +294,11 @@ SQLite торгового ядра изолирован и не подключё
 - Compileall, `tests/test_update_bot_integrity.ps1` и `git diff --check` прошли.
 - Pyflakes новых тестов и Steam adapter ошибок не выявил; два сообщения `bot.py` относятся к строкам вне изменения session guard.
 - Использованы только локальные fake/mocks; Steam-сессии и торговые операции не запускались.
+
+
+## Сочетание валютного курса и подтверждённого остатка — 2026-12-02
+
+- Профиль `tests/test_supplier_model.py tests/test_supplier_preview.py`: 112 passed; включает валютную конвертацию, подтверждённый безлимитный остаток и совместный сценарий обоих условий.
+- Полный `py -3.12 -m pytest -q`: 2 118 passed, 2 skipped.
+- Compileall, целевой pyflakes и `git diff --check` прошли.
+- Проверки используют локальные данные; сетевые запросы и закупки не выполнялись.

@@ -138,6 +138,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 str(item["currency"]),
                 parse_wholesale_tiers(item.get("wholesale_tiers", [])),
                 parse_availability_confirmation(item.get("availability_confirmed")),
+                курс_к_валюте_продажи=item.get("exchange_rate_to_sale"),
             ))
         confirmed = [item for item in parsed if item.доступность_подтверждена]
         unknown_stock = [item for item in parsed if not item.доступность_подтверждена]
@@ -156,6 +157,11 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
         candidate = evaluation.кандидат
         mark = "рекомендация DRY RUN" if evaluation in recommendations else "доминируется"
         price_text = f"цена {evaluation.применённая_цена} {html.escape(redact_text(candidate.валюта))}"
+        if candidate.валюта != sale_currency:
+            price_text += (
+                f" (курс {evaluation.курс_к_валюте_продажи} "
+                f"{html.escape(redact_text(sale_currency))}/{html.escape(redact_text(candidate.валюта))})"
+            )
         if evaluation.порог_опта is not None:
             price_text += f" (опт от {evaluation.порог_опта} шт.)"
         lines.append(
@@ -168,7 +174,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             f"• <b>{html.escape(redact_text(candidate.имя))}</b>: "
             "остаток не подтверждён; в рекомендации не участвует."
         )
-    lines.append("ℹ️ Read-only DRY RUN: выбор оставлен оператору; закупка, оплата и передача на склад не выполнялись.")
+    lines.append("ℹ️ Read-only DRY RUN: курсы заданы вручную; выбор оставлен оператору, закупка, оплата и передача на склад не выполнялись.")
     result = "\n".join(lines)
     if len(result) > _SUPPLIER_PREVIEW_MAX_CHARS:
         return "⚠️ Сравнение поставщиков слишком велико; уменьшите число или длину записей."
