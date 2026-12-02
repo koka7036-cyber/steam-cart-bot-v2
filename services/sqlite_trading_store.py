@@ -31,7 +31,7 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 10
+_ВЕРСИЯ_СХЕМЫ = 11
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
@@ -529,6 +529,34 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 10")
                 version = 10
+            if version < 11:
+                tables = {
+                    row["name"] for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "delivery_attempts" not in tables:
+                    raise ОшибкаТорговогоХранилища(
+                        "Схема не готова к добавлению внешних ссылок выдачи"
+                    )
+                delivery_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(delivery_attempts)")
+                }
+                if "external_provider" not in delivery_columns:
+                    connection.execute(
+                        "ALTER TABLE delivery_attempts ADD COLUMN external_provider TEXT NOT NULL DEFAULT ''"
+                    )
+                if "external_reference" not in delivery_columns:
+                    connection.execute(
+                        "ALTER TABLE delivery_attempts ADD COLUMN external_reference TEXT NOT NULL DEFAULT ''"
+                    )
+                connection.execute(
+                    """CREATE UNIQUE INDEX IF NOT EXISTS delivery_external_reference_unique
+                       ON delivery_attempts(external_provider, external_reference)
+                       WHERE external_provider <> '' AND external_reference <> ''"""
+                )
+                connection.execute("PRAGMA user_version = 11")
+                version = 11
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -586,6 +614,10 @@ class SQLiteТорговоеХранилище:
                 if "material_released" not in delivery_columns:
                     raise ОшибкаТорговогоХранилища(
                         "Попытка выдачи не содержит одноразовый gate защищённого содержимого"
+                    )
+                if not {"external_provider", "external_reference"}.issubset(delivery_columns):
+                    raise ОшибкаТорговогоХранилища(
+                        "Попытка выдачи не содержит внешнюю ссылку адаптера"
                     )
 
     @staticmethod
@@ -1978,6 +2010,8 @@ class SQLiteТорговоеХранилище:
             row["reservation_id"],
             row["idempotency_key"],
             _СОСТОЯНИЯ_ВЫДАЧИ[row["state"]],
+            row["external_provider"],
+            row["external_reference"],
         )
 
     def получить_выдачу(self, delivery_id: str) -> Выдача | None:
@@ -1985,6 +2019,60 @@ class SQLiteТорговоеХранилище:
         with self._транзакция() as connection:
             row = connection.execute(
                 "SELECT * FROM delivery_attempts WHERE delivery_id = ?", (safe_id,)
+            ).fetchone()
+            return self._собрать_выдачу(row) if row is not None else None
+
+    def привязать_внешнюю_ссылку(
+        self, delivery_id: str, provider: str, reference: str,
+    ) -> bool:
+        """Однократно сохраняет внешний ID; повтор точной пары безопасен."""
+        safe_id = _идентификатор(delivery_id, "Идентификатор выдачи")
+        safe_provider = _идентификатор(provider, "Идентификатор внешнего провайдера", maximum=64)
+        safe_reference = _идентификатор(reference, "Внешняя ссылка выдачи", maximum=256)
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT * FROM delivery_attempts WHERE delivery_id = ?", (safe_id,)
+            ).fetchone()
+            if row is None:
+                raise ОшибкаТорговогоХранилища("Попытка выдачи не найдена")
+            saved_provider = row["external_provider"]
+            saved_reference = row["external_reference"]
+            if saved_provider or saved_reference:
+                if (saved_provider, saved_reference) == (safe_provider, safe_reference):
+                    return False
+                raise КонфликтРезервирования("Внешнюю ссылку выдачи нельзя заменить")
+            if row["state"] not in {"sending", "unknown"}:
+                raise КонфликтРезервирования(
+                    "Внешнюю ссылку можно привязать только к незавершённой выдаче"
+                )
+            try:
+                connection.execute(
+                    """UPDATE delivery_attempts
+                       SET external_provider = ?, external_reference = ?
+                       WHERE delivery_id = ? AND external_provider = '' AND external_reference = ''""",
+                    (safe_provider, safe_reference, safe_id),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise КонфликтРезервирования(
+                    "Внешняя ссылка уже принадлежит другой попытке выдачи"
+                ) from exc
+            self._аудит(
+                connection, row["order_platform"], row["order_id"],
+                "delivery_external_reference_attached",
+                {"delivery_id": safe_id},
+            )
+            return True
+
+    def получить_выдачу_по_внешней_ссылке(
+        self, provider: str, reference: str,
+    ) -> Выдача | None:
+        safe_provider = _идентификатор(provider, "Идентификатор внешнего провайдера", maximum=64)
+        safe_reference = _идентификатор(reference, "Внешняя ссылка выдачи", maximum=256)
+        with self._транзакция() as connection:
+            row = connection.execute(
+                """SELECT * FROM delivery_attempts
+                   WHERE external_provider = ? AND external_reference = ?""",
+                (safe_provider, safe_reference),
             ).fetchone()
             return self._собрать_выдачу(row) if row is not None else None
 

@@ -170,7 +170,7 @@ def test_schema_v9_migration_preserves_existing_reservation_unit_count(tmp_path)
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 10
+    assert migrated.версия_схемы() == 11
     assert migrated.получить_резерв("legacy-reserve") == reservation
     with sqlite3.connect(path) as connection:
         assert connection.execute(

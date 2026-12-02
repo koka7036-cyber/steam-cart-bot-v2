@@ -124,6 +124,8 @@ class Выдача:
     резерв_id: str
     ключ_идемпотентности: str
     состояние: СостояниеВыдачи = СостояниеВыдачи.ОЖИДАЕТ
+    внешний_провайдер: str = ""
+    внешняя_ссылка: str = ""
 
     def __post_init__(self) -> None:
         for name in ("идентификатор", "заказ_id", "резерв_id", "ключ_идемпотентности"):
@@ -133,6 +135,19 @@ class Выдача:
             object.__setattr__(self, name, value.strip())
         if not isinstance(self.состояние, СостояниеВыдачи):
             raise ValueError("Состояние выдачи задано некорректно")
+        provider, reference = self.внешний_провайдер, self.внешняя_ссылка
+        if not isinstance(provider, str) or not isinstance(reference, str):
+            raise ValueError("Внешняя ссылка выдачи должна быть строкой")
+        provider, reference = provider.strip(), reference.strip()
+        if bool(provider) != bool(reference):
+            raise ValueError("Провайдер и внешняя ссылка выдачи задаются вместе")
+        if any(
+            len(value) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            for value in (provider, reference)
+        ):
+            raise ValueError("Внешняя ссылка выдачи задана некорректно")
+        object.__setattr__(self, "внешний_провайдер", provider)
+        object.__setattr__(self, "внешняя_ссылка", reference)
 
 
 @dataclass(frozen=True)

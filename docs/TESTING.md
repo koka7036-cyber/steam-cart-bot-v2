@@ -8,6 +8,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Durable внешняя ссылка попытки выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py -k "external_delivery_reference or v10_delivery_attempt"
+```
+
+Проверяются миграция v10→v11 с сохранением intent, идемпотентная привязка, конфликт замены/дублирования, запрет привязки к завершённой ошибкой выдаче, поиск после перезапуска и сохранение ссылки при `sending → unknown`. Используются синтетические ID и временная SQLite; Steam/ASF и внешние вызовы не запускаются.
+
 ## Явная карта Steam unit ID к товару каталога
 
 ```powershell
