@@ -1,5 +1,9 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — ручной запуск Python CI
+
+Workflow `Python checks` получил `workflow_dispatch`: теперь выбранную ветку можно явно проверить полным CI, если автоматический запуск отсутствует. Состав jobs и фильтры push/PR сохранены. Изменение проверено `git diff --check` и проверкой наличия одного manual trigger; полноценный CI ещё требуется выполнить после публикации. actionlint недоступен в текущей среде.
+
 ## 2026-12-03 — проверять SteamID в карте migration rehearsal
 
 Если legacy inventory snapshot содержит `steamid64`, staging rehearsal теперь проверяет, что каждый `asset_to_unit` — это Steam unit ID соответствующего владельца и с тем же asset ID. Владелец доступного остатка берётся из snapshot, владелец зарезервированной/списанной единицы — из reservation/tombstone ledger. Ownerless legacy reservation/tombstone, чужой аккаунт, неверная Steam-идентичность или несоответствующий asset блокируют репетицию до создания SQLite. Источники без Steam owner сохраняют прежнюю проверку, но это не подтверждает production готовность.

@@ -1,3 +1,8 @@
+## 2026-12-03 — разрешить ручной запуск полного Python CI
+
+- Для Python checks добавлен `workflow_dispatch`, чтобы вручную проверять выбранную ветку, если GitHub не создал запуск на push/PR. Состав и правила самих CI jobs не менялись.
+- Проверка конфигурации: наличие единственного manual trigger и `git diff --check`; actionlint в рабочей среде не установлен.
+
 ## 2026-12-03 — сверять владельца Steam при staging-миграции
 
 - Migration rehearsal проверяет owner и asset ID у явного Steam unit mapping, когда исходный cache содержит `steamid64`; резервы/списания требуют своего owner в ledger, несовпадение блокирует создание staging SQLite.
