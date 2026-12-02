@@ -395,22 +395,36 @@ def test_ciphertext_restores_from_sqlite_backup_when_external_key_is_retained(tm
         "LittleFox", ответ(), товар_поставщика_id=42,
         локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
     )
+    rotated_vault = ЗашифрованноеХранилищеВыдачи(
+        original,
+        keyring={"test-v1": КЛЮЧ, "test-v2": b"N" * 32},
+        текущий_ключ_id="test-v2",
+        проверить_доступ=lambda *_args: True,
+    )
+    assert rotated_vault.ротировать_ключ("LittleFox", "LF-VAULT-0001") is True
     order = Заказ(
         "FakeMarket", "backup-sale", "digital-key", 2,
         СостояниеЗаказа.ОПЛАЧЕН, "backup:key",
     )
     reserve = original.создать(order, 2)
+    unit_ids = reserve.единицы
     original.начать_выдачу(order, reserve.идентификатор, "deliver:backup")
     with sqlite3.connect(original_path) as source, sqlite3.connect(backup_path) as destination:
         source.backup(destination)
 
     restored = SQLiteТорговоеХранилище(backup_path)
-    restored_vault = vault(restored)
+    restored_vault = ЗашифрованноеХранилищеВыдачи(
+        restored,
+        keyring={"test-v1": КЛЮЧ, "test-v2": b"N" * 32},
+        текущий_ключ_id="test-v2",
+        проверить_доступ=lambda *_args: True,
+    )
     material = restored_vault.получить_для_выдачи(
         reserve.идентификатор, actor="fake-delivery-adapter",
     )
 
     assert tuple(sorted(item.материал for item in material)) == tuple(sorted(СЕКРЕТЫ))
+    assert restored.получить_резерв(reserve.идентификатор).единицы == unit_ids
     assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
 
 
