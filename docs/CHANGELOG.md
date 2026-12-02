@@ -1,5 +1,11 @@
 # История изменений
 
+## 2026-12-02 — репетировать legacy migration в изолированной SQLite
+
+- Добавлены полная явная карта миграции и локальная staging-репетиция в автоматически удаляемой временной базе schema v9. CLI принимает `--migration-map`, проверяет целостность/счётчики и выводит только агрегаты и digest; production readiness всегда `false`, исходники и рабочий runtime не меняются.
+- Исправлено закрытие соединений SQLite до очистки временного каталога, необходимое на Windows. Профиль `tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`: **49 passed**; полная регрессия Python 3.12: **2 091 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions PR #207 прошли Python 3.11/3.12, PowerShell syntax, Playerok smoke, CodeQL и Dependency Review; PR остаётся Draft в интеграционную ветку.
+- Откат: убрать модуль репетиции, его тесты, CLI-флаг и роль источника, восстановить соответствующие пояснения `RECOVERY.md`, `TESTING.md`, `ROADMAP.md` и `CURRENT_STATE.md`.
+
 ## 2026-12-02 — криптографическая проверка поставки при восстановлении
 
 - Добавлен read-only метод проверки защищённой партии: сверяет AEAD, формат каждой единицы и keyed HMAC с квитанцией, возвращает только количество единиц. Проверка не создаёт delivery audit и не использует/меняет одноразовый gate `material_released`.
