@@ -428,6 +428,56 @@ def test_ciphertext_restores_from_sqlite_backup_when_external_key_is_retained(tm
     assert b"FAKE-CODE-ALPHA-SECRET" not in backup_path.read_bytes()
 
 
+def test_vault_recovery_check_verifies_material_without_releasing_or_auditing_it(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    order = Заказ(
+        "FakeMarket", "recovery-check", "digital-key", 2,
+        СостояниеЗаказа.ОПЛАЧЕН, "recovery-check:key",
+    )
+    reserve = store.создать(order, 2)
+    store.начать_выдачу(order, reserve.идентификатор, "deliver:recovery-check")
+
+    assert store_vault.проверить_криптографическую_целостность_поставки(
+        "LittleFox", "LF-VAULT-0001",
+    ) == 2
+    with sqlite3.connect(path) as connection:
+        released = connection.execute(
+            "SELECT material_released FROM delivery_attempts WHERE order_id = ?",
+            ("recovery-check",),
+        ).fetchone()[0]
+    assert released == 0
+    assert "supplier_delivery_access_allowed" not in store.аудит_заказа(
+        "FakeMarket", "recovery-check",
+    )
+    assert b"FAKE-CODE-ALPHA-SECRET" not in path.read_bytes()
+
+
+def test_vault_recovery_check_fails_closed_for_corrupt_ciphertext(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store_vault = vault(store)
+    store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42,
+        локальный_товар_id="digital-key", декодер=JSONСписокДекодер(),
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE supplier_delivery_materials SET ciphertext = zeroblob(length(ciphertext))",
+        )
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="Целостность не подтверждена"):
+        store_vault.проверить_криптографическую_целостность_поставки(
+            "LittleFox", "LF-VAULT-0001",
+        )
+    assert "FAKE-CODE-ALPHA-SECRET" not in repr(store_vault)
+
+
 def test_restored_backup_uses_environment_keyring_and_requires_retained_old_key(tmp_path):
     original_path = tmp_path / "trading.sqlite3"
     backup_path = tmp_path / "trading-backup.sqlite3"
