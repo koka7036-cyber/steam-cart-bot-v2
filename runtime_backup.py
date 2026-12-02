@@ -6,6 +6,7 @@ never overwrites an existing runtime directory.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from datetime import datetime, timezone
 import errno
 from getpass import getpass
@@ -243,6 +244,72 @@ def create_backup(data_dir: str | Path, output_file: str | Path, passphrase: str
         except OSError:
             pass
     return {"files": file_count, "source_bytes": source_bytes, "backup_bytes": len(encrypted)}
+
+
+def create_sqlite_backup(
+    database_file: str | Path,
+    output_file: str | Path,
+    passphrase: str,
+) -> dict[str, int]:
+    """Create an encrypted, transactionally consistent snapshot of a live SQLite file."""
+    _passphrase_bytes(passphrase)
+    source_input = Path(database_file).expanduser()
+    output_input = Path(output_file).expanduser()
+    if source_input.is_symlink() or output_input.is_symlink():
+        raise RuntimeBackupError("SQLite backup source or destination is unavailable")
+    if output_input.exists():
+        raise RuntimeBackupError("backup destination already exists")
+    try:
+        source = source_input.resolve(strict=True)
+        source_info = source.stat()
+    except OSError as exc:
+        raise RuntimeBackupError("SQLite backup source is unavailable") from exc
+    output = output_input.resolve()
+    if not source.is_file() or source == output:
+        raise RuntimeBackupError("SQLite backup source or destination is invalid")
+    try:
+        with source.open("rb") as stream:
+            header = stream.read(16)
+    except OSError as exc:
+        raise RuntimeBackupError("SQLite backup source could not be read") from exc
+    if header != b"SQLite format 3\x00":
+        raise RuntimeBackupError("SQLite backup source is not a supported database")
+    if source_info.st_size > _MAX_BACKUP_BYTES:
+        raise RuntimeBackupError("SQLite backup source exceeds the supported size")
+
+    with tempfile.TemporaryDirectory(prefix="scb-sqlite-backup-") as temporary_dir:
+        snapshot_dir = Path(temporary_dir)
+        snapshot_file = snapshot_dir / "trading.sqlite3"
+        try:
+            source_uri = source.as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as source_connection:
+                source_connection.execute("PRAGMA query_only = ON")
+                with closing(sqlite3.connect(snapshot_file, timeout=30)) as snapshot_connection:
+                    source_connection.backup(snapshot_connection, pages=256, sleep=0.1)
+                    # The online backup preserves WAL settings; make the standalone snapshot
+                    # portable so encrypted archive validation can deserialize it in memory.
+                    snapshot_connection.execute("PRAGMA journal_mode = DELETE").fetchone()
+                    integrity = snapshot_connection.execute("PRAGMA integrity_check").fetchall()
+                    foreign_key_error = snapshot_connection.execute(
+                        "PRAGMA foreign_key_check"
+                    ).fetchone()
+                    schema_version = int(
+                        snapshot_connection.execute("PRAGMA user_version").fetchone()[0]
+                    )
+            if integrity != [("ok",)] or foreign_key_error is not None:
+                raise RuntimeBackupError("SQLite snapshot failed integrity checks")
+            if snapshot_file.stat().st_size > _MAX_BACKUP_BYTES:
+                raise RuntimeBackupError("SQLite snapshot exceeds the supported size")
+        except RuntimeBackupError:
+            raise
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise RuntimeBackupError("SQLite backup could not be completed") from exc
+
+        result = create_backup(snapshot_dir, output, passphrase)
+        verified = verify_backup(output, passphrase)
+        if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
+            raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
+        return {**result, "schema_version": schema_version}
 
 
 def _decrypt_backup(backup_file: str | Path, passphrase: str) -> bytes:
@@ -527,48 +594,67 @@ def restore_backup(
 
 
 def _prompt_passphrase(confirm: bool) -> str:
-    first = getpass("Backup passphrase (32+ randomly generated characters): ")
+    first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
     _passphrase_bytes(first)
     if confirm:
-        second = getpass("Repeat backup passphrase: ")
+        second = getpass("Повторите парольную фразу резервной копии: ")
         if not secrets.compare_digest(first, second):
             raise RuntimeBackupError("backup passphrases do not match")
     return first
 
 
 def main(argv: Iterable[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Offline encrypted Steam Cart Bot runtime backup tool")
+    parser = argparse.ArgumentParser(
+        description="Утилита зашифрованного резервного копирования Steam Cart Bot",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
-    create = commands.add_parser("create", help="create an encrypted backup of a stopped runtime")
+    create = commands.add_parser("create", help="создать копию остановленного runtime")
     create.add_argument("--data-dir", required=True, type=Path)
     create.add_argument("--output", required=True, type=Path)
-    create.add_argument("--offline-confirmed", action="store_true")
-    verify = commands.add_parser("verify", help="authenticate and inspect a backup without restoring")
+    create.add_argument("--offline-confirmed", action="store_true", help="подтвердить остановку бота и watchdog")
+    create_sqlite = commands.add_parser(
+        "create-sqlite", help="создать согласованную зашифрованную копию работающей SQLite-базы",
+    )
+    create_sqlite.add_argument("--database", required=True, type=Path)
+    create_sqlite.add_argument("--output", required=True, type=Path)
+    create_sqlite.add_argument("--online-confirmed", action="store_true", help="подтвердить создание снимка указанной базы")
+    verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
-    restore = commands.add_parser("restore", help="restore into a new directory")
+    restore = commands.add_parser("restore", help="восстановить в новый каталог")
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
-    restore.add_argument("--restore-confirmed", action="store_true")
+    restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
 
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
             if not args.offline_confirmed:
-                raise RuntimeBackupError("stop bot and watchdog, then pass --offline-confirmed")
+                raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
             result = create_backup(args.data_dir, args.output, _prompt_passphrase(confirm=True))
-            print(f"Encrypted backup created: {result['files']} files, {result['source_bytes']} source bytes.")
+            print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
+        elif args.command == "create-sqlite":
+            if not args.online_confirmed:
+                raise RuntimeBackupError("для онлайн-снимка SQLite укажите --online-confirmed")
+            result = create_sqlite_backup(
+                args.database, args.output, _prompt_passphrase(confirm=True),
+            )
+            print(
+                "Создана зашифрованная SQLite-копия: "
+                f"версия схемы — {result['schema_version']}, "
+                f"размер — {result['source_bytes']} байт."
+            )
         elif args.command == "verify":
             result = verify_backup(args.backup, _prompt_passphrase(confirm=False))
-            print(f"Backup verified: {result['files']} files, {result['source_bytes']} source bytes.")
+            print(f"Копия проверена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         else:
             if not args.restore_confirmed:
-                raise RuntimeBackupError("restoring data requires --restore-confirmed")
+                raise RuntimeBackupError("для восстановления укажите --restore-confirmed")
             result = restore_backup(args.backup, args.destination, _prompt_passphrase(confirm=False))
-            print(f"Backup restored to a new directory: {result['files']} files.")
+            print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")
         return 0
     except (RuntimeBackupError, OSError, ValueError) as exc:
         # Exception text is intentionally omitted: paths and platform details may be sensitive.
-        print(f"Runtime backup operation failed ({type(exc).__name__}).")
+        print(f"Операция резервного копирования не выполнена ({type(exc).__name__}).")
         return 1
 
 
