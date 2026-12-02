@@ -398,6 +398,7 @@ class PlayerokMonitor:
         seen_ids = set()
         seen_cursors = set()
         scanned = 0
+        expected_total = None
         cursor = None
         try:
             # The SDK limits each page to 24. Cap reconciliation to five pages so
@@ -416,6 +417,17 @@ class PlayerokMonitor:
                     return scanned, "IncompleteDealPage"
                 if len(deals) > _SYNC_PAGE_SIZE:
                     return scanned, "IncompleteDealPage"
+                # PyPlayerokAPI 1.1.5 exposes totalCount for this filtered
+                # query. Validate it when present so a truncated or shifting
+                # page set cannot be reported as a complete reconciliation.
+                page_total = _get(page, "total_count", "totalCount")
+                if page_total is not None:
+                    if isinstance(page_total, bool) or not isinstance(page_total, int) or page_total < 0:
+                        return scanned, "IncompleteDealCount"
+                    if expected_total is None:
+                        expected_total = page_total
+                    elif expected_total != page_total:
+                        return scanned, "InconsistentDealCount"
                 incomplete = False
                 for deal in deals:
                     deal_id = _get(deal, "id")
@@ -465,6 +477,8 @@ class PlayerokMonitor:
                 if not isinstance(has_next, bool):
                     return scanned, "IncompleteDealPage"
                 if not has_next:
+                    if expected_total is not None and scanned != expected_total:
+                        return scanned, "IncompleteDealCount"
                     return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
                 if not next_cursor or next_cursor in seen_cursors:

@@ -239,6 +239,37 @@ def test_sync_recovers_completed_deals_when_callback_was_lost(monkeypatch):
     assert all(event["is_initial_sync"] is True for event in events)
 
 
+@pytest.mark.parametrize("totals, expected", [
+    ([2], "IncompleteDealCount"),
+    ([2, 3], "InconsistentDealCount"),
+])
+def test_sync_rejects_incomplete_or_changing_total_count(monkeypatch, totals, expected):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        def __init__(self):
+            self.calls = 0
+
+        async def get_deals(self, **kwargs):
+            self.calls += 1
+            total = totals[min(self.calls - 1, len(totals) - 1)]
+            has_next = self.calls == 1 and expected == "InconsistentDealCount"
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=f"deal-{self.calls}", status="PAID")],
+                total_count=total,
+                page_info=types.SimpleNamespace(
+                    has_next_page=has_next,
+                    end_cursor=f"cursor-{self.calls}" if has_next else None,
+                ),
+            )
+
+    account = Account()
+    result = asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(account))
+    assert result[1] == expected
+
+
 def test_oversized_deal_page_is_rejected_before_dispatch(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
