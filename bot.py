@@ -3077,18 +3077,46 @@ def _strictly_reconcile_accepted_offers(statuses):
                 continue
             expected_partner = normalize_steam_account_id(order.get("expected_steam_partner_id"))
             recipient_state = classify_recipient_match(expected_partner, item.get("partner_id"))
-            if recipient_state != "same_profile":
+            reservation = order.get("reservation")
+            asset_ids = reservation.get("asset_ids") if isinstance(reservation, dict) else None
+            expected_asset_count = len(asset_ids) if isinstance(asset_ids, list) else 0
+            raw_asset_count = item.get("asset_count")
+            if isinstance(raw_asset_count, bool):
+                actual_asset_count = None
+            elif isinstance(raw_asset_count, int) and raw_asset_count >= 0:
+                actual_asset_count = str(raw_asset_count)
+            elif (
+                isinstance(raw_asset_count, str)
+                and raw_asset_count.isascii()
+                and raw_asset_count.isdigit()
+                and len(raw_asset_count) <= 10
+            ):
+                actual_asset_count = raw_asset_count.lstrip("0") or "0"
+            else:
+                actual_asset_count = None
+            asset_count_matches = (
+                expected_asset_count > 0
+                and actual_asset_count == str(expected_asset_count)
+            )
+            if recipient_state != "same_profile" or not asset_count_matches:
                 state_before = order.get("status")
                 order["status"] = "delivery_uncertain"
                 order["steam_offer_status"] = "accepted"
                 order["steam_offer_checked_at"] = int(time.time())
-                reason = "wrong_recipient" if recipient_state == "wrong_recipient" else "recipient_unverified"
+                if recipient_state == "wrong_recipient":
+                    reason = "wrong_recipient"
+                elif recipient_state != "same_profile":
+                    reason = "recipient_unverified"
+                else:
+                    reason = "asset_count_mismatch"
                 order["manual_review_reason"] = reason
                 order["updated_at"] = int(time.time())
-                order.setdefault("notes", []).append(
-                    "Steam offer принят, но получатель не подтверждён независимым ожидаемым Steam ID; "
-                    "резерв сохранён, повторная отправка запрещена."
-                )
+                note = {
+                    "wrong_recipient": "Steam offer принят не ожидаемым получателем; резерв сохранён, повторная отправка запрещена.",
+                    "recipient_unverified": "Steam offer принят, но ожидаемый получатель не подтверждён; резерв сохранён, повторная отправка запрещена.",
+                    "asset_count_mismatch": "Steam offer принят, но количество переданных активов не совпало с резервом; резерв сохранён для ручной проверки.",
+                }[reason]
+                order.setdefault("notes", []).append(note)
                 review_changed = True
                 log_funpay_audit(
                     key, "completion", state_before,
@@ -3160,6 +3188,18 @@ def steam_offers_status_cmd(message):
             offer_id = html.escape(offer_key[:40])
             state = {"accepted": "✅ принято", "closed": "⚠️ закрыто", "pending": "⏳ ожидает принятия"}.get(item.get("status"), "неизвестный статус")
             line = f"• Заказ <b>{label}</b> · offer <code>{offer_id}</code> · {state}"
+            review_labels = {
+                "wrong_recipient": "получатель не совпал",
+                "recipient_unverified": "получатель не подтверждён",
+                "asset_count_mismatch": "количество активов не совпало с резервом",
+                "cache_reconcile_failed": "склад не удалось сверить",
+            }
+            if order.get("status") in {
+                "delivery_uncertain", "completion_review", "refund_review",
+                "review", "retry_required",
+            }:
+                reason = review_labels.get(order.get("manual_review_reason"), "исход требует проверки")
+                line += f" · ⚠️ Требуется ручная проверка: {html.escape(reason)}; резерв сохранён"
             if len("\n".join((*lines, line))) > 3300:
                 omitted = True
                 break
