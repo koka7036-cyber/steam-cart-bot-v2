@@ -1,5 +1,13 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## Recovery-события Playerok повторно доставляются в ядро — 2026-12-02
+
+- После read-only восстановления статуса сделки monitor публикует минимальный `DEAL_STATUS_CHANGED` callback в core inbox. В legacy ledger сохраняется `core_snapshot_sync_pending`; при ошибке callback маркер остаётся, и следующий запуск повторяет relay без дополнительного сетевого запроса. После успешного callback запись повторно проверяется под lock, и флаг очищается лишь при совпадении статуса, listing ID и количества.
+- Охват: успешный read-only GET уже обновляет legacy JSON; теперь event/snapshot ядра получает повторяемую доставку. Резервирование, выдача, реальные API-записи и runtime данные не меняются.
+- Профиль monitor/orders: 85 passed. Сквозной fake recovery → inbox → CAS snapshot прошёл, без operational-заказа/резерва. Полная регрессия Python 3.12 на совместной базе worker/recovery: 2 048 passed, 2 skipped; GitHub Actions Python checks, CodeQL и Dependency Review прошли. PR #185 объединён коммитом `0c3d6c2`; далее Steam PR обновлён поверх этого коммита.
+- Риск: outbox маркер хранится в том же legacy ledger и требует работающего recovery monitor при следующем старте; отдельного worker для offline backlog нет. Откат — убрать relay и allowlist-поле, удалить тесты/документацию; переключение хранилища не затрагивается.
+- Recovery relay и outbox включены в интеграционную ветку; `main` не менялась.
+
 > Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
 
@@ -14,7 +22,7 @@
 - PR #182 на момент этого исходного среза был Draft; далее ветка обновлена поверх интеграции Playerok worker. Финальный статус указан в актуальной записи ниже.
 - Проверки используют синтетические данные и fake HTTP callable; реальные offers, Steam-сессии и рабочие данные не затрагивались. Автовыдача не включалась.
 - Откат нового среза — вернуть классификацию ответа в `send_trade_offer()`, удалить `services/steam_trade_response.py` и его тест, убрать manifest entry и связанные записи документации. Откат HTTP transport описан в changelog.
-- После обновления Steam ветки поверх интеграционного PR #184 полный regression на совместном дереве: **2 060 passed, 2 skipped**. Новая ветка прошла compileall, целевой pyflakes для Steam-модулей и `git diff --check`; CI обновлённого SHA выполняется.
+- После обновления Steam ветки поверх интеграционных PR #184 и #185 полный regression на совместном дереве: **2 062 passed, 2 skipped**. Steam transport/response профиль — 14 passed; compileall, целевой pyflakes Steam-модулей и `git diff --check` прошли. CI финального SHA выполняется.
 ## Фоновая сверка Playerok inbox — 2026-12-02
 
 - Добавлен daemon worker с пакетами до 10 durable событий и интервалом 15 секунд. Он запускается только при настроенном Playerok или уже существующем файле БД ядра; повторный старт не создаёт дубликат, shutdown бота выставляет stop event и ждёт поток до 3 секунд. Ошибка создания потока не прекращает запуск остальных функций бота; логируются только класс ошибки.
@@ -28,7 +36,7 @@
 - Событие `INITIAL_SYNC` для открытых сделок теперь проходит через минимальный нормализатор Playerok и durable inbox.
 - Consumer повторно сверяет событие с legacy ledger и точным каталогом, записывает только CAS snapshot; заказ ядра, резерв и выдача не создаются, остаток остаётся свободен.
 - Тесты Playerok adapter/consumer/monitor/orders/catalog: 136 passed. Полный regression Python 3.12: 2 035 passed, 2 skipped. GitHub Actions для кода `3f0303a`: Python checks run 1409, CodeQL run 148 и Dependency Review run 74 — success. PR #183 объединён в интеграционную ветку коммитом `388b2c0` после успешного CI актуального head.
-- Terminal-сделки, изменённые startup recovery напрямую в JSON, могут ожидать синхронизации до recovery relay; это исправляется в отдельном Draft PR #185.
+- Terminal-сделки, изменённые startup recovery напрямую в JSON, теперь имеют повторяемый relay через outbox-маркер; синхронизация ядра не создаёт operational order/reservation/delivery.
 - Реальный SDK, credentials, runtime и торговые операции не использовались. Откат: убрать `INITIAL_SYNC` из allowlist события и удалить его fake-тесты вместе с этой записью.
 
 ## Проверки защищённого склада и keyring — 2026-12-02

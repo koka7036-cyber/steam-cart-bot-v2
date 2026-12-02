@@ -87,6 +87,10 @@ CLI принимает лишь явно заданные `--orders` и `--inven
 
 Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → `SQLiteОчередьЗадач` → ledger/catalog reconciliation, включая `INITIAL_SYNC` открытых сделок, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
 
+Recovery-маршрут Playerok проверяется в `tests/test_playerok_monitor.py`: после read-only GET и локального обновления синтетического ledger callback получает минимальное `DEAL_STATUS_CHANGED`; при отказе callback сохраняется `core_snapshot_sync_pending`, и следующий recovery повторяет relay без внешнего GET. Успешный relay очищает маркер только если platform status, listing ID и количество всё ещё совпадают. Проверки используют временный JSON ledger, fake аккаунт и callback.
+
+Сквозной fake-тест дополнительно проводит recovered terminal-событие через нормализатор, временный SQLite inbox и `PlayerokInboxConsumer`, затем проверяет CAS snapshot состояния `completed`, пустой inbox и отсутствие operational заказа/резерва.
+
 Профиль Playerok event relay, read-only consumer и legacy ledger:
 
 ```powershell
