@@ -5,7 +5,7 @@
 - [x] Ограниченный авторизованный `GET /api/orders` с точными фильтрами площадки/состояния (по умолчанию 50, максимум 100) и русскоязычной таблицей.
 - [x] SQLite read model открывается только в `mode=ro`; никакие резервы, выдачи, ключи идемпотентности и записи аудита в Dashboard не передаются.
 - [x] Целевой профиль: **33 passed**; полная Python 3.12 регрессия: **2427 passed, 2 skipped**; compileall, целевой pyflakes и `git diff --check` прошли.
-- [ ] Публикация feature-ветки, Draft PR в интеграционную ветку и проверка CI — выполняются.
+- [x] Feature-ветка опубликована; PR #264 открыт в integration, Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.
 
 Этот срез расширяет только read-only интерфейс; полная готовность Web Dashboard и Steam Cart Bot 3.0 не заявляется.
 
