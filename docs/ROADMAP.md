@@ -15,7 +15,7 @@
 - [x] Принимать маржу и комиссии только как временные параметры запроса; не сохранять и не публиковать реальные цены.
 - [x] Требовать явный предел изменения цены и останавливаться при его превышении.
 - [x] Целевой профиль — **99 passed**; полный Python 3.12 набор — **2474 passed, 2 skipped**; updater import-closure, compileall, целевой pyflakes и diff-check прошли.
-- [ ] Создать PR в интеграционную ветку и проверить CI/post-merge после push.
+- [x] PR #270 объединён в integration squash-коммит `22a7fed`; PR и post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли (PR runs `47108809402`, `47108809441`, `47108809496`; post-merge runs `47109298305`, `47109298110`).
 
 ## 2026-12-03 — read-only заказы в Web Dashboard
 
