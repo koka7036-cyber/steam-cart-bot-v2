@@ -1,5 +1,9 @@
 # ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — соединить fake-оплату и защищённое пополнение склада
+
+Добавлен сквозной тест `test_paid_fake_payment_resumes_after_restart_and_encrypted_supplier_restock`: после `payment_pending` резерв и operational-заказ отсутствуют; успешная fake-оплата при пустом складе оставляет событие в durable очереди; после переоткрытия SQLite подтверждённая fake-поставка пополняет склад через decoder/vault, очередь продолжает выдачу ровно один раз, replay payment event не запускает повтор. Проверены отсутствие plaintext fake-материала в обоих SQLite-файлах и целостность базы. Профиль `tests/test_local_shop.py tests/test_fake_supplier_shop.py tests/test_sqlite_trading_store.py` — **105 passed**, полный набор Python 3.12 — **2236 passed, 2 skipped**. `compileall`, целевой pyflakes, `git diff --check` и проверка отслеживаемых секретов прошли. Внешняя сеть, runtime, реальные оплаты, закупки и выдача не использовались; GitHub CI ещё не запускался.
+
 ## 2026-12-03 — моделировать fake платежный поток в тестовом магазине
 
 Добавлен изолированный `ЛокальныйПлатёжныйШлюз`: он генерирует синтетические события ожидания, успеха и отказа, проверяет повтор платежа по ID, сумму/валюту и взаимоисключающий terminal-исход. `payment_failed` завершает событие без operational order, резерва или выдачи; новую попытку можно завершить оплаченной. Fake-магазин профиль — **38 passed**; py_compile, pyflakes и `git diff --check` прошли. Сеть и реальные платежи не использовались. Откат — удалить fake gateway, ветку `payment_failed` и сценарии тестов.
