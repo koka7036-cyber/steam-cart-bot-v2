@@ -58,6 +58,21 @@ def test_accounts_with_non_ascii_steam_id_digits_are_ignored(tmp_path):
     assert загрузить_аккаунты(path)["accounts"] == {}
 
 
+def test_accounts_with_out_of_range_personal_steam_id_are_ignored(tmp_path):
+    path = tmp_path / "steam_accounts.json"
+    path.write_text(json.dumps({
+        "accounts": {
+            "invalid": {
+                "display_name": "Некорректный ID",
+                "steam_id": "11111111111111111",
+                "asf_bot": "invalid-asf",
+            },
+        },
+    }), encoding="utf-8")
+
+    assert загрузить_аккаунты(path) == {"active": None, "accounts": {}}
+
+
 def test_duplicate_steam_identity_rejects_ambiguous_account_configuration(tmp_path):
     path = tmp_path / "steam_accounts.json"
     contents = json.dumps({
