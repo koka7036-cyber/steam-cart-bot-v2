@@ -140,6 +140,10 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert 'id="загрузить-финансы"' in page
     assert "fetch('/api/finance'" in script
     assert "financeCell.textContent = value" in script
+    assert "Рыночные снимки" in page
+    assert 'id="показать-рынок"' in page
+    assert "fetch(`/api/market?${params}`" in script
+    assert "Только сохранённые локальные снимки" in page
     assert "item.textContent = `${plugin.название}" in script
     assert "innerHTML" not in script
 
@@ -214,6 +218,127 @@ def test_supplier_comparison_endpoint_is_authenticated_and_returns_plain_text():
 
     assert payload["текст"] == "📦 Сравнение\nПоставщик: <fake>"
     assert headers["Cache-Control"] == "no-store"
+
+
+def test_market_endpoint_is_authenticated_bounded_and_exposes_only_saved_summaries():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    market = {
+        "лимит": 7,
+        "обрезано": False,
+        "товары": [{
+            "товар_id": "steam-set",
+            "название": "Набор карточек",
+            "цена_продажи": "999.00",
+            "валюта_продажи": "RUB",
+            "статус": "есть_снимок",
+            "минимальная_цена": "777.00",
+            "валюта_рынка": "RUB",
+            "предложений": 2,
+            "доступно": 4,
+            "позиция_цены": "выше минимума рынка",
+            "направление": "вверх",
+            "снимок_utc": "2026-12-03T00:00:00Z",
+        }],
+    }
+    calls = []
+
+    def market_provider(limit):
+        calls.append(limit)
+        return market
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_рынка=market_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/market?limit=7"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == market
+    assert calls == [7]
+    encoded = json.dumps(payload, ensure_ascii=False)
+    assert "seller_id" not in encoded
+    assert "offer_id" not in encoded
+    assert "живой" not in encoded.lower()
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])
+def test_market_endpoint_rejects_invalid_query_without_calling_provider(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_рынка=lambda *_args: calls.append(True) or {},
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/market?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_market_endpoint_fails_closed_on_unexpected_provider_fields():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_рынка=lambda _limit: {
+            "лимит": 1,
+            "обрезано": False,
+            "товары": [],
+            "сырой_продавец": "private-seller-id",
+        },
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/market",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "private-seller-id" not in body
+    assert "временно недоступны" in body
 
 
 def test_supplier_comparison_is_unavailable_without_provider_and_hides_provider_errors(web_server):

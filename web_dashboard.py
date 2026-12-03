@@ -23,6 +23,12 @@ from services.trading_core import СостояниеЗаказа
 _TOKEN_MIN_LENGTH = 32
 _MAX_SUPPLIER_COMPARISON_CHARS = 3500
 _MAX_ORDERS_PER_RESPONSE = 100
+_MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
+_MARKET_ROW_FIELDS = {
+    "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
+    "минимальная_цена", "валюта_рынка", "предложений", "доступно",
+    "позиция_цены", "направление", "снимок_utc",
+}
 
 
 class _ТекстовыйРендерер(HTMLParser):
@@ -133,6 +139,18 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    <h2>Рыночные снимки</h2>
+    <div class="card">
+      <p>Только сохранённые локальные снимки: они могут устареть. Текущий сетевой скан не выполняется; цены и лоты не изменяются.</p>
+      <button id="показать-рынок" type="button">Загрузить снимки рынка</button>
+      <p id="статус-рынка" role="status" aria-live="polite">Рыночные данные не загружены.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Товар</th><th>Цена продажи</th><th>Минимум рынка</th><th>Предложений</th><th>Доступно</th><th>Позиция</th><th>Тенденция</th><th>Снимок UTC</th></tr></thead>
+          <tbody id="строки-рынка"></tbody>
+        </table>
+      </div>
+    </div>
     <h2>Финансы</h2>
     <div class="card">
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
@@ -186,6 +204,9 @@ const ordersBody = document.querySelector('#строки-заказов');
 const catalogButton = document.querySelector('#показать-каталог');
 const catalogStatus = document.querySelector('#статус-каталога');
 const catalogBody = document.querySelector('#строки-каталога');
+const marketButton = document.querySelector('#показать-рынок');
+const marketStatus = document.querySelector('#статус-рынка');
+const marketBody = document.querySelector('#строки-рынка');
 tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
 const orderStates = {
@@ -280,6 +301,53 @@ catalogButton.addEventListener('click', async () => {
   } catch {
     catalogBody.replaceChildren();
     catalogStatus.textContent = 'Не удалось получить каталог товаров.';
+  }
+});
+
+marketButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '50' });
+  marketStatus.textContent = 'Загружаю сохранённые снимки рынка…';
+  try {
+    const response = await fetch(`/api/market?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      marketBody.replaceChildren();
+      marketStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Сохранённые снимки рынка временно недоступны.';
+      return;
+    }
+    const data = await response.json();
+    marketBody.replaceChildren();
+    for (const product of data.товары) {
+      const row = document.createElement('tr');
+      const values = [
+        `${product.название} (${product.товар_id})`,
+        `${product.цена_продажи} ${product.валюта_продажи}`,
+        product.минимальная_цена === null
+          ? '—'
+          : `${product.минимальная_цена} ${product.валюта_рынка || ''}`.trim(),
+        String(product.предложений), String(product.доступно),
+        product.позиция_цены, product.направление, product.снимок_utc || '—'
+      ];
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      marketBody.append(row);
+    }
+    marketStatus.textContent = data.обрезано
+      ? `Показаны первые ${data.товары.length} товаров; список ограничен. Данные могут устареть.`
+      : data.товары.length
+        ? `Показано товаров: ${data.товары.length}. Данные взяты из локальных снимков.`
+        : 'Каталог пока пуст.';
+  } catch {
+    marketBody.replaceChildren();
+    marketStatus.textContent = 'Не удалось получить сохранённые снимки рынка.';
   }
 });
 
@@ -495,6 +563,7 @@ def создать_сервер(
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -517,6 +586,8 @@ def создать_сервер(
         raise ValueError("Источник каталога товаров должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
         raise ValueError("Источник финансовых записей должен быть вызываемым")
+    if поставщик_рынка is not None and not callable(поставщик_рынка):
+        raise ValueError("Источник рыночной сводки должен быть вызываемым")
     if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
         raise ValueError("Источник установленных модулей должен быть вызываемым")
 
@@ -809,6 +880,110 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/market":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_рынка is None:
+                    self._ответ(
+                        503,
+                        "Сохранённые снимки рынка временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры рыночной сводки")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит рыночной сводки")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= _MAX_MARKET_PRODUCTS_PER_RESPONSE:
+                        raise ValueError("Лимит рыночной сводки вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры рыночной сводки заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    payload = поставщик_рынка(limit)
+                    if (
+                        not isinstance(payload, dict)
+                        or set(payload) != {"лимит", "обрезано", "товары"}
+                        or isinstance(payload["лимит"], bool)
+                        or not isinstance(payload["лимит"], int)
+                        or payload["лимит"] != limit
+                        or not isinstance(payload["обрезано"], bool)
+                        or not isinstance(payload["товары"], (tuple, list))
+                        or len(payload["товары"]) > limit
+                    ):
+                        raise ValueError("Источник вернул неподтверждённую сводку рынка")
+                    rows = []
+                    for row in payload["товары"]:
+                        if not isinstance(row, dict) or set(row) != _MARKET_ROW_FIELDS:
+                            raise ValueError("Источник вернул неподтверждённые поля рынка")
+                        text_limits = {
+                            "товар_id": 128, "название": 200, "валюта_продажи": 12,
+                            "статус": 48, "позиция_цены": 128, "направление": 64,
+                        }
+                        safe_row = {}
+                        for field, max_length in text_limits.items():
+                            value = row[field]
+                            if (
+                                not isinstance(value, str) or not value.strip()
+                                or len(value) > max_length
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Текстовое поле рыночной сводки не подтверждено")
+                            safe_row[field] = value.strip()
+                        if safe_row["статус"] not in {
+                            "нет_сохранённого_снимка", "есть_снимок", "нужна_проверка_истории",
+                        }:
+                            raise ValueError("Статус рыночной сводки не подтверждён")
+                        for field in ("цена_продажи", "минимальная_цена"):
+                            value = row[field]
+                            if value is not None:
+                                if not isinstance(value, str) or len(value) > 64:
+                                    raise ValueError("Цена рыночной сводки не подтверждена")
+                                amount = Decimal(value)
+                                if not amount.is_finite() or amount < 0:
+                                    raise ValueError("Цена рыночной сводки не подтверждена")
+                            safe_row[field] = value
+                        for field in ("валюта_рынка", "снимок_utc"):
+                            value = row[field]
+                            if value is not None and (
+                                not isinstance(value, str) or not value.strip() or len(value) > 32
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Дополнительное поле рыночной сводки не подтверждено")
+                            safe_row[field] = value
+                        if safe_row["снимок_utc"] is not None:
+                            try:
+                                datetime.strptime(safe_row["снимок_utc"], "%Y-%m-%dT%H:%M:%SZ")
+                            except ValueError as exc:
+                                raise ValueError("Время рыночного снимка не подтверждено") from exc
+                        for field in ("предложений", "доступно"):
+                            value = row[field]
+                            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 1_000_000_000:
+                                raise ValueError("Количество рыночной сводки не подтверждено")
+                            safe_row[field] = value
+                        rows.append(safe_row)
+                    safe_payload = {"лимит": limit, "обрезано": payload["обрезано"], "товары": rows}
+                    body = json.dumps(safe_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError("Слишком большой ответ рыночной сводки")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Сохранённые снимки рынка временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path != "/api/status":
                 self._ответ(404, b"Not found", "text/plain; charset=utf-8")
                 return
@@ -917,6 +1092,7 @@ def запустить_если_включена(
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -939,6 +1115,7 @@ def запустить_если_включена(
         поставщик_заказов=поставщик_заказов,
         поставщик_каталога=поставщик_каталога,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
+        поставщик_рынка=поставщик_рынка,
         адрес="127.0.0.1",
         порт=port,
     )

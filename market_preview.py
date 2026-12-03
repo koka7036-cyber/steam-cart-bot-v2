@@ -7,10 +7,12 @@ from pathlib import Path
 from collections.abc import Sequence
 
 from log_redaction import redact_text
-from market_history import загрузить_записи_истории
-from market_model import ИсторияРынка, ПрофильРынка, отфильтровать_конкурентов
+from market_history import загрузить_всю_историю_рынка, загрузить_записи_истории
+from market_model import ИсторияРынка, ПрофильРынка, оценить_цену_продажи, отфильтровать_конкурентов
+from product_model import Product
 
 _MARKET_PREVIEW_MAX_CHARS = 3500
+MAX_MARKET_DASHBOARD_PRODUCTS = 100
 
 
 def _display_field(value: object, limit: int) -> str:
@@ -23,6 +25,88 @@ def _format_snapshot_timestamp(timestamp: float) -> str:
         return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     except (OverflowError, OSError, ValueError):
         return "время вне поддерживаемого диапазона"
+
+
+def build_market_dashboard_snapshot(
+    products: Sequence[Product],
+    history_path: str | Path,
+    limit: int = 50,
+) -> dict:
+    """Return bounded market summaries from local snapshots without seller details or network access."""
+    if not isinstance(products, (tuple, list)) or any(not isinstance(item, Product) for item in products):
+        raise ValueError("каталог товаров для анализа рынка не подтверждён")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_MARKET_DASHBOARD_PRODUCTS:
+        raise ValueError("лимит рыночной сводки вне допустимого диапазона")
+
+    entries = загрузить_всю_историю_рынка(history_path)
+    by_product: dict[str, list] = {}
+    for entry in entries:
+        by_product.setdefault(entry.snapshot.идентификатор_товара, []).append(entry)
+
+    rows = []
+    for product in products[:limit]:
+        item = {
+            "товар_id": _display_field(product.product_id, 128),
+            "название": _display_field(product.name, 200),
+            "цена_продажи": format(product.sale_price, "f"),
+            "валюта_продажи": _display_field(product.currency, 12),
+            "статус": "нет_сохранённого_снимка",
+            "минимальная_цена": None,
+            "валюта_рынка": None,
+            "предложений": 0,
+            "доступно": 0,
+            "позиция_цены": "нет сохранённых предложений",
+            "направление": "нет данных",
+            "снимок_utc": None,
+        }
+        product_entries = by_product.get(product.product_id)
+        if not product_entries:
+            rows.append(item)
+            continue
+
+        try:
+            history = ИсторияРынка(tuple(entry.snapshot for entry in product_entries))
+        except ValueError:
+            item["статус"] = "нужна_проверка_истории"
+            item["позиция_цены"] = "история содержит противоречивые данные"
+            rows.append(item)
+            continue
+
+        latest_record = product_entries[-1]
+        latest = history.последний
+        profile = ПрофильРынка(latest)
+        market_currency = next(iter(latest.предложения)).валюта if latest.предложения else None
+        minimum = profile.минимальная_цена
+        item.update({
+            "статус": "есть_снимок",
+            "минимальная_цена": None if minimum is None else format(minimum, "f"),
+            "валюта_рынка": None if market_currency is None else _display_field(market_currency, 12),
+            "предложений": profile.количество_предложений,
+            "доступно": profile.доступное_количество,
+            "направление": (
+                "недостаточно снимков" if history.изменение_за_период is None
+                else history.изменение_за_период.направление_цены
+            ),
+        })
+        if latest.предложения and market_currency == product.currency:
+            item["позиция_цены"] = оценить_цену_продажи(latest, product.sale_price).позиция
+        elif latest.предложения:
+            item["позиция_цены"] = "валюты отличаются; сравнение недоступно"
+        else:
+            item["позиция_цены"] = "снимок не содержит предложений"
+        try:
+            item["снимок_utc"] = datetime.fromtimestamp(
+                latest_record.timestamp, timezone.utc
+            ).isoformat(timespec="seconds").replace("+00:00", "Z")
+        except (OverflowError, OSError, ValueError):
+            item["снимок_utc"] = None
+        rows.append(item)
+
+    return {
+        "лимит": limit,
+        "обрезано": len(products) > limit,
+        "товары": rows,
+    }
 
 
 def build_market_preview(
