@@ -2,7 +2,7 @@
 
 ## 2026-12-03 — проверять уникальность Steam и ASF-профилей
 
-Загрузчик Steam-конфигурации fail-closed отклоняет несколько названий с одним SteamID64 или несколько SteamID, назначенных одному ASF-профилю. Целевой набор — **39 passed**, полная Python 3.12 регрессия — **2403 passed, 2 skipped**. PR #256 на `4eab995` прошёл Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review и остаётся Draft. Внешние Steam API, рабочая конфигурация и Trade Offers не затрагивались.
+Загрузчик Steam-конфигурации fail-closed отклоняет несколько названий с одним SteamID64 или несколько SteamID, назначенных одному ASF-профилю. Целевой набор — **39 passed**, полная Python 3.12 регрессия — **2403 passed, 2 skipped**. PR #256 на `4eab995` объединён в интеграцию коммитом `b419fa9`; post-merge проверки Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли. Внешние Steam API, рабочая конфигурация и Trade Offers не затрагивались.
 
 ## 2026-12-03 — блокировать выдачу по неподтверждённому FunPay lot ID
 
