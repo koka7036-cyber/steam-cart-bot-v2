@@ -7983,6 +7983,7 @@ def run_bot():
                     состояние=состояние,
                 ),
                 поставщик_каталога=lambda: load_catalog(PRODUCTS_FILE),
+                поставщик_финансовых_записей=lambda: load_financial_records(FINANCIAL_RECORDS_FILE),
             )
             if dashboard_server is not None:
                 dashboard_thread = запустить_в_потоке(dashboard_server)

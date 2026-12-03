@@ -13,6 +13,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
+from financial_preview import build_financial_dashboard_snapshot
 from product_model import Product
 from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
 from system_status import СнимокСостояния
@@ -131,6 +132,24 @@ _HTML = """<!doctype html>
           <tbody id="строки-каталога"></tbody>
         </table>
       </div>
+    </div>
+    <h2>Финансы</h2>
+    <div class="card">
+      <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
+      <button id="загрузить-финансы" type="button">Загрузить отчёт</button>
+      <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Показатель</th><th>Значение</th></tr></thead>
+          <tbody id="строки-финансов"></tbody>
+        </table>
+      </div>
+      <h3>По товарам</h3>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
+      <h3>По площадкам</h3>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Площадка</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-площадки"></tbody></table></div>
+      <h3>По поставщикам</h3>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
     </div>
     <h2>Установленные модули</h2>
     <div class="card">
@@ -261,6 +280,83 @@ catalogButton.addEventListener('click', async () => {
   } catch {
     catalogBody.replaceChildren();
     catalogStatus.textContent = 'Не удалось получить каталог товаров.';
+  }
+});
+
+const financeButton = document.querySelector('#загрузить-финансы');
+const financeStatus = document.querySelector('#статус-финансов');
+const financeSummary = document.querySelector('#строки-финансов');
+const financeGroups = {
+  товары: document.querySelector('#финансы-товары'),
+  площадки: document.querySelector('#финансы-площадки'),
+  поставщики: document.querySelector('#финансы-поставщики')
+};
+const clearFinance = () => {
+  financeSummary.replaceChildren();
+  for (const body of Object.values(financeGroups)) body.replaceChildren();
+};
+financeButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  financeStatus.textContent = 'Загружаю финансовый отчёт…';
+  clearFinance();
+  try {
+    const response = await fetch('/api/finance', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      financeStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Финансовый отчёт временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    if (data.статус === 'пусто') {
+      financeStatus.textContent = 'Нет подтверждённых финансовых записей.';
+      return;
+    }
+    if (data.статус !== 'готово') {
+      financeStatus.textContent = data.причина || 'Расчёт требует проверки.';
+      return;
+    }
+    const summary = [
+      ['Подтверждённых заказов', String(data.заказов)],
+      ['Валюта', data.валюта],
+      ['Выручка', `${data.выручка} ${data.валюта}`],
+      ['Себестоимость', `${data.себестоимость} ${data.валюта}`],
+      ['Комиссии', `${data.комиссии} ${data.валюта}`],
+      ['Прибыль', `${data.прибыль} ${data.валюта}`],
+      ['Маржа', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
+      ['Средний чек', data.средний_чек === null ? '—' : `${data.средний_чек} ${data.валюта}`]
+    ];
+    for (const [label, value] of summary) {
+      const row = document.createElement('tr');
+      const labelCell = document.createElement('th');
+      const financeCell = document.createElement('td');
+      labelCell.scope = 'row';
+      labelCell.textContent = label;
+      financeCell.textContent = value;
+      row.append(labelCell, financeCell);
+      financeSummary.append(row);
+    }
+    for (const [dimension, body] of Object.entries(financeGroups)) {
+      for (const group of data.группы[dimension]) {
+        const row = document.createElement('tr');
+        const values = [group.название, String(group.заказов), `${group.выручка} ${data.валюта}`, `${group.прибыль} ${data.валюта}`];
+        for (const value of values) {
+          const financeCell = document.createElement('td');
+          financeCell.textContent = value;
+          row.append(financeCell);
+        }
+        body.append(row);
+      }
+    }
+    financeStatus.textContent = data.группы_обрезаны
+      ? 'Отчёт загружен; в группах показаны только первые 10 строк.'
+      : 'Отчёт загружен. Цены и финансовые записи не изменялись.';
+  } catch {
+    clearFinance();
+    financeStatus.textContent = 'Не удалось получить финансовый отчёт.';
   }
 });
 
@@ -398,6 +494,7 @@ def создать_сервер(
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -418,6 +515,8 @@ def создать_сервер(
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
         raise ValueError("Источник каталога товаров должен быть вызываемым")
+    if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
+        raise ValueError("Источник финансовых записей должен быть вызываемым")
     if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
         raise ValueError("Источник установленных модулей должен быть вызываемым")
 
@@ -674,6 +773,42 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/finance":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_финансовых_записей is None:
+                    self._ответ(
+                        503,
+                        "Финансовый отчёт временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    if urlsplit(self.path).query:
+                        raise ValueError("Параметры финансового отчёта не поддерживаются")
+                except ValueError:
+                    self._ответ(
+                        400,
+                        "Параметры финансового отчёта заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    records = поставщик_финансовых_записей()
+                    if records is None:
+                        raise ValueError("Источник финансовых записей не подтверждён")
+                    payload = build_financial_dashboard_snapshot(records)
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Финансовый отчёт временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path != "/api/status":
                 self._ответ(404, b"Not found", "text/plain; charset=utf-8")
                 return
@@ -781,6 +916,7 @@ def запустить_если_включена(
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -802,6 +938,7 @@ def запустить_если_включена(
         поставщик_сравнения=поставщик_сравнения,
         поставщик_заказов=поставщик_заказов,
         поставщик_каталога=поставщик_каталога,
+        поставщик_финансовых_записей=поставщик_финансовых_записей,
         адрес="127.0.0.1",
         порт=port,
     )
