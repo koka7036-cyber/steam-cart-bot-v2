@@ -1,6 +1,7 @@
 """Тесты точного атомарного резерва для наборов из нескольких SKU."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import multiprocessing
 import sqlite3
 
 import pytest
@@ -26,6 +27,19 @@ def _заказ(
     state=СостояниеЗаказа.ОПЛАЧЕН,
 ):
     return Заказ("FunPay", order_id, product_id, quantity, state, f"FunPay:{order_id}")
+
+
+def _зарезервировать_точные_в_процессе(database_path, barrier, result_queue, order_id, unit_ids):
+    store = SQLiteТорговоеХранилище(database_path)
+    barrier.wait(timeout=20)
+    try:
+        reservation = store.зарезервировать_точные_единицы(
+            _заказ(order_id), f"reserve-{order_id}", unit_ids,
+        )
+    except НедостаточноЕдиниц:
+        result_queue.put((order_id, "insufficient", ()))
+    else:
+        result_queue.put((order_id, "reserved", reservation.единицы))
 
 
 @pytest.mark.parametrize(("sets", "cards_per_set"), [(1, 5), (5, 5)])
@@ -212,6 +226,43 @@ def test_exact_reservations_cannot_allocate_overlapping_units_concurrently(tmp_p
     assert len(successful) == 1
     assert successful[0].единицы == units
     assert store.проверить_целостность().здорово
+
+
+def test_separate_processes_cannot_reserve_overlapping_steam_assets(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    unit_ids = tuple(f"steam-card:v1:76561198000000001:{index}" for index in range(1, 6))
+    store.добавить_единицы("card-sku", unit_ids)
+
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    result_queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_зарезервировать_точные_в_процессе,
+            args=(str(path), barrier, result_queue, f"process-set-{index}", unit_ids),
+        )
+        for index in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        results = [result_queue.get(timeout=30) for _ in workers]
+    finally:
+        for worker in workers:
+            worker.join(timeout=20)
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=5)
+
+    assert all(worker.exitcode == 0 for worker in workers)
+    assert sorted(result for _, result, _ in results) == ["insufficient", "reserved"]
+    assert [units for _, result, units in results if result == "reserved"] == [unit_ids]
+
+    reopened = SQLiteТорговоеХранилище(path)
+    assert reopened.свободные_единицы("card-sku") == ()
+    assert reopened.проверить_целостность().здорово
 
 
 def test_exact_reservation_audit_does_not_store_asset_identifiers(tmp_path):
