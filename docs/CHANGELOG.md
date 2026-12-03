@@ -1,6 +1,6 @@
 ## 2026-12-03
 
-- Закрыто преобразование непроверенного FunPay lot candidate в количество комплектов; preview остаётся read-only.
+- Закрыто преобразование непроверенного FunPay lot candidate в количество комплектов; preview остаётся read-only. PR #254 и post-merge CI на `8552b4d` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
 
 ## Исправить путь данных в инструкции FunPay
 
