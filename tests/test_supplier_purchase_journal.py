@@ -267,12 +267,47 @@ def test_v1_journal_migrates_without_losing_operation_state(tmp_path):
     with sqlite3.connect(path) as connection:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
 
-    assert version == 2
+    assert version == 3
     assert saved.состояние is СостояниеЖурналаЗакупок.ОБРАБАТЫВАЕТСЯ
     assert saved.заказ_id == "LF-ORDER-1"
     assert saved.последний_запрос_в is None
     token = reopened.занять_попытку(request.ключ_идемпотентности, минимальный_интервал_сек=5)
     reopened.освободить_попытку(request.ключ_идемпотентности, token)
+
+
+def test_v2_journal_migrates_retry_after_column_and_rate_limit_table(tmp_path):
+    path = tmp_path / "v2-journal.sqlite"
+    journal = SQLiteЖурналЗакупок(path)
+    request = plan()
+    journal.зарегистрировать(request)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE supplier_purchase_rate_limits")
+        connection.execute(
+            "ALTER TABLE supplier_purchase_operations DROP COLUMN retry_after_at"
+        )
+        connection.execute("PRAGMA user_version = 2")
+
+    reopened = SQLiteЖурналЗакупок(path)
+    record = reopened.получить(request.ключ_идемпотентности)
+    with sqlite3.connect(path) as connection:
+        connection.row_factory = sqlite3.Row
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(supplier_purchase_operations)"
+            ).fetchall()
+        }
+        tables = {
+            row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+
+    assert version == 3
+    assert "retry_after_at" in columns
+    assert "supplier_purchase_rate_limits" in tables
+    assert record.состояние is СостояниеЖурналаЗакупок.ПОДГОТОВЛЕНА
+    assert record.повторить_не_раньше is None
 
 
 def test_recovery_attempt_gate_persists_cooldown_across_reopen(tmp_path):
@@ -320,7 +355,7 @@ def test_v1_active_operation_migrates_conservatively_and_keeps_cooldown(tmp_path
     assert journal.получить(request.ключ_идемпотентности).состояние is СостояниеЖурналаЗакупок.ВОССТАНАВЛИВАЕТСЯ
     assert journal.получить_план(request.ключ_идемпотентности) == request
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
     with pytest.raises(ОжиданиеИнтервалаПовтора) as early:
         journal.начать_попытку(request.ключ_идемпотентности)
     assert early.value.повторить_через_секунд == pytest.approx(0.1)

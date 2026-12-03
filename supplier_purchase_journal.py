@@ -23,6 +23,7 @@ from supplier_purchase import (
 
 _КЛЮЧ = re.compile(r"[A-Za-z0-9:_-]{8,128}\Z", re.ASCII)
 _ИД_ПОСТАВЩИКА = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z", re.ASCII)
+_ОБЛАСТЬ_ЛИМИТА = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
 
 
 class КонфликтЗакупки(ValueError):
@@ -61,6 +62,7 @@ class ЗаписьЖурналаЗакупки:
     последний_запрос_в: float | None
     аренда_запроса_до: float
     последняя_попытка_в: float | None = None
+    повторить_не_раньше: float | None = None
 
 
 class SQLiteЖурналЗакупок:
@@ -104,7 +106,7 @@ class SQLiteЖурналЗакупок:
         try:
             connection.execute("BEGIN IMMEDIATE")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version > 2:
+            if version > 3:
                 raise ValueError("Версия журнала закупок новее поддерживаемой")
             if version == 0:
                 tables = {
@@ -130,12 +132,19 @@ class SQLiteЖурналЗакупок:
                         updated_at REAL NOT NULL,
                         last_attempt_at REAL,
                         last_request_at REAL,
+                        retry_after_at REAL,
                         request_lease_until REAL NOT NULL DEFAULT 0,
                         request_token TEXT
                     )"""
                 )
-                connection.execute("PRAGMA user_version = 2")
-                version = 2
+                connection.execute(
+                    """CREATE TABLE supplier_purchase_rate_limits (
+                        scope_key TEXT PRIMARY KEY,
+                        retry_after_at REAL NOT NULL
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 3")
+                version = 3
             if version == 1:
                 columns = {
                     row["name"] for row in connection.execute(
@@ -147,6 +156,7 @@ class SQLiteЖурналЗакупок:
                 for name, statement in (
                     ("last_attempt_at", "ADD COLUMN last_attempt_at REAL"),
                     ("last_request_at", "ADD COLUMN last_request_at REAL"),
+                    ("retry_after_at", "ADD COLUMN retry_after_at REAL"),
                     ("request_lease_until", "ADD COLUMN request_lease_until REAL NOT NULL DEFAULT 0"),
                     ("request_token", "ADD COLUMN request_token TEXT"),
                 ):
@@ -158,9 +168,40 @@ class SQLiteЖурналЗакупок:
                     "UPDATE supplier_purchase_operations SET last_attempt_at = updated_at "
                     "WHERE last_attempt_at IS NULL AND state IN ('processing', 'recovering')"
                 )
-                connection.execute("PRAGMA user_version = 2")
-                version = 2
-            if version != 2 or connection.execute(
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS supplier_purchase_rate_limits (
+                        scope_key TEXT PRIMARY KEY,
+                        retry_after_at REAL NOT NULL
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 3")
+                version = 3
+            if version == 2:
+                columns = {
+                    row["name"] for row in connection.execute(
+                        "PRAGMA table_info(supplier_purchase_operations)"
+                    ).fetchall()
+                }
+                if "retry_after_at" not in columns:
+                    connection.execute(
+                        "ALTER TABLE supplier_purchase_operations ADD COLUMN retry_after_at REAL"
+                    )
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS supplier_purchase_rate_limits (
+                        scope_key TEXT PRIMARY KEY,
+                        retry_after_at REAL NOT NULL
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 3")
+                version = 3
+            if version == 3:
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS supplier_purchase_rate_limits (
+                        scope_key TEXT PRIMARY KEY,
+                        retry_after_at REAL NOT NULL
+                    )"""
+                )
+            if version != 3 or connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_purchase_operations'"
             ).fetchone() is None:
                 raise ValueError("Схема журнала закупок неполная")
@@ -178,6 +219,21 @@ class SQLiteЖурналЗакупок:
         return float(value)
 
     @staticmethod
+    def _проверить_лимит_частоты(
+        connection: sqlite3.Connection,
+        scope: str | None,
+        now: float,
+    ) -> None:
+        if scope is None:
+            return
+        row = connection.execute(
+            "SELECT retry_after_at FROM supplier_purchase_rate_limits WHERE scope_key = ?",
+            (scope,),
+        ).fetchone()
+        if row is not None and row["retry_after_at"] > now:
+            raise ОжиданиеИнтервалаПовтора(row["retry_after_at"] - now)
+
+    @staticmethod
     def _собрать_запись(row: sqlite3.Row) -> ЗаписьЖурналаЗакупки:
         try:
             state = СостояниеЖурналаЗакупок(row["state"])
@@ -189,6 +245,7 @@ class SQLiteЖурналЗакупок:
             row["quoted_total_kopeks"], row["client_order_id"],
             row["provider_order_id"], state, row["updated_at"],
             row["last_request_at"], row["request_lease_until"], row["last_attempt_at"],
+            row["retry_after_at"],
         )
 
     def зарегистрировать(self, план: ПланЗакупки) -> ЗаписьЖурналаЗакупки:
@@ -289,12 +346,26 @@ class SQLiteЖурналЗакупок:
         *,
         состояние: СостояниеЗакупки,
         заказ_id: str | None = None,
+        отложить_повтор_сек: int | None = None,
+        лимит_scope: str | None = None,
     ) -> bool:
         """Сохранить ответ/неопределённость; выдача и её данные сюда не передаются."""
         if not isinstance(ключ_идемпотентности, str) or not _КЛЮЧ.fullmatch(ключ_идемпотентности):
             raise ValueError("Некорректный ключ операции закупки")
         if not isinstance(состояние, СостояниеЗакупки):
             raise ValueError("Некорректное состояние заказа поставщика")
+        if отложить_повтор_сек is not None and (
+            isinstance(отложить_повтор_сек, bool)
+            or not isinstance(отложить_повтор_сек, int)
+            or not 0 <= отложить_повтор_сек <= 2_147_483_647
+        ):
+            raise ValueError("Retry-After имеет недопустимое значение")
+        if лимит_scope is not None and (
+            not isinstance(лимит_scope, str) or not _ОБЛАСТЬ_ЛИМИТА.fullmatch(лимит_scope)
+        ):
+            raise ValueError("Некорректная область лимита запросов поставщика")
+        if отложить_повтор_сек is not None and лимит_scope is None:
+            raise ValueError("Для хранения Retry-After требуется область лимита")
         if заказ_id is not None and (
             not isinstance(заказ_id, str) or not _ИД_ПОСТАВЩИКА.fullmatch(заказ_id)
         ):
@@ -323,16 +394,40 @@ class SQLiteЖурналЗакупок:
             if current_provider_id is not None and заказ_id is not None and current_provider_id != заказ_id:
                 raise КонфликтЗакупки("ID заказа поставщика уже закреплён за операцией")
             selected_provider_id = current_provider_id or заказ_id
-            if previous.value == состояние.value and selected_provider_id == current_provider_id:
+            now = self._сейчас()
+            retry_after_at = row["retry_after_at"]
+            if отложить_повтор_сек is None:
+                retry_after_at = None
+            else:
+                retry_after_at = max(
+                    float(retry_after_at or 0), now + отложить_повтор_сек,
+                )
+            if (
+                previous.value == состояние.value
+                and selected_provider_id == current_provider_id
+                and retry_after_at == row["retry_after_at"]
+                and отложить_повтор_сек is None
+            ):
                 connection.commit()
                 return False
             try:
                 connection.execute(
                     """UPDATE supplier_purchase_operations
-                       SET state = ?, provider_order_id = ?, updated_at = ?
+                       SET state = ?, provider_order_id = ?, updated_at = ?, retry_after_at = ?
                        WHERE idempotency_key = ?""",
-                    (состояние.value, selected_provider_id, self._сейчас(), ключ_идемпотентности),
+                    (
+                        состояние.value, selected_provider_id, now, retry_after_at,
+                        ключ_идемпотентности,
+                    ),
                 )
+                if отложить_повтор_сек is not None:
+                    connection.execute(
+                        """INSERT INTO supplier_purchase_rate_limits(scope_key, retry_after_at)
+                           VALUES (?, ?)
+                           ON CONFLICT(scope_key) DO UPDATE SET retry_after_at =
+                               MAX(retry_after_at, excluded.retry_after_at)""",
+                        (лимит_scope, now + отложить_повтор_сек),
+                    )
             except sqlite3.IntegrityError:
                 raise КонфликтЗакупки("ID поставщика уже закреплён за другой операцией") from None
             connection.commit()
@@ -344,13 +439,21 @@ class SQLiteЖурналЗакупок:
             connection.close()
 
     def начать_попытку(
-        self, ключ_идемпотентности: str, *, проверка_выданного: bool = False,
+        self,
+        ключ_идемпотентности: str,
+        *,
+        проверка_выданного: bool = False,
+        лимит_scope: str | None = None,
     ) -> ДействиеВосстановления:
         """Атомарно занять слот поставщика и вернуть разрешённое описание запроса."""
         if not isinstance(ключ_идемпотентности, str) or not _КЛЮЧ.fullmatch(ключ_идемпотентности):
             raise ValueError("Некорректный ключ операции закупки")
         if not isinstance(проверка_выданного, bool):
             raise ValueError("Флаг проверки выданного заказа должен быть логическим")
+        if лимит_scope is not None and (
+            not isinstance(лимит_scope, str) or not _ОБЛАСТЬ_ЛИМИТА.fullmatch(лимит_scope)
+        ):
+            raise ValueError("Некорректная область лимита запросов поставщика")
         connection = self._подключиться()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -389,6 +492,7 @@ class SQLiteЖурналЗакупок:
             )
             action = действие_восстановления(plan, row["provider_order_id"])
             now = self._сейчас()
+            self._проверить_лимит_частоты(connection, лимит_scope, now)
             last_attempt = row["last_attempt_at"]
             if last_attempt is None and state in {
                 СостояниеЖурналаЗакупок.ОБРАБАТЫВАЕТСЯ,
@@ -397,6 +501,11 @@ class SQLiteЖурналЗакупок:
                 last_attempt = row["updated_at"]
             if last_attempt is not None:
                 remaining = float(last_attempt) + action.минимальный_интервал_сек - now
+                if remaining > 1e-9:
+                    raise ОжиданиеИнтервалаПовтора(remaining)
+            retry_after_at = row["retry_after_at"]
+            if retry_after_at is not None:
+                remaining = float(retry_after_at) - now
                 if remaining > 1e-9:
                     raise ОжиданиеИнтервалаПовтора(remaining)
             if state is СостояниеЖурналаЗакупок.ПОДГОТОВЛЕНА:
@@ -426,10 +535,15 @@ class SQLiteЖурналЗакупок:
         *,
         минимальный_интервал_сек: float,
         срок_аренды_сек: float = 60.0,
+        лимит_scope: str | None = None,
     ) -> str:
         """Атомарно ограничить частоту и исключить параллельные API-вызовы."""
         if not isinstance(ключ_идемпотентности, str) or not _КЛЮЧ.fullmatch(ключ_идемпотентности):
             raise ValueError("Некорректный ключ операции закупки")
+        if лимит_scope is not None and (
+            not isinstance(лимит_scope, str) or not _ОБЛАСТЬ_ЛИМИТА.fullmatch(лимит_scope)
+        ):
+            raise ValueError("Некорректная область лимита запросов поставщика")
         for value, name, maximum in (
             (минимальный_интервал_сек, "Минимальный интервал", 3600),
             (срок_аренды_сек, "Срок аренды", 300),
@@ -454,6 +568,7 @@ class SQLiteЖурналЗакупок:
             ).fetchone()
             if row is None:
                 raise KeyError("Операция закупки не найдена в журнале")
+            self._проверить_лимит_частоты(connection, лимит_scope, now)
             if row["request_lease_until"] > now:
                 raise КонфликтЗакупки("Запрос к поставщику уже выполняется")
             last_request_at = row["last_request_at"]
