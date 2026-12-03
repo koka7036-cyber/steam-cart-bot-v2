@@ -270,14 +270,17 @@ def test_lot_mapping_rejects_invalid_values(lot_id, sets):
         set_lot_mapping({"schema_version": 1, "enabled": False, "lots": {}}, lot_id, sets)
 
 
-def test_order_mapping_requires_exact_pending_unreserved_order_and_unique_event():
+def test_unverified_cardinal_lot_candidate_never_resolves_delivery_quantity():
     config = set_mapping_enabled(set_lot_mapping(
         {"schema_version": 1, "enabled": False, "lots": {}}, "101", 5
     ), True)
     record = {"status": "review", "manual_review_reason": "funpay_lot_unverified", "reservation": None,
               "funpay_order_number": "ABC123"}
     event = build_order_event("ABC123", 12, 101, 1, created_at=123)
-    assert mapped_sets_for_order("ABC123", record, event, config) == 5
+    # Cardinal derives event.lot_id from the order description. Until a
+    # source-authored order-to-lot field is verified, even an exact local
+    # candidate and enabled mapping must not authorize delivery quantity.
+    assert mapped_sets_for_order("ABC123", record, event, config) is None
     assert mapped_sets_for_order("OTHER1", record, event, config) is None
     assert mapped_sets_for_order("ABC123", {**record, "reservation": {"asset_ids": [7]}}, event, config) is None
     assert mapped_sets_for_order("ABC123", {**record, "status": "delivery_uncertain"}, event, config) is None

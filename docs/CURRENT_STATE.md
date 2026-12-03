@@ -1,3 +1,7 @@
+## 2026-12-03 — закрыть FunPay mapping по текстовому кандидату
+
+Публичный helper `mapped_sets_for_order()` ранее мог вернуть число комплектов на основании lot ID, который FunPay Cardinal вычисляет поиском описания в `order.description`. Хотя вызовов из runtime не найдено, такая поверхность противоречила fail-closed ограничению. Helper сохранён для совместимости, но теперь всегда отклоняет mapping; read-only preview остаётся визуальной подсказкой без записи состояния. Целевой профиль: **84 passed**; полная Python 3.12 регрессия: **2401 passed, 2 skipped**. Реальные API, заказы, резервы, товар и выдача не менялись. GitHub Actions ожидаются.
+
 ## GitHub Actions используют Node.js 24
 
 Workflow-файлы используют `actions/checkout@v5`, `actions/setup-python@v6` и `actions/upload-artifact@v6`, чтобы убрать предупреждения о запуске JavaScript actions на Node.js 20. Контрактный тест проверяет, что старые major-версии checkout v4, setup-python v5 и upload-artifact v4 не возвращаются.

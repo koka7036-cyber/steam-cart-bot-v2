@@ -265,41 +265,13 @@ def set_mapping_enabled(config, enabled):
 
 
 def mapped_sets_for_order(order_id, record, event, config):
-    """Resolve a lot mapping only for a paid, unreserved, pending ledger row."""
-    order_id = _valid_id(order_id, ORDER_ID_RE, "order id")
-    if not isinstance(record, dict) or not isinstance(event, dict) or not isinstance(config, dict):
-        return None
-    if (config.get("schema_version") != SCHEMA_VERSION
-            or type(config.get("schema_version")) is not int
-            or config.get("enabled") is not True
-            or event.get("order_id") != order_id):
-        return None
-    if (type(event.get("schema_version")) is not int
-            or event.get("schema_version") != SCHEMA_VERSION
-            or type(event.get("candidate_count")) is not int
-            or event.get("candidate_count") != 1
-            or not event.get("lot_id")):
-        return None
-    if (record.get("status") != "review"
-            or record.get("manual_review_reason") != "funpay_lot_unverified"):
-        return None
-    if record.get("reservation") is not None:
-        return None
-    if any(record.get(key) for key in (
-        "offer_id", "steam_offer_id", "steam_trade_offer_id", "delivery_attempt_id"
-    )):
-        return None
-    if str(record.get("funpay_order_number")) != order_id:
-        return None
-    lots = config.get("lots")
-    if not isinstance(lots, dict):
-        return None
-    try:
-        lot_id = _valid_id(event["lot_id"], LOT_ID_RE, "lot id")
-    except (KeyError, TypeError, ValueError):
-        return None
-    sets_per_item = lots.get(lot_id)
-    return sets_per_item if type(sets_per_item) is int and sets_per_item in (1, 5) else None
+    """Fail closed until FunPay supplies a verified order-to-lot identity.
+
+    The bridge event's lot ID is derived from description matching and is only
+    suitable for an explicitly unverified read-only preview. Retain this
+    compatibility helper, but never let that candidate choose delivery size.
+    """
+    return None
 
 
 def preview_catalog_mapping_for_order(order_id, record, event, products):
