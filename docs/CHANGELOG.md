@@ -1,3 +1,7 @@
+## 2026-12-04 — подтвердить исправление CodeQL в интеграционной ветке
+
+Проверка PR #294 включена в `codex/publish-local-changes-2026-11-30` squash-коммитом `44249e7`. На обновлённом head PR #132 (`44249e7`) CodeQL сообщил «No new alerts in code changed by this pull request»; Python checks 3.11/3.12, PowerShell, Playerok SDK smoke и Dependency Review прошли (Actions `47207209343`, `47207209242`, `47207221153`, CodeQL check `144615074157`). Полный локальный набор на этой базе — **2554 passed, 2 skipped**. PR #132 оставлен Draft; `main` не изменялась. Бот, ASF и реальные операции не запускались.
+
 ## 2026-12-04 — заменить regex числового параметра Web Dashboard
 
 После CodeQL alert в изменённом `/api/pricing-preview` проверка десятичного параметра заменена на ограниченный линейный разбор ASCII-цифр и максимум одной точки. Добавлены тесты корректных значений, Unicode-цифр, неверных форматов и граничной длины. Целевой набор Web Dashboard/цен — **74 passed**; полный Python 3.12 набор на актуальной интеграционной базе — **2554 passed, 2 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. На синхронизированном коммите `eff3df5` прошли CodeQL, Python checks 3.11/3.12, PowerShell, Playerok SDK smoke и Dependency Review (Actions `47205657355`, `47205657173`, `47205657153`); для ветки нет открытых CodeQL alerts. Внешние API, цены, лоты, бот и ASF не затрагивались. Откат — вернуть regex и удалить прямые тесты валидатора.
