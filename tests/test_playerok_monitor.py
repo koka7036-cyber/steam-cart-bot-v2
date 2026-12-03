@@ -344,6 +344,57 @@ def test_sync_rejects_duplicate_deal_across_pages(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("changed_field", ["status", "item_id", "item_name", "chat_id"])
+def test_sync_reports_conflicting_snapshot_for_duplicate_deal_across_pages(monkeypatch, changed_field):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            second_page = kwargs["after_cursor"] is not None
+            deal_fields = {
+                "status": "PAID",
+                "item_id": "one",
+                "item_name": "Сет",
+                "chat_id": "chat-1",
+            }
+            if second_page:
+                deal_fields[changed_field] = {
+                    "status": "SENT",
+                    "item_id": "five",
+                    "item_name": "Другой лот",
+                    "chat_id": "chat-2",
+                }[changed_field]
+            deal = types.SimpleNamespace(
+                id="same", direction="OUT", status=deal_fields["status"],
+                item=types.SimpleNamespace(
+                    id=deal_fields["item_id"], name=deal_fields["item_name"],
+                ),
+                chat=types.SimpleNamespace(id=deal_fields["chat_id"]),
+            )
+            return types.SimpleNamespace(
+                deals=[deal], total_count=2,
+                page_info=types.SimpleNamespace(
+                    has_next_page=kwargs["after_cursor"] is None,
+                    end_cursor="next" if kwargs["after_cursor"] is None else None,
+                ),
+            )
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="one", five_set_item_id="five",
+        on_event=events.append,
+    )
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (
+        1, "ConflictingDuplicateDeal",
+    )
+    assert len(events) == 1
+    assert events[0]["deal_id"] == "same"
+    assert events[0]["item_id"] == "one"
+
+
 def test_sync_rejects_more_unique_deals_than_total_count(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")

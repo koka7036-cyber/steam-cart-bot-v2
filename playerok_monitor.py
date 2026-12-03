@@ -385,6 +385,7 @@ class PlayerokMonitor:
             return 0, "DealStatusTypesUnavailable"
 
         seen_ids = set()
+        снимки_сделок = {}
         seen_cursors = set()
         scanned = 0
         cursor = None
@@ -432,26 +433,38 @@ class PlayerokMonitor:
                     if direction != "OUT" or raw_status not in _SYNC_KNOWN_DEAL_STATUSES:
                         return scanned, "UnexpectedDealInSync"
                     deal_id = str(deal_id)
+                    item = _get(deal, "item")
+                    chat = _get(deal, "chat")
+                    item_id = _get(item, "id")
+                    нормализованный_item_id = str(item_id) if item_id else None
+                    item_name = _safe_label(_get(item, "name") or _get(item, "title"))
+                    chat_id = _get(chat, "id")
+                    нормализованный_chat_id = str(chat_id) if chat_id else None
+                    снимок_сделки = (
+                        normalize_platform_status(raw_status),
+                        нормализованный_item_id,
+                        item_name,
+                        нормализованный_chat_id,
+                        map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                    )
                     if deal_id in seen_ids:
+                        if снимки_сделок[deal_id] != снимок_сделки:
+                            return scanned, "ConflictingDuplicateDeal"
                         return scanned, "IncompleteDealPage"
                     seen_ids.add(deal_id)
+                    снимки_сделок[deal_id] = снимок_сделки
                     if expected_total is not None and len(seen_ids) > expected_total:
                         return scanned, "IncompleteDealCount"
                     if deal_id in blocked_ids:
                         continue
-                    item = _get(deal, "item")
-                    chat = _get(deal, "chat")
-                    item_id = _get(item, "id")
-                    item_name = _safe_label(_get(item, "name") or _get(item, "title"))
-                    chat_id = _get(chat, "id")
                     payload = {
                         "event_type": "INITIAL_SYNC",
                         "deal_id": deal_id,
-                        "status": normalize_platform_status(raw_status),
-                        "item_id": str(item_id) if item_id else None,
+                        "status": снимок_сделки[0],
+                        "item_id": нормализованный_item_id,
                         "item_name": item_name,
-                        "chat_id": str(chat_id) if chat_id else None,
-                        "sets": map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                        "chat_id": нормализованный_chat_id,
+                        "sets": снимок_сделки[4],
                         "has_trade_url": False,
                         "is_initial_sync": True,
                         "seen_at": int(time.time()),
