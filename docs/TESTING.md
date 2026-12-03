@@ -1,7 +1,9 @@
 
 ## Совмещённая регрессия Playerok и fake-магазина
 
-После обновления основания PR #226 прогнаны совместно Playerok monitor, ledger, inbox, worker, spool, SQLite и fake-магазин: **249 passed**. Полный `py -3.12 -m pytest -q`: **2237 passed, 2 skipped**. Также прошли compileall изменённых Python-модулей и целевой pyflakes; GitHub Actions для объединённого head ожидаются после push. Проверки используют fake API, временный JSON/SQLite и не выполняют внешних операций.## Точные резервы физических единиц для составного заказа
+После переноса сценария из зависимого PR #226 на актуальную интеграционную ветку прогнаны совместно Playerok monitor, ledger, inbox, worker, spool, SQLite и fake-магазин: **249 passed**. Полный `py -3.12 -m pytest -q`: **2247 passed, 2 skipped**. Также прошли compileall изменённых Python-модулей и целевой pyflakes; GitHub Actions для объединённого head ожидаются после push. Проверки используют fake API, временный JSON/SQLite и не выполняют внешних операций.
+
+## Точные резервы физических единиц для составного заказа
 
 ```powershell
 py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_trading_store.py tests/test_trading_core.py

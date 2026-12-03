@@ -1,7 +1,7 @@
 ## 2026-12-03 — синхронизировать fake-магазин с Playerok recovery
 
-- В PR #226 обычным merge добавлено обновление основания из PR #224 (`b4087d8`), включая сквозное восстановление Playerok сделки при полностью пропущенном callback.
-- Объединённый профиль Playerok/inbox/SQLite + fake-магазин: **249 passed**; полный Python 3.12 набор: **2237 passed, 2 skipped**. Compileall, pyflakes и `git diff --check` прошли.
+- Сценарий сквозной fake-оплаты перенесён с зависимого PR #226 на актуальную интеграционную ветку, уже включающую Playerok recovery.
+- Объединённый профиль Playerok/inbox/SQLite + fake-магазин: **249 passed**; полный Python 3.12 набор: **2247 passed, 2 skipped**. Compileall, pyflakes и `git diff --check` прошли.
 - GitHub Actions ожидают запуск на опубликованном merge head. Внешние сервисы и реальные операции не затрагивались; `main` не менялась.
 ## 2026-12-03 — соединить fake-оплату и поставку в сквозном сценарии
 
