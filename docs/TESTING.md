@@ -38,7 +38,7 @@ SDK smoke устанавливает только закреплённый optio
 
 ## Последние проверенные результаты
 
-На изменении fail-closed начальной сверки Playerok (текущая рабочая ветка): профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **277 passed**, полный набор — **773 passed** на Python 3.12. Проверены fake-сценарии: сбой до запуска listener, успешная повторная попытка, сверка сразу после подписки и обработка ошибок событий. GitHub Actions для изменения ещё не запускались.
+На изменении fail-closed начальной сверки Playerok (`7894aee`): профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **277 passed**, полный набор — **773 passed** на Python 3.12. Проверены fake-сценарии: сбой до запуска listener, успешная повторная попытка, сверка сразу после подписки и обработка ошибок событий. GitHub Actions run [47138961911](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47138961911) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
 
 На изменении Playerok pagination hardening (`5d28cdd`): целевой профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_production_preflight.py` — **285 passed**; полный локальный набор Python 3.12 — **772 passed**. GitHub Actions run [46844485119](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46844485119) прошёл regression, PowerShell syntax и Playerok SDK smoke.
 

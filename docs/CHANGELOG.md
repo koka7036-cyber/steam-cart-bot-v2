@@ -7,7 +7,7 @@
 - Монитор сначала проверяет и принимает снимок открытых сделок, и только после успеха запускает listener; сбой сверки уходит в существующий ограниченный цикл повторного подключения.
 - После подключения listener сверка повторяется, чтобы закрыть окно между снимком и подпиской. Ошибка этого шага закрывает listener через общий lifecycle и также приводит к повторной попытке.
 - Добавлены регрессии на отказ до запуска listener, восстановление после ошибки, повторную сверку после старта и сохранение обработки событий.
-- Проверка профиля `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py`: **277 passed**; полный набор Python 3.12 — **773 passed**. GitHub Actions для изменения ещё не запускались.
+- Проверка профиля `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py`: **277 passed**; полный набор Python 3.12 — **773 passed**. GitHub Actions run [47138961911](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47138961911) для кода `7894aee` прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
 - Реальные Playerok-заказы, выдача, Steam Trade Offers и FunPay не затрагивались. Откат изменения: вернуть порядок первоначальной сверки и запуска listener в `playerok_monitor.py` и соответствующие тесты; тогда появится прежний риск продолжения без успешной первичной сверки.
 
 ## 2026-12-02 — продолжать ограниченную сверку Playerok
