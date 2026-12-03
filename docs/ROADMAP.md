@@ -854,4 +854,5 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 
 - [x] Добавить русское предупреждение о per-event ошибке consumer без текста исключения и ID заказа.
 - [x] Тестом подтвердить отложенную повторную обработку: Playerok профиль — **152 passed**, полная Python 3.12 регрессия — **2578 passed, 2 skipped**; `git diff --check` пройден.
-- [ ] Оставить изменение в Draft PR без merge; live Playerok не проверялся, `main` не менялась.
+- [x] Открыть Draft PR #296 в integration; на `4b6dc7b` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review; merge не выполнялся.
+- [ ] Live Playerok не проверялся; `main` не менялась.
