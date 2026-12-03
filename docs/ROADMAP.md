@@ -11,6 +11,7 @@
 
 - [x] Проверить вместе SQLite-ядро, выбор Steam-профиля, точный пятиединичный резерв, профильную cookie, one-shot fake POST, durable offer ID и ручную сверку до списания товара.
 - [x] Проверить replay оплаченного события после restart без нового резерва или Trade Offer; полный рабочий runtime остаётся изолированным.
+- [x] Профиль — **144 passed**, полный Python 3.12 — **2493 passed, 2 skipped**; PR #275 объединён в `68b5ada`; PR и post-merge Python/CodeQL прошли.
 
 ## 2026-12-03 — read-only рыночная сводка Web Dashboard
 
