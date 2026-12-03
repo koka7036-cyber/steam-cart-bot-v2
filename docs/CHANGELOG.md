@@ -483,3 +483,9 @@
 - `setup_windows.ps1` использует этот lock-файл; updater включает его в манифест поставки, CI проверяет оба lock-файла через `pip-audit`.
 - Проверки: тесты deployment manifest — 12 passed; полный Python 3.12 набор — 2 029 passed, 2 skipped; `pip-audit` обоих lock-файлов — уязвимостей не найдено; GitHub Actions run `46778741033` (Python 3.11/3.12, PowerShell, Playerok SDK) и CodeQL run `46778741042` прошли; Dependency Review run `46778741036` прошёл; `git diff --check` прошёл.
 - Откат: вернуть установщик и updater к предыдущему списку зависимостей, убрать runtime-lock и проверку его аудита из CI, удалить этот раздел. Production установщик не запускался.
+
+## 2026-12-03 — проверять восстановление полностью потерянного callback Playerok
+
+- Сквозной fake-тест проверяет, что read-only многостраничная сверка находит `PAID` сделку, callback которой вообще не поступил, и проводит её через реальный `handle_playerok_event`, ledger, durable inbox и read-only core snapshot.
+- Повторная сверка не создаёт дубликат события, snapshot, резерв или выдачу. Профиль Playerok/inbox/SQLite: **206 passed**; полный Python 3.12 набор: **2236 passed, 2 skipped**.
+- Откат — удалить новый тест и разделы документации. Реальные сделки, API, runtime и `main` не затрагивались.

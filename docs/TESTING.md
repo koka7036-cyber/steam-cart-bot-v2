@@ -342,3 +342,7 @@ SQLite торгового ядра изолирован и не подключё
 - Полный `py -3.12 -m pytest -q`: 2 118 passed, 2 skipped.
 - Compileall, целевой pyflakes и `git diff --check` прошли.
 - Проверки используют локальные данные; сетевые запросы и закупки не выполнялись.
+
+## Восстановление полностью потерянного callback Playerok
+
+`tests/test_playerok_monitor.py::test_initial_sync_recovers_fully_missed_callback_across_pages_idempotently` воспроизводит потерянный webhook без его предварительной локальной записи: fake API возвращает валидные страницы, сделка `PAID` находится на второй странице, фактический `handle_playerok_event` записывает legacy ledger и durable inbox, consumer сохраняет только read-only core snapshot. Второй полный обход дедуплицируется; тест отдельно проверяет отсутствие резерва и выдачи. Используются временные файлы и mocks, внешние действия не выполняются. На актуальной ветке профиль Playerok/inbox/SQLite: **206 passed**, полный Python 3.12 набор: **2236 passed, 2 skipped**.
