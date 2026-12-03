@@ -39,3 +39,10 @@ def test_cancelled_order_with_stale_reservation_stays_excluded_from_available_st
     orders = {"cancelled": {"status": "cancelled", "reservation": {"asset_ids": ["1"]}}}
     filtered = filter_reserved_assets(cache, orders=orders)
     assert filtered["games"]["Game"]["Card"] == ["2"]
+
+
+@pytest.mark.parametrize("reservation", [{}, [], False, 0, ""])
+def test_terminal_order_with_malformed_non_null_reservation_blocks_cold_start(reservation):
+    orders = {"terminal": {"status": "delivered", "reservation": reservation}}
+
+    assert funpay_cold_start_blockers(orders) == [("terminal", "delivered")]
