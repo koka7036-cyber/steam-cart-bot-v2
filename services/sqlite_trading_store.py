@@ -1761,7 +1761,8 @@ class SQLiteТорговоеХранилище:
                        COALESCE(SUM(CASE WHEN state = 'pending' AND available_at <= ? THEN 1 ELSE 0 END), 0) AS ready,
                        COALESCE(SUM(CASE WHEN state = 'pending' AND available_at > ? THEN 1 ELSE 0 END), 0) AS delayed,
                        COALESCE(SUM(CASE WHEN state = 'processing' THEN 1 ELSE 0 END), 0) AS processing,
-                       COALESCE(SUM(CASE WHEN state = 'manual_review' THEN 1 ELSE 0 END), 0) AS manual_review
+                       COALESCE(SUM(CASE WHEN state = 'manual_review' THEN 1 ELSE 0 END), 0) AS manual_review,
+                       COALESCE(SUM(CASE WHEN state = 'processed' THEN 1 ELSE 0 END), 0) AS done
                    FROM marketplace_events WHERE source = ?""",
                 (now, now, safe_source),
             ).fetchone()
@@ -1770,6 +1771,7 @@ class SQLiteТорговоеХранилище:
             "отложено": int(row["delayed"]),
             "обрабатывается": int(row["processing"]),
             "ручная_проверка": int(row["manual_review"]),
+            "завершено": int(row["done"]),
         }
 
     def продлить_аренду(

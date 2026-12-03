@@ -5269,6 +5269,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None):
                 отложено=counts["отложено"],
                 обрабатывается=counts["обрабатывается"],
                 ручная_проверка=counts["ручная_проверка"],
+                завершено=counts.get("завершено", 0),
             )
         except Exception:
             queue_errors = 1
@@ -5356,7 +5357,8 @@ def status_cmd(message):
         queue_status = (
             f"готово {queue_counts.готово}, отложено {queue_counts.отложено}, "
             f"обрабатывается {queue_counts.обрабатывается}, "
-            f"ручная проверка {queue_counts.ручная_проверка}"
+            f"ручная проверка {queue_counts.ручная_проверка}, "
+            f"завершено {queue_counts.завершено}"
         )
     elif status_snapshot.ошибки:
         queue_status = "счётчики недоступны"
@@ -7591,6 +7593,7 @@ def handle_all_messages(message):
                 queue_status = (
                     f"готово {counts.готово}, отложено {counts.отложено}, "
                     f"обрабатывается {counts.обрабатывается}, ручная проверка {counts.ручная_проверка}"
+                    f", завершено {counts.завершено}"
                 )
             elif status_snapshot.ошибки:
                 queue_status = "счётчики недоступны"
