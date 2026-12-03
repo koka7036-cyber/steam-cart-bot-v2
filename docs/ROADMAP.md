@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-03 — проверять уникальность Steam и ASF-профилей
+
+Загрузчик Steam-конфигурации fail-closed отклоняет несколько названий с одним SteamID64 или несколько SteamID, назначенных одному ASF-профилю. Целевой набор — **39 passed**, полная Python 3.12 регрессия — **2403 passed, 2 skipped**. Внешние Steam API, рабочая конфигурация и Trade Offers не затрагивались. Следующий шаг — CI интеграционной ветки после публикации.
+
 ## 2026-12-03 — блокировать выдачу по неподтверждённому FunPay lot ID
 
 Неиспользуемый helper `mapped_sets_for_order()` больше не преобразует описательный lot candidate Cardinal в количество комплектов: он всегда возвращает отказ до подтверждения source-authored order-to-lot identity. Read-only `/catalog_funpay_preview` остаётся диагностикой и не меняет каталог, резерв или выдачу. Целевой профиль — **84 passed**; полная Python 3.12 регрессия — **2401 passed, 2 skipped**. PR #254 и post-merge Actions на integration commit `8552b4d` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Реальные FunPay события и выдача не задействованы; `main` не менялась.

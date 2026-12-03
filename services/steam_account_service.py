@@ -26,11 +26,19 @@ def загрузить_аккаунты(path: str | Path) -> dict[str, Any]:
     if not isinstance(data, dict) or not isinstance(data.get("accounts", {}), dict):
         raise ValueError("конфигурация Steam-аккаунтов повреждена")
     accounts = {}
+    steam_ids: set[str] = set()
+    asf_bots: set[str] = set()
     for name, raw in data["accounts"].items():
         if not isinstance(name, str) or not name or not isinstance(raw, dict):
             continue
         steam_id, asf_bot = str(raw.get("steam_id", "")).strip(), str(raw.get("asf_bot", "")).strip()
         if steam_id.isascii() and steam_id.isdigit() and len(steam_id) == 17 and asf_bot and all(c.isalnum() or c in "_-" for c in asf_bot):
+            if steam_id in steam_ids:
+                raise ValueError("конфигурация Steam-аккаунтов: SteamID повторяется")
+            if asf_bot in asf_bots:
+                raise ValueError("конфигурация Steam-аккаунтов: ASF-профиль повторяется")
+            steam_ids.add(steam_id)
+            asf_bots.add(asf_bot)
             accounts[name] = {"display_name": str(raw.get("display_name", name))[:80], "steam_id": steam_id, "asf_bot": asf_bot}
     requested_active = data.get("active")
     active = (
