@@ -1,4 +1,12 @@
 
+## Межпроцессный атомарный резерв SQLite
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py tests/test_exact_unit_reservations.py tests/test_local_shop.py::test_funpay_and_playerok_cannot_reserve_the_same_last_unit_concurrently
+```
+
+Fake-процессы на `multiprocessing` spawn одновременно резервируют последнюю складскую единицу в одном SQLite-файле. Проверяется один успешный резерв, один отказ из-за недостатка и целостность после повторного открытия. Сетевой SQLite и несколько узлов не проверяются.
+
 ## Контракт LittleFox `delivery_data`
 
 ```powershell

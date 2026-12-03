@@ -691,6 +691,17 @@ def _claim_in_process(database_path, barrier, result_queue):
     result_queue.put((events[0].идентификатор, events[0].claim_token))
 
 
+def _reserve_in_process(database_path, barrier, result_queue, order_id):
+    store = SQLiteТорговоеХранилище(database_path)
+    barrier.wait(timeout=20)
+    try:
+        reservation = store.зарезервировать(заказ(order_id), f"reserve-{order_id}", 1)
+    except НедостаточноЕдиниц:
+        result_queue.put((order_id, "insufficient", ()))
+    else:
+        result_queue.put((order_id, "reserved", reservation.единицы))
+
+
 def test_separate_processes_claim_distinct_events_from_same_sqlite_file(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
@@ -713,6 +724,42 @@ def test_separate_processes_claim_distinct_events_from_same_sqlite_file(tmp_path
     assert all(worker.exitcode == 0 for worker in workers)
     assert {event_id for event_id, _ in results} == {"process-1", "process-2"}
     assert len({token for _, token in results}) == 2
+
+
+def test_separate_processes_cannot_reserve_the_same_last_unit(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["asset-last"])
+
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    result_queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_reserve_in_process,
+            args=(str(path), barrier, result_queue, f"process-order-{index}"),
+        )
+        for index in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        results = [result_queue.get(timeout=30) for _ in workers]
+    finally:
+        for worker in workers:
+            worker.join(timeout=20)
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=5)
+
+    assert all(worker.exitcode == 0 for worker in workers)
+    assert sorted(result for _, result, _ in results) == ["insufficient", "reserved"]
+    assert [units for _, result, units in results if result == "reserved"] == [("asset-last",)]
+
+    reopened = SQLiteТорговоеХранилище(path)
+    assert reopened.свободные_единицы("steam-set") == ()
+    assert reopened.проверить_целостность().здорово
 
 
 def _оплаченный_резерв(store, order_id="delivery-order"):
