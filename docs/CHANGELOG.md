@@ -811,3 +811,8 @@ Fake-магазин принимает опциональный callback точ�
 ## 2026-12-04 — привязать supplier health к пути endpoint
 
 После ревью включён scheme, authority и путь endpoint в вычисление SHA-256 отпечатка; исходный URL и путь в runtime-файл не записываются, query и credentials остаются вне отпечатка. Добавлен тест, что изменение пути сбрасывает статус до неизвестного, а смена query и credentials сохраняет идентичность endpoint. Целевой профиль `tests/test_supplier_health.py tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_supplier_catalog_command.py tests/test_panel_status_commands.py`: **184 passed**. На head PR #292 `ec105df` GitHub Actions прошли: **2579 тестов** на Python 3.11 и 3.12; CodeQL, PowerShell syntax, Playerok SDK smoke и Dependency Review успешны. Откат — вернуть отпечаток к полям имени/authority и убрать regression. Внешний API и торговые операции не затрагивались.
+
+## 2026-12-04 — актуализация статуса аудита Playerok
+
+Повторно сверены audited integration SHA `3b5875d` и текущий SHA `21cadf1`: Git не обнаружил изменений в файлах с `playerok` в имени. Поэтому выводы PR #291 о состоянии Playerok относятся и к текущей интеграционной ветке. На `21cadf1` GitHub Actions завершили Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review успешно; часть дублирующих workflow была штатно пропущена. `main` остаётся на `b544c53`; live API, бот и реальные операции не запускались.
+Дополнительно проверен `bot.py`: все изменения между этими SHA относятся к read-only статусу каталога поставщика; обработчики Playerok не менялись.
