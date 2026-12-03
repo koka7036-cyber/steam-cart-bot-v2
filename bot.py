@@ -31,6 +31,7 @@ from catalog_wizard import CatalogWizardDraft
 from catalog_audit import append_catalog_event, load_catalog_events
 from product_faq import preview_product_faq
 from supplier_preview import build_supplier_catalog_preview, build_supplier_import_preview
+from supplier_health import компонент_состояния_поставщика, записать_результат_каталога
 from services.steam_service import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -97,6 +98,7 @@ PLUGINS_FILE = os.path.join(DATA_DIR, "plugins.json")
 PLUGIN_MANAGER_DB_FILE = os.path.join(DATA_DIR, "plugin_manager.sqlite3")
 SUPPLIER_CANDIDATES_FILE = os.path.join(DATA_DIR, "supplier_candidates.json")
 PURCHASE_CANDIDATES_FILE = os.path.join(DATA_DIR, "purchase_candidates.json")
+SUPPLIER_HEALTH_FILE = os.path.join(DATA_DIR, "supplier_health.json")
 stock_thresholds_lock = threading.Lock()
 
 def _register_persisted_secrets(filename, data):
@@ -4957,6 +4959,32 @@ def pricing_scenario_cmd(message):
         )
 
 
+def _persist_supplier_health_observation(success, started_at):
+    duration_ms = max(0, min(120_000, round((time.monotonic() - started_at) * 1000)))
+    try:
+        записать_результат_каталога(
+            SUPPLIER_HEALTH_FILE,
+            успех=success,
+            длительность_мс=duration_ms,
+        )
+    except Exception as exc:
+        logging.warning("Не удалось сохранить статус API поставщика (%s)", type(exc).__name__)
+
+
+def _request_supplier_catalog(settings):
+    started_at = time.monotonic()
+    try:
+        result = HTTPПоставщикТолькоЧтение(settings).каталог_результат()
+    except Exception:
+        _persist_supplier_health_observation(False, started_at)
+        raise
+    _persist_supplier_health_observation(
+        getattr(result, "состояние", None) is СостояниеКаталога.УСПЕХ,
+        started_at,
+    )
+    return result
+
+
 @bot.message_handler(commands=["supplier_catalog"])
 def supplier_catalog_cmd(message):
     """Явный read-only GET каталога поставщика; без покупки и импорта склада."""
@@ -4968,7 +4996,7 @@ def supplier_catalog_cmd(message):
         if settings is None:
             bot.send_message(message.chat.id, "Внешний поставщик не настроен через переменные окружения.", reply_markup=build_admin_keyboard())
             return
-        result = HTTPПоставщикТолькоЧтение(settings).каталог_результат()
+        result = _request_supplier_catalog(settings)
         if result.состояние != СостояниеКаталога.УСПЕХ:
             bot.send_message(message.chat.id, "⚠️ Каталог поставщика недоступен; закупки и импорт не выполнялись.", reply_markup=build_admin_keyboard())
             return
@@ -5009,7 +5037,7 @@ def supplier_import_preview_cmd(message):
         settings = настройки_из_окружения()
         if settings is None:
             raise ValueError("supplier is not configured")
-        result = HTTPПоставщикТолькоЧтение(settings).каталог_результат()
+        result = _request_supplier_catalog(settings)
         if result.состояние != СостояниеКаталога.УСПЕХ:
             raise ValueError("supplier catalog unavailable")
         matches = [item for item in result.товары if item.идентификатор_товара == external_id]
@@ -5468,6 +5496,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
         update_recovery_marker=UPDATE_RECOVERY_MARKER,
     )
+    supplier_api_component = компонент_состояния_поставщика(SUPPLIER_HEALTH_FILE)
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,
@@ -5480,11 +5509,12 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         ошибка_склада_ядра=core_warehouse_error,
         компонент_резервной_копии=backup_component,
         компонент_восстановления_обновления=update_component,
+        компонент_api_поставщика=supplier_api_component,
     )
 
 
 def _format_local_infrastructure_status(snapshot):
-    labels = {"Резервная копия", "Восстановление обновления"}
+    labels = {"Резервная копия", "Восстановление обновления", "API поставщиков"}
     return "\n".join(
         f"{html.escape(item.имя)}: <code>{html.escape(item.состояние.value)}</code>; "
         f"{html.escape(item.подробности or item.ошибка or 'состояние не подтверждено')}"

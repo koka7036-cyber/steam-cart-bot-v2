@@ -1,6 +1,7 @@
 """Focused read-only Telegram tests for the external supplier catalog command."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ def _message(admin_id=42):
     )
 
 
-def _prepare(monkeypatch):
+def _prepare(monkeypatch, *, health_path=None):
     outputs = []
     monkeypatch.setattr(
         bot,
@@ -31,6 +32,10 @@ def _prepare(monkeypatch):
         lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default,
     )
     monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))
+    if health_path is None:
+        monkeypatch.setattr(bot, "_persist_supplier_health_observation", lambda *_args: None)
+    else:
+        monkeypatch.setattr(bot, "SUPPLIER_HEALTH_FILE", str(health_path))
     return outputs
 
 
@@ -55,6 +60,65 @@ def test_supplier_catalog_reports_supplier_error_without_import(monkeypatch):
     bot.supplier_catalog_cmd(_message())
     assert outputs and "недоступен" in outputs[-1]
     assert "закупки и импорт не выполнялись" in outputs[-1]
+
+
+def test_supplier_catalog_records_only_safe_latest_health_result(monkeypatch, tmp_path):
+    outputs = _prepare(monkeypatch, health_path=tmp_path / "supplier_health.json")
+    health_path = tmp_path / "supplier_health.json"
+    settings = SimpleNamespace(
+        имя="api",
+        url_каталога="https://supplier.example.test/catalog?token=PRIVATE_SUPPLIER_TOKEN",
+        токен="PRIVATE_SUPPLIER_TOKEN",
+    )
+    item = ТоварПоставщика("api", "p1", "Card", "10", "RUB", 2)
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: settings)
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda _settings: SimpleNamespace(
+            каталог_результат=lambda: SimpleNamespace(
+                состояние=СостояниеКаталога.УСПЕХ,
+                товары=(item,),
+                ошибка="",
+            )
+        ),
+    )
+
+    bot.supplier_catalog_cmd(_message())
+
+    assert health_path.exists(), "supplier catalog observation must be persisted"
+    state = json.loads(health_path.read_text(encoding="utf-8"))
+    assert set(state) == {"version", "checked_at", "success", "duration_ms"}
+    assert state["version"] == 1
+    assert state["success"] is True
+    assert isinstance(state["checked_at"], int)
+    assert isinstance(state["duration_ms"], int)
+    assert "PRIVATE_SUPPLIER_TOKEN" not in health_path.read_text(encoding="utf-8")
+    assert outputs and "Card" in outputs[-1]
+
+
+def test_supplier_catalog_records_failure_without_exception_details(monkeypatch, tmp_path):
+    outputs = _prepare(monkeypatch, health_path=tmp_path / "supplier_health.json")
+    health_path = tmp_path / "supplier_health.json"
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: SimpleNamespace(имя="api"))
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda _settings: SimpleNamespace(
+            каталог_результат=lambda: SimpleNamespace(
+                состояние=СостояниеКаталога.ОШИБКА,
+                товары=(),
+                ошибка="RuntimeError with PRIVATE_PROVIDER_TOKEN",
+            )
+        ),
+    )
+
+    bot.supplier_catalog_cmd(_message())
+
+    state_text = health_path.read_text(encoding="utf-8")
+    assert json.loads(state_text)["success"] is False
+    assert "PRIVATE_PROVIDER_TOKEN" not in state_text
+    assert outputs and "недоступен" in outputs[-1]
 
 
 def test_supplier_catalog_renders_success_without_mutating_catalog_or_stock(monkeypatch, tmp_path):
