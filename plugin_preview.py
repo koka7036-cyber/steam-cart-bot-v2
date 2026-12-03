@@ -13,6 +13,7 @@ _PLUGIN_MANIFEST_MAX_BYTES = 1024 * 1024
 _PLUGIN_MANIFEST_MAX_ITEMS = 1000
 _PLUGIN_PREVIEW_MAX_CHARS = 3500
 _PLUGIN_PREVIEW_MARKER = "… остальные записи скрыты по ограничению размера."
+_INSTALLED_PLUGIN_STATUS_MAX_CHARS = 1800
 
 
 def _safe_preview_field(value: object, limit: int) -> str:
@@ -140,3 +141,67 @@ def build_plugin_preview(raw_manifests: tuple[dict[str, Any], ...] | list[dict[s
             lines.append(_PLUGIN_PREVIEW_MARKER)
     lines.append(footer)
     return "\n".join(lines)
+
+
+def build_installed_plugin_preview(state: object) -> str:
+    """Render safe installed-package state for the authenticated admin command."""
+    lines = ["📦 <b>Установленные пакеты</b>"]
+    if not isinstance(state, dict):
+        return "📦 <b>Установленные пакеты</b>\n⚠️ Состояние недоступно."
+    availability = state.get("доступность")
+    modules = state.get("модули")
+    if availability == "не настроена":
+        lines.append("Локальная база менеджера ещё не создана.")
+    elif availability != "доступна" or not isinstance(modules, (list, tuple)):
+        lines.append("⚠️ База модулей недоступна или проверка целостности не пройдена.")
+    elif not modules:
+        lines.append("Установленных пакетов нет.")
+    else:
+        for module in modules[:30]:
+            if not isinstance(module, dict):
+                continue
+            name = _safe_preview_field(module.get("название", "неизвестный"), 80)
+            version = _safe_preview_field(module.get("версия", "?"), 32)
+            enabled = module.get("включён") is True
+            status = "включён" if enabled else "отключён"
+            integrity = "целостность проверена" if module.get("целостность") == "проверена" else "целостность неизвестна"
+            line = f"• <b>{name}</b> {version}: {status}; {integrity}; код не запускается."
+            lines.append(line)
+        hidden = state.get("скрыто", 0)
+        if type(hidden) is int and hidden > 0:
+            lines.append(f"Ещё скрыто записей: {min(hidden, 1000)}.")
+    lines.append("ℹ️ Только просмотр; изменение состояния и запуск кода недоступны.")
+    text = "\n".join(lines)
+    if len(text) <= _INSTALLED_PLUGIN_STATUS_MAX_CHARS:
+        return text
+    while len(lines) > 2 and len("\n".join(lines)) > _INSTALLED_PLUGIN_STATUS_MAX_CHARS - 60:
+        lines.pop(-2)
+    lines.insert(-1, "… список сокращён по ограничению размера.")
+    return "\n".join(lines)
+
+
+def build_installed_plugin_catalog(state: object) -> dict[str, Any]:
+    """Return a bounded plain-data snapshot for the authenticated Web Dashboard."""
+    if not isinstance(state, dict):
+        return {"доступность": "неизвестна", "модули": [], "скрыто": 0}
+    availability = state.get("доступность")
+    raw_modules = state.get("модули")
+    if availability not in ("доступна", "не настроена") or not isinstance(raw_modules, (list, tuple)):
+        return {"доступность": "неизвестна", "модули": [], "скрыто": 0}
+    modules = []
+    for module in raw_modules[:30]:
+        if not isinstance(module, dict):
+            continue
+        modules.append({
+            "название": _safe_catalog_field(module.get("название", "неизвестный"), 80),
+            "версия": _safe_catalog_field(module.get("версия", "?"), 32),
+            "включён": module.get("включён") is True,
+            "код_исполняется": False,
+            "целостность": "проверена" if module.get("целостность") == "проверена" else "неизвестна",
+        })
+    return {
+        "доступность": availability,
+        "модули": modules,
+        "скрыто": min(1000, max(0, state.get("скрыто", 0)))
+        if type(state.get("скрыто", 0)) is int else 0,
+    }

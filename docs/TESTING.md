@@ -387,3 +387,14 @@ SQLite торгового ядра изолирован и не подключё
 ## FunPay cold-start terminal status regression
 
 Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py tests/test_funpay_ledger_fail_closed.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, любой ненулевой объект `reservation` блокирует очистку даже при пустом/неверном значении, а сохранённый резерв продолжает блокировать запуск. Отсутствующее поле и явный `null` допускаются только с терминальным статусом.
+# Plugin SDK: lifecycle и read-only каталог
+
+Профиль manager/UI/deployment:
+
+```powershell
+py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+```
+
+Профиль использует временные SQLite-файлы, synthetic package bytes и fake callbacks. Проверяет lifecycle, повторы, зависимости/циклы, fail-closed права и источник, ограничения размера, неизвестную схему, восстановление после повторного открытия, отсутствие содержимого пакета в сводке/аудите, read-only доступ, hash-проверку и отображение в Telegram/Web без изменений состояния. Ни один пакет не запускается; production-файлы и внешние API не используются.
+
+Фактические результаты на интеграционной голове `d2edbec`, Python 3.12: профиль manager/UI/deployment — **141 passed**; полный набор — **2362 passed, 2 skipped**; базовый plugin manager/registry/preview профиль — **41 passed**; `compileall` и `git diff --check` прошли. Целевой pyflakes для `plugin_manager.py`, `plugin_preview.py` и `web_dashboard.py` чистый. Проверка всего `bot.py` показывает два прежних предупреждения вне изменённых строк (`heartbeat.записать_heartbeat`, `expected_assets`). GitHub Actions для головы `aaad6ab` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.

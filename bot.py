@@ -94,6 +94,7 @@ STOCK_ALERT_STATE_FILE = os.path.join(DATA_DIR, "stock_alert_state.json")
 FINANCIAL_RECORDS_FILE = os.path.join(DATA_DIR, "financial_records.json")
 MARKET_HISTORY_FILE = os.path.join(DATA_DIR, "market_history.json")
 PLUGINS_FILE = os.path.join(DATA_DIR, "plugins.json")
+PLUGIN_MANAGER_DB_FILE = os.path.join(DATA_DIR, "plugin_manager.sqlite3")
 SUPPLIER_CANDIDATES_FILE = os.path.join(DATA_DIR, "supplier_candidates.json")
 PURCHASE_CANDIDATES_FILE = os.path.join(DATA_DIR, "purchase_candidates.json")
 stock_thresholds_lock = threading.Lock()
@@ -1029,7 +1030,12 @@ from financial_preview import build_financial_preview, load_financial_records
 from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
 from market_preview import build_market_preview
-from plugin_preview import build_plugin_preview, load_plugin_manifests
+from plugin_preview import (
+    build_installed_plugin_preview,
+    build_plugin_preview,
+    load_plugin_manifests,
+)
+from plugin_manager import прочитать_состояние_модулей
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
@@ -5027,7 +5033,7 @@ def supplier_compare_cmd(message):
 
 @bot.message_handler(commands=["plugins"])
 def plugins_cmd(message):
-    """Показать read-only статус манифестов модулей без их импорта."""
+    """Показать манифесты и установленное состояние модулей только для чтения."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
         return
@@ -5036,6 +5042,18 @@ def plugins_cmd(message):
     except (OSError, TypeError, ValueError):
         text = "⚠️ Реестр модулей заблокирован: файл манифестов повреждён или недоступен."
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    try:
+        installed_text = build_installed_plugin_preview(
+            прочитать_состояние_модулей(PLUGIN_MANAGER_DB_FILE)
+        )
+    except (OSError, TypeError, ValueError):
+        installed_text = build_installed_plugin_preview(None)
+    bot.send_message(
+        message.chat.id,
+        installed_text,
+        reply_markup=build_admin_keyboard(),
+        parse_mode="HTML",
+    )
 
 @bot.message_handler(commands=["market_preview"])
 def market_preview_cmd(message):
@@ -7891,6 +7909,9 @@ def run_bot():
             dashboard_server = запустить_если_включена(
                 _collect_store_status_snapshot,
                 поставщик_манифестов=lambda: load_plugin_manifests(PLUGINS_FILE),
+                поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
+                    PLUGIN_MANAGER_DB_FILE
+                ),
                 поставщик_сравнения=lambda: build_supplier_comparison(
                     load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)
                 ),

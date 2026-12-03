@@ -3,7 +3,12 @@ import json
 import pytest
 
 import plugin_preview
-from plugin_preview import build_plugin_preview, load_plugin_manifests
+from plugin_preview import (
+    build_installed_plugin_catalog,
+    build_installed_plugin_preview,
+    build_plugin_preview,
+    load_plugin_manifests,
+)
 
 
 def manifest(**changes):
@@ -136,3 +141,61 @@ def test_manifest_file_rejects_too_many_entries(tmp_path):
 
     with pytest.raises(ValueError, match="too many entries"):
         load_plugin_manifests(path)
+
+
+def test_installed_plugin_preview_reports_safe_state_and_never_claims_execution():
+    state = {
+        "доступность": "доступна",
+        "модули": ({
+            "название": "<catalog>", "версия": "1.0.0", "включён": True,
+            "код_исполняется": False, "целостность": "проверена",
+        },),
+        "скрыто": 0,
+    }
+    text = build_installed_plugin_preview(state)
+
+    assert "&lt;catalog&gt;" in text
+    assert "включён" in text
+    assert "код не запускается" in text
+    assert "<catalog>" not in text
+
+
+def test_installed_plugin_catalog_bounds_and_redacts_values():
+    from log_redaction import register_secret
+
+    secret = "Synthetic-Installed-Plugin-Secret"
+    register_secret("test_installed_plugin_secret", secret)
+    try:
+        catalog = build_installed_plugin_catalog({
+            "доступность": "доступна",
+            "модули": [{
+                "название": f"catalog {secret}", "версия": "1.0.0",
+                "включён": True, "целостность": "проверена",
+                "секретный_пакет": "never expose",
+            }],
+            "скрыто": 3,
+        })
+    finally:
+        register_secret("test_installed_plugin_secret", "")
+
+    rendered = json.dumps(catalog, ensure_ascii=False)
+    assert secret not in rendered
+    assert "never expose" not in rendered
+    assert catalog["модули"][0]["код_исполняется"] is False
+    assert catalog["скрыто"] == 3
+
+
+def test_installed_plugin_preview_respects_telegram_limit():
+    text = build_installed_plugin_preview({
+        "доступность": "доступна",
+        "модули": tuple({
+            "название": f"plugin-{index}-" + "x" * 80,
+            "версия": "1.0.0",
+            "включён": True,
+            "целостность": "проверена",
+        } for index in range(30)),
+        "скрыто": 0,
+    })
+
+    assert len(text) <= 1800
+    assert "список сокращён" in text
