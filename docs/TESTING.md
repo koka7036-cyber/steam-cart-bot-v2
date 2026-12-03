@@ -1,4 +1,8 @@
 
+## Сверка переменной каталога данных FunPay
+
+`py -3.12 -m pytest -q tests/test_updater_deployment_manifest.py -k funpay_connection_guide` проверяет, что инструкция называет runtime-переменную `CARDBOT_DATA_DIR` и не содержит ошибочный вариант `CARD_BOT_DATA_DIR`.
+
 ## Конфликт повторного deal ID при начальной сверке Playerok
 
 ```powershell
