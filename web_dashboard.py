@@ -7,11 +7,13 @@ import json
 import os
 import threading
 from datetime import datetime, timezone
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
+from product_model import Product
 from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
@@ -118,6 +120,18 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    <h2>Каталог товаров</h2>
+    <div class="card">
+      <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
+      <button id="показать-каталог" type="button">Загрузить каталог</button>
+      <p id="статус-каталога" role="status" aria-live="polite">Каталог не загружен.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>ID товара</th><th>Категория</th><th>Название</th><th>Цена продажи</th><th>Кол-во в каталоге</th><th>Способ выдачи</th></tr></thead>
+          <tbody id="строки-каталога"></tbody>
+        </table>
+      </div>
+    </div>
     <h2>Установленные модули</h2>
     <div class="card">
       <p>Только чтение; включённое состояние не запускает код.</p>
@@ -150,6 +164,9 @@ const comparison = document.querySelector('#сравнение-поставщи�
 const ordersButton = document.querySelector('#показать-заказы');
 const ordersStatus = document.querySelector('#статус-заказов');
 const ordersBody = document.querySelector('#строки-заказов');
+const catalogButton = document.querySelector('#показать-каталог');
+const catalogStatus = document.querySelector('#статус-каталога');
+const catalogBody = document.querySelector('#строки-каталога');
 tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
 const orderStates = {
@@ -201,6 +218,49 @@ ordersButton.addEventListener('click', async () => {
   } catch {
     ordersBody.replaceChildren();
     ordersStatus.textContent = 'Не удалось получить список заказов.';
+  }
+});
+
+catalogButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '50' });
+  catalogStatus.textContent = 'Загружаю каталог…';
+  try {
+    const response = await fetch(`/api/catalog?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      catalogBody.replaceChildren();
+      catalogStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Каталог временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    catalogBody.replaceChildren();
+    for (const product of data.товары) {
+      const row = document.createElement('tr');
+      const values = [
+        product.товар_id, product.категория, product.название,
+        `${product.цена_продажи} ${product.валюта}`,
+        String(product.количество_каталога), product.способ_выдачи
+      ];
+      for (const value of values) {
+        const catalogCell = document.createElement('td');
+        catalogCell.textContent = value;
+        row.append(catalogCell);
+      }
+      catalogBody.append(row);
+    }
+    catalogStatus.textContent = data.обрезано
+      ? `Показаны первые ${data.товары.length} товаров; список ограничен.`
+      : data.товары.length
+        ? `Показано товаров: ${data.товары.length}.`
+        : 'Каталог пока пуст.';
+  } catch {
+    catalogBody.replaceChildren();
+    catalogStatus.textContent = 'Не удалось получить каталог товаров.';
   }
 });
 
@@ -337,6 +397,7 @@ def создать_сервер(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -355,6 +416,8 @@ def создать_сервер(
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
         raise ValueError("Источник списка заказов должен быть вызываемым")
+    if поставщик_каталога is not None and not callable(поставщик_каталога):
+        raise ValueError("Источник каталога товаров должен быть вызываемым")
     if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
         raise ValueError("Источник установленных модулей должен быть вызываемым")
 
@@ -522,6 +585,95 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/catalog":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_каталога is None:
+                    self._ответ(
+                        503,
+                        "Каталог товаров временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры каталога")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит каталога")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= 100:
+                        raise ValueError("Лимит каталога вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры каталога заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    products = поставщик_каталога()
+                    if products is None or not isinstance(products, (tuple, list)):
+                        raise ValueError("Источник вернул неподтверждённый каталог")
+                    if any(not isinstance(item, Product) for item in products):
+                        raise ValueError("Источник вернул неподтверждённый товар")
+                    ordered = sorted(products, key=lambda item: item.product_id)
+                    rows = []
+                    for product in ordered[:limit]:
+                        fields = (
+                            (product.product_id, "ID товара", 256),
+                            (product.category, "Категория", 128),
+                            (product.name, "Название", 256),
+                            (product.currency, "Валюта", 16),
+                            (product.delivery_method, "Способ выдачи", 128),
+                        )
+                        safe_fields = []
+                        for value, label, max_length in fields:
+                            if (
+                                not isinstance(value, str)
+                                or not value.strip()
+                                or len(value) > max_length
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError(f"Поле каталога не подтверждено: {label}")
+                            safe_fields.append(value.strip())
+                        sale_price = product.sale_price
+                        if (
+                            not isinstance(sale_price, Decimal)
+                            or not sale_price.is_finite()
+                            or sale_price < 0
+                            or len(str(sale_price)) > 64
+                        ):
+                            raise ValueError("Цена продажи каталога не подтверждена")
+                        quantity = product.quantity
+                        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
+                            raise ValueError("Количество каталога не подтверждено")
+                        rows.append({
+                            "товар_id": safe_fields[0],
+                            "категория": safe_fields[1],
+                            "название": safe_fields[2],
+                            "валюта": safe_fields[3],
+                            "способ_выдачи": safe_fields[4],
+                            "цена_продажи": format(sale_price, "f"),
+                            "количество_каталога": quantity,
+                        })
+                    payload = {
+                        "лимит": limit,
+                        "обрезано": len(ordered) > limit,
+                        "товары": rows,
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Каталог товаров временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path != "/api/status":
                 self._ответ(404, b"Not found", "text/plain; charset=utf-8")
                 return
@@ -628,6 +780,7 @@ def запустить_если_включена(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -648,6 +801,7 @@ def запустить_если_включена(
         поставщик_установленных_модулей=поставщик_установленных_модулей,
         поставщик_сравнения=поставщик_сравнения,
         поставщик_заказов=поставщик_заказов,
+        поставщик_каталога=поставщик_каталога,
         адрес="127.0.0.1",
         порт=port,
     )

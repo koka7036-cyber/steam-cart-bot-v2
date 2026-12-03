@@ -2,10 +2,12 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from decimal import Decimal
 
 import pytest
 
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
+from product_model import Product
 from services.sqlite_trading_read_model import СводкаСкладаЯдра
 from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
 from web_dashboard import создать_сервер, запустить_если_включена
@@ -128,6 +130,12 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "cell.textContent = value" in script
     assert "Ожидает оплаты" in script
     assert "Результат выдачи не подтверждён" in script
+    assert "Каталог товаров" in page
+    assert 'id="строки-каталога"' in page
+    assert "fetch(`/api/catalog?${params}`" in script
+    assert "catalogBody.replaceChildren()" in script
+    assert "catalogCell.textContent = value" in script
+    assert "Кол-во в каталоге" in page
     assert "item.textContent = `${plugin.название}" in script
     assert "innerHTML" not in script
 
@@ -344,6 +352,148 @@ def test_orders_endpoint_hides_unavailable_provider_errors(web_server):
     assert error.value.code == 503
     assert "список заказов временно недоступен" in body.lower()
     assert "DATABASE_PATH" not in body
+
+
+def test_catalog_endpoint_is_authenticated_bounded_and_exposes_only_public_product_fields():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    products = (
+        Product(
+            product_id="steam-set",
+            category="Steam",
+            name="Набор карточек",
+            source="private-supplier",
+            source_product_id="supplier-item-secret-id",
+            purchase_price=Decimal("777.77"),
+            sale_price=Decimal("999.00"),
+            currency="RUB",
+            quantity=4,
+            delivery_method="steam_trade",
+            risk_level="high",
+            funpay_lot_id="123456",
+            funpay_sets_per_item=1,
+            playerok_item_id="private-listing-id",
+            playerok_sets_per_item=1,
+        ),
+    )
+    calls = []
+
+    def catalog_provider():
+        calls.append(True)
+        return products
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_каталога=catalog_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/catalog?limit=7"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "лимит": 7,
+        "обрезано": False,
+        "товары": [{
+            "товар_id": "steam-set",
+            "категория": "Steam",
+            "название": "Набор карточек",
+            "цена_продажи": "999.00",
+            "валюта": "RUB",
+            "количество_каталога": 4,
+            "способ_выдачи": "steam_trade",
+        }],
+    }
+    assert calls == [True]
+    assert "777.77" not in json.dumps(payload)
+    assert "private-supplier" not in json.dumps(payload)
+    assert "supplier-item-secret-id" not in json.dumps(payload)
+    assert "123456" not in json.dumps(payload)
+    assert "private-listing-id" not in json.dumps(payload)
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])
+def test_catalog_endpoint_rejects_invalid_query_without_calling_provider(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_каталога=lambda *_args: calls.append(True) or (),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/catalog?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_catalog_endpoint_rejects_malformed_entries_even_beyond_requested_limit():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    product = Product(
+        product_id="valid",
+        category="Steam",
+        name="Товар",
+        source="supplier",
+        source_product_id="source-id",
+        purchase_price=Decimal("1.00"),
+        sale_price=Decimal("2.00"),
+        currency="RUB",
+        quantity=1,
+        delivery_method="key",
+        risk_level="low",
+    )
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_каталога=lambda: (product, object()),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/catalog?limit=1",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert body == "Каталог товаров временно недоступен"
 
 
 def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():
