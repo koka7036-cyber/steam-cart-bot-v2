@@ -13,6 +13,38 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Авторизованная ручная сверка неопределённой выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_manual_delivery_reconciliation.py tests/test_sqlite_trading_store.py
+```
+
+Проверяются разрешённый и посторонний оператор, отказ при некорректном ID, неизвестной категории или сбое checker, запись actor ID и фиксированной категории в audit JSON без внешней ссылки, а также сохранение резерва при подтверждённом отказе. Используются только временная SQLite и synthetic данные. Фасад не соединён с Telegram/runtime и не обращается к Steam, ASF или площадкам; категория аудита отмечает вид ручной проверки, но не доказывает её достоверность.
+
+## Ручная сверка неопределённой выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py -k "manual_external_reconciliation"
+py -3.12 -m pytest -q tests/test_exact_unit_reservations.py -k "confirmed_exact_delivery"
+```
+
+Проверяются переход только из `unknown`, exact provider/reference match, идемпотентный повтор, атомарное потребление комплекта из пяти физических карточек, сохранение блокировки после подтверждённого отказа и rollback при рассогласованном складе. Используются synthetic IDs и временная SQLite; Steam/ASF не вызываются.
+
+## Durable внешняя ссылка попытки выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py -k "external_delivery_reference or v10_delivery_attempt"
+```
+
+Проверяются миграция v10→v11 с сохранением intent, идемпотентная привязка, конфликт замены/дублирования, запрет привязки к завершённой ошибкой выдаче, поиск после перезапуска и сохранение ссылки при `sending → unknown`. Используются синтетические ID и временная SQLite; Steam/ASF и внешние вызовы не запускаются.
+
+## Явная карта Steam unit ID к товару каталога
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_product_mapping.py tests/test_steam_account_routing.py::test_updater_deploys_steam_account_routing_gate
+```
+
+Проверяются пустое состояние при отсутствии файла, точные канонические unit ID, принадлежность product ID каталогу, запрет дублирующихся ключей, ограничение размера, неизменяемость результата и включение модуля в Windows updater. Файл карты не читается из рабочего `C:\CardBot`; используются только временные fixture.
 ## Отказ stale экземпляра SQLite
 
 `tests/test_sqlite_trading_store.py::test_stale_store_instance_refuses_transactions_after_schema_version_changes` меняет `user_version` после создания store и проверяет, что прежний экземпляр отказывается от записи без изменения склада. Это покрывает транзакционный guard; тест не заменяет требование остановить старые процессы перед миграцией.

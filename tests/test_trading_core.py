@@ -46,6 +46,25 @@ def test_delivery_keeps_unknown_result_as_explicit_state():
     assert delivery.состояние == СостояниеВыдачи.НЕИЗВЕСТНО
 
 
+def test_delivery_normalizes_paired_external_reference():
+    delivery = Выдача(
+        "d1", "o1", "r1", "delivery:o1", СостояниеВыдачи.НЕИЗВЕСТНО,
+        " steam_trade_offer ", " 1234567890 ",
+    )
+    assert delivery.внешний_провайдер == "steam_trade_offer"
+    assert delivery.внешняя_ссылка == "1234567890"
+
+
+@pytest.mark.parametrize(
+    ("provider", "reference"),
+    (("steam", ""), ("", "123"), ("steam", "bad\nreference"), ("x" * 65, "1"), ("steam", "r" * 257)),
+)
+def test_delivery_rejects_malformed_external_reference(provider, reference):
+    with pytest.raises(ValueError):
+        Выдача("d1", "o1", "r1", "delivery:o1", внешняя_ссылка=reference,
+              внешний_провайдер=provider)
+
+
 def test_event_requires_deduplication_key_and_normalizes_order_id():
     event = ТорговоеСобытие("Playerok", "evt-1", "deal_paid", "playerok:evt-1", " deal-9 ")
     assert event.заказ_id == "deal-9"

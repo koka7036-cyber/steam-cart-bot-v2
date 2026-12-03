@@ -34,9 +34,13 @@ from supplier_preview import build_supplier_catalog_preview, build_supplier_impo
 from services.steam_service import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
-    collect_inventory_pages,
     parse_retry_after_seconds,
 )
+from services.steam_account_inventory import (
+    SteamAccountInventoryReader,
+    сформировать_кэш_инвентаря,
+)
+from services.steam_session_registry import SteamSessionRegistry
 from steam_accounts import asf_бот_для_steam_id, загрузить_аккаунты, выбрать_аккаунт
 from services.steam_offer_service import (
     classify_recipient_match,
@@ -974,7 +978,7 @@ def send_funpay_chat_message(node_id, text):
 from order_parser import (detect_order_sets_and_quantity, is_funpay_completion_notification,
                           is_funpay_refund_notification, is_paid_order_notification)
 from funpay_orders import count_reserved_sets, count_sold_sets, reservation_assets_are_unique
-from services.funpay_service import (compact_funpay_text, collect_consumed_asset_ids, consume_reserved_assets, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
+from services.funpay_service import (compact_funpay_text, collect_consumed_asset_ids, collect_consumed_asset_ids_by_steamid, consume_reserved_assets, download_text_attachment, extract_order_number, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, open_orders_for_chat, parse_funpay_history_payload, payment_key, register_payment, message_signature, restore_reserved_assets, summarize_funpay_chat_diagnostics, voucher_redemption_block_reason, voucher_reset_block_reason)
 from sales_analytics import format_sales_summary, summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
@@ -1237,6 +1241,17 @@ def record_consumed_asset_ids(order, reservation):
         return False
     asset_ids = reservation.get("asset_ids")
     previous = order.get("consumed_asset_ids", [])
+    owner = reservation.get("steamid64")
+    if owner is not None:
+        try:
+            from services.steam_offer_service import normalize_steam_account_id
+            owner_key = normalize_steam_account_id(owner)
+            previous_owner = order.get("consumed_steamid64")
+            previous_owner_key = normalize_steam_account_id(previous_owner) if previous_owner is not None else ""
+        except (TypeError, ValueError):
+            return False
+        if not owner_key or (previous and previous_owner_key != owner_key):
+            return False
     if (
         not isinstance(asset_ids, list)
         or not asset_ids
@@ -1249,6 +1264,8 @@ def record_consumed_asset_ids(order, reservation):
     order["consumed_asset_ids"] = list(dict.fromkeys(
         [str(value) for value in previous] + [str(value) for value in asset_ids]
     ))
+    if owner is not None:
+        order["consumed_steamid64"] = str(owner)
     return True
 
 
@@ -1268,8 +1285,10 @@ def reserve_funpay_order(record, ledger_data=None):
             log_funpay_audit(order_id, "reservation", state_before, "reserve", "failed", "reservation_failed")
             return False, err
         updated_cache, picked_games_info, asset_locations = cache_bundle
+        steamid64 = updated_cache.get("steamid64") if isinstance(updated_cache, dict) else None
         record["reservation"] = {
             "asset_ids": asset_ids,
+            "steamid64": steamid64,
             "asset_locations": asset_locations,
             "picked_games": picked_games_info,
             "created_at": int(time.time()),
@@ -1771,6 +1790,7 @@ def record_funpay_buyer_input(
         "order_key": order_key,
         "asset_ids": asset_ids,
         "expected_partner_id": record.get("expected_steam_partner_id"),
+        "steamid64": record.get("reservation", {}).get("steamid64"),
         "recipient_source": "independent",
         "recipient_partner_id": trade_partner_id,
     }}
@@ -2935,24 +2955,33 @@ def update_inventory_cache():
     steam_login_secure, session_error = get_steam_session()
     if not steam_login_secure:
         return None, "Steam-сессия не подтверждена: " + str(session_error or "обнови авторизацию Steam.")
-    session_id = "".join(random.choices("0123456789abcdef", k=24))
-    cookies = {"sessionid": session_id, "Steam_Language": "russian"}
-    if steam_login_secure:
-        cookies["steamLoginSecure"] = steam_login_secure
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
-        "Accept": "application/json",
-        "Referer": f"https://steamcommunity.com/profiles/{STEAM_ID}/inventory/"
-    }
-    url = f"https://steamcommunity.com/inventory/{STEAM_ID}/753/6"
+    session_registry = SteamSessionRegistry(
+        lambda steamid64, cookie: _steam_cookie_matches_configured_profile(cookie, steamid64)
+    )
+    try:
+        session_registry.register(STEAM_ID, steam_login_secure)
+    except ValueError:
+        return None, "Steam-сессия не подтверждена для выбранного профиля."
 
-    def fetch_inventory_page(start_assetid):
+    def fetch_inventory_page(steamid64, cookie, start_assetid):
+        session_id = "".join(random.choices("0123456789abcdef", k=24))
         params = {"l": "russian", "count": 750}
         if start_assetid is not None:
             # A short pause reduces pressure on Steam when the inventory spans pages.
             time.sleep(1)
             params["start_assetid"] = start_assetid
+        cookies = {
+            "sessionid": session_id,
+            "Steam_Language": "russian",
+            "steamLoginSecure": cookie,
+        }
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
+            "Accept": "application/json",
+            "Referer": f"https://steamcommunity.com/profiles/{steamid64}/inventory/",
+        }
+        url = f"https://steamcommunity.com/inventory/{steamid64}/753/6"
         response = requests.get(
             url,
             params=params,
@@ -2962,46 +2991,27 @@ def update_inventory_cache():
         )
         if response.status_code == 429:
             retry_after = parse_retry_after_seconds(response.headers.get("Retry-After"))
-            raise SteamInventoryRateLimitError(f"HTTP 429; retry after {retry_after}")
+            raise SteamInventoryRateLimitError(
+                "Steam вернул ограничение частоты.", retry_after_seconds=retry_after,
+            )
         response.raise_for_status()
         return response.json()
 
     try:
-        assets, descriptions = collect_inventory_pages(fetch_inventory_page)
+        snapshot = SteamAccountInventoryReader(
+            session_registry, fetch_inventory_page,
+        ).получить(STEAM_ID)
+        cache_data = сформировать_кэш_инвентаря(snapshot, time.time())
     except SteamInventoryRateLimitError as exc:
-        retry_after = 120
-        match = re.search(r"retry after (\d+)", str(exc))
-        if match:
-            retry_after = parse_retry_after_seconds(match.group(1))
+        retry_after = parse_retry_after_seconds(exc.retry_after_seconds)
         _set_inventory_cooldown(retry_after)
         return None, f"Steam вернул ограничение частоты. Повтори через {retry_after} сек."
-    except SteamInventoryPaginationError as e:
-        return None, str(e)
-    except Exception as e:
+    except SteamInventoryPaginationError as exc:
+        return None, str(exc)
+    except Exception as exc:
         # Never replace the existing cache with a partial inventory snapshot.
-        logging.warning("Steam inventory refresh failed (%s)", type(e).__name__)
-        return None, f"Ошибка чтения инвентаря ({type(e).__name__})."
-
-    games = {}
-    total_cards = 0
-    for asset in assets:
-        key = f"{asset['classid']}_{asset['instanceid']}"
-        desc = descriptions.get(key, {})
-        tags = desc.get("tags", [])
-        is_card = any(t.get("internal_name") == "item_class_2" for t in tags)
-        is_normal = any(t.get("internal_name") == "cardborder_0" for t in tags)
-        if not (is_card and is_normal):
-            continue
-        total_cards += 1
-        game_name = "Неизвестная игра"
-        for t in tags:
-            if t.get("category") == "Game":
-                game_name = t.get("localized_tag_name", "Неизвестная игра")
-                break
-        card_name = desc.get("market_hash_name", desc.get("name", "Card"))
-        games.setdefault(game_name, {}).setdefault(card_name, []).append(str(asset["assetid"]))
-
-    cache_data = {"updated_at": time.time(), "total_cards": total_cards, "games": games}
+        logging.warning("Steam inventory refresh failed (%s)", type(exc).__name__)
+        return None, f"Ошибка чтения инвентаря ({type(exc).__name__})."
     # Steam keeps items in inventory while a trade offer is pending. Exclude every
     # asset held by a pending/uncertain offer so the next refresh cannot sell it twice.
     try:
@@ -3256,6 +3266,8 @@ def pick_cards_for_sets(sets_needed):
     if not isinstance(sets_needed, int) or isinstance(sets_needed, bool) or sets_needed <= 0:
         return None, None, "Количество сетов должно быть целым положительным числом."
     cache_data = load_json(CACHE_FILE, {})
+    if not isinstance(cache_data, dict) or cache_data.get("steamid64") != STEAM_ID:
+        return None, None, "Кэш склада не привязан к текущему Steam-профилю; обнови склад перед выдачей."
     try:
         count_available_sets(cache_data)
     except (AttributeError, TypeError, ValueError):
@@ -3329,10 +3341,20 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
             normalized.add(asset_id)
         return normalized
 
+    def is_canonical_steamid(value):
+        return (
+            isinstance(value, str)
+            and len(value) == 17
+            and value.isascii()
+            and value.isdigit()
+        )
+
     expected = strict_asset_ids(asset_ids)
     authorized_assets = strict_asset_ids(authorization.get("asset_ids"))
     if not expected or expected != authorized_assets:
         return False, "Steam-отправка заблокирована: состав карточек не совпадает с резервом."
+    authorized_steamid = authorization.get("steamid64")
+    durable_steamid = None
     source = authorization.get("source")
     if source == "funpay":
         order_key = str(authorization.get("order_key") or "")
@@ -3356,6 +3378,7 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
         ):
             return False, "Steam-отправка заблокирована: стабильный номер FunPay отсутствует или не совпадает с записью."
         reservation = record.get("reservation")
+        durable_steamid = reservation.get("steamid64") if isinstance(reservation, dict) else None
         reserved = strict_asset_ids(reservation.get("asset_ids")) if isinstance(reservation, dict) else None
         current_expected = normalize_steam_account_id(record.get("expected_steam_partner_id"))
         authorized_expected = normalize_steam_account_id(authorization.get("expected_partner_id"))
@@ -3376,11 +3399,16 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
         voucher = db.get("vouchers", {}).get(code)
         if not isinstance(voucher, dict) or voucher.get("delivery_state") != "sending":
             return False, "Steam-отправка заблокирована: PIN не находится в состоянии sending."
+        durable_steamid = voucher.get("steamid64")
         reserved = strict_asset_ids(voucher.get("reserved_asset_ids"))
     else:
         return False, "Steam-отправка заблокирована: неизвестный источник резерва."
     if reserved != expected:
         return False, "Steam-отправка заблокирована: подтверждённый резерв не найден."
+    if not is_canonical_steamid(STEAM_ID) or authorized_steamid != STEAM_ID:
+        return False, "Steam-отправка заблокирована: владелец резерва не совпадает с настроенным профилем."
+    if durable_steamid != authorized_steamid:
+        return False, "Steam-отправка заблокирована: владелец резерва отсутствует или изменился."
     return True, ""
 
 
@@ -3554,13 +3582,17 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
         return False
 
     updated_cache, picked_games_info, _asset_locations = cache_bundle
+    steamid64 = updated_cache.get("steamid64") if isinstance(updated_cache, dict) else None
     # Persist the exact assets before the network request so a timeout/restart
     # cannot make them appear available for another order.
     voucher["delivery_state"] = "sending"
     voucher["reserved_asset_ids"] = list(selected_assets)
+    voucher["steamid64"] = steamid64
     save_json(DB_FILE, db)
 
-    trade_kwargs = {"authorization": {"source": "voucher", "code": code, "asset_ids": selected_assets}}
+    trade_kwargs = {"authorization": {
+        "source": "voucher", "code": code, "asset_ids": selected_assets, "steamid64": steamid64,
+    }}
     try:
         outcome, result_msg, offer_id = send_trade_offer(
             trade_url, selected_assets, code, **trade_kwargs
@@ -3599,6 +3631,7 @@ def _execute_delivery_locked(chat_id, code, trade_url, db):
     if outcome == "failed":
         voucher["delivery_state"] = "failed"
         voucher.pop("reserved_asset_ids", None)
+        voucher.pop("steamid64", None)
         voucher["delivery_error"] = result_msg[:300]
         save_json(DB_FILE, db)
         bot.send_message(
@@ -5642,10 +5675,15 @@ def funpay_cold_start_cmd(message):
             and not record.get("reservation")
         })
         cleared_data = {**data, "orders": {}, "terminal_order_keys": terminal_keys}
+        retained_by_owner = collect_consumed_asset_ids_by_steamid(
+            orders, data.get("consumed_asset_ids_by_steamid", {})
+        )
         if retained_consumed_ids:
             cleared_data["consumed_asset_ids"] = retained_consumed_ids
         else:
             cleared_data.pop("consumed_asset_ids", None)
+        if retained_by_owner:
+            cleared_data["consumed_asset_ids_by_steamid"] = retained_by_owner
         save_json(FP_ORDERS_FILE, cleared_data)
         log_funpay_audit(
             "",

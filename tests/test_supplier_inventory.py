@@ -109,7 +109,7 @@ def test_v6_schema_migration_preserves_inventory_and_creates_import_journal(tmp_
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 10
+    assert migrated.версия_схемы() == 11
     assert migrated.свободные_единицы("steam-set") == ("reserved-asset",)
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True

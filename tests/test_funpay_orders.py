@@ -674,6 +674,28 @@ def test_collect_consumed_asset_ids_rejects_corrupt_tombstones():
     assert collect_consumed_asset_ids({"completed": {"consumed_asset_ids": None}}) is None
 
 
+def test_collect_consumed_asset_ids_by_steamid_merges_owned_tombstones():
+    from funpay_orders import collect_consumed_asset_ids_by_steamid
+
+    collected = collect_consumed_asset_ids_by_steamid(
+        {"sold": {"consumed_steamid64": "76561197960265729", "consumed_asset_ids": ["1002"]}},
+        {"76561197960265730": ["1001"]},
+    )
+
+    assert collected == {
+        "76561197960265729": ["1002"],
+        "76561197960265730": ["1001"],
+    }
+
+
+def test_collect_consumed_asset_ids_by_steamid_rejects_unknown_legacy_owner():
+    from funpay_orders import collect_consumed_asset_ids_by_steamid
+
+    assert collect_consumed_asset_ids_by_steamid(
+        {"legacy": {"consumed_asset_ids": ["1001"]}}
+    ) is None
+
+
 @pytest.mark.parametrize(
     "reservation",
     ("malformed", {}, {"asset_ids": "5"}, {"asset_ids": []},
@@ -2061,9 +2083,10 @@ def test_funpay_post_authorization_rejects_changed_recipient_in_ledger():
         "status": "sending",
         "expected_steam_partner_id": "123",
         "steam_trade_partner_id": "123",
-        "reservation": {"asset_ids": ["12345"]},
+        "reservation": {"asset_ids": ["12345"], "steamid64": "76561197960265729"},
     }
     namespace = {
+        "STEAM_ID": "76561197960265729",
         "normalize_steam_account_id": normalize_steam_account_id,
         "load_funpay_orders": lambda: {"orders": {"fp-order-ABC123": record}},
     }
@@ -2074,6 +2097,7 @@ def test_funpay_post_authorization_rejects_changed_recipient_in_ledger():
         "asset_ids": ["12345"],
         "expected_partner_id": "123",
         "trade_partner_id": "123",
+        "steamid64": "76561197960265729",
     }
 
     assert namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"]) == (True, "")
@@ -2126,6 +2150,73 @@ def test_funpay_post_authorization_rejects_buyer_directed_recipient_without_inde
     allowed, reason = namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"])
     assert not allowed
     assert "recipient" in reason.lower()
+
+
+def test_offer_authorization_requires_matching_persisted_steam_owner():
+    import ast
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_trade_offer_authorization_is_valid"
+    )
+    steam_id = "76561197960265729"
+    record = {
+        "key": "fp-order-ABC123",
+        "funpay_order_number": "ABC123",
+        "status": "sending",
+        "expected_steam_partner_id": "123",
+        "steam_trade_partner_id": "123",
+        "reservation": {"asset_ids": ["12345"], "steamid64": steam_id},
+    }
+    namespace = {
+        "STEAM_ID": steam_id,
+        "normalize_steam_account_id": normalize_steam_account_id,
+        "load_funpay_orders": lambda: {"orders": {record["key"]: record}},
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    authorization = {
+        "source": "funpay", "order_key": record["key"], "asset_ids": ["12345"],
+        "expected_partner_id": "123", "trade_partner_id": "123", "steamid64": steam_id,
+    }
+
+    assert namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"]) == (True, "")
+    authorization["steamid64"] = "76561197960265730"
+    allowed, reason = namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"])
+    assert not allowed
+    assert "владелец резерва" in reason
+    authorization["steamid64"] = steam_id
+    record["reservation"]["steamid64"] = "76561197960265730"
+    allowed, reason = namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"])
+    assert not allowed
+    assert "владелец резерва" in reason
+
+
+def test_voucher_offer_authorization_requires_matching_persisted_steam_owner():
+    import ast
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_trade_offer_authorization_is_valid"
+    )
+    steam_id = "76561197960265729"
+    voucher = {"delivery_state": "sending", "reserved_asset_ids": ["12345"], "steamid64": steam_id}
+    namespace = {
+        "STEAM_ID": steam_id,
+        "load_json_for_update": lambda _path, _default: {"vouchers": {"PIN": voucher}},
+        "DB_FILE": "synthetic-db.json",
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    authorization = {"source": "voucher", "code": "PIN", "asset_ids": ["12345"], "steamid64": steam_id}
+
+    assert namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"]) == (True, "")
+    voucher.pop("steamid64")
+    allowed, reason = namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"])
+    assert not allowed
+    assert "владелец резерва" in reason
 
 
 @pytest.mark.parametrize("bad_assets", (["12345", "12345"], ["12345", "invalid"], ["12345", "١٢٣"]))
@@ -2670,6 +2761,29 @@ def load_reserve_and_refund_functions():
         namespace,
     )
     return namespace["reserve_funpay_order"], namespace["register_funpay_refund"], namespace
+
+
+def test_funpay_reservation_persists_inventory_steam_owner():
+    from unittest.mock import Mock
+
+    reserve, _, namespace = load_reserve_and_refund_functions()
+    steam_id = "76561197960265729"
+    cache = {"steamid64": steam_id, "games": {}}
+    namespace.update({
+        "delivery_lock": __import__("contextlib").nullcontext(),
+        "pick_cards_for_sets": lambda _sets: (["12345"], (cache, ["Game"], []), None),
+        "save_json": Mock(),
+        "log_funpay_audit": Mock(),
+        "time": __import__("time"),
+        "FP_ORDERS_FILE": "orders.json",
+        "CACHE_FILE": "cache.json",
+    })
+    record = {"key": "fp-order-ABC123", "sets_total": 1, "status": "paid"}
+
+    reserved, _message = reserve(record, {"orders": {record["key"]: record}})
+
+    assert reserved is True
+    assert record["reservation"]["steamid64"] == steam_id
 
 
 def test_corrupt_funpay_ledger_blocks_buyer_input_before_steam_or_write():
@@ -5189,7 +5303,7 @@ def make_funpay_admin_command_namespace():
     import html
     import time
     from types import SimpleNamespace
-    from funpay_orders import collect_consumed_asset_ids
+    from funpay_orders import collect_consumed_asset_ids, collect_consumed_asset_ids_by_steamid
 
     log_funpay_audit, audit_logging = load_funpay_audit_function()
     namespace = load_funpay_admin_commands()
@@ -5209,6 +5323,7 @@ def make_funpay_admin_command_namespace():
             "normalize_steam_account_id": normalize_steam_account_id,
             "consume_reservation_from_cache": lambda _reservation: True,
             "collect_consumed_asset_ids": collect_consumed_asset_ids,
+            "collect_consumed_asset_ids_by_steamid": collect_consumed_asset_ids_by_steamid,
         "os": __import__("os"),
             "save_json": lambda *args, **kwargs: None,
             "time": time,
@@ -6626,6 +6741,50 @@ def test_fpcoldstart_backup_preserves_consumed_asset_tombstones(tmp_path):
     assert cleared["orders"] == {}
     assert cleared["terminal_order_keys"]["order-1"] == "completed"
     assert cleared["consumed_asset_ids"] == ["1001", "1002"]
+
+
+def test_fpcoldstart_backup_preserves_owner_scoped_consumed_tombstones(tmp_path):
+    import json
+    from pathlib import Path
+
+    namespace, _audit = make_funpay_admin_command_namespace()
+    ledger_path = tmp_path / "funpay_orders.json"
+    ledger_path.write_text(json.dumps({
+        "orders": {"order-1": {
+            "status": "completed",
+            "reservation": None,
+            "consumed_asset_ids": ["1001"],
+            "consumed_steamid64": "76561197960265729",
+        }},
+        "refunds": {},
+        "terminal_order_keys": {},
+    }), encoding="utf-8")
+    namespace.update(
+        FP_ORDERS_FILE=str(ledger_path),
+        load_funpay_orders=lambda: json.loads(ledger_path.read_text(encoding="utf-8")),
+        save_json=lambda path, data: Path(path).write_text(json.dumps(data), encoding="utf-8"),
+        funpay_cold_start_blockers=funpay_cold_start_blockers,
+    )
+
+    namespace["funpay_cold_start_cmd"](make_admin_message("/fpcoldstart CONFIRM"))
+
+    cleared = json.loads(ledger_path.read_text(encoding="utf-8"))
+    assert cleared["consumed_asset_ids"] == ["1001"]
+    assert cleared["consumed_asset_ids_by_steamid"] == {"76561197960265729": ["1001"]}
+
+
+def test_record_consumed_asset_ids_persists_reservation_owner():
+    namespace = load_funpay_admin_commands()
+    order = {"consumed_asset_ids": ["99"], "consumed_steamid64": "76561197960265729"}
+
+    recorded = namespace["record_consumed_asset_ids"](
+        order,
+        {"steamid64": "76561197960265729", "asset_ids": ["1001"]},
+    )
+
+    assert recorded is True
+    assert order["consumed_asset_ids"] == ["99", "1001"]
+    assert order["consumed_steamid64"] == "76561197960265729"
 
 
 def test_fpcoldstart_backup_never_overwrites_existing_archive(tmp_path):

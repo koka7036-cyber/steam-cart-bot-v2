@@ -1,3 +1,84 @@
+## 2026-12-03 — добавить изолированную авторизацию ручной сверки
+
+- Добавлен фасад ручной сверки с внедрённым fail-closed checker администратора и закрытым перечнем read-only категорий внешней проверки.
+- Audit JSON фиксирует числовой ID оператора и категорию источника, не копируя provider/reference или свободный текст. SQLite schema не менялась.
+- Фасад не подключён к Telegram/runtime и не обращается к внешним системам. Ручное подтверждение остаётся ответственностью доверенного оператора.
+- Локально: целевые SQLite/reconciliation — **86 passed**, полный набор Python 3.12 — **2275 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions для кода `a3228ac` завершились успешно: Python checks runs **47008273477** и **47008227518**, CodeQL run **143919406392** и Dependency Review **47008273480**; Python 3.11/3.12, PowerShell и Playerok SDK smoke прошли.
+
+## 2026-12-03 — вручную сверять неопределённую выдачу
+
+- Добавлен явный переход `unknown → delivered/failed`, требующий совпадающей сохранённой пары внешнего provider/reference. Точная повторная сверка идемпотентна; другое значение или состояние отклоняется.
+- Подтверждённый успех атомарно потребляет `reservations.unit_count`; подтверждённый отказ сохраняет резерв в ручной проверке, без автоматического освобождения или повтора.
+- Исправлена проверка числа физических единиц при фиксации обычной выдачи и восстановлении прерванной выдачи: сравнение выполняется с `unit_count`, а не с количеством комплектов. До исправления тест воспроизводил ошибку на одном комплекте из пяти карточек.
+- Используются только временная SQLite и синтетические ID; runtime и внешние API не вызываются. Профиль SQLite/резервов/контрактов/поставок: **138 passed**; полный Python 3.12 набор — **2262 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions для `1c1c83d39562ee2660ff25fbbee76c653b8a47b9`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **PASS**. Проверку полномочий и достоверности внешнего результата должен выполнить будущий вызывающий административный слой; store к runtime не подключён.
+
+## 2026-12-03 — сохранять внешнюю ссылку выдачи в торговом ядре
+
+- Схема SQLite v11 добавляет пару `external_provider` / `external_reference` к durable попытке выдачи. Первая привязка атомарна, точный повтор идемпотентен, замена пары и её повторное использование другим intent отклоняются.
+- Ссылка читается после перезапуска и сохраняется при переходе `sending → unknown`, чтобы оператор мог сверить уже созданную внешнюю операцию без автоматического повтора. В аудит пишется только внутренний ID выдачи; provider и внешний reference туда не копируются.
+- Проверка миграции v10 и поведения выполняется на временной SQLite с синтетическими ID; полный Python 3.12 набор — **2252 passed, 2 skipped**. `compileall`, pyflakes изменённых Python-файлов и `git diff --check` прошли. GitHub Actions для `ddc33ba83d1a62e12577c74ddbc0383fd1a1193f`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **PASS**. Runtime и реальные выдачи не вызываются. Откат — остановить писателей, восстановить согласованную резервную копию v10 и предыдущую версию приложения; автоматического downgrade нет.
+
+## 2026-12-03 — безопасно выбирать активный Steam-профиль
+
+- Загрузчик конфигурации теперь проверяет, что `active` — строка до поиска ключа в словаре аккаунтов. Некорректный массив/объект приводит к существующему fallback на первый проверенный профиль; конфигурация не переписывается.
+- Регрессии воспроизвели `TypeError` до исправления и подтвердили fallback для JSON array/object без изменения файла. Профиль Steam account — **10 passed**; полный Python 3.12 набор — **2242 passed, 2 skipped**.
+- GitHub Actions для `43731db9269b6af3ed3e8f150ffe73558a5fe977`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **PASS**.
+- Изменения не касаются Steam-сессий, ASF, runtime и внешних операций.
+
+## 2026-12-03 — принимать только явную карту Steam unit к товару каталога
+
+- Добавлен строгий загрузчик локальной версионированной JSON-карты; проверяются дубли ключей, канонические account-scoped unit ID, размер файла и точное наличие product ID в текущем каталоге. Без файла карта пуста; результат нельзя изменить после загрузки.
+- Загрузчик включён в Windows updater. Он не подключён к runtime и не считает ручную карту доказательством идентичности Steam Community Inventory. Названия карточек и игр не используются.
+- Проверка: `py -3.12 -m pytest -q tests/test_steam_product_mapping.py tests/test_steam_account_routing.py::test_updater_deploys_steam_account_routing_gate` — **7 passed**. Тестовые данные синтетические.
+
+## 2026-12-03 — зарезервировать Steam-набор через явную маршрутизацию аккаунта
+
+- Добавлен изолированный маршрутизатор: явный приоритет профилей, свежесть snapshot до 120 секунд, проверка владельца/сессии и точная product-карта по account-scoped `unit_id`; резерв атомарный, без автоматического перехода на другой аккаунт после конфликта.
+- Добавлены тесты выбора профиля, stale snapshot, revalidation сессии, неверного mapping, чужого snapshot и конфликта; модуль добавлен в application manifest Windows updater-а. Runtime не подключён.
+- Метаданные `C:\CardBot` не подтвердили production ledger: обнаружены только два `sqlite-probe.db`; эти файлы не использовались.
+- Проверки: профиль routing/inventory/reservation/updater — **60 passed**; полная регрессия Python 3.12 локально — **2233 passed, 2 skipped**; целевые pyflakes, compileall, PowerShell integrity/credentials и diff-check прошли. GitHub run **46948932832**: Python 3.11/3.12 — **2235 passed** на каждом, Windows и Playerok SDK smoke — success; CodeQL run **46948931886** — success на `38a5f2e`.
+- Отдельный PR check с именем `CodeQL` всё ещё отображается как queued, хотя workflow `Анализ кода CodeQL` завершился success; status rollup PR пока не зелёный.
+
+## 2026-12-03 — разрешить ручной запуск полного Python CI
+
+- Для Python checks добавлен `workflow_dispatch`, чтобы вручную проверять выбранную ветку, если GitHub не создал запуск на push/PR. Состав и правила самих CI jobs не менялись.
+- Проверка конфигурации: наличие единственного manual trigger и `git diff --check`; actionlint в рабочей среде не установлен. GitHub Actions run **46945226597** на кодовом SHA `e59660a` завершился успешно: Python 3.11/3.12, Windows PowerShell и Playerok SDK smoke. CodeQL run **46945907626** на SHA `05347a9` также завершился успешно.
+
+## 2026-12-03 — сверять владельца Steam при staging-миграции
+
+- Migration rehearsal проверяет owner и asset ID у явного Steam unit mapping, когда исходный cache содержит `steamid64`; резервы/списания требуют своего owner в ledger, несовпадение блокирует создание staging SQLite.
+- Legacy snapshot без owner поддерживается для прежней изолированной проверки, но не даёт разрешения на production migration.
+- Проверки: migration rehearsal — **24 passed**; полная регрессия Python 3.12 — **2224 passed, 2 skipped**; pyflakes, compileall и `git diff --check` прошли. Данные не менялись.
+
+## 2026-12-03 — добавить read-only пакет остатков к Steam reader
+
+- Добавлен прямой метод reader, который объединяет preflight/получение нескольких snapshots с account-aware ledger-проекцией и возвращает остатки по каждому SteamID. Модуль проекции включён в application manifest Windows updater-а.
+- Запись файлов и runtime cache не выполняются; реальный runtime остаётся single-account.
+- Reader/projection/deployment tests — **40 passed**; полный набор Python 3.12 — **2 221 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Откат — удалить метод, тест и запись из manifest.
+
+## 2026-12-03 — проецировать пакет Steam-снимков с общей owner-aware историей
+
+- Добавлен read-only composer для полного набора snapshots: он строит отдельные cache-shaped остатки по профилям и применяет общий заказной ledger с проверкой SteamID владельца. Повторный owner отклоняется.
+- Composer не записывает кэш и не резервирует/выдаёт товар; runtime остаётся single-account.
+- Composer/reader tests — **26 passed**; полный набор Python 3.12 — **2 220 passed, 2 skipped**. Compileall и `git diff --check` прошли. Откат — удалить composer, тесты и соответствующую запись документации.
+
+## 2026-12-03 — учитывать Steam asset ID в пределах владельца
+
+- Добавлена проверяемая проекция остатков одного Steam-профиля: одинаковые числовые asset ID другого профиля больше не должны интерпретироваться как его резерв. Ownerless legacy reservation/tombstone/voucher fail-closed блокируют проекцию.
+- Новые tombstone записывают SteamID из reservation; архивирование журнала переносит безопасно сопоставимые ID в `consumed_asset_ids_by_steamid`, сохраняя исходный плоский список для обратной совместимости. Проекция ещё не подключена к runtime складу.
+- Целевой набор — **373 passed**, полный набор Python 3.12 — **2 218 passed, 2 skipped**; compileall и `git diff --check` прошли. Никакие реальные аккаунты или операции выдачи не использовались. Откат — удалить projection service/тесты и связанный owner-map код.
+
+## 2026-12-03 — привязать runtime Steam cache к профилю
+
+- `update_inventory_cache()` переведён на `SteamAccountInventoryReader`, который получает все страницы через текущую проверенную single-account cookie, оставляет обычные карточки и формирует совместимый JSON-кэш с владельцем `steamid64`. Picker отклоняет кэш без owner или другого профиля до чтения/резервирования asset ID.
+- Steam reader/runtime/picker — **39 passed**. Runtime-тесты используют fake HTTP и синтетическую cookie; реальные сессии, инвентарь и Trade Offers не затрагивались. Legacy cache нужно обновить перед новым резервом.
+- Многопрофильная session routing, owner-scoped order ledger и выдача всё ещё не выполнены. Откат — вернуть прежний парсинг в `update_inventory_cache()`, убрать owner gate и добавленные тесты; существующие session/cache файлы не редактировать вручную.
+
+## 2026-12-02 — связывать Steam-сессию с точным резервом
+
+- `SteamInventoryReservationAdapter` получил пути резервирования набора и восстановления asset ID через `SteamSessionRegistry`. Реестр повторно подтверждает выбранную сессию; отсутствующая или отозванная сессия останавливает операцию до изменения SQLite.
+- Проверки Steam reservation adapter + session registry — **17 passed**; compileall, pyflakes и `git diff --check` прошли. Использованы fake cookies, временная SQLite и fake validator; Steam API и Trade Offer не вызывались.
+- Runtime вызовы пока не переключены: live inventory и FunPay ledger остаются однопрофильными. Откат — удалить новые методы и тесты адаптера вместе с документацией; схема и рабочие данные не меняются.
 ## 2026-12-03 — синхронизировать fake-магазин с Playerok recovery
 
 - Сценарий сквозной fake-оплаты перенесён с зависимого PR #226 на актуальную интеграционную ветку, уже включающую Playerok recovery.
@@ -108,6 +189,12 @@
 - Добавлен отдельный метод ядрового Steam-адаптера: он проверяет пять уникальных asset ID на каждый набор и резервирует точный список только после полной проверки входа.
 - Профиль Steam adapter, точных резервов и asset identity — **38 passed**; compileall, целевой pyflakes и `git diff --check` прошли. Тесты работают на временной SQLite с синтетическими asset ID.
 - Runtime и Steam API не подключались, Trade Offers не отправлялись. Откат — удалить метод, тесты и записи документации; схема и рабочие данные не меняются.
+## 2026-12-02 — добавить временный реестр Steam web-сессий
+
+- Добавлен потокобезопасный in-memory реестр нескольких Steam web-сессий. Он сверяет ID внутри cookie с выбранным SteamID64, требует внешнюю проверку сессии при записи и каждом чтении, скрывает cookie в `repr` и удаляет отозванную сессию из памяти.
+- Реестр не подключён к авторизации, выбору профиля, инвентарю или выдаче и не сохраняет сессии на диск. Существующий runtime остаётся однопрофильным; инвентарь и резервы сначала должны получить сквозную привязку к владельцу.
+- Проверки: **6 профильных тестов прошли**, `compileall` и `git diff --check` прошли. Ruff в этой среде не установлен. Использованы только синтетические cookies и validator; сетевые вызовы и Steam операции не выполнялись.
+- Риск: актуальность сессии зависит от переданного вызывающим кодом validator; сетевой runtime validator не подключён. Откат — удалить реестр, его тесты и записи документации; существующие session-файлы не затрагиваются.
 
 ## 2026-12-02 — сохранять staging-копию SQLite миграции
 

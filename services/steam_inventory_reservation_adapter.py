@@ -7,6 +7,7 @@ from services.steam_asset_identity import (
     разобрать_идентификатор_единицы,
     сформировать_идентификатор_единицы,
 )
+from services.steam_session_registry import SteamSessionRegistry
 from services.trading_core import Заказ, МенеджерРезервов, Резерв
 
 
@@ -66,6 +67,46 @@ class SteamInventoryReservationAdapter:
         return self.зарезервировать_активы(
             заказ, резерв_id, steamid64, selected_assets
         )
+
+    def зарезервировать_наборы_для_сессии(
+        self,
+        заказ: Заказ,
+        резерв_id: str,
+        реестр_сессий: SteamSessionRegistry,
+        steamid64: str,
+        asset_ids: Iterable[str | int],
+    ) -> Резерв:
+        """Проверить живую сессию выбранного аккаунта до создания резерва."""
+        session = self._получить_подтверждённую_сессию(реестр_сессий, steamid64)
+        return self.зарезервировать_наборы(
+            заказ, резерв_id, session.steamid64, asset_ids,
+        )
+
+    @staticmethod
+    def _получить_подтверждённую_сессию(
+        реестр_сессий: SteamSessionRegistry,
+        steamid64: str,
+    ):
+        if not isinstance(реестр_сессий, SteamSessionRegistry):
+            raise ValueError("Для операции Steam нужен реестр проверенных web-сессий")
+        try:
+            session = реестр_сессий.get(steamid64)
+        except ValueError:
+            session = None
+        if session is None or session.steamid64 != steamid64:
+            raise ValueError("Steam web-сессия не подтверждена для выбранного аккаунта")
+        return session
+
+    @classmethod
+    def asset_ids_для_резерва_сессии(
+        cls,
+        резерв: Резерв,
+        реестр_сессий: SteamSessionRegistry,
+        steamid64: str,
+    ) -> tuple[str, ...]:
+        """Разрешить чтение asset ID только при активной сессии того же профиля."""
+        session = cls._получить_подтверждённую_сессию(реестр_сессий, steamid64)
+        return cls.asset_ids_для_резерва(резерв, session.steamid64)
 
     @staticmethod
     def asset_ids_для_резерва(резерв: Резерв, steamid64: str) -> tuple[str, ...]:

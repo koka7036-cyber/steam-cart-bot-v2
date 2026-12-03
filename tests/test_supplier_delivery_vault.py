@@ -430,7 +430,7 @@ def test_v7_database_migrates_to_v8_without_changing_existing_stock_or_reservati
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 10
+    assert migrated.версия_схемы() == 11
     assert migrated.свободные_единицы("steam-set") == ("steam-asset-2",)
     assert migrated.свободные_единицы("voucher") == ("opaque-legacy-v7",)
     assert migrated.получить_резерв(reserve.идентификатор) == reserve

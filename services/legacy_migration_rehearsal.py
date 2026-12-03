@@ -18,6 +18,10 @@ from services.legacy_migration_audit import (
     проверить_структуры,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.steam_asset_identity import (
+    разобрать_идентификатор_единицы,
+    сформировать_идентификатор_единицы,
+)
 from services.trading_core import СостояниеЗаказа
 
 
@@ -88,6 +92,17 @@ def _safe_asset(value: Any) -> str | None:
         return None
     normalized = str(value)
     return normalized if normalized.isascii() and normalized.isdigit() else None
+
+
+def _steam_owner(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return разобрать_идентификатор_единицы(
+            сформировать_идентификатор_единицы(value, "1")
+        ).steamid64
+    except (TypeError, ValueError):
+        return None
 
 
 def _report(
@@ -228,7 +243,17 @@ def репетировать_миграцию(
 
         legacy_orders = заказы["orders"]
         legacy_games = инвентарь["games"]
+        inventory_owner = инвентарь.get("steamid64")
+        if inventory_owner is not None:
+            try:
+                inventory_owner = _steam_owner(inventory_owner)
+                if inventory_owner is None:
+                    raise ValueError
+            except (TypeError, ValueError):
+                blockers.add("steam_владелец_кэша_некорректен")
+                inventory_owner = None
         assets: dict[str, tuple[str, str, str | None, str | None]] = {}
+        steam_owner_by_asset: dict[str, str] = {}
         # asset_id -> (unit_id, product_id, reservation_state, owner_order_id)
         for game_cards in legacy_games.values():
             if not isinstance(game_cards, Mapping):
@@ -244,6 +269,8 @@ def репетировать_миграцию(
                         blockers.add("некорректный_asset_id")
                     else:
                         assets[asset_id] = ("", "", None, None)
+                        if inventory_owner is not None:
+                            steam_owner_by_asset[asset_id] = inventory_owner
 
         prepared_orders: list[_Заказ] = []
         order_keys_with_units: set[str] = set()
@@ -313,6 +340,21 @@ def репетировать_миграцию(
                 blockers.add("смешанные_состояния_резерва_неподдерживаются")
                 continue
             order_assets = reservation_assets or consumed_assets
+            if order_assets and inventory_owner is not None:
+                raw_owner = (
+                    reservation.get("steamid64")
+                    if reservation_assets and isinstance(reservation, Mapping)
+                    else record.get("consumed_steamid64")
+                )
+                order_owner = _steam_owner(raw_owner)
+                if order_owner is None:
+                    blockers.add("steam_owner_legacy_reservation_не_подтверждён")
+                else:
+                    for asset_id in order_assets:
+                        previous_owner = steam_owner_by_asset.get(asset_id)
+                        if previous_owner is not None and previous_owner != order_owner:
+                            blockers.add("steam_asset_owner_конфликтует_в_legacy_данных")
+                        steam_owner_by_asset[asset_id] = order_owner
             if core_state in {
                 СостояниеЗаказа.ВЫДАН.value,
                 СостояниеЗаказа.ЗАВЕРШЁН.value,
@@ -404,6 +446,18 @@ def репетировать_миграцию(
                 if unit_id is None or product_id is None:
                     blockers.add("asset_unit_или_product_id_некорректен")
                     continue
+                expected_owner = steam_owner_by_asset.get(asset_id, inventory_owner)
+                if expected_owner is not None:
+                    try:
+                        reference = разобрать_идентификатор_единицы(unit_id)
+                    except (TypeError, ValueError):
+                        blockers.add("steam_asset_owner_не_совпадает_с_картой")
+                    else:
+                        if (
+                            reference.steamid64 != expected_owner
+                            or reference.asset_id != asset_id
+                        ):
+                            blockers.add("steam_asset_owner_не_совпадает_с_картой")
                 if unit_id in unit_ids:
                     blockers.add("unit_id_повторяется")
                 unit_ids.add(unit_id)
