@@ -999,6 +999,7 @@ from system_status import (
     собрать_снимок,
     собрать_снимок_магазина,
 )
+from local_system_status import компоненты_локальной_инфраструктуры
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_сводку_склада,
@@ -5343,6 +5344,10 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         core_warehouse_summary = прочитать_сводку_склада(TRADING_CORE_DB_FILE)
     except ОшибкаЧтенияСводкиСклада:
         core_warehouse_error = True
+    backup_component, update_component = компоненты_локальной_инфраструктуры(
+        backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
+        update_recovery_marker=UPDATE_RECOVERY_MARKER,
+    )
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,
@@ -5353,6 +5358,18 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         записи_заказов_funpay=funpay_order_rows,
         сводка_склада_ядра=core_warehouse_summary,
         ошибка_склада_ядра=core_warehouse_error,
+        компонент_резервной_копии=backup_component,
+        компонент_восстановления_обновления=update_component,
+    )
+
+
+def _format_local_infrastructure_status(snapshot):
+    labels = {"Резервная копия", "Восстановление обновления"}
+    return "\n".join(
+        f"{html.escape(item.имя)}: <code>{html.escape(item.состояние.value)}</code>; "
+        f"{html.escape(item.подробности or item.ошибка or 'состояние не подтверждено')}"
+        for item in snapshot.компоненты
+        if item.имя in labels
     )
 
 
@@ -5461,6 +5478,7 @@ def status_cmd(message):
         f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; ключ {'настроен' if str(cfg.get('golden_key', '')).strip() else 'не задан'}\n"
         f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
         f"Очередь ядра Playerok: {queue_status}\n"
+        f"{_format_local_infrastructure_status(status_snapshot)}\n"
         "ℹ️ Read-only: операции, изменения цен и выдача не выполнялись."
     )
     bot.send_message(message.chat.id, diagnostics, reply_markup=build_admin_keyboard(), parse_mode="HTML")
@@ -7705,6 +7723,7 @@ def handle_all_messages(message):
                 f"{'ключ настроен' if str(cfg.get('golden_key', '')).strip() else 'ключ не задан'}\n"
                 f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
                 f"Очередь ядра Playerok: {queue_status}\n"
+                f"{_format_local_infrastructure_status(status_snapshot)}\n"
                 f"Автозапуск Windows: {'включён' if is_autostart_enabled() else 'выключен'}\n"
                 f"Автоподнятие лотов: {fp_state.get('last_raise', 'Нет данных')}\n"
                 f"Приём Steam trade-ссылок в чате FunPay: {'включён' if cfg.get('allow_chat_trade_url', True) is True else 'выключен'}\n"

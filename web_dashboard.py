@@ -54,6 +54,7 @@ _HTML = """<!doctype html>
     button { padding: .7rem 1rem; margin-left: .4rem; border: 0; border-radius: 7px; background: #74a7ff; color: #10141c; font-weight: 650; cursor: pointer; }
     ul { list-style: none; padding: 0; }
     li { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid #303b4d; }
+    li small { flex-basis: 100%; color: #aeb8c8; }
     .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
     #сообщение { min-height: 1.5rem; }
     @media (max-width: 520px) { body { margin-top: 1rem; } form button { margin: .6rem 0 0; } li { display: block; } }
@@ -153,10 +154,12 @@ form.addEventListener('submit', async (event) => {
       const item = document.createElement('li');
       const name = document.createElement('span');
       const state = document.createElement('strong');
+      const details = document.createElement('small');
       name.textContent = component.имя;
       state.textContent = component.состояние;
       state.className = component.состояние;
-      item.append(name, state);
+      details.textContent = component.подробности || '';
+      item.append(name, state, details);
       list.append(item);
     }
     const pluginList = document.querySelector('#модули');
@@ -410,7 +413,12 @@ def создать_сервер(
                     "модули": plugin_catalog,
                     "установленные_модули": installed_plugins,
                     "компоненты": [
-                        {"имя": item.имя, "состояние": item.состояние.value, "задержка_мс": item.задержка_мс}
+                        {
+                            "имя": item.имя,
+                            "состояние": item.состояние.value,
+                            "задержка_мс": item.задержка_мс,
+                            "подробности": item.подробности,
+                        }
                         for item in snapshot.компоненты
                     ],
                 }

@@ -36,6 +36,16 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Локальный статус резервной копии и отката обновления
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_system_status.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py
+```
+
+Проверяются неизвестное состояние без настройки, поиск последнего `.scbkp` без чтения содержимого и раскрытия имён/путей, маркер ручного восстановления, а также передача безопасных подробностей в Telegram и Web. Используются временные каталоги и файлы; сеть и рабочие данные не затрагиваются.
+
+Профиль статуса и updater: **117 passed**. Полный `py -3.12 -m pytest -q`: **2401 passed, 2 skipped**.
+
 ## Восстановление SQLite Plugin SDK из зашифрованной копии
 
 ```powershell
