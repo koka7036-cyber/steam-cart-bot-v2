@@ -28,7 +28,7 @@ $ApplicationFiles = @(
     'integrations/__init__.py', 'integrations/funpay_cardinal/__init__.py',
     'integrations/funpay_cardinal/steam_cart_bridge.py',
     'heartbeat.py', 'inventory_stock_adapter.py', 'log_redaction.py', 'low_stock_alerts.py', 'market_history.py',
-    'market_model.py', 'market_preview.py', 'notifications.py', 'order_parser.py',
+    'market_model.py', 'market_preview.py', 'notifications.py', 'order_parser.py', 'pricing_dashboard.py',
     'playerok_monitor.py', 'playerok_orders.py', 'plugin_manager.py', 'plugin_preview.py', 'plugin_registry.py',
     'product_catalog.py', 'product_faq.py', 'product_model.py', 'profit_model.py', 'pricing_model.py', 'purchase_preview.py',
     'purchase_preview_text.py', 'replenishment_model.py', 'replenishment_preview.py',
