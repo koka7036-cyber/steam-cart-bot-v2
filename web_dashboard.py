@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from plugin_preview import build_plugin_catalog
+from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from system_status import СнимокСостояния
 
 
@@ -78,6 +78,12 @@ _HTML = """<!doctype html>
       <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
+    </div>
+    <h2>Установленные модули</h2>
+    <div class="card">
+      <p>Только чтение; включённое состояние не запускает код.</p>
+      <p id="статус-установленных-модулей">Список не загружен.</p>
+      <ul id="установленные-модули"></ul>
     </div>
     <h2>Поставщики</h2>
     <div class="card">
@@ -169,6 +175,29 @@ form.addEventListener('submit', async (event) => {
         pluginList.append(item);
       }
     }
+    const installedList = document.querySelector('#установленные-модули');
+    const installedStatus = document.querySelector('#статус-установленных-модулей');
+    installedList.replaceChildren();
+    const installed = data.установленные_модули;
+    if (!installed || installed.доступность === 'неизвестна') {
+      installedStatus.textContent = 'Состояние установленных модулей недоступно.';
+    } else if (installed.доступность === 'не настроена') {
+      installedStatus.textContent = 'Локальная база менеджера ещё не создана.';
+    } else if (installed.модули.length === 0) {
+      installedStatus.textContent = 'Установленных пакетов нет.';
+    } else {
+      installedStatus.textContent = 'Код расширений не исполняется.';
+      for (const plugin of installed.модули) {
+        const item = document.createElement('li');
+        item.textContent = `${plugin.название} ${plugin.версия} — ${plugin.включён ? 'включён' : 'отключён'}; целостность: ${plugin.целостность}; код не запускается`;
+        installedList.append(item);
+      }
+      if (installed.скрыто > 0) {
+        const item = document.createElement('li');
+        item.textContent = `Ещё скрыто записей: ${installed.скрыто}`;
+        installedList.append(item);
+      }
+    }
     summary.hidden = false;
     message.textContent = 'Состояние получено.';
   } catch {
@@ -205,6 +234,7 @@ def создать_сервер(
     токен: str,
     *,
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
+    поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
@@ -222,6 +252,8 @@ def создать_сервер(
         raise ValueError("Для веб-панели нужен источник состояния")
     if поставщик_сравнения is not None and not callable(поставщик_сравнения):
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
+    if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
+        raise ValueError("Источник установленных модулей должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -331,6 +363,16 @@ def создать_сервер(
                             "манифесты": [],
                             "скрыто": 0,
                         }
+                installed_plugins = {"доступность": "не настроена", "модули": [], "скрыто": 0}
+                if поставщик_установленных_модулей is not None:
+                    try:
+                        installed_plugins = build_installed_plugin_catalog(
+                            поставщик_установленных_модулей()
+                        )
+                    except Exception:
+                        installed_plugins = {
+                            "доступность": "неизвестна", "модули": [], "скрыто": 0,
+                        }
                 payload = {
                     "состояние": snapshot.состояние.value,
                     "очередь": snapshot.очередь,
@@ -350,6 +392,7 @@ def создать_сервер(
                     ),
                     "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "модули": plugin_catalog,
+                    "установленные_модули": installed_plugins,
                     "компоненты": [
                         {"имя": item.имя, "состояние": item.состояние.value, "задержка_мс": item.задержка_мс}
                         for item in snapshot.компоненты
@@ -388,6 +431,7 @@ def запустить_если_включена(
     поставщик_снимка: Callable[[], СнимокСостояния],
     *,
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
+    поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
@@ -406,6 +450,7 @@ def запустить_если_включена(
         поставщик_снимка,
         token,
         поставщик_манифестов=поставщик_манифестов,
+        поставщик_установленных_модулей=поставщик_установленных_модулей,
         поставщик_сравнения=поставщик_сравнения,
         адрес="127.0.0.1",
         порт=port,

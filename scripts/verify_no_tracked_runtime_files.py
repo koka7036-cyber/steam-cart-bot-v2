@@ -21,6 +21,7 @@ FORBIDDEN_NAMES = {
     "playerok_orders.json",
     "playerok_orders.pending-events.json",
     "trading_core.sqlite3",
+    "plugin_manager.sqlite3",
     "steam_inventory_cooldown.json",
     "watchdog_restarts.json",
     "steam_accounts.json",
@@ -47,6 +48,7 @@ FORBIDDEN_PREFIXES = (
     "inventory_cache_",
     "funpay_orders.json.backup_",
     "trading_core.sqlite3-",
+    "plugin_manager.sqlite3-",
 )
 FORBIDDEN_PARTS = ("steam_sessions/",)
 

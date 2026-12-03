@@ -65,8 +65,17 @@ def test_plugins_command_renders_status_without_importing_modules(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "load_plugin_manifests", lambda path: ("manifest",))
     monkeypatch.setattr(bot, "build_plugin_preview", lambda manifests: "🧩 Модули; только манифесты")
+    monkeypatch.setattr(bot, "прочитать_состояние_модулей", lambda path: {
+        "доступность": "доступна",
+        "модули": ({"название": "catalog", "версия": "1.0", "включён": True,
+                    "код_исполняется": False, "целостность": "проверена"},),
+        "скрыто": 0,
+    })
     bot.plugins_cmd(_message("/plugins"))
-    assert outputs and "только манифесты" in outputs[-1]
+    assert len(outputs) == 2
+    assert "только манифесты" in outputs[0]
+    assert "catalog" in outputs[1]
+    assert "код не запускается" in outputs[1]
 
 
 def test_plugins_command_caps_large_manifest_preview_and_is_read_only(monkeypatch):
@@ -86,11 +95,12 @@ def test_plugins_command_caps_large_manifest_preview_and_is_read_only(monkeypatc
 
     bot.plugins_cmd(_message("/plugins"))
 
-    assert len(outputs) == 1
+    assert len(outputs) == 2
     assert len(outputs[0]) <= 3500
     assert "остальные записи скрыты" in outputs[0]
     assert "<invalid>" not in outputs[0]
     assert "не импортировался и не выполнялся" in outputs[0]
+    assert len(outputs[1]) <= 1800
 
 
 def test_watchdog_status_command_fails_closed(monkeypatch):
