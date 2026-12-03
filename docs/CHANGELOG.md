@@ -603,7 +603,7 @@
 - Добавлены fail-closed callbacks источника и администратора, проверка SHA-256, лицензии, прав и графа зависимостей.
 - Пакет сохраняется как ограниченный opaque BLOB; загрузка, импорт и выполнение кода не поддерживаются.
 - Автоматические тесты менеджера находятся в `tests/test_plugin_manager.py`; Telegram/Web показывают статус только для чтения, lifecycle mutations и исполнение не подключены к runtime.
-- После переноса на интеграционную голову профиль manager/UI/deployment: **141 passed**; полный Python 3.12 набор: **2362 passed, 2 skipped**; базовый manager/registry/preview профиль: **41 passed**. Новая CI-проверка итогового PR ожидается после push.
+- После переноса на интеграционную голову профиль manager/UI/deployment: **141 passed**; полный Python 3.12 набор: **2362 passed, 2 skipped**; базовый manager/registry/preview профиль: **41 passed**. GitHub Actions для головы `aaad6ab` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
 - Telegram `/plugins` и Web Dashboard показывают установленное состояние из SQLite `mode=ro`; полный install/update control из UI не предоставляется.
 - `plugin_manager.py` добавлен в updater application manifest; SQLite база менеджера и её journal/WAL sidecar запрещены к Git tracking.
-- Проверки: профиль manager/UI/deployment — 121 passed; полный Python 3.12 — 2 194 passed, 2 skipped; updater integrity, compileall, pyflakes и `git diff --check` прошли.
+- Проверки на актуальной интеграционной голове: профиль manager/UI/deployment — 141 passed; полный Python 3.12 — 2362 passed, 2 skipped; updater integrity и `git diff --check` прошли.
