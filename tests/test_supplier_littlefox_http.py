@@ -80,6 +80,77 @@ def test_create_persists_operation_before_post_and_never_stores_delivery_data(tm
     assert response.closed
 
 
+def test_retry_after_429_is_persisted_and_blocks_recovery_after_restart(tmp_path):
+    now = [100.0]
+    path = tmp_path / "journal.sqlite"
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    limited = HTTPResponse({"ok": False, "error": {"code": "rate_limit_exceeded"}}, status=429)
+    limited.headers["Retry-After"] = "30"
+    with pytest.raises(ОшибкаПоставщика):
+        LittleFoxКлиентЗакупки(
+            "synthetic-api-token",
+            journal,
+            post=lambda *_args, **_kwargs: limited,
+            разрешить_закупку=True,
+        ).создать(plan())
+
+    now[0] += 29
+    reopened = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    assert reopened.получить(plan().ключ_идемпотентности).повторить_не_раньше == pytest.approx(130.0)
+    calls = []
+    client = LittleFoxКлиентЗакупки(
+        "synthetic-api-token",
+        reopened,
+        post=lambda *_args, **_kwargs: (calls.append("POST"), HTTPResponse(order(delivery_data="fake-delivery")))[1],
+        разрешить_закупку=True,
+    )
+    with pytest.raises(ОшибкаПоставщика, match="интервал"):
+        client.восстановить(plan().ключ_идемпотентности)
+    assert calls == []
+
+    now[0] += 1
+    assert client.восстановить(plan().ключ_идемпотентности).состояние is СостояниеЗакупки.ВЫДАН
+    assert calls == ["POST"]
+
+
+def test_retry_after_429_blocks_other_orders_for_the_same_api_key(tmp_path):
+    now = [100.0]
+    path = tmp_path / "journal.sqlite"
+    journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    limited = HTTPResponse({"ok": False, "error": {"code": "rate_limit_exceeded"}}, status=429)
+    limited.headers["Retry-After"] = "30"
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs["json"]["client_order_id"])
+        return limited
+
+    first_client = LittleFoxКлиентЗакупки(
+        "synthetic-api-token", journal, post=post, разрешить_закупку=True,
+    )
+    with pytest.raises(ОшибкаПоставщика):
+        first_client.создать(plan())
+
+    other_plan = собрать_план_закупки(
+        ключ_идемпотентности="shop-order_0002",
+        товар_id=42,
+        количество=2,
+        цена_единицы_коп=19900,
+        доступно=5,
+        максимум_итого_коп=39800,
+        client_order_id="local-0002",
+    )
+    now[0] += 10
+    reopened = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
+    other_client = LittleFoxКлиентЗакупки(
+        "synthetic-api-token", reopened, post=post, разрешить_закупку=True,
+    )
+    with pytest.raises(ОшибкаПоставщика, match="отложен"):
+        other_client.создать(other_plan)
+
+    assert calls == ["local-0001"]
+
+
 def test_unknown_post_result_is_journaled_and_replayed_with_same_key_after_interval(tmp_path):
     now = [100.0]
     journal = SQLiteЖурналЗакупок(tmp_path / "journal.sqlite", clock=lambda: now[0])

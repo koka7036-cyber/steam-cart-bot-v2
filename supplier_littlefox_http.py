@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -21,6 +22,7 @@ from supplier_purchase import (
 )
 from supplier_purchase_journal import (
     КонфликтЗакупки,
+    ОжиданиеИнтервалаПовтора,
     SQLiteЖурналЗакупок,
     СостояниеЖурналаЗакупок,
     действие_восстановления_из_журнала,
@@ -30,6 +32,8 @@ from supplier_purchase_journal import (
 _BASE_URL = "https://littlefox-api.ru/api/v1"
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _TOTAL_DEADLINE_SECONDS = 90.0
+_RETRY_AFTER_FALLBACK_SECONDS = 60
+_MAX_RETRY_AFTER_SECONDS = 2_147_483_647
 _ORDER_ID = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z", re.ASCII)
 
 
@@ -63,6 +67,7 @@ class LittleFoxКлиентЗакупки:
         ):
             raise ValueError("Сумма таймаутов LittleFox не должна превышать общий предел 90 секунд")
         self._токен = токен
+        self._лимит_scope = hashlib.sha256(токен.encode("utf-8")).hexdigest()
         self._журнал = журнал
         self._post = post or requests.post
         self._get = get or requests.get
@@ -95,11 +100,20 @@ class LittleFoxКлиентЗакупки:
     def восстановить(self, ключ_идемпотентности: str) -> ОтветЗакупки:
         """Сделать одно безопасное продолжение: тот же POST либо GET по ID."""
         действие = действие_восстановления_из_журнала(self._журнал, ключ_идемпотентности)
+        if действие.метод == "POST" and not self._разрешить_закупку:
+            raise ОшибкаПоставщика("Повторный POST закупки отключён безопасными настройками")
+        try:
+            действие = self._журнал.начать_попытку(
+                ключ_идемпотентности,
+                лимит_scope=self._лимит_scope,
+            )
+        except ОжиданиеИнтервалаПовтора:
+            raise ОшибкаПоставщика("Не выдержан минимальный интервал повтора поставщика") from None
+        except КонфликтЗакупки as exc:
+            raise ОшибкаПоставщика(str(exc)) from None
         план = self._журнал.получить_план(ключ_идемпотентности)
         if план is None:
             raise ОшибкаПоставщика("Сохранённые параметры операции не найдены")
-        if действие.метод == "POST" and not self._разрешить_закупку:
-            raise ОшибкаПоставщика("Повторный POST закупки отключён безопасными настройками")
         token = self._занять(
             ключ_идемпотентности,
             минимальный_интервал=действие.минимальный_интервал_сек,
@@ -123,6 +137,7 @@ class LittleFoxКлиентЗакупки:
                 key,
                 минимальный_интервал_сек=минимальный_интервал,
                 срок_аренды_сек=max(60.0, self._timeout[0] + self._timeout[1] + 5.0),
+                лимит_scope=self._лимит_scope,
             )
         except КонфликтЗакупки as exc:
             raise ОшибкаПоставщика(str(exc)) from None
@@ -135,9 +150,13 @@ class LittleFoxКлиентЗакупки:
     ) -> ОтветЗакупки:
         key = план.ключ_идемпотентности
         provider_id: str | None = None
+        retry_after_seconds: int | None = None
         try:
-            payload, status = self._запрос(план, метод, заказ_id)
+            payload, status, response_retry_after = self._запрос(план, метод, заказ_id)
             provider_id = self._извлечь_id(payload)
+            if status == 429:
+                retry_after_seconds = response_retry_after
+                raise ОшибкаПоставщика("LittleFox ограничил частоту запросов; повтор отложен")
             if not (200 <= status < 300):
                 if status not in {402, 404, 409} or not self._содержит_заказ(payload):
                     raise ОшибкаПоставщика("LittleFox не подтвердил результат операции")
@@ -153,6 +172,8 @@ class LittleFoxКлиентЗакупки:
                     key,
                     состояние=СостояниеЗакупки.ВОССТАНАВЛИВАЕТСЯ,
                     заказ_id=provider_id,
+                    отложить_повтор_сек=retry_after_seconds,
+                    лимит_scope=self._лимит_scope if retry_after_seconds is not None else None,
                 )
             except Exception:
                 # Состояние уже могло стать терминальным либо ID мог конфликтовать.
@@ -167,7 +188,7 @@ class LittleFoxКлиентЗакупки:
         план: ПланЗакупки,
         метод: str,
         заказ_id: str | None,
-    ) -> tuple[dict[str, Any], int]:
+    ) -> tuple[dict[str, Any], int, int | None]:
         headers = {
             "Authorization": f"Bearer {self._токен}",
             "Accept": "application/json",
@@ -201,7 +222,17 @@ class LittleFoxКлиентЗакупки:
                 raise ОшибкаПоставщика("LittleFox вернул некорректный HTTP-статус")
             if 300 <= status < 400:
                 raise ОшибкаПоставщика("Перенаправление поставщика отклонено")
-            return self._прочитать_json(response, deadline=deadline), status
+            retry_after = (
+                self._прочитать_retry_after(getattr(response, "headers", {}))
+                if status == 429 else None
+            )
+            if status == 429:
+                try:
+                    payload = self._прочитать_json(response, deadline=deadline)
+                except Exception:
+                    payload = {}
+                return payload, status, retry_after
+            return self._прочитать_json(response, deadline=deadline), status, None
         except ОшибкаПоставщика:
             raise
         except Exception:
@@ -210,6 +241,28 @@ class LittleFoxКлиентЗакупки:
             close = getattr(response, "close", None)
             if callable(close):
                 close()
+
+    @staticmethod
+    def _прочитать_retry_after(headers: Any) -> int:
+        value = None
+        if hasattr(headers, "items"):
+            value = next(
+                (
+                    item_value
+                    for name, item_value in headers.items()
+                    if isinstance(name, str) and name.casefold() == "retry-after"
+                ),
+                None,
+            )
+        if isinstance(value, int) and not isinstance(value, bool):
+            seconds = value
+        elif isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value.strip(), re.ASCII):
+            seconds = int(value.strip())
+        else:
+            seconds = _RETRY_AFTER_FALLBACK_SECONDS
+        if seconds < 0:
+            return _RETRY_AFTER_FALLBACK_SECONDS
+        return min(seconds, _MAX_RETRY_AFTER_SECONDS)
 
     @staticmethod
     def _прочитать_json(response: Any, *, deadline: float) -> dict[str, Any]:
