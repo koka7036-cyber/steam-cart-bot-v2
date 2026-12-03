@@ -39,6 +39,7 @@ FORBIDDEN_NAMES = {
     "plugins.json",
     "supplier_candidates.json",
     "purchase_candidates.json",
+    "supplier_health.json",
     "requirements.installed.txt",
     "auto_update_commit.txt",
     ".bot_update_commit.txt",

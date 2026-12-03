@@ -50,6 +50,7 @@ def test_runtime_data_names_are_ignored_by_git():
         "plugins.json",
         "supplier_candidates.json",
         "purchase_candidates.json",
+        "supplier_health.json",
         ".bot_update_expected_sha.txt",
         "offline-runtime.scbkp",
         "trading_core.sqlite3",

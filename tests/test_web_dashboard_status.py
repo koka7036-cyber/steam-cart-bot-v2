@@ -10,10 +10,27 @@ from system_status import КомпонентСостояния, Состояни
 from product_model import Product
 from services.sqlite_trading_read_model import СводкаСкладаЯдра
 from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
-from web_dashboard import создать_сервер, запустить_если_включена
+from web_dashboard import (
+    _допустимое_десятичное_значение,
+    создать_сервер,
+    запустить_если_включена,
+)
 
 
 ТОКЕН = "8f44ec25b90c42d88dc0f9aa2a6d7f01"
+
+
+@pytest.mark.parametrize("value", ["0", "12", "0.25", "9" * 64])
+def test_pricing_decimal_validator_accepts_bounded_ascii_decimal(value):
+    assert _допустимое_десятичное_значение(value) is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", ".1", "1.", "1.2.3", "-1", "1e3", "١", "9" * 65, "9" * 63 + "x"],
+)
+def test_pricing_decimal_validator_rejects_non_decimal_and_unbounded_values(value):
+    assert _допустимое_десятичное_значение(value) is False
 
 
 @pytest.fixture
@@ -94,6 +111,38 @@ def test_status_endpoint_returns_shared_snapshot_without_error_details(web_serve
     assert "секретная внутренняя причина" not in json.dumps(payload, ensure_ascii=False)
     assert headers["Cache-Control"] == "no-store"
     assert headers["Access-Control-Allow-Origin"] is None
+
+
+def test_status_endpoint_serializes_supplier_api_observation():
+    snapshot = собрать_снимок([
+        КомпонентСостояния(
+            "API поставщиков",
+            Состояние.ПРЕДУПРЕЖДЕНИЕ,
+            задержка_мс=71,
+            подробности="Последнее наблюдение устарело; новых запросов не было.",
+        ),
+    ])
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["компоненты"] == [{
+        "имя": "API поставщиков",
+        "состояние": "предупреждение",
+        "задержка_мс": 71,
+        "подробности": "Последнее наблюдение устарело; новых запросов не было.",
+    }]
 
 
 def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):

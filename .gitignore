@@ -249,6 +249,7 @@ market_history.json
 plugins.json
 supplier_candidates.json
 purchase_candidates.json
+supplier_health.json
 bot_errors.log
 autostart_task.log
 auto_update.log
