@@ -79,6 +79,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Источник ключей Supplier Vault для Windows
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py -k "windows_keyring or windows_credential_manager"
+```
+
+Проверяются fake backend, строгие метаданные версий, несовпадающий ID, запрет перезаписи и отказ при недоступном скрытом вводе. Тесты не обращаются к Windows Credential Manager и не используют реальные ключи. Проверка не доказывает runtime wiring, независимое резервирование или восстановление реальных credentials.
+
 ## Read-only рыночная сводка Web Dashboard
 
 ```powershell

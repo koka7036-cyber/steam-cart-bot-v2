@@ -1,5 +1,6 @@
 """Безопасное локальное хранение содержимого поставок без внешних запросов."""
 import base64
+import getpass
 import json
 import sqlite3
 import uuid
@@ -125,6 +126,203 @@ def test_keyring_rejects_duplicate_fields_and_invalid_key_ids():
             модуль_хранилища.настройка_keyring_из_окружения(
                 {ПЕРЕМЕННАЯ_KEYRING: configuration},
             )
+
+
+def test_windows_credential_manager_keyring_loads_each_version_from_explicit_backend(monkeypatch):
+    keys = {
+        "vault-v1": base64.b64encode(bytes(range(32))).decode("ascii"),
+        "vault-v2": base64.b64encode(bytes(range(32, 64))).decode("ascii"),
+    }
+
+    class Backend:
+        priority = 5
+
+        def __init__(self):
+            self.calls = []
+
+        def get_credential(self, service, username):
+            self.calls.append((service, username))
+            return SimpleNamespace(username=username, password=keys[username])
+
+    backend = Backend()
+    monkeypatch.setattr(
+        модуль_хранилища, "_создать_windows_credential_backend", lambda: backend,
+        raising=False,
+    )
+    environment = {
+        "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID": "vault-v2",
+        "STEAM_CART_SUPPLIER_VAULT_KEY_IDS": json.dumps(["vault-v1", "vault-v2"]),
+    }
+
+    result = модуль_хранилища.настройка_keyring_из_windows_credential_manager(environment)
+
+    assert result.текущий_ключ_id == "vault-v2"
+    assert result.ключи == {"vault-v1": bytes(range(32)), "vault-v2": bytes(range(32, 64))}
+    assert len(backend.calls) == 2
+    assert backend.calls[0][0] != backend.calls[1][0]
+    assert all(username == key_id for (_, username), key_id in zip(backend.calls, keys))
+    assert all(value not in repr(result) for value in keys.values())
+
+
+def test_windows_credential_manager_keyring_fails_closed_without_every_version(monkeypatch):
+    secret = base64.b64encode(b"S" * 32).decode("ascii")
+
+    class Backend:
+        priority = 5
+
+        def get_credential(self, service, username):
+            if username == "vault-v2":
+                return SimpleNamespace(username=username, password=secret)
+            return None
+
+    monkeypatch.setattr(
+        модуль_хранилища, "_создать_windows_credential_backend", lambda: Backend(),
+        raising=False,
+    )
+    environment = {
+        "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID": "vault-v2",
+        "STEAM_CART_SUPPLIER_VAULT_KEY_IDS": json.dumps(["vault-v1", "vault-v2"]),
+    }
+
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей) as error:
+        модуль_хранилища.настройка_keyring_из_windows_credential_manager(environment)
+
+    assert secret not in str(error.value)
+    assert secret not in repr(error.value)
+
+
+@pytest.mark.parametrize("environment", [
+    {"STEAM_CART_SUPPLIER_VAULT_KEY_IDS": '["vault-v1"]'},
+    {
+        "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID": "vault-v1",
+        "STEAM_CART_SUPPLIER_VAULT_KEY_IDS": "not-json",
+    },
+    {
+        "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID": "vault-v1",
+        "STEAM_CART_SUPPLIER_VAULT_KEY_IDS": '["vault-v1","vault-v1"]',
+    },
+    {
+        "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID": "vault-v2",
+        "STEAM_CART_SUPPLIER_VAULT_KEY_IDS": '["vault-v1"]',
+    },
+    {
+        "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID": "vault-v1",
+        "STEAM_CART_SUPPLIER_VAULT_KEY_IDS": json.dumps([f"v{i}" for i in range(257)]),
+    },
+])
+def test_windows_credential_manager_keyring_rejects_bad_metadata_before_backend(monkeypatch, environment):
+    calls = []
+    monkeypatch.setattr(
+        модуль_хранилища, "_создать_windows_credential_backend",
+        lambda: calls.append(True), raising=False,
+    )
+
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей):
+        модуль_хранилища.настройка_keyring_из_windows_credential_manager(environment)
+    assert not calls
+
+
+def test_windows_credential_manager_backend_is_unavailable_outside_windows(monkeypatch):
+    monkeypatch.setattr(модуль_хранилища.sys, "platform", "linux")
+
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей, match="только в Windows"):
+        модуль_хранилища._создать_windows_credential_backend()
+
+
+def test_windows_keyring_provisioner_adds_a_new_version_and_verifies_it(monkeypatch):
+    secret = base64.b64encode(b"P" * 32).decode("ascii")
+
+    class Backend:
+        def __init__(self):
+            self.persist = None
+            self.values = {}
+
+        def get_credential(self, service, username):
+            value = self.values.get(service)
+            return SimpleNamespace(username=username, password=value) if value is not None else None
+
+        def set_password(self, service, username, password):
+            self.values[service] = password
+
+    backend = Backend()
+    monkeypatch.setattr(модуль_хранилища, "_создать_windows_credential_backend", lambda: backend)
+
+    модуль_хранилища.добавить_новый_windows_ключ("vault-v3", secret)
+
+    service = модуль_хранилища.windows_credential_service_for_key("vault-v3")
+    assert backend.persist == "local machine"
+    assert backend.values[service] == secret
+
+
+def test_windows_keyring_provisioner_refuses_overwrite_and_invalid_material(monkeypatch):
+    existing_secret = base64.b64encode(b"E" * 32).decode("ascii")
+
+    class Backend:
+        def __init__(self):
+            self.set_calls = []
+
+        def get_credential(self, service, username):
+            return SimpleNamespace(username=username, password=existing_secret)
+
+        def set_password(self, *args):
+            self.set_calls.append(args)
+
+    backend = Backend()
+    monkeypatch.setattr(модуль_хранилища, "_создать_windows_credential_backend", lambda: backend)
+
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей, match="перезапись запрещена"):
+        модуль_хранилища.добавить_новый_windows_ключ("vault-v2", existing_secret)
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей):
+        модуль_хранилища.добавить_новый_windows_ключ("vault-v3", "NOT-A-KEY")
+
+    assert not backend.set_calls
+    assert existing_secret not in repr(backend.set_calls)
+
+
+def test_windows_keyring_prompt_adds_only_a_valid_hidden_key(monkeypatch):
+    secret = base64.b64encode(b"H" * 32).decode("ascii")
+    received = []
+    monkeypatch.setattr(getpass, "getpass", lambda *_: secret)
+    monkeypatch.setattr(
+        модуль_хранилища, "добавить_новый_windows_ключ",
+        lambda key_id, value: received.append((key_id, value)),
+    )
+
+    модуль_хранилища.запросить_и_добавить_windows_ключ("vault-v4")
+
+    assert received == [("vault-v4", secret)]
+
+
+def test_windows_keyring_prompt_rejects_invalid_input_without_storage(monkeypatch):
+    stored = []
+    monkeypatch.setattr(getpass, "getpass", lambda *_: "invalid")
+    monkeypatch.setattr(
+        модуль_хранилища, "добавить_новый_windows_ключ",
+        lambda *args: stored.append(args),
+    )
+
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей):
+        модуль_хранилища.запросить_и_добавить_windows_ключ("vault-v4")
+    assert not stored
+
+
+def test_windows_keyring_prompt_fails_if_hidden_terminal_input_is_unavailable(monkeypatch):
+    stored = []
+
+    def no_hidden_input(*_):
+        raise getpass.GetPassWarning("terminal cannot disable echo")
+
+    monkeypatch.setattr(getpass, "getpass", no_hidden_input)
+    monkeypatch.setattr(
+        модуль_хранилища, "добавить_новый_windows_ключ",
+        lambda *args: stored.append(args),
+    )
+
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей, match="скрытый ввод"):
+        модуль_хранилища.запросить_и_добавить_windows_ключ("vault-v4")
+    assert not stored
+
+
 
 
 class JSONСписокДекодер:

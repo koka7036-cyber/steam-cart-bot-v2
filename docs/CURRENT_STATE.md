@@ -1300,4 +1300,10 @@ PR #268 объединён в integration squash-коммит `de8899a`; про�
 
 ## 2026-12-03 — read-only источник файлов Steam-сессий
 
-Добавлен `SteamSessionFileSource` для отдельно созданных файлов `<SteamID64>.json`. Он читает только запрошенный профиль, ограничивает файл 64 КиБ, отклоняет повторяющиеся JSON-ключи, неизвестные поля, symlink и некорректную cookie, а подтверждение передаёт `SteamSessionRegistry`. Неизвестный/повреждённый новый файл не оставляет ранее зарегистрированную cookie активной; исходный файл никогда не меняется. Тесты `tests/test_steam_session_file_source.py` — **10 passed**; профиль Steam-источника, реестра, аккаунтов и updater manifest — **43 passed**; полная Python 3.12 регрессия — **2503 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли. Модуль внесён в Windows updater manifest. Источник не подключён к runtime и не читает существующий `steam_session.json`; реальные сессии, авторизация и Trade Offers не использовались. Остаётся согласовать внешний процесс безопасного создания/хранения per-account файлов перед runtime интеграцией. Откат — удалить модуль, тест и manifest entry вместе с этой записью; сессионные данные не затрагиваются.
+
+### Подготовительный Windows источник ключей Supplier Vault — 2026-12-03
+
+- Добавлен явный loader Windows Credential Manager с раздельными записями ключей по версиям, строгой проверкой метаданных и соответствия ID учётной записи.
+- Добавлен provisioning только уже существующего Base64 ключа через скрытый ввод; перезапись существующей версии и небезопасный ввод закрываются. Runtime, vault startup и рабочий Windows Credential Manager не менялись.
+- `keyring==25.7.0` закреплён для Windows и добавлен в runtime lock. Fake тесты проверяют loader/provisioning без доступа к реальным credentials. Независимый backup, его восстановление и VPS/Azure backend не реализованы; права того же Windows пользователя не образуют sandbox.
+- Проверка профиля: **13 passed**; полная Python 3.12 регрессия: **2519 passed, 2 skipped**; runtime `pip-audit` — известных уязвимостей не найдено. `py_compile`, `pyflakes` и `git diff --check` прошли.
