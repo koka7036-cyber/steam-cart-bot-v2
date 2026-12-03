@@ -629,4 +629,4 @@ py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py
 py -3.12 -m pytest -q tests/test_supplier_health.py tests/test_supplier_catalog_command.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
 ```
 
-Профиль проверяет схему локального наблюдения, безопасную привязку к текущей конфигурации через SHA-256 отпечаток, сброс достоверности после смены поставщика/домена и отсутствие сетевого запроса в статус-панели. Реальные API не вызываются.
+Профиль проверяет схему локального наблюдения, безопасную привязку к текущей конфигурации через SHA-256 отпечаток, сброс достоверности после смены поставщика/домена, безопасное чтение прежней схемы v1 без подтверждения её актуальности и отсутствие сетевого запроса в статус-панели. Последний профиль после поддержки совместимости: **190 passed**. Реальные API не вызываются.

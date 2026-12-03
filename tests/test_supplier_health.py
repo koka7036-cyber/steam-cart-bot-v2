@@ -35,6 +35,19 @@ def test_recent_success_is_reported_as_last_observation(tmp_path):
     assert "панель не выполняет запросы" in component.подробности
 
 
+def test_legacy_observation_requires_recheck_instead_of_being_treated_as_corrupt(tmp_path):
+    path = tmp_path / "supplier_health.json"
+    path.write_text(
+        '{"version":1,"checked_at":900,"success":true,"duration_ms":73}',
+        encoding="utf-8",
+    )
+
+    component = компонент_состояния_поставщика(path, provider_fingerprint=FINGERPRINT, сейчас=1000)
+
+    assert component.состояние is Состояние.НЕИЗВЕСТНО
+    assert "явную проверку каталога" in component.подробности
+
+
 def test_old_success_becomes_unknown_warning_instead_of_current_health(tmp_path):
     path = tmp_path / "supplier_health.json"
     записать_результат_каталога(path, успех=True, длительность_мс=25, provider_fingerprint=FINGERPRINT, время=1)

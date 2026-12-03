@@ -17,6 +17,7 @@ from system_status import КомпонентСостояния, Состояни
 _MAX_STATE_BYTES = 4096
 _MAX_DURATION_MS = 120_000
 _FRESHNESS_SECONDS = 15 * 60
+_LEGACY_KEYS = {"version", "checked_at", "success", "duration_ms"}
 _EXPECTED_KEYS = {"version", "checked_at", "success", "duration_ms", "provider_fingerprint"}
 _FINGERPRINT_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -52,7 +53,7 @@ def записать_результат_каталога(
     provider_fingerprint: str,
     время: int | None = None,
 ) -> None:
-    """Атомарно сохранить только исход и длительность GET, без деталей запроса."""
+    """Атомарно сохранить исход, длительность и непрозрачный отпечаток конфигурации."""
     if type(успех) is not bool:
         raise ValueError("результат проверки поставщика должен быть логическим")
     if not isinstance(provider_fingerprint, str) or not _FINGERPRINT_PATTERN.fullmatch(provider_fingerprint):
@@ -111,7 +112,25 @@ def _прочитать(путь: str | Path) -> dict[str, Any] | None:
     if len(contents) > _MAX_STATE_BYTES:
         raise ValueError("supplier health state exceeds size limit")
     payload = json.loads(contents.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
-    if not isinstance(payload, dict) or set(payload) != _EXPECTED_KEYS:
+    if not isinstance(payload, dict):
+        raise ValueError("supplier health state has invalid fields")
+    if set(payload) == _LEGACY_KEYS:
+        checked_at = payload["checked_at"]
+        duration = payload["duration_ms"]
+        if (
+            type(payload["version"]) is not int
+            or payload["version"] != 1
+            or isinstance(checked_at, bool)
+            or not isinstance(checked_at, int)
+            or checked_at < 0
+            or type(payload["success"]) is not bool
+            or isinstance(duration, bool)
+            or not isinstance(duration, int)
+            or not 0 <= duration <= _MAX_DURATION_MS
+        ):
+            raise ValueError("legacy supplier health state has invalid values")
+        return {**payload, "provider_fingerprint": None}
+    if set(payload) != _EXPECTED_KEYS:
         raise ValueError("supplier health state has invalid fields")
     checked_at = payload["checked_at"]
     duration = payload["duration_ms"]
@@ -175,6 +194,12 @@ def компонент_состояния_поставщика(
             "API поставщиков",
             Состояние.НЕИЗВЕСТНО,
             подробности="Проверка каталога ещё не выполнялась.",
+        )
+    if state["provider_fingerprint"] is None:
+        return КомпонентСостояния(
+            "API поставщиков",
+            Состояние.НЕИЗВЕСТНО,
+            подробности="Сохранённая проверка создана предыдущей версией; выполните явную проверку каталога.",
         )
     if state["provider_fingerprint"] != provider_fingerprint:
         return КомпонентСостояния(
