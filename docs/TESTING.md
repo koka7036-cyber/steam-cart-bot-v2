@@ -1,4 +1,12 @@
 
+## Источник файлов Steam-сессий (изолированный fake)
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_session_file_source.py
+```
+
+Проверяются загрузка только запрошенного SteamID64, отсутствие записи при пропущенном файле, fail-closed JSON/duplicate keys, несовпадающий профиль, очистка устаревшей in-memory сессии и запрет некорректного ID. Используются временные файлы и валидатор fake; реальные cookie, Steam-сессии и сетевые запросы не используются.
+
 ## Профильный Steam Trade transport (изолированный fake)
 
 ```powershell
