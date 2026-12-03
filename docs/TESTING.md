@@ -2,6 +2,9 @@
 ## Сверка переменной каталога данных FunPay
 
 `py -3.12 -m pytest -q tests/test_updater_deployment_manifest.py -k funpay_connection_guide` проверяет, что инструкция называет runtime-переменную `CARDBOT_DATA_DIR` и не содержит ошибочный вариант `CARD_BOT_DATA_DIR`.
+## Контракт версий GitHub Actions
+
+`tests/test_github_action_runtime_contract.py` читает все workflow и блокирует возврат `actions/checkout@v4`, `actions/setup-python@v5` и `actions/upload-artifact@v4`. Тест проверяет наличие Node.js 24 major-версий checkout v5, setup-python v6 и upload-artifact v6.
 
 ## Конфликт повторного deal ID при начальной сверке Playerok
 

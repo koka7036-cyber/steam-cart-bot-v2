@@ -3,6 +3,9 @@
 ## Документация FunPay
 
 - [x] Сверить имя `CARDBOT_DATA_DIR` в инструкции с runtime и удалить исправленные пункты из таблицы рисков.
+## Обслуживание GitHub Actions — Node.js 24
+
+- [x] Обновить checkout, setup-python и upload-artifact до major-версий Node.js 24 и закрепить выбор тестом; PR #244 и GitHub Actions на его head прошли.
 
 ## Обновление 2026-12-03 — диагностировать конфликт повторной сделки Playerok
 
