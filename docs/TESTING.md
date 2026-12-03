@@ -1,4 +1,12 @@
 
+## Контракт LittleFox `delivery_data`
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_littlefox_contract.py tests/test_supplier_littlefox_decoder.py
+```
+
+Сверяется сохранённая публичная OpenAPI v1.2.1: `quantity` ограничено 1–100, `delivery_data` — непрозрачная строка или `null`, схема разбиения на отдельные единицы отсутствует. Decoder должен сохранять fail-closed ограничение для `quantity > 1`.
+
 ## Источник файлов Steam-сессий (изолированный fake)
 
 ```powershell

@@ -54,6 +54,10 @@ Workflow-файлы используют `actions/checkout@v5`, `actions/setup-p
 
 Сценарий сквозной fake-оплаты перенесён с зависимого PR #226 на актуальную интеграционную ветку, уже содержащую Playerok recovery. На объединённом состоянии профиль Playerok/inbox/SQLite + fake-магазин: **249 passed**; полная регрессия Python 3.12: **2247 passed, 2 skipped**. Compileall, pyflakes и `git diff --check` прошли. GitHub Actions для объединённого head запущены после публикации. Реальные API, runtime, оплаты, закупки и выдача не использовались; `main` не изменялась.# ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## 2026-12-03 — подтверждённый контракт LittleFox `delivery_data`
+
+Официальная OpenAPI v1.2.1 подтверждает `quantity` как integer 1–100, а `delivery_data` как непрозрачную строку или `null`; разделение результата на единицы не описано. Контракт сохранён в `tests/contracts/littlefox_delivery_contract_v1_2_1.json`, его регрессия в `tests/test_supplier_littlefox_contract.py`. Профиль contract + decoder: **9 passed**. Decoder по-прежнему блокирует `quantity > 1`; внешние запросы и закупки не выполнялись.
+
 ## Исправить имя переменной пути данных FunPay
 
 Инструкция подключения указывает `CARDBOT_DATA_DIR`, как и runtime; тест предотвращает повторное появление ошибочного `CARD_BOT_DATA_DIR`. В архитектурной таблице рисков удалены устаревшие пункты про незакреплённые runtime-зависимости Windows и опечатку пути данных. Реализация и рабочие данные не менялись.
