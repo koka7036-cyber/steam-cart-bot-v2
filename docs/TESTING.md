@@ -572,7 +572,7 @@ py -3.12 -m pytest -q tests/test_panel_status_commands.py tests/test_system_stat
 py -3.12 -m pytest -q tests/test_local_shop.py tests/test_steam_account_routing.py tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py
 ```
 
-Проверяется полный путь fake-заказа через SQLite, выбор аккаунта по свежему owner-scoped снимку и явной карте товара, точный резерв из пяти карточек одного профиля и отсутствие повторного резервирования при повторе события после перезапуска. В тесте один аккаунт имеет лишь три карточки, второй — полный набор. Целевой результат: **74 passed**; полная Python 3.12 регрессия: **2387 passed, 2 skipped**. PR #248 слит в integration commit `18f3bf7e2bd854ce7ce3f6e9531b1068287028ce`; post-merge Python checks `47053736632`, CodeQL `47053736598`, PR Python checks `47053746361`, PR CodeQL `47053746304` и Dependency Review `47053746296` прошли. Steam/ASF/runtime и внешние площадки не вызываются.
+Проверяется полный путь fake-заказа через SQLite, выбор аккаунта по свежему owner-scoped снимку и явной карте товара, точный резерв пяти карточек одного профиля и идемпотентный replay после перезапуска. Дополнительно между созданием fake Trade Offer (`unknown`) и административной сверкой открывается новая SQLite, резерв загружается повторно и восстанавливаются исходный профиль и asset ID; число fake POST остаётся равным одному. В тесте один аккаунт имеет лишь три карточки, второй — полный набор. Актуальный целевой профиль: **80 passed**; полная Python 3.12 регрессия: **2541 passed, 2 skipped**. PR #248 слит в integration commit `18f3bf7e2bd854ce7ce3f6e9531b1068287028ce`; post-merge Python checks `47053736632`, CodeQL `47053736598`, PR Python checks `47053746361`, PR CodeQL `47053746304` и Dependency Review `47053746296` прошли. Steam/ASF/runtime и внешние площадки не вызываются.
 
 ## Пакетная ротация защищённых поставок
 
@@ -608,3 +608,10 @@ py -3.12 -m pytest -q tests/test_financial_preview.py tests/test_financial_analy
 ## Сверка содержимого восстановленной SQLite при migration rehearsal
 
 `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py` включает сценарий: после создания backup изолированный источник меняется, restored SQLite остаётся структурно целой, но имеет другое число складских единиц. `_проверить_восстановление` должен вернуть отказ по полной сверке строк. Работа идёт только на временных базах.
+## Восстановление Steam-профиля по сохранённому резерву
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py
+```
+
+Проверяются чтение резерва из повторно открытой SQLite, восстановление только исходного SteamID64 и точных asset ID, а также отказ для legacy/malformed unit ID, смешанных профилей и отсутствующей подтверждённой сессии. Профиль адаптера — **15 passed**; совместно с маршрутизацией Steam и local shop — **64 passed**; полная Python 3.12 регрессия — **2541 passed, 2 skipped**. Используются временная SQLite и fake session validator; реальные Steam/ASF и runtime не вызываются.
