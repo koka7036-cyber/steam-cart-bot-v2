@@ -205,6 +205,33 @@ def test_worker_stops_draining_when_a_batch_is_not_full():
     assert calls == [4, 4]
 
 
+def test_worker_stops_draining_when_consumer_reports_more_than_batch_size():
+    worker_type = _worker_class()
+    assert worker_type is not None, "Нужен управляемый фоновый worker Playerok inbox"
+
+    class StopAfterOneWait:
+        def __init__(self):
+            self.stopped = False
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, _timeout):
+            self.stopped = True
+            return True
+
+    calls = []
+
+    def process_batch(limit):
+        calls.append(limit)
+        return SimpleNamespace(проверено=limit + 1)
+
+    worker = worker_type(process_batch, batch_size=4, max_batches_per_cycle=3)
+    worker.run(StopAfterOneWait())
+
+    assert calls == [4]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [

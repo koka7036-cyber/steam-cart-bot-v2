@@ -60,7 +60,7 @@ class PlayerokInboxWorker:
                     )
                     break
                 processed = getattr(result, "проверено", None)
-                if type(processed) is not int or processed < self._batch_size:
+                if type(processed) is not int or processed != self._batch_size:
                     break
             if stop_event.wait(self._interval_seconds):
                 break
