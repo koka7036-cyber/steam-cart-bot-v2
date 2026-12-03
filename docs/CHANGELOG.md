@@ -390,4 +390,6 @@
 - Добавлен изолированный SQLite менеджер пакетов с установкой, обновлением, версиями, откатом, включением/отключением и безопасным удалением.
 - Добавлены fail-closed callbacks источника и администратора, проверка SHA-256, лицензии, прав и графа зависимостей.
 - Пакет сохраняется как ограниченный opaque BLOB; загрузка, импорт и выполнение кода не поддерживаются.
-- Автоматические тесты менеджера находятся в `tests/test_plugin_manager.py`; UI/runtime интеграция не входит в этот срез.
+- Telegram `/plugins` и Web Dashboard показывают установленное состояние из SQLite `mode=ro`; полный install/update control из UI не предоставляется.
+- `plugin_manager.py` добавлен в updater application manifest; SQLite база менеджера и её journal/WAL sidecar запрещены к Git tracking.
+- Проверки: профиль manager/UI/deployment — 121 passed; полный Python 3.12 — 2 194 passed, 2 skipped; updater integrity, compileall, pyflakes и `git diff --check` прошли.

@@ -2,7 +2,7 @@ from hashlib import sha256
 
 import pytest
 
-from plugin_manager import МенеджерМодулей
+from plugin_manager import МенеджерМодулей, прочитать_состояние_модулей
 from plugin_registry import ОшибкаМодуля, МанифестМодуля
 
 
@@ -126,3 +126,58 @@ def test_persists_across_reopen_and_audit_contains_only_fixed_fields(tmp_path):
     assert reopened.список()[0]["название"] == "catalog"
     assert reopened.аудит()[0]["result"] == "успех"
     assert PACKAGE.decode() not in repr(reopened.аудит())
+
+
+def test_read_only_status_shows_installed_state_without_mutating_database(tmp_path):
+    db = tmp_path / "plugins.sqlite"
+    service = manager(db)
+    service.установить(manifest(), PACKAGE, actor_id=7)
+    service.включить("catalog", actor_id=7)
+    before = db.read_bytes()
+
+    state = прочитать_состояние_модулей(db)
+
+    assert state["доступность"] == "доступна"
+    assert state["модули"] == ({
+        "название": "catalog", "версия": "1.0.0", "включён": True,
+        "код_исполняется": False, "целостность": "проверена",
+    },)
+    assert db.read_bytes() == before
+
+
+def test_read_only_status_does_not_create_missing_database(tmp_path):
+    missing = tmp_path / "missing.sqlite"
+    assert прочитать_состояние_модулей(missing) == {
+        "доступность": "не настроена", "модули": (), "скрыто": 0,
+    }
+    assert not missing.exists()
+
+
+def test_read_only_status_hides_corrupted_package_without_repairing_store(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "plugins.sqlite"
+    manager(db).установить(manifest(), PACKAGE, actor_id=7)
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "UPDATE plugin_versions SET package=? WHERE name='catalog'",
+            (b"tampered bytes",),
+        )
+    before = db.read_bytes()
+
+    with pytest.raises(ValueError, match="unavailable or corrupted"):
+        прочитать_состояние_модулей(db)
+
+    assert db.read_bytes() == before
+
+
+def test_read_only_status_caps_visible_packages_and_hashes_one_package_at_a_time(tmp_path):
+    db = tmp_path / "plugins.sqlite"
+    service = manager(db)
+    for index in range(31):
+        service.установить(manifest(name=f"catalog-{index}"), PACKAGE, actor_id=7)
+
+    state = прочитать_состояние_модулей(db)
+
+    assert len(state["модули"]) == 30
+    assert state["скрыто"] == 1

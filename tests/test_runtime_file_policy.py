@@ -54,6 +54,9 @@ def test_runtime_data_names_are_ignored_by_git():
         "trading_core.sqlite3",
         "trading_core.sqlite3-wal",
         "trading_core.sqlite3-shm",
+        "plugin_manager.sqlite3",
+        "plugin_manager.sqlite3-wal",
+        "plugin_manager.sqlite3-shm",
     )
     for name in names:
         result = subprocess.run(
@@ -77,3 +80,6 @@ def test_sqlite_trading_database_is_forbidden_from_tracking():
     assert is_forbidden("trading_core.sqlite3")
     assert is_forbidden("trading_core.sqlite3-wal")
     assert is_forbidden("trading_core.sqlite3-shm")
+    assert is_forbidden("plugin_manager.sqlite3")
+    assert is_forbidden("plugin_manager.sqlite3-wal")
+    assert is_forbidden("plugin_manager.sqlite3-shm")

@@ -95,6 +95,9 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "Доступные полные Steam-сеты" in page
     assert "Записи в журнале заказов FunPay" in page
     assert "Подключаемые модули" in page
+    assert "Установленные модули" in page
+    assert "установленные_модули" in script
+    assert "код не запускается" in script
     assert "Сравнение цен и наличия в режиме DRY RUN" in page
     assert "fetch('/api/suppliers/compare'" in script
     assert "comparison.textContent = data.текст" in script
@@ -117,6 +120,12 @@ def test_dashboard_api_shows_read_only_plugin_catalog():
         ТОКЕН,
         порт=0,
         поставщик_манифестов=lambda: manifests,
+        поставщик_установленных_модулей=lambda: {
+            "доступность": "доступна",
+            "модули": ({"название": "catalog", "версия": "1.0.0", "включён": True,
+                        "код_исполняется": False, "целостность": "проверена"},),
+            "скрыто": 0,
+        },
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -135,6 +144,8 @@ def test_dashboard_api_shows_read_only_plugin_catalog():
     assert payload["модули"]["доступность"] == "доступна"
     assert payload["модули"]["манифесты"][0]["название"] == "catalog"
     assert payload["модули"]["манифесты"][0]["статус"] == "только манифест"
+    assert payload["установленные_модули"]["модули"][0]["включён"] is True
+    assert payload["установленные_модули"]["модули"][0]["код_исполняется"] is False
 
 
 def test_supplier_comparison_endpoint_is_authenticated_and_returns_plain_text():
@@ -236,6 +247,37 @@ def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable()
         "скрыто": 0,
     }
     assert "must-not-be-shown" not in json.dumps(payload)
+
+
+def test_dashboard_keeps_status_when_installed_plugin_provider_fails():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_установленных_модулей=lambda: (_ for _ in ()).throw(
+            RuntimeError("PACKAGE_BYTES_SECRET")
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["состояние"] == "ок"
+    assert payload["установленные_модули"] == {
+        "доступность": "неизвестна", "модули": [], "скрыто": 0,
+    }
+    assert "PACKAGE_BYTES_SECRET" not in json.dumps(payload)
 
 
 def test_dashboard_rejects_mutating_http_methods(web_server):

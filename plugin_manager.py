@@ -5,10 +5,12 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from log_redaction import redact_text
 from plugin_registry import (
     ОшибкаМодуля,
     МанифестМодуля,
@@ -393,3 +395,77 @@ class МенеджерМодулей:
                 "ORDER BY id DESC LIMIT ?", (limit,),
             ).fetchall()
         return tuple(dict(row) for row in rows)
+
+
+def прочитать_состояние_модулей(db_path: str | Path) -> dict[str, Any]:
+    """Прочитать минимальный каталог только через SQLite mode=ro.
+
+    Функция не создаёт базу, не журналирует просмотр и не возвращает package BLOB,
+    источник, лицензию, права или другие поля манифеста.
+    """
+    path = Path(db_path)
+    if not path.is_file():
+        return {"доступность": "не настроена", "модули": (), "скрыто": 0}
+    uri = path.resolve().as_uri() + "?mode=ro"
+    modules: list[dict[str, Any]] = []
+
+    def reject_duplicate_manifest_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate plugin manifest field")
+            result[key] = value
+        return result
+
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            schema_version = int(db.execute("PRAGMA user_version").fetchone()[0])
+            if schema_version != ВЕРСИЯ_СХЕМЫ:
+                raise ValueError("unsupported plugin store schema")
+            total = int(db.execute(
+                "SELECT COUNT(*) FROM plugin_current c JOIN plugin_versions v "
+                "ON v.name=c.name AND v.version=c.active_version"
+            ).fetchone()[0])
+            rows = db.execute(
+                "SELECT c.name,c.active_version,c.enabled,v.manifest_json,v.package,v.package_sha256 "
+                "FROM plugin_current c JOIN plugin_versions v "
+                "ON v.name=c.name AND v.version=c.active_version ORDER BY c.name LIMIT 30"
+            )
+            for row in rows:
+                raw_manifest = json.loads(
+                    row["manifest_json"], object_pairs_hook=reject_duplicate_manifest_fields
+                )
+                if not isinstance(raw_manifest, dict):
+                    raise ValueError("invalid manifest")
+                package = bytes(row["package"])
+                stored_hash = row["package_sha256"]
+                manifest_hash = raw_manifest.get("контрольная_сумма")
+                actual_hash = sha256(package).hexdigest()
+                if (
+                    not package
+                    or len(package) > МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА
+                    or not isinstance(stored_hash, str)
+                    or actual_hash != stored_hash
+                    or not isinstance(manifest_hash, str)
+                    or actual_hash != manifest_hash.lower()
+                    or raw_manifest.get("название") != row["name"]
+                    or raw_manifest.get("версия") != row["active_version"]
+                    or type(row["enabled"]) is not int
+                    or row["enabled"] not in (0, 1)
+                ):
+                    raise ValueError("plugin integrity check failed")
+                modules.append({
+                    "название": redact_text(row["name"])[:80],
+                    "версия": redact_text(row["active_version"])[:32],
+                    "включён": bool(row["enabled"]),
+                    "код_исполняется": False,
+                    "целостность": "проверена",
+                })
+    except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
+        raise ValueError("plugin store is unavailable or corrupted") from exc
+    return {
+        "доступность": "доступна",
+        "модули": tuple(modules),
+        "скрыто": max(0, total - len(modules)),
+    }
