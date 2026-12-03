@@ -7,6 +7,7 @@ import pytest
 
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from services.sqlite_trading_read_model import СводкаСкладаЯдра
+from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
 from web_dashboard import создать_сервер, запустить_если_включена
 
 
@@ -119,6 +120,14 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "Сравнение цен и наличия в режиме DRY RUN" in page
     assert "fetch('/api/suppliers/compare'" in script
     assert "comparison.textContent = data.текст" in script
+    assert "Снимки заказов торгового ядра" in page
+    assert 'id="фильтр-площадки-заказов"' in page
+    assert 'id="фильтр-состояния-заказов"' in page
+    assert "fetch(`/api/orders?${params}`" in script
+    assert "ordersBody.replaceChildren()" in script
+    assert "cell.textContent = value" in script
+    assert "Ожидает оплаты" in script
+    assert "Результат выдачи не подтверждён" in script
     assert "item.textContent = `${plugin.название}" in script
     assert "innerHTML" not in script
 
@@ -230,6 +239,111 @@ def test_supplier_comparison_is_unavailable_without_provider_and_hides_provider_
 
     assert error.value.code == 503
     assert "SUPPLIER_PRIVATE_SECRET" not in body
+
+
+def test_orders_endpoint_requires_auth_and_returns_bounded_core_read_model():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+
+    def orders_provider(limit, platform, state):
+        calls.append((limit, platform, state))
+        return (ЗаписьСнимкаЗаказа("Playerok", "deal-1", "steam-set", 2, "paid", 3),)
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_заказов=orders_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/orders?limit=8&platform=Playerok&state=paid"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "лимит": 8,
+        "заказы": [{
+            "площадка": "Playerok", "заказ_id": "deal-1", "товар_id": "steam-set",
+            "количество": 2, "состояние": "paid", "ревизия": 3,
+        }],
+    }
+    assert calls == [(8, "Playerok", "paid")]
+    assert "idempotency" not in json.dumps(payload).lower()
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", [
+    "limit=0", "limit=101", "limit=3&limit=4", "platform=Playerok&platform=FunPay",
+    "state=unknown", "extra=value", "limit=+1",
+])
+def test_orders_endpoint_rejects_ambiguous_or_invalid_filters_without_provider_call(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_заказов=lambda *args: calls.append(args) or (),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/orders?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_orders_endpoint_hides_unavailable_provider_errors(web_server):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+
+    def broken_provider(*_args):
+        raise RuntimeError("DATABASE_PATH=private")
+
+    server = создать_сервер(
+        lambda: snapshot, ТОКЕН, порт=0, поставщик_заказов=broken_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/orders",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "список заказов временно недоступен" in body.lower()
+    assert "DATABASE_PATH" not in body
 
 
 def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():

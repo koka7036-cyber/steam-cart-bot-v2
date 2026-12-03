@@ -1002,6 +1002,7 @@ from system_status import (
 from local_system_status import компоненты_локальной_инфраструктуры
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
+    прочитать_снимки_заказов,
     прочитать_сводку_склада,
 )
 from heartbeat import записать_heartbeat
@@ -7974,6 +7975,12 @@ def run_bot():
                 ),
                 поставщик_сравнения=lambda: build_supplier_comparison(
                     load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)
+                ),
+                поставщик_заказов=lambda лимит, площадка, состояние: прочитать_снимки_заказов(
+                    TRADING_CORE_DB_FILE,
+                    лимит=лимит,
+                    площадка=площадка,
+                    состояние=состояние,
                 ),
             )
             if dashboard_server is not None:
