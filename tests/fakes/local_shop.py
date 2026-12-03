@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 import re
+from uuid import uuid4
 
 from services.sqlite_trading_store import (
     КонфликтРезервирования,
@@ -22,6 +24,7 @@ from services.trading_core import (
     СостояниеЗаказа,
     СостояниеВыдачи,
     ТорговоеСобытие,
+    Резерв,
 )
 from supplier_model import ПоставщикТолькоЧтение, ТоварПоставщика
 
@@ -199,10 +202,16 @@ class ЛокальныйМагазин:
         выдача: ЛокальнаяВыдача,
         *,
         namespace: str = "FakeMarket",
+        резервировать_точные_единицы: Callable[[Заказ, str], Резерв] | None = None,
     ) -> None:
+        if резервировать_точные_единицы is not None and not callable(
+            резервировать_точные_единицы,
+        ):
+            raise ValueError("Точный резерв тестового магазина должен быть вызываемым адаптером")
         self.хранилище = хранилище
         self.площадка = площадка
         self.выдача = выдача
+        self._резервировать_точные_единицы = резервировать_точные_единицы
         self.очередь = SQLiteОчередьЗадач(
             хранилище,
             namespace=namespace,
@@ -341,7 +350,10 @@ class ЛокальныйМагазин:
                 self._перевести_или_потерять(self._на_проверку(event))
                 return "требуется_проверка"
             if reserve is None:
-                reserve = self.хранилище.создать(order, order.количество)
+                if self._резервировать_точные_единицы is None:
+                    reserve = self.хранилище.создать(order, order.количество)
+                else:
+                    reserve = self._резервировать_точные_единицы(order, uuid4().hex)
         except НедостаточноЕдиниц:
             self._перевести_или_потерять(self._отложить(event))
             return "недостаточно_товара"

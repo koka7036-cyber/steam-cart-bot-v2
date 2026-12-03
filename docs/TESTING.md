@@ -449,3 +449,10 @@ py -3.12 -m pytest -q tests/test_panel_status_commands.py tests/test_system_stat
 ```
 
 Проверяются агрегирование счётчиков из существующей схемы v11 без создания экземпляра торгового хранилища и запуска миграций, отсутствие изменений файла и SQLite sidecar, fail-closed для отсутствующей/повреждённой базы, generic ошибка без пути, передача только агрегатов в Web API, включение нового модуля в updater manifest и сохранение неизвестного статуса производственного склада. Целевой результат: **112 passed**; полная Python 3.12 регрессия: **2386 passed, 2 skipped**. PR #246 и post-merge проверки на integration commit `871f6d3` прошли. Используются только временная SQLite и synthetic данные; runtime и внешние API не вызываются.
+## Сквозная маршрутизация комплекта Steam в fake-магазине
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_shop.py tests/test_steam_account_routing.py tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py
+```
+
+Проверяется полный путь fake-заказа через SQLite, выбор аккаунта по свежему owner-scoped снимку и явной карте товара, точный резерв из пяти карточек одного профиля и отсутствие повторного резервирования при повторе события после перезапуска. В тесте один аккаунт имеет лишь три карточки, второй — полный набор. Целевой результат: **74 passed**; полная Python 3.12 регрессия: **2387 passed, 2 skipped**. CI ожидается. Steam/ASF/runtime и внешние площадки не вызываются.

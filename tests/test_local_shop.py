@@ -1,5 +1,6 @@
 """Автоматические сценарии полного локального fake-магазина без внешнего IO."""
 from concurrent.futures import ThreadPoolExecutor
+import time
 
 import pytest
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -12,6 +13,18 @@ from tests.fakes.local_shop import (
     ЛокальнаяПлощадка,
     СобытиеЗаказа,
 )
+from services.steam_account_inventory import (
+    SteamAccountInventorySnapshot,
+    SteamInventoryCard,
+    сформировать_кэш_инвентаря,
+)
+from services.steam_account_routing import SteamAccountReservationRouter
+from services.steam_asset_identity import (
+    сформировать_идентификатор_единицы,
+    разобрать_идентификатор_единицы,
+)
+from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
+from services.steam_session_registry import SteamSessionRegistry
 
 
 def событие(
@@ -49,6 +62,100 @@ def test_duplicate_paid_event_delivers_once_and_consumes_reserved_unit(tmp_path)
     assert shop.обработать_следующее() == "повтор_игнорирован"
     assert delivery.вызовы == 1
     assert store.проверить_целостность().здорово is True
+
+
+def test_fake_shop_routes_five_card_set_by_account_and_never_rereserves_after_restart(tmp_path):
+    account_a = "76561198000000001"
+    account_b = "76561198000000002"
+    partial_a = ("101", "102", "103")
+    full_b = tuple(str(value) for value in range(201, 206))
+    database_path = tmp_path / "steam-routed-shop.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    units = tuple(
+        сформировать_идентификатор_единицы(account, asset_id)
+        for account, assets in ((account_a, partial_a), (account_b, full_b))
+        for asset_id in assets
+    )
+    store.добавить_единицы("steam-set", units)
+    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    sessions.register(account_a, f"{account_a}%7C%7CFAKE-A")
+    sessions.register(account_b, f"{account_b}%7C%7CFAKE-B")
+
+    def cache(account, asset_ids):
+        snapshot = SteamAccountInventorySnapshot(
+            account,
+            tuple(
+                SteamInventoryCard(
+                    сформировать_идентификатор_единицы(account, asset_id),
+                    asset_id, "Игра", f"Карточка {asset_id}",
+                )
+                for asset_id in asset_ids
+            ),
+        )
+        return сформировать_кэш_инвентаря(snapshot, time.time())
+
+    account_caches = {
+        account_a: cache(account_a, partial_a),
+        account_b: cache(account_b, full_b),
+    }
+    product_map = {unit_id: "steam-set" for unit_id in units}
+    router = SteamAccountReservationRouter(
+        SteamInventoryReservationAdapter(store), sessions,
+    )
+    routed_accounts = []
+
+    def reserve_exact_units(order, reservation_id):
+        route = router.зарезервировать_наборы(
+            order,
+            reservation_id,
+            (account_a, account_b),
+            account_caches,
+            product_map,
+        )
+        routed_accounts.append(route.steamid64)
+        return route.reservation
+
+    market = ЛокальнаяПлощадка()
+    delivery = ЛокальнаяВыдача()
+    paid = событие("five-card-account-route")
+    market.добавить(paid)
+    shop = ЛокальныйМагазин(
+        store, market, delivery,
+        резервировать_точные_единицы=reserve_exact_units,
+    )
+
+    assert shop.обработать_следующее() == "delivered"
+    assert routed_accounts == [account_b]
+    assert delivery.вызовы == 1
+    reservation = store.получить_резерв_заказа("FakeMarket", "five-card-account-route")
+    assert reservation is not None
+    assert reservation.состояние.value == "consumed"
+    assert len(reservation.единицы) == 5
+    assert {
+        разобрать_идентификатор_единицы(unit_id).steamid64
+        for unit_id in reservation.единицы
+    } == {account_b}
+    assert set(store.свободные_единицы("steam-set")) == set(units[:len(partial_a)])
+    assert store.проверить_целостность().здорово is True
+
+    restarted_store = SQLiteТорговоеХранилище(database_path)
+    restarted_market = ЛокальнаяПлощадка()
+    restarted_market.добавить(paid)
+    retried_routes = []
+
+    def should_not_reserve_again(order, reservation_id):
+        retried_routes.append((order, reservation_id))
+        raise AssertionError("Повтор после рестарта не должен создавать новый резерв")
+
+    restarted_shop = ЛокальныйМагазин(
+        restarted_store,
+        restarted_market,
+        ЛокальнаяВыдача(),
+        резервировать_точные_единицы=should_not_reserve_again,
+    )
+    assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
+    assert retried_routes == []
+    assert restarted_store.проверить_целостность().здорово is True
 
 
 def test_payment_pending_does_not_reserve_and_later_paid_event_delivers(tmp_path):
