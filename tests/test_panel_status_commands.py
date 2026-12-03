@@ -346,6 +346,79 @@ def test_shared_status_snapshot_reports_queue_read_failure_without_opening_datab
     assert snapshot.состояние is bot.Состояние.НЕИЗВЕСТНО
 
 
+def test_shared_status_snapshot_reads_core_warehouse_without_constructing_store(monkeypatch, tmp_path):
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+    from services.trading_core import Заказ, СостояниеЗаказа
+
+    path = tmp_path / "trading-core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", ["unit-secret-1", "unit-secret-2"])
+    order = Заказ("Playerok", "deal-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "paid:deal-1")
+    store.зарезервировать(order, "reserve-1", 1)
+    database_bytes = path.read_bytes()
+    sidecars_before = {suffix for suffix in ("-journal", "-wal", "-shm") if (tmp_path / f"trading-core.sqlite3{suffix}").exists()}
+    monkeypatch.setattr(
+        SQLiteТорговоеХранилище,
+        "_применить_миграции",
+        lambda _self: pytest.fail("status must not construct or migrate the trading store"),
+    )
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(path))
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+
+    snapshot = bot._collect_store_status_snapshot(
+        steam_session_valid=False,
+        playerok_state={"state": "stopped"},
+    )
+
+    summary = getattr(snapshot, "сводка_склада_ядра", None)
+    assert summary is not None
+    assert (summary.доступно, summary.зарезервировано) == (1, 1)
+    assert "unit-secret" not in repr(summary)
+    assert path.read_bytes() == database_bytes
+    sidecars_after = {suffix for suffix in ("-journal", "-wal", "-shm") if (tmp_path / f"trading-core.sqlite3{suffix}").exists()}
+    assert sidecars_after == sidecars_before
+
+
+def test_shared_status_snapshot_marks_missing_core_database_unknown_without_creating_it(monkeypatch, tmp_path):
+    path = tmp_path / "not-created.sqlite3"
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(path))
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+
+    snapshot = bot._collect_store_status_snapshot(
+        steam_session_valid=False,
+        playerok_state={"state": "stopped"},
+    )
+
+    component = next((item for item in snapshot.компоненты if item.имя == "Общее торговое ядро"), None)
+    assert component is not None
+    assert component.состояние is bot.Состояние.НЕИЗВЕСТНО
+    assert not path.exists()
+
+
+def test_shared_status_snapshot_hides_core_database_read_errors(monkeypatch, tmp_path):
+    path = tmp_path / "damaged.sqlite3"
+    path.write_text("synthetic-not-sqlite", encoding="utf-8")
+    monkeypatch.setattr(bot, "TRADING_CORE_DB_FILE", str(path))
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+
+    snapshot = bot._collect_store_status_snapshot(
+        steam_session_valid=False,
+        playerok_state={"state": "stopped"},
+    )
+
+    component = next(item for item in snapshot.компоненты if item.имя == "Общее торговое ядро")
+    assert component.состояние is bot.Состояние.ОШИБКА
+    assert component.ошибка == "Локальная база торгового ядра недоступна или повреждена."
+    assert str(path) not in component.ошибка
+    assert getattr(snapshot, "сводка_склада_ядра", None) is None
+
+
 def test_general_status_button_does_not_mark_stock_healthy_from_cache_file_presence(monkeypatch):
     import time
 

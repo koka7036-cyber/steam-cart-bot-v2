@@ -441,3 +441,11 @@ py -3.12 -m pytest -q tests/test_supplier_vault_backup_verify.py tests/test_supp
 ## Результаты CI после интеграции PR #242
 
 После интеграции PR #242 на SHA `34d17c702498d638f4eb2c502cc04b85193a499f` прошли проверки `47044712437` (push) и `47044719900` (pull request): тесты Python 3.11/3.12, синтаксис PowerShell и проверка Playerok SDK. Анализ CodeQL в запусках `47044712643` и `47044719842`, а также проверка Dependency Review `47044720062` завершились успешно. Workflow выдал предупреждение о переводе некоторых GitHub Actions с Node.js 20 на Node.js 24; оно не повлияло на результат.
+
+## Read-only сводка локального склада ядра
+
+```powershell
+py -3.12 -m pytest -q tests/test_panel_status_commands.py tests/test_system_status.py tests/test_web_dashboard_status.py
+```
+
+Проверяются агрегирование счётчиков из существующей схемы v11 без создания экземпляра торгового хранилища и запуска миграций, отсутствие изменений файла и SQLite sidecar, fail-closed для отсутствующей/повреждённой базы, generic ошибка без пути, передача только агрегатов в Web API и сохранение неизвестного статуса производственного склада. Последний целевой результат: **112 passed**; полная Python 3.12 регрессия: **2386 passed, 2 skipped**. Используются только временная SQLite и synthetic данные; runtime и внешние API не вызываются.

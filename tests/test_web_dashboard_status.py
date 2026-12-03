@@ -6,6 +6,7 @@ import urllib.request
 import pytest
 
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
+from services.sqlite_trading_read_model import СводкаСкладаЯдра
 from web_dashboard import создать_сервер, запустить_если_включена
 
 
@@ -18,7 +19,8 @@ def web_server():
         КомпонентСостояния("FunPay", Состояние.ОК),
         КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
         КомпонентСостояния("поставщик", Состояние.ОШИБКА, ошибка="секретная внутренняя причина"),
-    ], очередь=2, ошибки=1, доступные_сеты=4, записи_заказов_funpay=7)
+    ], очередь=2, ошибки=1, доступные_сеты=4, записи_заказов_funpay=7,
+        сводка_склада_ядра=СводкаСкладаЯдра(доступно=3, зарезервировано=2, использовано=1, ручная_проверка=0))
     server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -73,6 +75,12 @@ def test_status_endpoint_returns_shared_snapshot_without_error_details(web_serve
     assert payload["очередь"] == 2
     assert payload["доступные_сеты"] == 4
     assert payload["записи_заказов_funpay"] == 7
+    assert payload["сводка_склада_ядра"] == {
+        "доступно": 3,
+        "зарезервировано": 2,
+        "использовано": 1,
+        "ручная_проверка": 0,
+    }
     assert [item["имя"] for item in payload["компоненты"]] == ["FunPay", "склад", "поставщик"]
     assert "секретная внутренняя причина" not in json.dumps(payload, ensure_ascii=False)
     assert headers["Cache-Control"] == "no-store"
@@ -93,6 +101,8 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "textContent" in script
     assert "не подтверждено" in script
     assert "Доступные полные Steam-сеты" in page
+    assert "Локальный склад торгового ядра" in page
+    assert "сводка_склада_ядра" in script
     assert "Записи в журнале заказов FunPay" in page
     assert "Подключаемые модули" in page
     assert "Установленные модули" in page
