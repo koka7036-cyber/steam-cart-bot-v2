@@ -53,6 +53,7 @@ class ОтчётРепетиции:
     зарезервированных_единиц: int
     списанных_единиц: int
     sqlite_целостна: bool | None
+    sqlite_восстановление_проверено: bool | None
     sqlite_sha256: str | None
     препятствия: tuple[str, ...]
     производственные_ограничения: tuple[str, ...] = _ПРОИЗВОДСТВЕННЫЕ_ОГРАНИЧЕНИЯ
@@ -97,20 +98,61 @@ def _report(
     reserved: int = 0,
     consumed: int = 0,
     integrity: bool | None = None,
+    restore_verified: bool | None = None,
     digest: str | None = None,
 ) -> ОтчётРепетиции:
     unique = tuple(sorted(set(blockers)))
     return ОтчётРепетиции(
-        готова=not unique and integrity is True,
+        готова=not unique and integrity is True and restore_verified is True,
         production_ready=False,
         заказов=orders,
         единиц=units,
         зарезервированных_единиц=reserved,
         списанных_единиц=consumed,
         sqlite_целостна=integrity,
+        sqlite_восстановление_проверено=restore_verified,
         sqlite_sha256=digest,
         препятствия=unique,
     )
+
+
+def _подпись_базы(path: Path) -> tuple[object, ...]:
+    таблицы = (
+        ("orders", "platform, order_id"),
+        ("inventory_units", "unit_id"),
+        ("reservations", "reservation_id"),
+        ("reservation_units", "reservation_id, ordinal"),
+    )
+    with closing(sqlite3.connect(path, timeout=5)) as connection:
+        версия = connection.execute("PRAGMA user_version").fetchone()[0]
+        строки = tuple(
+            (
+                table,
+                tuple(connection.execute(f"SELECT * FROM {table} ORDER BY {ordering}")),
+            )
+            for table, ordering in таблицы
+        )
+    return версия, *строки
+
+
+def _проверить_восстановление(source: Path, restored: Path) -> bool:
+    """Проверить backup/restore на изолированной копии staging SQLite."""
+    try:
+        with closing(sqlite3.connect(source, timeout=5)) as source_connection:
+            with closing(sqlite3.connect(restored, timeout=5)) as restored_connection:
+                source_connection.backup(restored_connection)
+        with closing(sqlite3.connect(restored, timeout=5)) as connection:
+            if connection.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                return False
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                return False
+        восстановленное_хранилище = SQLiteТорговоеХранилище(restored)
+        return (
+            восстановленное_хранилище.проверить_целостность().здорово
+            and _подпись_базы(source) == _подпись_базы(restored)
+        )
+    except (OSError, sqlite3.Error, TypeError, ValueError, RuntimeError):
+        return False
 
 
 def _validate_staging_output(
@@ -383,6 +425,7 @@ def репетировать_миграцию(
             temporary_options["dir"] = str(staging_path.parent)
         with tempfile.TemporaryDirectory(**temporary_options) as temporary_directory:
             database_path = Path(temporary_directory) / "rehearsal.sqlite3"
+            restored_path = Path(temporary_directory) / "rehearsal-restored.sqlite3"
             store = SQLiteТорговоеХранилище(database_path)
             reservation_id_by_order: dict[str, str] = {}
             idempotency_by_order: dict[str, str] = {}
@@ -464,6 +507,15 @@ def репетировать_миграцию(
                     orders=actual_orders, units=actual_units,
                     integrity=False,
                 )
+            restore_verified = _проверить_восстановление(database_path, restored_path)
+            if not restore_verified:
+                return _report(
+                    {"sqlite_восстановление_не_подтверждено"},
+                    orders=actual_orders, units=actual_units,
+                    reserved=sum(1 for row in normalized_assets.values() if row[2] == "reserved"),
+                    consumed=sum(1 for row in normalized_assets.values() if row[2] == "consumed"),
+                    integrity=True, restore_verified=False,
+                )
             digest = hashlib.sha256(database_path.read_bytes()).hexdigest()
             if staging_path is not None:
                 try:
@@ -476,7 +528,7 @@ def репетировать_миграцию(
                         orders=actual_orders, units=actual_units,
                         reserved=sum(1 for row in normalized_assets.values() if row[2] == "reserved"),
                         consumed=sum(1 for row in normalized_assets.values() if row[2] == "consumed"),
-                        integrity=True,
+                        integrity=True, restore_verified=True,
                     )
                 except OSError:
                     return _report(
@@ -484,13 +536,13 @@ def репетировать_миграцию(
                         orders=actual_orders, units=actual_units,
                         reserved=sum(1 for row in normalized_assets.values() if row[2] == "reserved"),
                         consumed=sum(1 for row in normalized_assets.values() if row[2] == "consumed"),
-                        integrity=True,
+                        integrity=True, restore_verified=True,
                     )
             return _report(
                 (), orders=actual_orders, units=actual_units,
                 reserved=sum(1 for row in normalized_assets.values() if row[2] == "reserved"),
                 consumed=sum(1 for row in normalized_assets.values() if row[2] == "consumed"),
-                integrity=True, digest=digest,
+                integrity=True, restore_verified=True, digest=digest,
             )
     except (OSError, sqlite3.Error, TypeError, ValueError, RuntimeError, KeyError):
         return _report({"репетиция_не_выполнена"})
