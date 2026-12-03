@@ -387,3 +387,14 @@ SQLite торгового ядра изолирован и не подключё
 ## FunPay cold-start terminal status regression
 
 Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py tests/test_funpay_ledger_fail_closed.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, любой ненулевой объект `reservation` блокирует очистку даже при пустом/неверном значении, а сохранённый резерв продолжает блокировать запуск. Отсутствующее поле и явный `null` допускаются только с терминальным статусом.
+# Plugin lifecycle manager — профиль
+
+Команда локального профиля:
+
+```powershell
+py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py
+```
+
+Профиль использует только временные SQLite-файлы, поддельные пакеты и fake callbacks. Проверяет lifecycle, повторы, зависимости/циклы, строгие проверки прав и источника, ограничения размера, неизвестную версию схемы, восстановление после повторного открытия и отсутствие содержимого пакета в сводке/аудите. Ни один пакет не запускается.
+
+Фактические результаты на актуальной интеграционной базе 2026-12-03: профиль плагинов — **41 passed**; полный Python 3.12 набор — **2354 passed, 2 skipped**. `git diff --check` прошёл. GitHub Actions для нового интеграционного PR запускаются после публикации; внешние API и выполнение plugin-кода не проверялись и не вызывались.
