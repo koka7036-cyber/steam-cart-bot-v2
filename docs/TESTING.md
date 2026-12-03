@@ -5,7 +5,7 @@
 py -3.12 -m pytest -q tests/test_fake_supplier_shop.py tests/test_local_shop.py tests/test_sqlite_trading_store.py
 ```
 
-Проверяются ожидание fake-оплаты, durable `paid` событие при пустом складе, восстановление после переоткрытия SQLite, зачисление пяти синтетических единиц через отдельный JSON decoder fake-поставщика и encrypted vault, точный пятиединичный резерв, однократная выдача, replay оплаты, целостность базы и отсутствие plaintext в базе/журнале/audit. LittleFox и его multi-unit формат этим тестом не подтверждаются. Последний прогон: **119 passed**.
+Проверяются ожидание fake-оплаты, durable `paid` событие при пустом складе, восстановление после переоткрытия SQLite, зачисление пяти синтетических единиц через отдельный JSON decoder fake-поставщика и encrypted vault, точный пятиединичный резерв, однократная выдача, replay оплаты, целостность базы и отсутствие plaintext в базе/журнале/audit. LittleFox и его multi-unit формат этим тестом не подтверждаются. Последний прогон: **119 passed**; полная Python 3.12 регрессия — **2372 passed, 2 skipped**. PR #240 объединён в integration; его Actions и post-merge проверки прошли на Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
 
 ## Совмещённая регрессия Playerok и fake-магазина
 
