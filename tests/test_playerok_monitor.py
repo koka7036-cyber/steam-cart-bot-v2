@@ -934,3 +934,119 @@ def test_recovery_gives_later_candidate_a_chance_on_another_startup(monkeypatch,
         orders = load_orders(path)["orders"]
         assert orders["d10"]["platform_status"] == expected
         assert all(orders[f"d{index:02}"]["platform_status"] == "paid" for index in range(10))
+
+
+def test_initial_sync_recovers_fully_missed_callback_across_pages_idempotently(monkeypatch, tmp_path):
+    """Повторная read-only сверка находит сделку без callback и не создаёт резерв."""
+    import logging
+
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", CONFIRMED="CONFIRMED")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    ledger_path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    enqueue_results = []
+
+    def enqueue(event):
+        normalized = нормализовать_playerok_событие(event)
+        if normalized is None:
+            return True
+        added = store.принять_событие(normalized)
+        enqueue_results.append(added)
+        return True
+
+    def process(limit):
+        consumer = PlayerokInboxConsumer(
+            store,
+            загрузить_ledger=lambda: load_orders(ledger_path, migrate=False),
+            загрузить_каталог=lambda: (product,),
+        )
+        return consumer.обработать(limit)
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    callback = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": ledger_path,
+        "playerok_orders_lock": lock,
+        "load_playerok_orders": lambda path, migrate=True: load_orders(path, migrate=migrate),
+        "save_playerok_orders": save_orders,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": enqueue,
+        "_process_playerok_core_inbox": process,
+        "нормализовать_playerok_событие": нормализовать_playerok_событие,
+        "mark_trade_url_received": mark_trade_url_received,
+        "logging": logging,
+        "html": html,
+        "bot": types.SimpleNamespace(send_message=lambda *_args, **_kwargs: None),
+    }
+    exec(compile(ast.Module(body=[callback], type_ignores=[]), "bot.py", "exec"), namespace)
+    observed_events = []
+
+    def on_event(event):
+        observed_events.append(dict(event))
+        return namespace["handle_playerok_event"](event)
+
+    first_page = types.SimpleNamespace(
+        id="already-known", direction="OUT", status="CONFIRMED",
+        item=types.SimpleNamespace(id="listing-1", name="Набор"),
+        chat=types.SimpleNamespace(id="chat-1"),
+    )
+    missed_webhook = types.SimpleNamespace(
+        id="webhook-was-lost", direction="OUT", status="PAID",
+        item=types.SimpleNamespace(id="listing-1", name="Набор"),
+        chat=types.SimpleNamespace(id="chat-2"),
+    )
+
+    class Account:
+        async def get_deals(self, *, count, statuses, direction, after_cursor):
+            assert count == 24
+            assert statuses is None
+            assert direction == "OUT"
+            if after_cursor is None:
+                return types.SimpleNamespace(
+                    deals=[first_page], total_count=2,
+                    page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
+                )
+            assert after_cursor == "next"
+            return types.SimpleNamespace(
+                deals=[missed_webhook], total_count=2,
+                page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
+            )
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="listing-1", on_event=on_event,
+        recovery_ledger=(ledger_path, lock),
+    )
+
+    # До сверки callback для заказа с пропущенным webhook не поступал.
+    assert observed_events == []
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (2, None)
+    assert [event["deal_id"] for event in observed_events] == ["already-known", "webhook-was-lost"]
+    assert observed_events[1]["event_type"] == "INITIAL_SYNC"
+    assert load_orders(ledger_path, migrate=False)["orders"]["webhook-was-lost"]["platform_status"] == "paid"
+    recovered = store.получить_снимок_заказа("Playerok", "webhook-was-lost")
+    assert recovered is not None
+    assert recovered.заказ.состояние.value == "paid"
+    assert store.получить_резерв_заказа("Playerok", "webhook-was-lost") is None
+    assert store.получить_выдачу_заказа("Playerok", "webhook-was-lost") is None
+
+    # Следующий полный обход допустим; повторные события не создают новую работу.
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (2, None)
+    assert len(observed_events) == 4
+    assert enqueue_results == [True, True, False, False]
+    assert store.получить_снимок_заказа("Playerok", "webhook-was-lost").ревизия == recovered.ревизия
+    assert store.забрать_события(10, источник="Playerok") == ()
+    assert store.получить_резерв_заказа("Playerok", "webhook-was-lost") is None
+    assert store.получить_выдачу_заказа("Playerok", "webhook-was-lost") is None
