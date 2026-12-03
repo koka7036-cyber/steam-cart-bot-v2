@@ -31,7 +31,8 @@ from services.trading_core import (
 )
 
 
-_ВЕРСИЯ_СХЕМЫ = 11
+ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ = 11
+_ВЕРСИЯ_СХЕМЫ = ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
@@ -997,6 +998,25 @@ class SQLiteТорговоеХранилище:
                    ORDER BY key_id""",
             ).fetchall()
         return tuple(row["key_id"] for row in rows)
+
+    def защищённые_поставки_для_проверки(self) -> tuple[tuple[str, str], ...]:
+        """Вернуть внутренние ссылки партий для read-only проверки ciphertext."""
+        with self._транзакция() as connection:
+            rows = connection.execute(
+                """SELECT supplier_id, supplier_order_id FROM supplier_inventory_imports
+                   WHERE delivery_key_id IS NOT NULL AND delivery_hmac IS NOT NULL
+                   ORDER BY supplier_id, supplier_order_id""",
+            ).fetchall()
+        return tuple((row["supplier_id"], row["supplier_order_id"]) for row in rows)
+
+    def количество_незашифрованных_поставок(self) -> int:
+        """Посчитать legacy receipts без раскрытия их идентификаторов."""
+        with self._транзакция() as connection:
+            row = connection.execute(
+                """SELECT COUNT(*) AS count FROM supplier_inventory_imports
+                   WHERE delivery_key_id IS NULL OR delivery_hmac IS NULL""",
+            ).fetchone()
+        return int(row["count"])
 
     def записать_аудит_доступа_к_материалу(
         self, резерв_id: str, actor: str, *, разрешён: bool,

@@ -404,3 +404,13 @@ py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py
 Изменение добавляет нормализованное состояние существующего Playerok monitor в общий read-only snapshot Telegram и Web Dashboard. Источник — только состояние в памяти: новые сетевые запросы не выполняются, неизвестное состояние остаётся неизвестным, а сырая ошибка SDK не выводится.
 
 На интеграционной базе `974ca1c` после разрешения пересечения с новыми plugin tests целевой профиль `tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py`: **90 passed**. Полный `py -3.12 -m pytest -q`: **2365 passed, 2 skipped**. `py -3.12 -m compileall -q bot.py system_status.py` и `git diff --check` прошли. GitHub Actions PR #236 на `7b1f34d` и post-merge проверки интеграции `a70d5a9` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Новых сетевых запросов, чтения секретов или торговых операций нет.
+
+## Проверка резервной копии Supplier Vault
+
+Команда проверки закрытого SQLite snapshot schema v11:
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_vault_backup_verify.py tests/test_supplier_delivery_vault.py tests/test_sqlite_trading_store.py
+```
+
+Профиль — **109 passed**; полный `py -3.12 -m pytest -q` — **2371 passed, 2 skipped**. Он проверяет успешный случай, отсутствующую/неверную версию ключа, подмену ciphertext, legacy receipt без шифрования, sidecar и неподдерживаемую схему; исходный snapshot остаётся неизменным. `compileall`, целевой pyflakes и `git diff --check` прошли. В тестах только временная SQLite и synthetic secrets.

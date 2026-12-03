@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обновление 2026-12-03 — проверять восстановление Supplier Vault без раскрытия материала
+
+Добавлен offline preflight закрытой SQLite schema v11: временная копия, структурная проверка, keyring coverage, AEAD/HMAC всех encrypted receipts, отказ при legacy plaintext receipts. Целевой набор — **109 passed**, полный набор Python 3.12 — **2371 passed, 2 skipped**; compileall, pyflakes и diff-check прошли. Временные тесты проверяют неверный/отсутствующий ключ, tamper, sidecar и отсутствие изменений исходного файла. Реальные backup, ключи, закупки и runtime не используются; CI проверит опубликованный PR.
+
 ## Обновление 2026-12-03 — соединить fake-магазин и Playerok recovery
 
 Сквозной fake-сценарий перенесён с зависимого PR #226 на актуальную интеграционную ветку, уже содержащую Playerok recovery. Совмещённый профиль — **249 passed**, полный набор Python 3.12 — **2247 passed, 2 skipped**; compileall, pyflakes и diff-check прошли. CI объединённой версии ожидается после push. `main`, runtime и внешние операции не затрагивались.
