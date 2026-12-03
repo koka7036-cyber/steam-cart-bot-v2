@@ -57,4 +57,3 @@
 - [x] Обновить проектную документацию и этот план.
 - [x] Запустить Web/read-model профиль (**33 passed**), полный Python 3.12 набор (**2427 passed, 2 skipped**), compileall, целевой pyflakes и `git diff --check`.
 - [ ] Проверить итоговый diff и commit на feature-ветке; открыть Draft PR в интеграционную ветку, проверить CI. `main` не менять.
-

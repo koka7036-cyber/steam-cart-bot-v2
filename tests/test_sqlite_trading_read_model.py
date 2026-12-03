@@ -74,4 +74,3 @@ def test_orders_read_model_rejects_unknown_state_before_opening_database(tmp_pat
         прочитать_снимки_заказов(
             tmp_path / "not-created.sqlite3", состояние="unknown",
         )
-
