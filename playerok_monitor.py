@@ -406,17 +406,19 @@ class PlayerokMonitor:
                 if not isinstance(deals, list) or len(deals) > _SYNC_PAGE_SIZE:
                     return scanned, "IncompleteDealPage"
                 page_total = _get(page, "total_count", "totalCount")
-                if page_total is not None:
-                    if (
-                        isinstance(page_total, bool)
-                        or not isinstance(page_total, int)
-                        or page_total < 0
-                    ):
-                        return scanned, "IncompleteDealCount"
-                    if expected_total is None:
-                        expected_total = page_total
-                    elif expected_total != page_total:
-                        return scanned, "InconsistentDealCount"
+                if (
+                    isinstance(page_total, bool)
+                    or not isinstance(page_total, int)
+                    or page_total < 0
+                ):
+                    return scanned, "IncompleteDealCount"
+                # PyPlayerokAPI 1.1.5 models total_count as a required integer.
+                # Do not claim a complete reconciliation when an SDK/API payload
+                # fails to provide the count used to verify the cursor walk.
+                if expected_total is None:
+                    expected_total = page_total
+                elif expected_total != page_total:
+                    return scanned, "InconsistentDealCount"
                 missing_id = False
                 for deal in deals:
                     deal_id = _get(deal, "id")

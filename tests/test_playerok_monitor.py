@@ -85,7 +85,7 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
             )
             page_info = types.SimpleNamespace(has_next_page=False, end_cursor=None)
             deals = [types.SimpleNamespace(id="d", direction="OUT", status="PENDING"), deal] if rejected_fields else [deal]
-            return types.SimpleNamespace(deals=deals, page_info=page_info)
+            return types.SimpleNamespace(deals=deals, total_count=len(deals), page_info=page_info)
 
     class FakePlayerokListener:
         def __init__(self, account):
@@ -169,8 +169,8 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
 
 @pytest.mark.parametrize("page, expected", [
     (types.SimpleNamespace(deals=None, page_info=types.SimpleNamespace(has_next_page=False)), "IncompleteDealPage"),
-    (types.SimpleNamespace(deals=[], page_info=None), "IncompleteDealPage"),
-    (types.SimpleNamespace(deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=None)), "IncompletePagination"),
+    (types.SimpleNamespace(deals=[], total_count=0, page_info=None), "IncompleteDealPage"),
+    (types.SimpleNamespace(deals=[], total_count=1, page_info=types.SimpleNamespace(has_next_page=True, end_cursor=None)), "IncompletePagination"),
 ])
 def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
@@ -201,6 +201,7 @@ def test_sync_fails_closed_on_deals_outside_requested_filter(monkeypatch, fields
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
                 deals=[types.SimpleNamespace(**fields)],
+                total_count=1,
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
@@ -306,6 +307,22 @@ def test_sync_rejects_final_total_count_mismatch(monkeypatch):
     )
 
 
+def test_sync_requires_sdk_total_count_field(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        0, "IncompleteDealCount",
+    )
+
+
 def test_sync_rejects_duplicate_deal_across_pages(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
@@ -379,7 +396,8 @@ def test_sync_rejects_cursor_cycle_before_page_limit(monkeypatch):
             return types.SimpleNamespace(
                 deals=[types.SimpleNamespace(
                     id=f"deal-{len(cursors)}", direction="OUT", status="PAID",
-                )], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=next_cursor)
+                )], total_count=3,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor=next_cursor)
             )
 
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (3, "IncompletePagination")
@@ -428,6 +446,7 @@ def test_sync_reports_missing_deal_id_after_publishing_valid_deals(monkeypatch):
                     types.SimpleNamespace(id=None, direction="OUT", status="PAID"),
                     types.SimpleNamespace(id="valid", direction="OUT", status="PAID"),
                 ],
+                total_count=2,
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
@@ -467,6 +486,7 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
                 deals=[types.SimpleNamespace(id="d", direction="OUT", status="PAID")],
+                total_count=1,
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
@@ -488,6 +508,7 @@ def test_initial_sync_preserves_event_before_failed_callback(monkeypatch, tmp_pa
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
                 deals=[types.SimpleNamespace(id="spooled-deal", direction="OUT", status="PAID", item=types.SimpleNamespace(id="one", name="One-set lot"), chat=types.SimpleNamespace(id="chat-1"))],
+                total_count=1,
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
