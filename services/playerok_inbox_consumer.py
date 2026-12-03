@@ -1,6 +1,7 @@
 """Read-only reconciliation consumer for normalized Playerok inbox events."""
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -122,10 +123,13 @@ class PlayerokInboxConsumer:
                     manual += 1
                 else:
                     deferred += 1
-            except Exception:
+            except Exception as exc:
                 # Сбой чтения или проекции не должен оставлять остальные
                 # уже захваченные события в ожидании истечения lease.
                 self._очередь.отложить(event)
+                logging.getLogger(__name__).warning(
+                    "Сбой сверки события очереди Playerok (%s)", type(exc).__name__,
+                )
                 deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
 

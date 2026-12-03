@@ -329,3 +329,38 @@ def test_playerok_sent_then_confirmed_advances_snapshot_through_real_lifecycle(t
 
     assert result.завершено == 1
     assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ЗАВЕРШЁН
+
+
+def test_consumer_logs_only_exception_type_and_retries_deferred_event(tmp_path, caplog):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+    calls = 0
+
+    def load_ledger():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("synthetic private supplier URL and order id")
+        return {"orders": {"deal-1": _record()}}
+
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=load_ledger,
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    with caplog.at_level("WARNING", logger="services.playerok_inbox_consumer"):
+        result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.отложено) == (1, 0, 1)
+    assert "RuntimeError" in caplog.text
+    assert "synthetic private" not in caplog.text
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+
+    retry = consumer.обработать(1)
+
+    assert (retry.проверено, retry.завершено, retry.отложено) == (1, 1, 0)
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is not None
