@@ -2,7 +2,7 @@
 
 ## 2026-12-03 — убрать повторный запуск CI на push и PR одного commit
 
-PR #260 (`91350b1`) объединён в integration (`89a51b9`); обычные рабочие ветки проверяются один раз на PR, а post-merge push CI сохранён. Проверка выявила дополнительный повтор на долгоживущей интеграционной ветке, которая одновременно является head PR #132. Условия в jobs пропускают только PR-run с integration head, сохраняя CI на push и для остальных PR. PR #261 (`0e57e98`) прошёл Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Локально: новый контракт **2 passed**, полная регрессия Python 3.12 — **2406 passed, 2 skipped**. После merge проверить, что по integration push выполнен один набор.
+PR #260 (`91350b1`) объединён в integration (`89a51b9`); обычные рабочие ветки проверяются один раз на PR, а post-merge push CI сохранён. Выявленный повтор для долгоживущего PR #132 устранён в PR #261 (`0e57e98`), merge commit `2a5f378`. На точном SHA Python checks `47079284461` и CodeQL `47079284370` прошли; jobs синхронизированного PR #132 были `skipped` (`47079294702`, `47079294818`). PR #261 прошёл Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Локально: новый контракт **2 passed**, полная регрессия Python 3.12 — **2406 passed, 2 skipped**.
 
 ## 2026-12-03 — валидировать диапазон SteamID64 в конфигурации
 
