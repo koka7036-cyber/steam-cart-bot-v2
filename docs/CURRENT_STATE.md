@@ -358,6 +358,7 @@ Preflight принимает только явно переданную карт
 - Добавлен read-only CLI для закрытого SQLite schema v11: проверяет копию во временной директории, целостность SQLite, наличие key ID и AEAD/HMAC каждой защищённой партии; legacy поставки без шифрования закрывают проверку.
 - Результат содержит только суммарные числа. Путь исходной базы, supplier/order ID, ключи и цифровой материал не выводятся. Исходный snapshot не открывается на запись и не меняется; runtime и реальные данные не используются.
 - Целевой набор backup/vault/SQLite — **109 passed**; полный Python 3.12 набор — **2371 passed, 2 skipped**. Compileall, pyflakes изменённых файлов и `git diff --check` прошли.
+- PR #238 на `82e93f6` объединён в интеграционную ветку как `7405233`; проверки PR и post-merge CI Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли. `main` осталась на `b544c53`.
 - Ротация ограничена вызовом на одну партию; bulk maintenance и production key delivery не реализованы. См. runbook в `docs/RECOVERY.md`.
 
 ## Повторная регрессия общего статуса Playerok — 2026-12-03
