@@ -1,4 +1,12 @@
 
+## Сквозной fake-сценарий для комплекта из пяти единиц
+
+```powershell
+py -3.12 -m pytest -q tests/test_fake_supplier_shop.py tests/test_local_shop.py tests/test_sqlite_trading_store.py
+```
+
+Проверяются ожидание fake-оплаты, durable `paid` событие при пустом складе, восстановление после переоткрытия SQLite, зачисление пяти синтетических единиц через отдельный JSON decoder fake-поставщика и encrypted vault, точный пятиединичный резерв, однократная выдача, replay оплаты, целостность базы и отсутствие plaintext в базе/журнале/audit. LittleFox и его multi-unit формат этим тестом не подтверждаются. Последний прогон: **119 passed**.
+
 ## Совмещённая регрессия Playerok и fake-магазина
 
 После переноса сценария из зависимого PR #226 на актуальную интеграционную ветку прогнаны совместно Playerok monitor, ledger, inbox, worker, spool, SQLite и fake-магазин: **249 passed**. Полный `py -3.12 -m pytest -q`: **2247 passed, 2 skipped**. Также прошли compileall изменённых Python-модулей и целевой pyflakes; GitHub Actions для объединённого head ожидаются после push. Проверки используют fake API, временный JSON/SQLite и не выполняют внешних операций.
