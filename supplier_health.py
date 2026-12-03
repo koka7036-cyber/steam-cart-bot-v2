@@ -1,20 +1,47 @@
 """Безопасное локальное последнее состояние read-only API поставщика."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from system_status import КомпонентСостояния, Состояние
 
 _MAX_STATE_BYTES = 4096
 _MAX_DURATION_MS = 120_000
 _FRESHNESS_SECONDS = 15 * 60
-_EXPECTED_KEYS = {"version", "checked_at", "success", "duration_ms"}
+_EXPECTED_KEYS = {"version", "checked_at", "success", "duration_ms", "provider_fingerprint"}
+_FINGERPRINT_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def отпечаток_конфигурации_поставщика(settings: Any) -> str:
+    """Вернуть непрозрачный отпечаток имени поставщика и authority URL без пути/секретов."""
+    name = getattr(settings, "имя", None)
+    catalog_url = getattr(settings, "url_каталога", None)
+    if not isinstance(name, str) or not name.strip() or not isinstance(catalog_url, str):
+        raise ValueError("настройки поставщика заданы неверно")
+    try:
+        parsed = urlsplit(catalog_url)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("адрес каталога поставщика задан неверно") from exc
+    if parsed.scheme.casefold() not in {"http", "https"} or not hostname:
+        raise ValueError("адрес каталога поставщика задан неверно")
+    authority = hostname.encode("idna").decode("ascii").casefold()
+    if ":" in authority:
+        authority = f"[{authority}]"
+    if port is not None:
+        authority = f"{authority}:{port}"
+    material = f"{name.strip().casefold()}\n{authority}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
 
 
 def записать_результат_каталога(
@@ -22,11 +49,14 @@ def записать_результат_каталога(
     *,
     успех: bool,
     длительность_мс: int,
+    provider_fingerprint: str,
     время: int | None = None,
 ) -> None:
     """Атомарно сохранить только исход и длительность GET, без деталей запроса."""
     if type(успех) is not bool:
         raise ValueError("результат проверки поставщика должен быть логическим")
+    if not isinstance(provider_fingerprint, str) or not _FINGERPRINT_PATTERN.fullmatch(provider_fingerprint):
+        raise ValueError("отпечаток конфигурации поставщика задан неверно")
     if (
         isinstance(длительность_мс, bool)
         or not isinstance(длительность_мс, int)
@@ -37,10 +67,11 @@ def записать_результат_каталога(
     if isinstance(checked_at, bool) or not isinstance(checked_at, int) or checked_at < 0:
         raise ValueError("время проверки поставщика задано неверно")
     payload = {
-        "version": 1,
+        "version": 2,
         "checked_at": checked_at,
         "success": успех,
         "duration_ms": длительность_мс,
+        "provider_fingerprint": provider_fingerprint,
     }
     contents = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
     if len(contents) > _MAX_STATE_BYTES:
@@ -86,7 +117,7 @@ def _прочитать(путь: str | Path) -> dict[str, Any] | None:
     duration = payload["duration_ms"]
     if (
         type(payload["version"]) is not int
-        or payload["version"] != 1
+        or payload["version"] != 2
         or isinstance(checked_at, bool)
         or not isinstance(checked_at, int)
         or checked_at < 0
@@ -94,6 +125,8 @@ def _прочитать(путь: str | Path) -> dict[str, Any] | None:
         or isinstance(duration, bool)
         or not isinstance(duration, int)
         or not 0 <= duration <= _MAX_DURATION_MS
+        or not isinstance(payload["provider_fingerprint"], str)
+        or not _FINGERPRINT_PATTERN.fullmatch(payload["provider_fingerprint"])
     ):
         raise ValueError("supplier health state has invalid values")
     return payload
@@ -102,6 +135,7 @@ def _прочитать(путь: str | Path) -> dict[str, Any] | None:
 def компонент_состояния_поставщика(
     путь: str | Path,
     *,
+    provider_fingerprint: str | None,
     сейчас: float | None = None,
     устаревание_секунд: int = _FRESHNESS_SECONDS,
 ) -> КомпонентСостояния:
@@ -115,6 +149,19 @@ def компонент_состояния_поставщика(
     current = time.time() if сейчас is None else сейчас
     if isinstance(current, bool) or not isinstance(current, (int, float)) or not math.isfinite(current):
         raise ValueError("текущее время задано неверно")
+    if provider_fingerprint is None:
+        return КомпонентСостояния(
+            "API поставщиков",
+            Состояние.НЕИЗВЕСТНО,
+            подробности="Поставщик не настроен; сетевой запрос не выполнялся.",
+        )
+    if not isinstance(provider_fingerprint, str) or not _FINGERPRINT_PATTERN.fullmatch(provider_fingerprint):
+        provider_fingerprint = None
+        return КомпонентСостояния(
+            "API поставщиков",
+            Состояние.НЕИЗВЕСТНО,
+            подробности="Текущая конфигурация поставщика не подтверждена; сетевой запрос не выполнялся.",
+        )
     try:
         state = _прочитать(путь)
     except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
@@ -128,6 +175,12 @@ def компонент_состояния_поставщика(
             "API поставщиков",
             Состояние.НЕИЗВЕСТНО,
             подробности="Проверка каталога ещё не выполнялась.",
+        )
+    if state["provider_fingerprint"] != provider_fingerprint:
+        return КомпонентСостояния(
+            "API поставщиков",
+            Состояние.НЕИЗВЕСТНО,
+            подробности="Последнее наблюдение относится к другой конфигурации; выполните явную проверку каталога.",
         )
     age = current - state["checked_at"]
     if age < -60:

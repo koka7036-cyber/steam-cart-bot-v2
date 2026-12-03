@@ -31,7 +31,11 @@ from catalog_wizard import CatalogWizardDraft
 from catalog_audit import append_catalog_event, load_catalog_events
 from product_faq import preview_product_faq
 from supplier_preview import build_supplier_catalog_preview, build_supplier_import_preview
-from supplier_health import компонент_состояния_поставщика, записать_результат_каталога
+from supplier_health import (
+    компонент_состояния_поставщика,
+    отпечаток_конфигурации_поставщика,
+    записать_результат_каталога,
+)
 from services.steam_service import (
     SteamInventoryPaginationError,
     SteamInventoryRateLimitError,
@@ -4959,13 +4963,14 @@ def pricing_scenario_cmd(message):
         )
 
 
-def _persist_supplier_health_observation(success, started_at):
+def _persist_supplier_health_observation(success, started_at, provider_fingerprint):
     duration_ms = max(0, min(120_000, round((time.monotonic() - started_at) * 1000)))
     try:
         записать_результат_каталога(
             SUPPLIER_HEALTH_FILE,
             успех=success,
             длительность_мс=duration_ms,
+            provider_fingerprint=provider_fingerprint,
         )
     except Exception as exc:
         logging.warning("Не удалось сохранить статус API поставщика (%s)", type(exc).__name__)
@@ -4974,14 +4979,21 @@ def _persist_supplier_health_observation(success, started_at):
 def _request_supplier_catalog(settings):
     started_at = time.monotonic()
     try:
+        provider_fingerprint = отпечаток_конфигурации_поставщика(settings)
+    except (AttributeError, TypeError, ValueError):
+        provider_fingerprint = None
+    try:
         result = HTTPПоставщикТолькоЧтение(settings).каталог_результат()
     except Exception:
-        _persist_supplier_health_observation(False, started_at)
+        if provider_fingerprint is not None:
+            _persist_supplier_health_observation(False, started_at, provider_fingerprint)
         raise
-    _persist_supplier_health_observation(
-        getattr(result, "состояние", None) is СостояниеКаталога.УСПЕХ,
-        started_at,
-    )
+    if provider_fingerprint is not None:
+        _persist_supplier_health_observation(
+            getattr(result, "состояние", None) is СостояниеКаталога.УСПЕХ,
+            started_at,
+            provider_fingerprint,
+        )
     return result
 
 
@@ -5496,7 +5508,19 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
         update_recovery_marker=UPDATE_RECOVERY_MARKER,
     )
-    supplier_api_component = компонент_состояния_поставщика(SUPPLIER_HEALTH_FILE)
+    try:
+        supplier_settings = настройки_из_окружения()
+        supplier_fingerprint = (
+            отпечаток_конфигурации_поставщика(supplier_settings)
+            if supplier_settings is not None
+            else None
+        )
+    except (AttributeError, TypeError, ValueError):
+        supplier_fingerprint = ""
+    supplier_api_component = компонент_состояния_поставщика(
+        SUPPLIER_HEALTH_FILE,
+        provider_fingerprint=supplier_fingerprint,
+    )
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,

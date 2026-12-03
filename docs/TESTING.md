@@ -623,3 +623,10 @@ py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py
 ```
 
 Проверяются чтение резерва из повторно открытой SQLite, восстановление только исходного SteamID64 и точных asset ID, а также отказ для legacy/malformed unit ID, смешанных профилей и отсутствующей подтверждённой сессии. Профиль адаптера — **15 passed**; совместно с маршрутизацией Steam и local shop — **64 passed**; полная Python 3.12 регрессия — **2541 passed, 2 skipped**. Используются временная SQLite и fake session validator; реальные Steam/ASF и runtime не вызываются.
+## Статус API поставщиков с учётом конфигурации
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_health.py tests/test_supplier_catalog_command.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+```
+
+Профиль проверяет схему локального наблюдения, безопасную привязку к текущей конфигурации через SHA-256 отпечаток, сброс достоверности после смены поставщика/домена и отсутствие сетевого запроса в статус-панели. Реальные API не вызываются.

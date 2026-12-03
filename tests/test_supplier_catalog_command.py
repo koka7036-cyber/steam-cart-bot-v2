@@ -88,8 +88,9 @@ def test_supplier_catalog_records_only_safe_latest_health_result(monkeypatch, tm
 
     assert health_path.exists(), "supplier catalog observation must be persisted"
     state = json.loads(health_path.read_text(encoding="utf-8"))
-    assert set(state) == {"version", "checked_at", "success", "duration_ms"}
-    assert state["version"] == 1
+    assert set(state) == {"version", "checked_at", "success", "duration_ms", "provider_fingerprint"}
+    assert state["version"] == 2
+    assert len(state["provider_fingerprint"]) == 64
     assert state["success"] is True
     assert isinstance(state["checked_at"], int)
     assert isinstance(state["duration_ms"], int)
@@ -100,7 +101,9 @@ def test_supplier_catalog_records_only_safe_latest_health_result(monkeypatch, tm
 def test_supplier_catalog_records_failure_without_exception_details(monkeypatch, tmp_path):
     outputs = _prepare(monkeypatch, health_path=tmp_path / "supplier_health.json")
     health_path = tmp_path / "supplier_health.json"
-    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: SimpleNamespace(имя="api"))
+    monkeypatch.setattr(bot, "настройки_из_окружения", lambda: SimpleNamespace(
+        имя="api", url_каталога="https://supplier.example.test/catalog",
+    ))
     monkeypatch.setattr(
         bot,
         "HTTPПоставщикТолькоЧтение",

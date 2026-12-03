@@ -1,26 +1,33 @@
 from __future__ import annotations
 
 import pytest
+from types import SimpleNamespace
 
-from supplier_health import компонент_состояния_поставщика, записать_результат_каталога
+from supplier_health import (
+    компонент_состояния_поставщика,
+    отпечаток_конфигурации_поставщика,
+    записать_результат_каталога,
+)
 from system_status import Состояние
+
+FINGERPRINT = "a" * 64
 
 
 def test_missing_supplier_health_is_unknown_without_creating_a_file(tmp_path):
     path = tmp_path / "supplier_health.json"
 
-    component = компонент_состояния_поставщика(path, сейчас=1000)
+    component = компонент_состояния_поставщика(path, provider_fingerprint=None, сейчас=1000)
 
     assert component.состояние is Состояние.НЕИЗВЕСТНО
-    assert "ещё не выполнялась" in component.подробности
+    assert "Поставщик не настроен" in component.подробности
     assert not path.exists()
 
 
 def test_recent_success_is_reported_as_last_observation(tmp_path):
     path = tmp_path / "supplier_health.json"
-    записать_результат_каталога(path, успех=True, длительность_мс=73, время=900)
+    записать_результат_каталога(path, успех=True, длительность_мс=73, provider_fingerprint=FINGERPRINT, время=900)
 
-    component = компонент_состояния_поставщика(path, сейчас=1000)
+    component = компонент_состояния_поставщика(path, provider_fingerprint=FINGERPRINT, сейчас=1000)
 
     assert component.состояние is Состояние.ОК
     assert component.задержка_мс == 73
@@ -30,9 +37,9 @@ def test_recent_success_is_reported_as_last_observation(tmp_path):
 
 def test_old_success_becomes_unknown_warning_instead_of_current_health(tmp_path):
     path = tmp_path / "supplier_health.json"
-    записать_результат_каталога(path, успех=True, длительность_мс=25, время=1)
+    записать_результат_каталога(path, успех=True, длительность_мс=25, provider_fingerprint=FINGERPRINT, время=1)
 
-    component = компонент_состояния_поставщика(path, сейчас=2000)
+    component = компонент_состояния_поставщика(path, provider_fingerprint=FINGERPRINT, сейчас=2000)
 
     assert component.состояние is Состояние.ПРЕДУПРЕЖДЕНИЕ
     assert "наблюдение устарело" in component.подробности
@@ -40,9 +47,9 @@ def test_old_success_becomes_unknown_warning_instead_of_current_health(tmp_path)
 
 def test_recent_failure_uses_safe_generic_error(tmp_path):
     path = tmp_path / "supplier_health.json"
-    записать_результат_каталога(path, успех=False, длительность_мс=1000, время=950)
+    записать_результат_каталога(path, успех=False, длительность_мс=1000, provider_fingerprint=FINGERPRINT, время=950)
 
-    component = компонент_состояния_поставщика(path, сейчас=1000)
+    component = компонент_состояния_поставщика(path, provider_fingerprint=FINGERPRINT, сейчас=1000)
 
     assert component.состояние is Состояние.ОШИБКА
     assert component.ошибка == "Последний запрос каталога поставщика завершился ошибкой."
@@ -52,18 +59,19 @@ def test_recent_failure_uses_safe_generic_error(tmp_path):
 @pytest.mark.parametrize(
     "contents",
     (
-        '{"version":1,"version":1,"checked_at":900,"success":true,"duration_ms":5}',
-        '{"version":1,"checked_at":900,"success":true,"duration_ms":5,"token":"private"}',
-        '{"version":true,"checked_at":900,"success":true,"duration_ms":5}',
-        '{"version":1,"checked_at":900,"success":1,"duration_ms":5}',
-        '{"version":1,"checked_at":900,"success":true,"duration_ms":true}',
+        '{"version":2,"version":2,"checked_at":900,"success":true,"duration_ms":5,"provider_fingerprint":"' + FINGERPRINT + '"}',
+        '{"version":2,"checked_at":900,"success":true,"duration_ms":5,"provider_fingerprint":"' + FINGERPRINT + '","token":"private"}',
+        '{"version":true,"checked_at":900,"success":true,"duration_ms":5,"provider_fingerprint":"' + FINGERPRINT + '"}',
+        '{"version":2,"checked_at":900,"success":1,"duration_ms":5,"provider_fingerprint":"' + FINGERPRINT + '"}',
+        '{"version":2,"checked_at":900,"success":true,"duration_ms":true,"provider_fingerprint":"' + FINGERPRINT + '"}',
+        '{"version":2,"checked_at":900,"success":true,"duration_ms":5,"provider_fingerprint":"invalid"}',
     ),
 )
 def test_corrupt_or_unexpected_supplier_health_state_fails_closed(tmp_path, contents):
     path = tmp_path / "supplier_health.json"
     path.write_text(contents, encoding="utf-8")
 
-    component = компонент_состояния_поставщика(path, сейчас=1000)
+    component = компонент_состояния_поставщика(path, provider_fingerprint=FINGERPRINT, сейчас=1000)
 
     assert component.состояние is Состояние.ОШИБКА
     assert "private" not in component.ошибка
@@ -75,7 +83,7 @@ def test_oversized_supplier_health_state_fails_closed(tmp_path):
     path = tmp_path / "supplier_health.json"
     path.write_bytes(b" " * (supplier_health._MAX_STATE_BYTES + 1))
 
-    component = компонент_состояния_поставщика(path, сейчас=1000)
+    component = компонент_состояния_поставщика(path, provider_fingerprint=FINGERPRINT, сейчас=1000)
 
     assert component.состояние is Состояние.ОШИБКА
 
@@ -85,6 +93,32 @@ def test_invalid_catalog_duration_is_rejected_without_write(tmp_path, value):
     path = tmp_path / "supplier_health.json"
 
     with pytest.raises(ValueError):
-        записать_результат_каталога(path, успех=True, длительность_мс=value)
+        записать_результат_каталога(path, успех=True, длительность_мс=value, provider_fingerprint=FINGERPRINT)
 
     assert not path.exists()
+
+
+def test_observation_is_unknown_for_a_different_provider_configuration(tmp_path):
+    path = tmp_path / "supplier_health.json"
+    записать_результат_каталога(path, успех=True, длительность_мс=15, provider_fingerprint=FINGERPRINT, время=990)
+
+    component = компонент_состояния_поставщика(path, provider_fingerprint="b" * 64, сейчас=1000)
+
+    assert component.состояние is Состояние.НЕИЗВЕСТНО
+    assert "другой конфигурации" in component.подробности
+
+
+def test_provider_fingerprint_ignores_catalog_path_query_and_credentials():
+    first = отпечаток_конфигурации_поставщика(
+        SimpleNamespace(имя="Supplier", url_каталога="https://user:pass@example.test/v1?token=secret")
+    )
+    same_authority = отпечаток_конфигурации_поставщика(
+        SimpleNamespace(имя="supplier", url_каталога="https://example.test/other?key=another")
+    )
+    changed_host = отпечаток_конфигурации_поставщика(
+        SimpleNamespace(имя="supplier", url_каталога="https://other.example.test/other")
+    )
+
+    assert first == same_authority
+    assert first != changed_host
+    assert len(first) == 64
