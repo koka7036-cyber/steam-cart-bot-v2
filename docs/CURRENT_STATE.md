@@ -1320,3 +1320,6 @@ PR #268 объединён в integration squash-коммит `de8899a`; про�
 ## 2026-12-04 — сверка содержимого резервного восстановления миграции
 
 Новый regression проверяет расхождение таблицы складских единиц между источником и восстановленной SQLite-копией при успешных `integrity_check` и структурной проверке копии. Rehearsal должен отклонить содержательно несовпадающий снимок. Целевой профиль `tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`: **69 passed**; compile, целевой pyflakes и diff-check прошли. Только fake/temporary данные, без рабочего каталога `C:\CardBot`, production cutover или runtime.
+## 2026-12-04 — восстановление Steam-профиля из durable резерва
+
+Добавлен helper, извлекающий профиль и точные asset ID из сохранённых account-scoped единиц после повторного открытия SQLite. Он отказывает для смешанных/неканонических ID и без подтверждённой сессии владельца. Точечные тесты адаптера — **14 passed**, совместно с account routing и local shop — **63 passed**; `git diff --check` прошёл. Использовались только временные базы и fake session validator; Steam/ASF, runtime и рабочие данные не затрагивались. Helper не подключён к выдаче; риск runtime-сценариев сохраняется. Откат — revert соответствующего изменения адаптера и тестов.

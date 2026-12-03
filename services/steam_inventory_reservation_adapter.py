@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from services.steam_asset_identity import (
     разобрать_идентификатор_единицы,
@@ -12,6 +13,14 @@ from services.trading_core import Заказ, МенеджерРезервов, 
 
 
 КАРТ_НА_НАБОРЕ = 5
+
+
+@dataclass(frozen=True, slots=True)
+class SteamReservationProfile:
+    """Владелец и точные asset ID, восстановленные из durable резерва."""
+
+    steamid64: str
+    asset_ids: tuple[str, ...]
 
 
 class SteamInventoryReservationAdapter:
@@ -81,6 +90,45 @@ class SteamInventoryReservationAdapter:
         return self.зарезервировать_наборы(
             заказ, резерв_id, session.steamid64, asset_ids,
         )
+
+    @classmethod
+    def восстановить_профиль_резерва(
+        cls,
+        резерв: Резерв,
+        реестр_сессий: SteamSessionRegistry,
+    ) -> SteamReservationProfile:
+        """Восстановить владельца и активы только из сохранённого резерва.
+
+        Метод не выбирает другой аккаунт, не резервирует товар и не вызывает
+        Steam/ASF. После перезапуска профиль определяется по точным unit ID;
+        продолжается работа только при подтверждённой сессии этого владельца.
+        """
+        if not isinstance(резерв, Резерв):
+            raise ValueError("Для восстановления требуется сохранённый Steam-резерв")
+        if not резерв.единицы:
+            raise ValueError("Steam-резерв не содержит складских единиц")
+
+        steamid64: str | None = None
+        asset_ids: list[str] = []
+        for unit_id in резерв.единицы:
+            try:
+                reference = разобрать_идентификатор_единицы(unit_id)
+            except (TypeError, ValueError):
+                raise ValueError("Steam-резерв содержит некорректный unit ID") from None
+            if сформировать_идентификатор_единицы(
+                reference.steamid64, reference.asset_id,
+            ) != unit_id:
+                raise ValueError("Steam-резерв содержит неканонический unit ID")
+            if steamid64 is None:
+                steamid64 = reference.steamid64
+            elif reference.steamid64 != steamid64:
+                raise ValueError("Steam-резерв относится к нескольким Steam-аккаунтам")
+            asset_ids.append(reference.asset_id)
+
+        if len(asset_ids) != len(set(asset_ids)):
+            raise ValueError("Steam-резерв содержит повторный asset ID")
+        session = cls._получить_подтверждённую_сессию(реестр_сессий, steamid64)
+        return SteamReservationProfile(session.steamid64, tuple(asset_ids))
 
     @staticmethod
     def _получить_подтверждённую_сессию(
