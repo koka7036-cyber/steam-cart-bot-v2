@@ -753,6 +753,133 @@ def test_key_rotation_keeps_unit_ids_and_changes_only_encrypted_material(tmp_pat
     ))) == tuple(sorted(СЕКРЕТЫ))
 
 
+def test_bulk_key_rotation_rotates_all_batches_and_is_resumable(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    old_vault = ЗашифрованноеХранилищеВыдачи(
+        store, keyring={"test-v1": КЛЮЧ}, текущий_ключ_id="test-v1",
+        проверить_доступ=lambda *_args: True,
+    )
+    for order_id, product_id in (
+        ("LF-ROTATE-1", "digital-key-one"),
+        ("LF-ROTATE-2", "digital-key-two"),
+    ):
+        assert old_vault.импортировать_поставку(
+            "LittleFox", ответ(order_id=order_id), товар_поставщика_id=42,
+            локальный_товар_id=product_id, декодер=JSONСписокДекодер(),
+        )
+    unit_ids = {
+        product_id: store.свободные_единицы(product_id)
+        for product_id in ("digital-key-one", "digital-key-two")
+    }
+    rotated = ЗашифрованноеХранилищеВыдачи(
+        store, keyring={"test-v1": КЛЮЧ, "test-v2": b"N" * 32},
+        текущий_ключ_id="test-v2", проверить_доступ=lambda *_args: True,
+    )
+
+    result = rotated.ротировать_все_поставки()
+    repeated = rotated.ротировать_все_поставки()
+
+    assert (result.перешифровано, result.уже_актуально) == (2, 0)
+    assert (repeated.перешифровано, repeated.уже_актуально) == (0, 2)
+    assert store.свободные_единицы("digital-key-one") == unit_ids["digital-key-one"]
+    assert store.свободные_единицы("digital-key-two") == unit_ids["digital-key-two"]
+    assert rotated.проверить_криптографическую_целостность_поставки(
+        "LittleFox", "LF-ROTATE-1",
+    ) == 2
+    assert rotated.проверить_криптографическую_целостность_поставки(
+        "LittleFox", "LF-ROTATE-2",
+    ) == 2
+
+
+def test_bulk_rotation_preflights_every_batch_before_changing_any_key(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    old_vault = vault(store)
+    for order_id, product_id in (
+        ("LF-ROTATE-1", "digital-key-one"),
+        ("LF-ROTATE-2", "digital-key-two"),
+    ):
+        old_vault.импортировать_поставку(
+            "LittleFox", ответ(order_id=order_id), товар_поставщика_id=42,
+            локальный_товар_id=product_id, декодер=JSONСписокДекодер(),
+        )
+    second_unit = store.свободные_единицы("digital-key-two")[0]
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE supplier_delivery_materials SET ciphertext = ? WHERE unit_id = ?",
+            (b"tampered-ciphertext", second_unit),
+        )
+    rotated = ЗашифрованноеХранилищеВыдачи(
+        store, keyring={"test-v1": КЛЮЧ, "test-v2": b"N" * 32},
+        текущий_ключ_id="test-v2", проверить_доступ=lambda *_args: True,
+    )
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="Целостность не подтверждена"):
+        rotated.ротировать_все_поставки()
+
+    assert store.версии_ключей_защищённых_поставок() == ("test-v1",)
+
+
+def test_bulk_rotation_resumes_after_partial_storage_failure(tmp_path, monkeypatch):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    old_vault = vault(store)
+    for order_id, product_id in (
+        ("LF-ROTATE-1", "digital-key-one"),
+        ("LF-ROTATE-2", "digital-key-two"),
+    ):
+        old_vault.импортировать_поставку(
+            "LittleFox", ответ(order_id=order_id), товар_поставщика_id=42,
+            локальный_товар_id=product_id, декодер=JSONСписокДекодер(),
+        )
+    rotated = ЗашифрованноеХранилищеВыдачи(
+        store, keyring={"test-v1": КЛЮЧ, "test-v2": b"N" * 32},
+        текущий_ключ_id="test-v2", проверить_доступ=lambda *_args: True,
+    )
+    original_rotate = store.ротировать_ключ_поставки
+    calls = 0
+
+    def fail_second_rotation(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("synthetic storage failure")
+        return original_rotate(*args, **kwargs)
+
+    monkeypatch.setattr(store, "ротировать_ключ_поставки", fail_second_rotation)
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="Ротация ключа не сохранена"):
+        rotated.ротировать_все_поставки()
+    assert store.версии_ключей_защищённых_поставок() == ("test-v1", "test-v2")
+
+    monkeypatch.setattr(store, "ротировать_ключ_поставки", original_rotate)
+    result = rotated.ротировать_все_поставки()
+
+    assert (result.перешифровано, result.уже_актуально) == (1, 1)
+    assert store.версии_ключей_защищённых_поставок() == ("test-v2",)
+
+
+def test_bulk_rotation_stops_before_changes_when_legacy_receipt_exists(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    old_vault = vault(store)
+    old_vault.импортировать_поставку(
+        "LittleFox", ответ(order_id="LF-ROTATE-1"), товар_поставщика_id=42,
+        локальный_товар_id="digital-key-one", декодер=JSONСписокДекодер(),
+    )
+    store._импортировать_legacy_поставку(
+        "LegacySupplier", "legacy-order", "digital-key-two", ("legacy-unit",),
+    )
+    rotated = ЗашифрованноеХранилищеВыдачи(
+        store, keyring={"test-v1": КЛЮЧ, "test-v2": b"N" * 32},
+        текущий_ключ_id="test-v2", проверить_доступ=lambda *_args: True,
+    )
+
+    with pytest.raises(ОшибкаХранилищаВыдачи, match="без подтверждённого шифрования") as error:
+        rotated.ротировать_все_поставки()
+
+    assert "legacy-order" not in str(error.value)
+    assert store.версии_ключей_защищённых_поставок() == ("test-v1",)
+    assert store.свободные_единицы("digital-key-one")
+
+
 def test_legacy_plaintext_import_cannot_be_replayed_as_encrypted_supply(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     store._импортировать_legacy_поставку(
