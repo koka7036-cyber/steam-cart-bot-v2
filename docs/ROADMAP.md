@@ -4,7 +4,7 @@
 
 - [x] Заменить regex для пользовательского числового параметра на ограниченную проверку ASCII-цифр и одной десятичной точки.
 - [x] Проверки `tests/test_pricing_dashboard.py tests/test_web_dashboard_status.py`: **74 passed**; полный набор Python 3.12: **2554 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли.
-- [x] На коммите `eff3df5` прошли CodeQL, Python 3.11/3.12, PowerShell, Playerok SDK и Dependency Review; открытых CodeQL alerts для ветки нет.
+- [x] PR #294 включён в интеграционную ветку коммитом `44249e7`; на head PR #132 CodeQL подтвердил отсутствие новых alerts, Python 3.11/3.12, PowerShell, Playerok SDK и Dependency Review прошли. PR #132 остаётся Draft, `main` не менялась.
 
 ## 2026-12-04 — усилить migration restore regression
 
