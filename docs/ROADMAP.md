@@ -13,7 +13,7 @@
 - [x] Добавить supplier health модуль в updater manifest и исключить runtime-файл из Git.
 - [x] Не показывать успешным результат другой конфигурации поставщика; смена имени, домена или пути endpoint требует явной проверки каталога. Query-параметры и credentials не входят в отпечаток.
 - [x] Старый формат health-файла v1 принимать как устаревший, но не как здоровое наблюдение; требовать новую явную проверку.
-- [x] Целевые проверки supplier health: **191 passed**; полная Python 3.12 регрессия на исходном head: **2564 passed, 2 skipped**; проверки нового endpoint regression запущены отдельно.
+- [x] Целевой профиль на обновлённом коде: **184 passed**; GitHub Actions head `ec105df`: **2579 passed** на Python 3.11 и 3.12, CodeQL, PowerShell, Playerok SDK smoke и Dependency Review прошли.
 - [ ] Несколько поставщиков, фоновый мониторинг и live API доступность не реализованы и не подтверждены.
 
 ## 2026-12-04 — усилить migration restore regression
