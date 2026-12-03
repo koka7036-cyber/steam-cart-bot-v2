@@ -9,14 +9,17 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
+from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
 from system_status import СнимокСостояния
+from services.trading_core import СостояниеЗаказа
 
 
 _TOKEN_MIN_LENGTH = 32
 _MAX_SUPPLIER_COMPARISON_CHARS = 3500
+_MAX_ORDERS_PER_RESPONSE = 100
 
 
 class _ТекстовыйРендерер(HTMLParser):
@@ -55,6 +58,10 @@ _HTML = """<!doctype html>
     ul { list-style: none; padding: 0; }
     li { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid #303b4d; }
     li small { flex-basis: 100%; color: #aeb8c8; }
+    .таблица-прокрутка { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: .65rem; border-bottom: 1px solid #303b4d; white-space: nowrap; }
+    select { padding: .65rem; margin: .35rem; border-radius: 7px; background: #10141c; color: inherit; border: 1px solid #526078; }
     .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
     #сообщение { min-height: 1.5rem; }
     @media (max-width: 520px) { body { margin-top: 1rem; } form button { margin: .6rem 0 0; } li { display: block; } }
@@ -80,6 +87,36 @@ _HTML = """<!doctype html>
       <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
+    </div>
+    <h2>Снимки заказов торгового ядра</h2>
+    <div class="card">
+      <p>Только чтение: показываются нормализованные снимки, без резервирования и выдачи.</p>
+      <label for="фильтр-площадки-заказов">Площадка</label>
+      <input id="фильтр-площадки-заказов" type="text" maxlength="256" placeholder="Все площадки">
+      <label for="фильтр-состояния-заказов">Состояние</label>
+      <select id="фильтр-состояния-заказов">
+        <option value="">Все состояния</option>
+        <option value="new">Новый</option>
+        <option value="awaiting_payment">Ожидает оплаты</option>
+        <option value="paid">Оплачен</option>
+        <option value="processing">В обработке</option>
+        <option value="reserved">Зарезервирован</option>
+        <option value="sending">Выдаётся</option>
+        <option value="delivered">Выдан</option>
+        <option value="completed">Завершён</option>
+        <option value="cancelled">Отменён</option>
+        <option value="refunded">Возврат</option>
+        <option value="manual_review">Ручная проверка</option>
+        <option value="delivery_uncertain">Результат выдачи не подтверждён</option>
+      </select>
+      <button id="показать-заказы" type="button">Загрузить снимки</button>
+      <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Ревизия</th></tr></thead>
+          <tbody id="строки-заказов"></tbody>
+        </table>
+      </div>
     </div>
     <h2>Установленные модули</h2>
     <div class="card">
@@ -110,8 +147,62 @@ const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
+const ordersButton = document.querySelector('#показать-заказы');
+const ordersStatus = document.querySelector('#статус-заказов');
+const ordersBody = document.querySelector('#строки-заказов');
 tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
+const orderStates = {
+  new: 'Новый', awaiting_payment: 'Ожидает оплаты', paid: 'Оплачен',
+  processing: 'В обработке', reserved: 'Зарезервирован', sending: 'Выдаётся',
+  delivered: 'Выдан', completed: 'Завершён', cancelled: 'Отменён',
+  refunded: 'Возврат', manual_review: 'Ручная проверка',
+  delivery_uncertain: 'Результат выдачи не подтверждён'
+};
+
+ordersButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '50' });
+  const platform = document.querySelector('#фильтр-площадки-заказов').value.trim();
+  const state = document.querySelector('#фильтр-состояния-заказов').value;
+  if (platform) params.set('platform', platform);
+  if (state) params.set('state', state);
+  ordersStatus.textContent = 'Загружаю снимки заказов…';
+  try {
+    const response = await fetch(`/api/orders?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      ordersBody.replaceChildren();
+      ordersStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Список заказов временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    ordersBody.replaceChildren();
+    for (const order of data.заказы) {
+      const row = document.createElement('tr');
+      const values = [
+        order.площадка, order.заказ_id, order.товар_id, String(order.количество),
+        orderStates[order.состояние] || 'Неизвестно', String(order.ревизия)
+      ];
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      ordersBody.append(row);
+    }
+    ordersStatus.textContent = data.заказы.length
+      ? `Показано снимков: ${data.заказы.length}.`
+      : 'Заказы по заданным фильтрам не найдены.';
+  } catch {
+    ordersBody.replaceChildren();
+    ordersStatus.textContent = 'Не удалось получить список заказов.';
+  }
+});
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -245,6 +336,7 @@ def создать_сервер(
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
+    поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -261,6 +353,8 @@ def создать_сервер(
         raise ValueError("Для веб-панели нужен источник состояния")
     if поставщик_сравнения is not None and not callable(поставщик_сравнения):
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
+    if поставщик_заказов is not None and not callable(поставщик_заказов):
+        raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
         raise ValueError("Источник установленных модулей должен быть вызываемым")
 
@@ -347,6 +441,82 @@ def создать_сервер(
                     self._ответ(
                         503,
                         "Сравнение поставщиков временно недоступно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/orders":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_заказов is None:
+                    self._ответ(
+                        503,
+                        "Список заказов временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit", "platform", "state"} or any(
+                        len(values) != 1 for values in params.values()
+                    ):
+                        raise ValueError("Неоднозначные параметры списка заказов")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if (
+                        not raw_limit.isascii()
+                        or not raw_limit.isdigit()
+                        or len(raw_limit) > 3
+                    ):
+                        raise ValueError("Некорректный лимит списка заказов")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= _MAX_ORDERS_PER_RESPONSE:
+                        raise ValueError("Лимит списка заказов вне допустимого диапазона")
+                    platform = params.get("platform", [None])[0]
+                    if platform is not None and (
+                        not platform.strip()
+                        or len(platform) > 256
+                        or any(ord(char) < 32 or ord(char) == 127 for char in platform)
+                    ):
+                        raise ValueError("Фильтр площадки задан некорректно")
+                    state = params.get("state", [None])[0]
+                    if state is not None and state not in {item.value for item in СостояниеЗаказа}:
+                        raise ValueError("Фильтр состояния задан некорректно")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры списка заказов заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    orders = поставщик_заказов(limit, platform, state)
+                    if (
+                        not isinstance(orders, (tuple, list))
+                        or len(orders) > limit
+                        or any(not isinstance(item, ЗаписьСнимкаЗаказа) for item in orders)
+                    ):
+                        raise ValueError("Источник вернул неподтверждённый список заказов")
+                    payload = {
+                        "лимит": limit,
+                        "заказы": [
+                            {
+                                "площадка": item.площадка,
+                                "заказ_id": item.заказ_id,
+                                "товар_id": item.товар_id,
+                                "количество": item.количество,
+                                "состояние": item.состояние,
+                                "ревизия": item.ревизия,
+                            }
+                            for item in orders
+                        ],
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Список заказов временно недоступен".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
                     return
@@ -457,6 +627,7 @@ def запустить_если_включена(
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
+    поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -476,6 +647,7 @@ def запустить_если_включена(
         поставщик_манифестов=поставщик_манифестов,
         поставщик_установленных_модулей=поставщик_установленных_модулей,
         поставщик_сравнения=поставщик_сравнения,
+        поставщик_заказов=поставщик_заказов,
         адрес="127.0.0.1",
         порт=port,
     )

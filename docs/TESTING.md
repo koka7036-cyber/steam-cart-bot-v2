@@ -40,6 +40,16 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Read-only список заказов Web Dashboard
+
+```powershell
+py -3.12 -m pytest -vv tests/test_sqlite_trading_read_model.py tests/test_web_dashboard_status.py
+```
+
+Проверяются ограниченная read-only выборка снимков заказов, сортировка, фильтры, лимиты, обработка отсутствующей/неподдерживаемой БД, Bearer auth, валидация query-параметров и безопасный ответ при ошибке provider. UI-контракт проверяет русскоязычную таблицу и вставку значений через текстовые DOM API. Используются временная SQLite и локальный HTTP-сервер; внешние площадки и runtime не вызываются.
+
+Последний целевой результат: **33 passed**. Полный `py -3.12 -m pytest -q`: **2427 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли.
+
 ## Локальный статус резервной копии и отката обновления
 
 ```powershell
