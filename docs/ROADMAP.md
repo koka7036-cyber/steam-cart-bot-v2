@@ -833,3 +833,9 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 - [x] Проверить восстановление повторно прочитанного из SQLite резерва, legacy ID, смешанные профили и отсутствие сессии: адаптер **15 passed**; вместе с маршрутизацией и локальным магазином **64 passed**; `git diff --check` прошёл.
 - [x] В fake-магазине проверить повторное открытие SQLite после результата выдачи `unknown`, восстановление тех же пяти asset ID/профиля и отсутствие второго POST до сверки: профиль **80 passed**, полная Python 3.12 регрессия **2541 passed, 2 skipped**.
 - [ ] Не подключать helper к реальной выдаче до отдельной проверки всего runtime-пути, подтверждения получателя и восстановления неизвестного результата Trade Offer.
+## 2026-12-04 — сверить фактическую готовность Playerok на integration
+
+- [x] Сопоставить актуальную интеграционную ветку `3b5875d` с `main` `b544c53`; явно не выдавать состояние integration за установленное на `main`.
+- [x] Зафиксировать цепочку redacted durable event spool → legacy ledger → core inbox/read-only snapshot и startup recovery/sync до listener; код и FunPay в этом аудите не менялись.
+- [x] Подтвердить текущий полный Python 3.12 результат: **2541 passed, 2 skipped**; post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke и CodeQL прошли на integration.
+- [ ] Не включать marketplace writes, Steam выдачу, auto-delivery или перевод в production: эти границы не проверялись live и Issue #82 прямо запрещает merge в рамках аудита.

@@ -789,3 +789,7 @@ Fake-магазин принимает опциональный callback точ�
 
 - Fake-магазин теперь после перезапуска восстанавливает профиль и точные asset ID из SQLite между `unknown` Trade Offer и ручной сверкой; второй POST не выполняется.
 - Проверка: Steam/fake профиль — **80 passed**; полная Python 3.12 регрессия — **2541 passed, 2 skipped**. Production-путь не менялся.
+## 2026-12-04 — зафиксирован аудит Playerok на integration
+
+- Документировано различие между текущей интеграционной веткой и `main`, а также read-only границы Playerok recovery и core snapshot.
+- Проверка интеграционного кода: **2541 passed, 2 skipped** на Python 3.12; post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke и CodeQL прошли. Live Playerok и реальные операции не проверялись; код не менялся.
