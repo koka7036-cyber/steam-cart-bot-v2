@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from services.steam_asset_identity import сформировать_идентификатор_единицы
+
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
@@ -32,7 +34,11 @@ def загрузить_аккаунты(path: str | Path) -> dict[str, Any]:
         if not isinstance(name, str) or not name or not isinstance(raw, dict):
             continue
         steam_id, asf_bot = str(raw.get("steam_id", "")).strip(), str(raw.get("asf_bot", "")).strip()
-        if steam_id.isascii() and steam_id.isdigit() and len(steam_id) == 17 and asf_bot and all(c.isalnum() or c in "_-" for c in asf_bot):
+        try:
+            сформировать_идентификатор_единицы(steam_id, "1")
+        except (TypeError, ValueError):
+            continue
+        if asf_bot and all(c.isalnum() or c in "_-" for c in asf_bot):
             if steam_id in steam_ids:
                 raise ValueError("конфигурация Steam-аккаунтов: SteamID повторяется")
             if asf_bot in asf_bots:
