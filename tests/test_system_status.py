@@ -80,7 +80,7 @@ def test_store_status_builder_does_not_claim_unmeasured_queue_or_error_counts_ar
 
 
 def test_store_status_builder_keeps_measured_queue_breakdown_and_total():
-    queue = СводкаОчереди(готово=2, отложено=1, обрабатывается=3, ручная_проверка=4)
+    queue = СводкаОчереди(готово=2, отложено=1, обрабатывается=3, ручная_проверка=4, завершено=5)
 
     snapshot = собрать_снимок_магазина(
         funpay_online=False,

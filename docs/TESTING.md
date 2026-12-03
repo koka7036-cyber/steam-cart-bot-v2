@@ -8,6 +8,18 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Отказ stale экземпляра SQLite
+
+`tests/test_sqlite_trading_store.py::test_stale_store_instance_refuses_transactions_after_schema_version_changes` меняет `user_version` после создания store и проверяет, что прежний экземпляр отказывается от записи без изменения склада. Это покрывает транзакционный guard; тест не заменяет требование остановить старые процессы перед миграцией.
+
+## Устойчивость уведомлений Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_inbox_consumer.py tests/test_playerok_monitor.py
+```
+
+Профиль проверяет Playerok ledger, повторные события, восстановление после перезапуска, сохранение события при отказе Telegram, отдельный durable event spool до callback, восстановление sidecar до запроса профиля Playerok, write-ahead outbox-маркер, восстановление при ошибках enqueue/очистки, защиту маркера от более нового callback и дедупликацию по статусу, listing ID и количеству. Начальная синхронизация также проверяет, что цикл уже использованных pagination cursors (A → B → A) останавливается как `IncompletePagination`, не ожидая лимита страниц. Consumer проверяет, что устаревший claim не может записать CAS snapshot после истечения аренды, а событие затем успешно повторяется новым claim. Spool проверяется на allowlist полей, redaction содержимого, идемпотентность, подтверждение и сохранение при обновлении legacy-ledger; отдельный тест проверяет его зашифрованное резервирование/восстановление. Сквозной сценарий использует временный JSON ledger, временную SQLite и синтетическую сделку; marketplace и выдача не вызываются.
+
 ## Привязка ASF-профиля к Steam web-сессии
 
 ```powershell
@@ -207,6 +219,8 @@ Recovery-маршрут Playerok проверяется в `tests/test_playerok_
 
 Сквозной fake-тест дополнительно проводит recovered terminal-событие через нормализатор, временный SQLite inbox и `PlayerokInboxConsumer`, затем проверяет CAS snapshot состояния `completed`, пустой inbox и отсутствие operational заказа/резерва.
 
+Профиль поставщика проверяет encrypted facade, LittleFox decoder, vault, повторный импорт, отказ открытого SQLite API, восстановление ключей, одноразовую авторизацию выдачи, повреждение ciphertext и отсутствие plaintext в БД/аудите. Импорт использует fake material и временную SQLite; production supplier не вызывается.
+
 Профиль Playerok event relay, read-only consumer и legacy ledger:
 
 ```powershell
@@ -218,6 +232,8 @@ py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_i
 ## Защищённое содержимое поставок
 
 `tests/test_supplier_delivery_vault.py` использует только fake JSON decoder и фиктивные секреты. Проверяются точное число единиц, атомарность, случайные opaque UUID, отсутствие plaintext в SQLite, идемпотентность и конкурентный импорт, отказ при потере ключа/повреждении ciphertext/неавторизованном или неактивном чтении, одноразовое раскрытие при повторных callers, журнал доступа без материала, восстановление после открытия новой SQLite-сессии и backup, ротация ключа с сохранением ID и целостность партии. Реальные HTTP-поставщики, runtime keyring и выдача не вызываются.
+
+`tests/test_legacy_supplier_import_audit.py` проверяет read-only aggregate preflight для зашифрованных и legacy schema v7 поставок, отказ на повреждённом snapshot и CLI-вывод без supplier/order/unit ID, пути или секрета. Запуск: `py -3.12 -m pytest -q tests/test_legacy_supplier_import_audit.py`.
 
 Отдельный сценарий `test_restored_backup_uses_environment_keyring_and_requires_retained_old_key` загружает фиктивный keyring тем же явным env-loader, делает SQLite backup и восстанавливает материал, зашифрованный прошлой версией ключа. Вариант без старого ключа обязан отказать; рабочие данные и системное окружение не меняются.
 
@@ -260,7 +276,7 @@ Read-only FunPay ping покрыт тестами без обращения к �
 - Неизвестный результат и перезапуск не приводят к повторному вызову адаптера.
 - Исключение fake-адаптера после начала выдачи: после повторного открытия SQLite прерванная выдача и резерв переходят в ручную проверку, а replay события не запускает адаптер повторно.
 - Потеря ACK после сохранённого успешного результата выдачи: после lease recovery и replay сохранённый intent не вызывает fake-адаптер второй раз.
-- Миграции SQLite v1→v2→v3→v4→v5→v6→v7→v8→v9 сохраняют заказы, резервы, обычный импорт поставок и остатки; v5→v6 делает прежние pending receipts доступными немедленно; v7→v8 создаёт таблицу ciphertext без изменения прежних единиц; v8→v9 добавляет журнал квитанций обычного поступления.
+- Миграции SQLite v1→v2→v3→v4→v5→v6→v7→v8→v9→v10 сохраняют заказы, резервы, обычный импорт поставок и остатки; v5→v6 делает прежние pending receipts доступными немедленно; v7→v8 создаёт таблицу ciphertext без изменения прежних единиц; v8→v9 добавляет журнал квитанций обычного поступления; v9→v10 добавляет физическое количество единиц в резерве.
 - Durable inbox дедуплицирует точный повтор, отклоняет повтор с изменившимися нормализованными данными и атомарно выдаёт FIFO batch одному consumer.
 - Processing-события возвращаются в очередь после restart только по истёкшему lease. Тестовый clock подтверждает, что действующая аренда переживает recovery, продление меняет deadline, а просроченный token не может ACK/defer/manual-review после reclaim. Недостаток локального товара откладывает событие, а неподдерживаемые/противоречивые события попадают в ручную проверку.
 - `SQLiteОчередьЗадач` сохраняет задачу и расписание повтора после повторного открытия SQLite, дедуплицирует точную повторную постановку, поддерживает claim/ack/defer/manual-review/recovery, экспоненциальный backoff с верхним пределом и отказывает до срока следующей попытки; устаревший fencing token отклоняется. Очередь не исполняет задачу и не хранит произвольный payload.
@@ -270,7 +286,7 @@ Read-only FunPay ping покрыт тестами без обращения к �
 
 Тестовый магазин использует `SQLiteОчередьЗадач` поверх того же SQLite торгового ядра. Fake-площадка доставляет заранее заданные события через очередь; fake-выдача возвращает настроенный результат и не выполняет IO. Inbox хранит только source, event ID/type, idempotency key и order ID; он не сохраняет исходный API payload.
 
-Тестовый магазин вызывает тот же SQLite-модуль торгового ядра, что и будущая оркестрация. Fake-площадка доставляет заранее заданные события в durable inbox; fake-выдача возвращает настроенный результат и не выполняет IO; fake-поставщик предоставляет только нормализованный каталог без метода закупки или импорта в склад. `payment_pending` и `paid` — синтетические события площадки: отдельный платёжный шлюз и закупочный API не подключены. Inbox хранит только source, event ID/type, idempotency key и order ID; он не сохраняет исходный API payload.
+Тестовый магазин вызывает тот же SQLite-модуль торгового ядра, что и будущая оркестрация. Fake-площадка доставляет события в durable inbox; fake-выдача возвращает настроенный результат и не выполняет IO; fake-поставщик предоставляет нормализованный каталог без метода закупки или импорта в склад. `ЛокальныйПлатёжныйШлюз` в `tests/fakes/local_shop.py` генерирует только синтетические `payment_pending`, `paid` и `payment_failed`; он проверяет идемпотентность, конфликтующие повторы, сумму/валюту и взаимоисключающие terminal-исходы, не обращаясь к внешним системам. Отказ платежа не создаёт operational order и резерв, новая попытка может завершиться успешной оплатой. Настоящий платёжный шлюз и закупочный API не подключены. Inbox хранит только source, event ID/type, idempotency key и order ID; исходный API payload не сохраняется.
 
 ## Безопасная проверка восстановления
 
@@ -327,6 +343,9 @@ SQLite торгового ядра изолирован и не подключё
 - Compileall, целевой pyflakes и `git diff --check` прошли.
 - Проверки используют локальные данные; сетевые запросы и закупки не выполнялись.
 
+## Восстановление полностью потерянного callback Playerok
+
+`tests/test_playerok_monitor.py::test_initial_sync_recovers_fully_missed_callback_across_pages_idempotently` воспроизводит потерянный webhook без его предварительной локальной записи: fake API возвращает валидные страницы, сделка `PAID` находится на второй странице, фактический `handle_playerok_event` записывает legacy ledger и durable inbox, consumer сохраняет только read-only core snapshot. Второй полный обход дедуплицируется; тест отдельно проверяет отсутствие резерва и выдачи. Используются временные файлы и mocks, внешние действия не выполняются. На актуальной ветке профиль Playerok/inbox/SQLite: **206 passed**, полный Python 3.12 набор: **2236 passed, 2 skipped**. На commit `cf35db7` GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли.
 ## FunPay cold-start terminal status regression
 
 Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py tests/test_funpay_ledger_fail_closed.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, любой ненулевой объект `reservation` блокирует очистку даже при пустом/неверном значении, а сохранённый резерв продолжает блокировать запуск. Отсутствующее поле и явный `null` допускаются только с терминальным статусом.

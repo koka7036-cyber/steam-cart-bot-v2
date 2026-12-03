@@ -36,9 +36,13 @@ class СводкаОчереди:
     отложено: int
     обрабатывается: int
     ручная_проверка: int
+    завершено: int = 0
 
     def __post_init__(self) -> None:
-        for value in (self.готово, self.отложено, self.обрабатывается, self.ручная_проверка):
+        for value in (
+            self.готово, self.отложено, self.обрабатывается,
+            self.ручная_проверка, self.завершено,
+        ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError("счётчики очереди должны быть неотрицательными целыми")
 

@@ -63,3 +63,22 @@ def test_funpay_dashboard_renderer_escapes_fields_and_distinguishes_unknown_stoc
     assert "Доступно полных сетов в кэше: <b>неизвестно</b>" in text
     assert "&lt;chat&gt;" in text
     assert "&lt;secret-free error&gt;" in text
+
+
+def test_funpay_dashboard_renderer_does_not_interpolate_untrusted_counters():
+    renderer = getattr(order_service, "панель_funpay", None)
+    text = renderer({
+        "online": True,
+        "orders": "<b>999</b>",
+        "pending": True,
+        "reserved": -1,
+        "review": 1.5,
+        "offers_sent": "0",
+        "offers_pending_confirmation": 2,
+        "completed": 3,
+        "cancelled": 4,
+    })
+
+    assert "<b>999</b>" not in text
+    assert "<b>неизвестно</b>" in text
+    assert "<b>2</b>" in text

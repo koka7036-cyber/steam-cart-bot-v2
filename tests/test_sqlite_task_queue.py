@@ -122,9 +122,15 @@ def test_queue_read_only_summary_counts_states_without_exposing_event_data(tmp_p
     assert queue.отправить_на_проверку(queued) is True
     queue.поставить(task("processing", source="FunPay"))
     queue.забрать()
+    queue.поставить(task("done", source="FunPay"))
+    completed, = queue.забрать()
+    assert queue.завершить(completed)
     other = SQLiteОчередьЗадач(store, namespace="Playerok")
     other.поставить(task("other-source", source="Playerok"))
 
     summary = queue.сводка()
-    assert summary == {"готово": 0, "отложено": 1, "обрабатывается": 1, "ручная_проверка": 2}
-    assert set(summary) == {"готово", "отложено", "обрабатывается", "ручная_проверка"}
+    assert summary == {
+        "готово": 0, "отложено": 1, "обрабатывается": 1,
+        "ручная_проверка": 2, "завершено": 1,
+    }
+    assert set(summary) == {"готово", "отложено", "обрабатывается", "ручная_проверка", "завершено"}

@@ -264,18 +264,18 @@ def test_status_command_reports_existing_playerok_queue_without_opening_store(mo
     class Store:
         def сводка_очереди(self, source):
             assert source == "Playerok"
-            return {"готово": 1, "отложено": 2, "обрабатывается": 0, "ручная_проверка": 3}
+            return {"готово": 1, "отложено": 2, "обрабатывается": 0, "ручная_проверка": 3, "завершено": 5}
         принять_событие = забрать_события = продлить_аренду = завершить_событие = lambda *a, **k: None
         отложить_событие = отправить_событие_на_проверку = восстановить_прерванные_события = lambda *a, **k: None
 
     monkeypatch.setattr(bot, "_playerok_core_store", Store())
     bot.status_cmd(_message("/status"))
-    assert "готово 1, отложено 2, обрабатывается 0, ручная проверка 3" in outputs[-1]
+    assert "готово 1, отложено 2, обрабатывается 0, ручная проверка 3, завершено 5" in outputs[-1]
     assert "event" not in outputs[-1]
 
 
 def test_shared_status_snapshot_includes_queue_counts_only_from_existing_core_store(monkeypatch):
-    counts = {"готово": 2, "отложено": 1, "обрабатывается": 3, "ручная_проверка": 4}
+    counts = {"готово": 2, "отложено": 1, "обрабатывается": 3, "ручная_проверка": 4, "завершено": 5}
     store = SimpleNamespace(сводка_очереди=lambda source: counts)
     for method in (
         "принять_событие", "забрать_события", "продлить_аренду", "завершить_событие",

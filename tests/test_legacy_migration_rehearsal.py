@@ -221,9 +221,17 @@ def test_явное_сохранение_публикует_проверенну
     assert len(report.sqlite_sha256) == 64
     with sqlite3.connect(destination) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         assert connection.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM inventory_units").fetchone()[0] == 2
         assert connection.execute("SELECT COUNT(*) FROM reservations").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM reservation_units").fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM inventory_units WHERE state = 'reserved'"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM inventory_units WHERE state = 'available'"
+        ).fetchone()[0] == 1
     assert (orders, inventory, mapping) == original
 
 

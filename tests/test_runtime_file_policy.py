@@ -33,6 +33,7 @@ def test_runtime_data_names_are_ignored_by_git():
     names = (
         ".github_token.dpapi",
         "funpay_pending_inputs.json",
+        "playerok_orders.pending-events.json",
         "funpay_orders.json.backup_20261129_120000_000001.json",
         "requirements.installed.txt",
         "auto_update_commit.txt",

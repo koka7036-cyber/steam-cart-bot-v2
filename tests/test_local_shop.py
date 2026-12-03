@@ -8,6 +8,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, С
 from tests.fakes.local_shop import (
     ЛокальнаяВыдача,
     ЛокальныйМагазин,
+    ЛокальныйПлатёжныйШлюз,
     ЛокальнаяПлощадка,
     СобытиеЗаказа,
 )
@@ -66,6 +67,83 @@ def test_payment_pending_does_not_reserve_and_later_paid_event_delivers(tmp_path
     assert store.получить_заказ("FakeMarket", "payment-flow") is not None
     assert store.свободные_единицы("steam-set") == ()
     assert delivery.вызовы == 1
+
+
+def test_fake_payment_gateway_emits_idempotent_payment_lifecycle(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "fake-payment.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    gateway = ЛокальныйПлатёжныйШлюз()
+    order = событие("gateway-flow", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ).заказ
+
+    pending = gateway.создать_платёж(order, "payment-1", "12.50", "RUB")
+    assert gateway.создать_платёж(order, "payment-1", "12.50", "RUB") == pending
+    market.добавить(pending)
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+    assert delivery.вызовы == 0
+
+    paid = gateway.подтвердить_оплату("payment-1")
+    assert gateway.подтвердить_оплату("payment-1") == paid
+    market.добавить(paid)
+    assert shop.обработать_следующее() == "delivered"
+    market.повторить(paid)
+    assert shop.обработать_следующее() == "повтор_игнорирован"
+    assert delivery.вызовы == 1
+
+
+def test_fake_payment_decline_keeps_order_retryable_without_reserving(tmp_path):
+    store, market, delivery, shop = магазин(tmp_path / "fake-payment-decline.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    gateway = ЛокальныйПлатёжныйШлюз()
+    order = событие("payment-retry", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ).заказ
+
+    market.добавить(gateway.создать_платёж(order, "payment-declined", "5.00", "RUB"))
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    market.добавить(gateway.отклонить_оплату("payment-declined"))
+    assert shop.обработать_следующее() == "оплата_не_прошла"
+    assert store.получить_заказ("FakeMarket", "payment-retry") is None
+    assert store.свободные_единицы("steam-set") == ("fake-asset",)
+    assert delivery.вызовы == 0
+
+    market.добавить(gateway.создать_платёж(order, "payment-retry-2", "5.00", "RUB"))
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    market.добавить(gateway.подтвердить_оплату("payment-retry-2"))
+    assert shop.обработать_следующее() == "delivered"
+    assert delivery.вызовы == 1
+
+
+def test_fake_payment_gateway_rejects_conflicting_replay_and_terminal_reversal():
+    gateway = ЛокальныйПлатёжныйШлюз()
+    order = событие("payment-conflict", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ).заказ
+    gateway.создать_платёж(order, "payment-1", "12.50", "RUB")
+
+    with pytest.raises(ValueError, match="не совпадает"):
+        gateway.создать_платёж(order, "payment-1", "13.00", "RUB")
+
+    gateway.отклонить_оплату("payment-1")
+    with pytest.raises(ValueError, match="завершён"):
+        gateway.подтвердить_оплату("payment-1")
+
+
+@pytest.mark.parametrize("amount", [True, 0, -1, 1.5, "NaN", "Infinity", "bad"])
+def test_fake_payment_gateway_rejects_invalid_amount(amount):
+    gateway = ЛокальныйПлатёжныйШлюз()
+    order = событие("invalid-payment-amount", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ).заказ
+
+    with pytest.raises(ValueError, match="Сумма"):
+        gateway.создать_платёж(order, "payment-amount", amount, "RUB")
+
+
+def test_fake_payment_gateway_validates_unknown_payment_and_currency():
+    gateway = ЛокальныйПлатёжныйШлюз()
+    order = событие("invalid-payment-currency", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ).заказ
+
+    with pytest.raises(ValueError, match="Валюта"):
+        gateway.создать_платёж(order, "payment-currency", "1.00", "rub")
+    with pytest.raises(ValueError, match="не найден"):
+        gateway.подтвердить_оплату("payment-missing")
+    with pytest.raises(ValueError, match="некорректно"):
+        gateway.отклонить_оплату([])
 
 
 def test_payment_pending_for_paid_order_goes_to_manual_review(tmp_path):

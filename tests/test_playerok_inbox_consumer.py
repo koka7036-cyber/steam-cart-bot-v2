@@ -62,6 +62,41 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
     ) is False
 
 
+def test_consumer_accepts_identity_digest_with_redacted_listing_and_quantity(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    })
+    assert event is not None
+    assert "listing-1" not in repr(event)
+    store.принять_событие(event)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.ручная_проверка) == (1, 1, 0)
+
+
+def test_consumer_rejects_digest_not_bound_to_ledger_identity(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    })
+    assert event is not None
+    forged = ТорговоеСобытие(
+        event.источник, "a" * 64, event.тип, "Playerok:" + "a" * 64, event.заказ_id,
+    )
+    store.принять_событие(forged)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+
+    result = consumer.обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+
+
 def test_consumer_reconciles_initial_sync_as_snapshot_without_operational_order(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     store.добавить_единицы("cards-1", ["asset-synthetic"])
@@ -187,6 +222,25 @@ def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
     assert store.забрать_события(1)[0].заказ_id == "deal-1"
 
 
+def test_consumer_defers_entire_claimed_batch_after_unexpected_loader_error(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store, "deal-1")
+    _queue(store, "deal-2")
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=lambda: (_ for _ in ()).throw(RuntimeError("temporary reader error")),
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    result = consumer.обработать(2)
+
+    assert (result.проверено, result.завершено, result.отложено) == (2, 0, 2)
+    assert {event.заказ_id for event in store.забрать_события(2)} == {"deal-1", "deal-2"}
+
+
 def test_consumer_defers_inbox_event_on_snapshot_identity_conflict(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)
@@ -226,6 +280,34 @@ def test_consumer_recovers_expired_playerok_claims_before_reconciliation(tmp_pat
 
     assert (result.проверено, result.завершено, result.отложено) == (1, 1, 0)
     assert store.забрать_события(1, источник="Playerok") == ()
+
+
+def test_stale_claim_cannot_write_playerok_snapshot_after_lease_expires(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3", clock=lambda: now[0])
+    _queue(store)
+
+    def load_ledger():
+        now[0] = 161.0
+        return {"orders": {"deal-1": _record()}}
+
+    consumer = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=load_ledger,
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.отложено) == (1, 0, 1)
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+    now[0] = 162.0
+    retry = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    assert (retry.проверено, retry.завершено) == (1, 1)
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is not None
 
 
 def test_playerok_sent_then_confirmed_advances_snapshot_through_real_lifecycle(tmp_path):
