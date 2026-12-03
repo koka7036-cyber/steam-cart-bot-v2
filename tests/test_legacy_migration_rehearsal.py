@@ -216,6 +216,46 @@ def test_ошибка_восстановления_резервной_копии
     assert list(tmp_path.iterdir()) == []
 
 
+def test_восстановление_сверяет_содержимое_а_не_только_целостность(tmp_path, monkeypatch):
+    import services.legacy_migration_rehearsal as rehearsal
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+    настоящий_connect = rehearsal.sqlite3.connect
+    source_path = tmp_path / "source.sqlite3"
+    restored_path = tmp_path / "restored.sqlite3"
+    store = SQLiteТорговоеХранилище(source_path)
+    store.добавить_единицы("product", ("available-unit",))
+
+    class ПодменаИсточник:
+        def __init__(self, connection, source_path):
+            self._connection = connection
+            self._source_path = source_path
+
+        def backup(self, destination, *args, **kwargs):
+            результат = self._connection.backup(destination, *args, **kwargs)
+            with настоящий_connect(self._source_path) as source:
+                source.execute("DELETE FROM inventory_units WHERE state = 'available'")
+            return результат
+
+        def __getattr__(self, name):
+            return getattr(self._connection, name)
+
+    def connect(database, *args, **kwargs):
+        connection = настоящий_connect(database, *args, **kwargs)
+        if os.fspath(database) == os.fspath(source_path):
+            return ПодменаИсточник(connection, source_path)
+        return connection
+
+    monkeypatch.setattr(rehearsal.sqlite3, "connect", connect)
+
+    assert rehearsal._проверить_восстановление(source_path, restored_path) is False
+    with настоящий_connect(restored_path) as restored:
+        assert restored.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert restored.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (1,)
+    with настоящий_connect(source_path) as source:
+        assert source.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
+
+
 def test_cli_репетиции_читает_явную_карту_и_не_раскрывает_пути(tmp_path, monkeypatch, capsys):
     from scripts.audit_legacy_migration import main
 

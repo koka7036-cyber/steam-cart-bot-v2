@@ -605,3 +605,6 @@ py -3.12 -m pytest -q tests/test_financial_preview.py tests/test_financial_analy
 ## Зашифрованная резервная копия keyring поставщика
 
 `py -3.12 -m pytest -q tests/test_supplier_keyring_backup.py tests/test_manage_supplier_keyring_backup.py tests/test_supplier_delivery_vault.py` проверяет шифрование/расшифрование, некорректный архив, неверную фразу, CLI и восстановление через fake Credential Manager. Тесты не читают и не записывают реальный Windows Credential Manager.
+## Сверка содержимого восстановленной SQLite при migration rehearsal
+
+`py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py` включает сценарий: после создания backup изолированный источник меняется, restored SQLite остаётся структурно целой, но имеет другое число складских единиц. `_проверить_восстановление` должен вернуть отказ по полной сверке строк. Работа идёт только на временных базах.
