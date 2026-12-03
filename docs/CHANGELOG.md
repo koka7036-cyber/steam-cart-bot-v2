@@ -488,4 +488,4 @@
 
 - Сквозной fake-тест проверяет, что read-only многостраничная сверка находит `PAID` сделку, callback которой вообще не поступил, и проводит её через реальный `handle_playerok_event`, ledger, durable inbox и read-only core snapshot.
 - Повторная сверка не создаёт дубликат события, snapshot, резерв или выдачу. Профиль Playerok/inbox/SQLite: **206 passed**; полный Python 3.12 набор: **2236 passed, 2 skipped**.
-- Откат — удалить новый тест и разделы документации. Реальные сделки, API, runtime и `main` не затрагивались.
+- Откат — удалить новый тест и разделы документации. Для коммита `cf35db7` GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review завершились успешно. Реальные сделки, API, runtime и `main` не затрагивались.

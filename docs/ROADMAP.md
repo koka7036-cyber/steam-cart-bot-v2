@@ -626,4 +626,4 @@ Steam Cards остаются первым практическим направ�
 
 ## Обновление 2026-12-03 — покрыть полную потерю callback Playerok
 
-Сквозной fake-сценарий подтверждает, что сделка `PAID`, callback которой не был доставлен, находится через read-only многостраничную сверку, записывается в legacy ledger и durable inbox, затем отражается в core snapshot без резерва или выдачи. Повторный обход идемпотентен. Профиль — **206 passed**, полный Python 3.12 набор — **2236 passed, 2 skipped**. Внешняя стабильность API snapshot между страницами остаётся неподтверждённой.
+Сквозной fake-сценарий подтверждает, что сделка `PAID`, callback которой не был доставлен, находится через read-only многостраничную сверку, записывается в legacy ledger и durable inbox, затем отражается в core snapshot без резерва или выдачи. Повторный обход идемпотентен. Профиль — **206 passed**, полный Python 3.12 набор — **2236 passed, 2 skipped**. GitHub Actions на commit `cf35db7` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Внешняя стабильность API snapshot между страницами остаётся неподтверждённой.
