@@ -10,7 +10,9 @@
 
 В среде проверки установлены `Microsoft.NETCore.App 11.0.0` и `Microsoft.AspNetCore.App 11.0.0`. Журнал подтверждает, что ASF V7.0.0.11 распознаёт `.NET 11.0.0`, проходит инициализацию конфигурации и базы, затем завершается с кодом 1 на этапе `InitPlugins`. Последние попытки указывают на `ASFFreeGames 1.9.0.0` и `ReflectionTypeLoadException`/`TypeLoadException`; более ранние строки упоминают `ASFEnhance 2.3.15.2`.
 
-При проверке файлов текущий `ASFEnhance.dll` имел версию `3.0.0.4`; официальный релиз этой версии указывает ASF `7.0.0.x` ([релиз ASFEnhance 3.0.0.4](https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.4)). `ASFFreeGames.dll` имел версию `1.9.0.0`; его тег исходного кода ссылается на ASF `6.1.3.3` и указывает `net9.0` ([официальный `.gitmodules`](https://github.com/maxisoft/ASFFreeGames/blob/v1.9.0/.gitmodules), [проект плагина](https://github.com/maxisoft/ASFFreeGames/blob/v1.9.0/ASFFreeGames/ASFFreeGames.csproj)). Это согласуется с наблюдаемой ошибкой загрузки в ASF 7. Установленный `ASFAchievementManager 1.1.0.0` собран из исходника, чей `.gitmodules` указывает ASF `6.3.2.3` ([официальный `.gitmodules`](https://github.com/CatPoweredPlugins/ASFAchievementManager/blob/1.1.0.0/.gitmodules)); этот плагин в предоставленном журнале как источник сбоя не назван, поэтому его фактическая ошибка не подтверждена. Точный отсутствующий тип из журнала установить нельзя.
+ASF V7.0.0.11 опубликован 29 ноября 2026 года; официальный changelog прямо объявляет breaking change: существующие плагины должны быть адаптированы к новым API-сигнатурам. В частности, изменены сигнатуры async-методов, интерфейсы команд/Trade Offer и часть enum ([официальный релиз ASF V7.0.0.11](https://github.com/JustArchiNET/ArchiSteamFarm/releases/tag/7.0.0.11)). По официальным GitHub Releases на 4 декабря 2026 года последняя версия ASFFreeGames — v1.9.0 от 6 марта 2025 года ([релизы ASFFreeGames](https://github.com/maxisoft/ASFFreeGames/releases)); она предшествует ASF V7, таргетирует `net9.0` и ссылается на ASF 6.1.3.3. Это делает несовместимость `ASFFreeGames 1.9.0.0` с ASF V7 наиболее вероятной причиной последнего сбоя `TypeLoadException`, но без имени отсутствующего типа из журнала это не окончательное доказательство. Нового официального V7-релиза ASFFreeGames при проверке не найдено.
+
+Установленный `ASFAchievementManager 1.1.0.0` ссылается на ASF 6.3.2.3; официальный последний релиз этой серии опубликован 10 февраля 2026 года, до ASF V7 ([релизы ASFAchievementManager](https://github.com/CatPoweredPlugins/ASFAchievementManager/releases), [официальный `.gitmodules` версии 1.1.0.0](https://github.com/CatPoweredPlugins/ASFAchievementManager/blob/1.1.0.0/.gitmodules)). Совместимость с ASF V7 не подтверждена, но этот плагин в предоставленном журнале как источник сбоя не назван. Текущий `ASFEnhance.dll` имел версию `3.0.0.4`; официальный релиз этой версии указывает ASF `7.0.0.x` ([релиз ASFEnhance 3.0.0.4](https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.4)).
 
 Вывод: отсутствие .NET 11 не объясняет наблюдаемое завершение; установленный ASF запускает runtime и падает при инициализации плагинов. На момент проверки процесс ASF не работал. ASF, DLL плагинов, конфигурация, авторизация и автозапуск не менялись; ASF повторно не запускался.
 
@@ -33,10 +35,6 @@ ASF не является бизнес-ядром проекта. Бизнес-�
 - подтверждение создания Trade Offer через ASF;
 - запуск ASF через `start.bat`;
 - обнаружение `ArchiSteamFarm.exe` по настройке `CARD_BOT_ASF_DIR` или сохранённому пути.
-
-## Требование к .NET в рабочей среде
-
-По подтверждению владельца, установленная у него обновлённая версия ASF требует .NET 11.0. При диагностике в системе уже обнаруживались `Microsoft.NETCore.App 11.0.0` и `Microsoft.AspNetCore.App 11.0.0`; наличие runtime само по себе не подтверждает совместимость ASF-плагинов. Перед обновлением или устранением ошибок сначала проверять требование конкретной установленной версии ASF и совместимость каждого плагина. Не менять установку ASF и не запускать её автоматически.
 
 ## Техническая граница
 
