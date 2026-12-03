@@ -30,6 +30,7 @@ def test_help_lists_core_safe_commands():
     assert "/replenishment_preview" in text
     assert "/supplier_compare" in text
     assert "/purchase_preview" in text
+    assert "/pricing_scenario" in text
     assert "/automation_status" in text
     assert "/fpreceiver" in text
     assert "Фоновые предупреждения показывают локальный каталог" in text

@@ -12,7 +12,7 @@ import string
 import tempfile
 import threading
 import uuid
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import urllib.parse
 import requests
 import rsa
@@ -4214,9 +4214,10 @@ def build_admin_keyboard():
         markup.add("📦 Сравнить поставщиков", "📦 Каталог поставщика")
         markup.add("🛒 Предпросмотр закупки")
         markup.add("📏 Пороги склада", "🔁 Предпросмотр пополнения")
-        markup.add("💰 Предпросмотр цен", "📈 Анализ спроса")
-        markup.add("📊 Рынок", "💼 Финансы")
-        markup.add("🧩 Модули", "🧠 ИИ-консультант")
+        markup.add("💰 Предпросмотр цен", "💹 Сценарий цены")
+        markup.add("📈 Анализ спроса", "📊 Рынок")
+        markup.add("💼 Финансы", "🧩 Модули")
+        markup.add("🧠 ИИ-консультант")
         markup.add("🛑 Автоматизация")
         markup.add("❓ Помощь", ADMIN_BACK_MENU)
     elif section == "settings":
@@ -4837,6 +4838,123 @@ def pricing_dry_run_cmd(message):
     except (TypeError, ValueError, ArithmeticError):
         text = "⚠️ Расчёт заблокирован: проверь числа, комиссию и маржу (0–<1)."
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["pricing_scenario"])
+def pricing_scenario_cmd(message):
+    """Показать локальный рыночный ценовой сценарий без записи и внешних вызовов."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    if (
+        not message.chat or message.chat.type != "private"
+        or message.chat.id != db.get("admin_id")
+        or not message.from_user or message.from_user.id != db.get("admin_id")
+    ):
+        return
+
+    parts = (getattr(message, "text", "") or "").split()
+    usage = (
+        "Формат: /pricing_scenario safe|competitive маржа комиссия_продажи "
+        "комиссия_поставщика_суммой_в_валюте_товара максимум_изменения_процентов [лимит_товаров_1–10]. "
+        "Пример: /pricing_scenario safe 0.15 0.05 0.25 20 5. Доли вводятся от 0 до <1."
+    )
+    if len(parts) not in {6, 7}:
+        bot.send_message(message.chat.id, usage, reply_markup=build_admin_keyboard())
+        return
+
+    mode_aliases = {"safe": "safe", "competitive": "competitive", "безопасный": "safe", "конкурентный": "competitive"}
+    mode = mode_aliases.get(parts[1].casefold())
+    number_pattern = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z")
+    try:
+        if mode is None:
+            raise ValueError
+        values = parts[2:6]
+        if any(len(value) > 64 or not number_pattern.fullmatch(value) for value in values):
+            raise ValueError
+        margin, sale_fee, supplier_fee, max_change = (Decimal(value) for value in values)
+        if (
+            any(not value.is_finite() or value < 0 for value in (margin, sale_fee, supplier_fee, max_change))
+            or margin >= 1 or sale_fee >= 1 or margin + sale_fee >= 1 or max_change > 100
+        ):
+            raise ValueError
+        raw_limit = parts[6] if len(parts) == 7 else "5"
+        if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 2:
+            raise ValueError
+        limit = int(raw_limit)
+        if not 1 <= limit <= 10:
+            raise ValueError
+        with catalog_lock:
+            products = load_catalog(PRODUCTS_FILE)
+        payload = build_pricing_dashboard_snapshot(
+            products,
+            MARKET_HISTORY_FILE,
+            mode=mode,
+            margin=parts[2],
+            sale_fee=parts[3],
+            supplier_fee=parts[4],
+            max_change_percent=parts[5],
+            limit=limit,
+        )
+        mode_label = "безопасный" if mode == "safe" else "конкурентный"
+        lines = [
+            "💹 <b>Сценарий цены — DRY RUN</b>",
+            f"Режим: {mode_label}; маржа: {html.escape(parts[2])}; комиссия продажи: {html.escape(parts[3])}; "
+            f"комиссия поставщика: {html.escape(parts[4])} на товар; предел изменения: {html.escape(parts[5])}%.",
+        ]
+        rows = payload.get("товары")
+        if not isinstance(rows, (tuple, list)):
+            raise ValueError
+        if not rows:
+            lines.append("В локальном каталоге нет товаров для расчёта.")
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError
+            name = html.escape(str(row.get("название", ""))[:64])
+            product_id = html.escape(str(row.get("товар_id", ""))[:64])
+            currency = html.escape(str(row.get("валюта", ""))[:12])
+            current_price = html.escape(str(row.get("цена_сейчас") or "—")[:32])
+            proposed_price = row.get("предложенная_цена")
+            proposal_text = "остановлено" if proposed_price is None else html.escape(str(proposed_price)[:32])
+            profit = row.get("прибыль_после_комиссии")
+            profit_text = "—" if profit is None else html.escape(str(profit)[:32])
+            status = "предложение (нужна ручная проверка)" if row.get("статус") == "dry_run" else "остановлено"
+            market_summary = ""
+            if mode == "competitive":
+                market_price = row.get("минимум_рынка")
+                market_currency = html.escape(str(row.get("валюта_рынка") or currency)[:12])
+                market_text = "нет точного снимка" if market_price is None else f"{html.escape(str(market_price)[:32])} {market_currency}"
+                market_time = row.get("снимок_utc")
+                market_summary = f"; минимум рынка: {market_text}"
+                if market_time:
+                    market_summary += f" ({html.escape(str(market_time)[:24])})"
+            lines.append(
+                f"• <b>{name}</b> <code>{product_id}</code>: {current_price} {currency} → "
+                f"{proposal_text} {currency}; прибыль после комиссии: {profit_text}; {status}{market_summary}."
+            )
+            if row.get("статус") != "dry_run":
+                reason = html.escape(str(row.get("причина", "Расчёт остановлен."))[:128])
+                lines.append(f"  Причина: {reason}")
+        if payload.get("обрезано"):
+            lines.append("Показана только часть товаров по заданному лимиту.")
+        lines.append("Источник: локальный каталог и сохранённый снимок рынка; снимок может устареть. Цены, лоты и данные не изменялись.")
+        footer = lines.pop()
+        report_lines = lines
+        for line in ("", footer):
+            if len("\n".join((*report_lines, line))) > 3500:
+                break
+            report_lines.append(line)
+        if report_lines[-1] != footer:
+            marker = "… список сокращён по ограничению Telegram."
+            while report_lines and len("\n".join((*report_lines, marker, footer))) > 3500:
+                report_lines.pop()
+            report_lines.extend((marker, footer))
+        report = "\n".join(report_lines)
+        bot.send_message(message.chat.id, report, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    except (OSError, InvalidOperation, TypeError, ValueError, ArithmeticError):
+        bot.send_message(
+            message.chat.id,
+            "⚠️ Параметры сценария некорректны либо локальный каталог/снимок рынка недоступен; изменения не внесены.",
+            reply_markup=build_admin_keyboard(),
+        )
 
 
 @bot.message_handler(commands=["supplier_catalog"])
@@ -7597,6 +7715,9 @@ def handle_all_messages(message):
             return
         if text == "💰 Предпросмотр цен":
             pricing_preview_cmd(message)
+            return
+        if text == "💹 Сценарий цены":
+            pricing_scenario_cmd(message)
             return
         section_buttons = {
             "📦 Склад и коды": "stock",

@@ -56,6 +56,16 @@ py -3.12 -m pytest -q tests/test_pricing_dashboard.py tests/test_pricing_model.p
 
 Проверяются сценарии комиссий и маржи, безопасный и конкурентный режимы, предел изменения цены, отсутствие либо другая валюта локального market snapshot, границы query-параметров, Bearer auth, allowlist DTO и русский DOM-контракт. Все торговые сведения создаются во временных файлах; источники цен, лоты и постоянные параметры не изменяются. Целевой профиль — **99 passed**; полный `py -3.12 -m pytest -q`: **2474 passed, 2 skipped**. Также проверены замыкание импортов Windows updater-манифеста, compileall, целевой pyflakes и `git diff --check`.
 
+## Сценарий ценообразования DRY RUN в Telegram
+
+```powershell
+py -3.12 -m pytest -q tests/test_pricing_scenario_command.py tests/test_admin_help.py tests/test_pricing_dashboard.py
+```
+
+Проверяются права администратора и приватный чат, русская кнопка и помощь, передача параметров в общий builder, оба режима, пределы чисел, отсутствие записи/аудита/внешних операций, безопасное HTML-форматирование и ограничение длины Telegram-сообщения. Используются только фиктивный каталог и подменённый локальный источник; реальные цены и площадки не затрагиваются.
+
+Целевой набор команды — **11 passed**; совместный Telegram/Web/market/pricing профиль — **113 passed**; полный набор Python 3.12 — **2485 passed, 2 skipped**. `compileall` и `git diff --check` прошли. Целевой pyflakes для новых модулей и тестов чист; `bot.py` имеет два известных предупреждения в ранее существовавших участках.
+
 ## Read-only список заказов Web Dashboard
 
 ```powershell
