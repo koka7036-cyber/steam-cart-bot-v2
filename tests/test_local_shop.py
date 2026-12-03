@@ -1,11 +1,16 @@
 """Автоматические сценарии полного локального fake-магазина без внешнего IO."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import time
 
 import pytest
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.sqlite_task_queue import SQLiteОчередьЗадач
-from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
+from services.manual_delivery_reconciliation import (
+    АдминистративнаяСверкаВыдачи,
+    КатегорияРучнойПроверки,
+)
+from services.trading_core import Выдача, Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
 from tests.fakes.local_shop import (
     ЛокальнаяВыдача,
     ЛокальныйМагазин,
@@ -25,6 +30,16 @@ from services.steam_asset_identity import (
 )
 from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
 from services.steam_session_registry import SteamSessionRegistry
+from services.steam_profile_trade_transport import SteamProfileTradeTransport
+from services.steam_trade_adapter import SteamTradeAdapter
+
+
+class _FakeSteamOfferResponse:
+    status_code = 200
+
+    @staticmethod
+    def json():
+        return {"tradeofferid": "9876543210"}
 
 
 def событие(
@@ -156,6 +171,176 @@ def test_fake_shop_routes_five_card_set_by_account_and_never_rereserves_after_re
     assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
     assert retried_routes == []
     assert restarted_store.проверить_целостность().здорово is True
+
+
+def test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once(tmp_path):
+    account_a = "76561198000000001"
+    account_b = "76561198000000002"
+    partial_a = ("101", "102", "103")
+    full_b = tuple(str(value) for value in range(201, 206))
+    database_path = tmp_path / "steam-profile-delivery.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    unit_ids = tuple(
+        сформировать_идентификатор_единицы(account, asset_id)
+        for account, assets in ((account_a, partial_a), (account_b, full_b))
+        for asset_id in assets
+    )
+    store.добавить_единицы("steam-set", unit_ids)
+    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    cookie_a = f"{account_a}||FAKE-A"
+    cookie_b = f"{account_b}||FAKE-B"
+    sessions.register(account_a, cookie_a)
+    sessions.register(account_b, cookie_b)
+
+    def cache(account, asset_ids):
+        snapshot = SteamAccountInventorySnapshot(
+            account,
+            tuple(
+                SteamInventoryCard(
+                    сформировать_идентификатор_единицы(account, asset_id),
+                    asset_id, "Игра", f"Карточка {asset_id}",
+                )
+                for asset_id in asset_ids
+            ),
+        )
+        return сформировать_кэш_инвентаря(snapshot, time.time())
+
+    account_caches = {
+        account_a: cache(account_a, partial_a),
+        account_b: cache(account_b, full_b),
+    }
+    product_map = {unit_id: "steam-set" for unit_id in unit_ids}
+    reservation_adapter = SteamInventoryReservationAdapter(store)
+    router = SteamAccountReservationRouter(reservation_adapter, sessions)
+    routes = []
+
+    def reserve_exact_units(order, reservation_id):
+        route = router.зарезервировать_наборы(
+            order,
+            reservation_id,
+            (account_a, account_b),
+            account_caches,
+            product_map,
+        )
+        routes.append(route)
+        return route.reservation
+
+    requests = []
+
+    def fake_post(url, **kwargs):
+        requests.append((url, kwargs))
+        return _FakeSteamOfferResponse()
+
+    class FakeSteamDelivery:
+        вызовы = 0
+
+        def выполнить(self, attempt):
+            self.вызовы += 1
+            route = routes[0]
+            assets = reservation_adapter.asset_ids_для_резерва_сессии(
+                route.reservation, sessions, route.steamid64,
+            )
+            session_id = "a" * 24
+            trade_offer = {
+                "newversion": True,
+                "version": 2,
+                "me": {
+                    "assets": [
+                        {"appid": 753, "contextid": "6", "amount": 1, "assetid": asset}
+                        for asset in assets
+                    ],
+                    "currency": [],
+                    "ready": False,
+                },
+                "them": {"assets": [], "currency": [], "ready": False},
+            }
+            response = SteamTradeAdapter(
+                SteamProfileTradeTransport(fake_post, sessions)
+            ).create_offer_for_account(
+                steamid64=route.steamid64,
+                data={
+                    "sessionid": session_id,
+                    "partner": "76561198000000123",
+                    "json_tradeoffer": json.dumps(trade_offer),
+                    "trade_offer_create_params": json.dumps({"trade_offer_access_token": "FAKE-TOKEN"}),
+                },
+                headers={"Referer": "https://steamcommunity.com/tradeoffer/new/?partner=123&token=FAKE-TOKEN"},
+            )
+            assert response.исход == "created"
+            store.привязать_внешнюю_ссылку(
+                attempt.идентификатор, "steam_trade_offer", response.offer_id,
+            )
+            # Offer creation is not proof of accepted delivery: quarantine the
+            # exact reserve until a read-only Steam status is checked.
+            return Выдача(
+                attempt.идентификатор,
+                attempt.заказ_id,
+                attempt.резерв_id,
+                attempt.ключ_идемпотентности,
+                СостояниеВыдачи.НЕИЗВЕСТНО,
+                "steam_trade_offer",
+                response.offer_id,
+            )
+
+    delivery = FakeSteamDelivery()
+    paid = событие("profile-bound-steam-offer")
+    market = ЛокальнаяПлощадка()
+    market.добавить(paid)
+    shop = ЛокальныйМагазин(
+        store, market, delivery,
+        резервировать_точные_единицы=reserve_exact_units,
+    )
+
+    assert shop.обработать_следующее() == "unknown"
+    assert routes[0].steamid64 == account_b
+    assert delivery.вызовы == 1
+    assert len(requests) == 1
+    url, request = requests[0]
+    assert url == "https://steamcommunity.com/tradeoffer/new/send"
+    assert request["cookies"] == {"sessionid": "a" * 24, "steamLoginSecure": cookie_b}
+    assert cookie_a not in str(request["cookies"])
+    sent_assets = tuple(
+        item["assetid"]
+        for item in json.loads(request["data"]["json_tradeoffer"])["me"]["assets"]
+    )
+    assert sent_assets == tuple(asset for asset in full_b)
+    saved_delivery = store.получить_выдачу_заказа("FakeMarket", paid.заказ.идентификатор)
+    assert saved_delivery.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert saved_delivery.внешняя_ссылка == "9876543210"
+    assert cookie_b.encode() not in database_path.read_bytes()
+
+    reconciliation = АдминистративнаяСверкаВыдачи(store, lambda actor: actor == 42)
+    assert reconciliation.сверить(
+        operator_id=42,
+        delivery_id=saved_delivery.идентификатор,
+        provider="steam_trade_offer",
+        reference="9876543210",
+        result=СостояниеВыдачи.ВЫПОЛНЕНА,
+        evidence_source=КатегорияРучнойПроверки.STEAM_HISTORY,
+    ) is True
+    assert store.получить_резерв_заказа("FakeMarket", paid.заказ.идентификатор).состояние.value == "consumed"
+    assert store.проверить_целостность().здорово is True
+
+    restarted_store = SQLiteТорговоеХранилище(database_path)
+    replay_market = ЛокальнаяПлощадка()
+    replay_market.добавить(paid)
+    retried_routes = []
+
+    def should_not_reserve_again(order, reservation_id):
+        retried_routes.append((order, reservation_id))
+        raise AssertionError("Повтор события не должен выбирать профиль или создавать резерв")
+
+    replay_delivery = FakeSteamDelivery()
+    replay_shop = ЛокальныйМагазин(
+        restarted_store,
+        replay_market,
+        replay_delivery,
+        резервировать_точные_единицы=should_not_reserve_again,
+    )
+    assert replay_shop.обработать_следующее() == "повтор_игнорирован"
+    assert retried_routes == []
+    assert replay_delivery.вызовы == 0
+    assert len(requests) == 1
 
 
 def test_payment_pending_does_not_reserve_and_later_paid_event_delivers(tmp_path):

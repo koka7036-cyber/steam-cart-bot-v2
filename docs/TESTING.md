@@ -6,6 +6,14 @@ py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_ste
 ```
 
 Проверяются привязка cookie к точному профилю, отказ при отсутствии/несовпадении профиля, проверка session ID, однократный запрос и безопасный `unknown` при таймауте. Используются только синтетические cookie и fake HTTP; runtime, живая Steam-сессия и реальные Trade Offers не вызываются.
+
+## Сквозной fake-путь Steam профиля через торговое ядро
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_shop.py::test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once
+```
+
+Проверяются выбор профиля с полным набором из пяти карточек, принадлежность всех зарезервированных asset ID и `steamLoginSecure` одному SteamID64, сохранение созданного fake offer в durable выдаче, ручная сверка до потребления единиц и replay после повтора события без нового POST. Тест использует временную SQLite и fake HTTP; реальные Steam/ASF, площадки и runtime не вызываются.
 ## Устранение повторного CI на интеграционной ветке
 
 `py -3.12 -m pytest -q tests/test_workflow_duplicate_ci.py` проверяет, что Python, Windows/PowerShell, Playerok smoke и CodeQL jobs пропускают PR-запуск, когда head PR — сама интеграционная ветка. Push-запуски интеграции и PR-проверки feature-веток сохраняются. Локально: **2 passed**; полная Python 3.12 регрессия — **2406 passed, 2 skipped**. После merge `2a5f378` Python checks и CodeQL прошли на push, а соответствующие jobs открытого PR #132 были `skipped` (Actions `47079284461`, `47079284370`, `47079294702`, `47079294818`).
