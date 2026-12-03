@@ -4,11 +4,8 @@ on:
   push:
     branches:
       - main
-      - "codex/**"
-      - "feature/**"
-      - "fix/**"
-      - "integration/**"
-      - "copilot/**"
+      - "codex/publish-local-changes-2026-11-30"
+      - telegram-controlled-windows-autostart
   pull_request:
     branches:
       - main
