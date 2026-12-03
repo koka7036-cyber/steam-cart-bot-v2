@@ -119,6 +119,51 @@ def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
     assert recovered.проверить_целостность().здорово is True
 
 
+def test_plugin_manager_state_survives_encrypted_backup_restore(tmp_path):
+    from hashlib import sha256
+
+    from plugin_manager import МенеджерМодулей
+    from plugin_registry import МанифестМодуля
+
+    runtime = tmp_path / "plugin-runtime"
+    runtime.mkdir()
+    database = runtime / "plugin_manager.sqlite3"
+    package = b"synthetic opaque plugin package"
+    manager = МенеджерМодулей(
+        database,
+        authorize=lambda actor, action, name: True,
+        verify_source=lambda item, content: True,
+    )
+    manifest = МанифестМодуля(
+        название="test-catalog",
+        версия="1.0.0",
+        автор_источник="synthetic-test-source",
+        контрольная_сумма=sha256(package).hexdigest(),
+        совместимая_версия_проекта=">=3.0",
+        лицензия="MIT (synthetic test claim)",
+    )
+    manager.установить(manifest, package, actor_id=7)
+
+    archive = tmp_path / "plugin-runtime.scbkp"
+    restored = tmp_path / "plugin-runtime-restored"
+    backup.create_backup(runtime, archive, PASSPHRASE)
+    backup.verify_backup(archive, PASSPHRASE)
+    backup.restore_backup(archive, restored, PASSPHRASE)
+
+    recovered = МенеджерМодулей(
+        restored / "plugin_manager.sqlite3",
+        authorize=lambda actor, action, name: True,
+        verify_source=lambda item, content: True,
+    )
+    modules = recovered.список()
+    assert modules[0]["название"] == "test-catalog"
+    assert modules[0]["версия"] == "1.0.0"
+    assert recovered._get_package("test-catalog", "1.0.0") == package
+    audit = recovered.аудит()
+    assert audit[0]["action"] == "установка"
+    assert audit[0]["actor_id"] == 7
+
+
 def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp_path):
     database_path = tmp_path / "active-trading.sqlite3"
     store = SQLiteТорговоеХранилище(database_path)
