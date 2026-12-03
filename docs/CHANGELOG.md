@@ -16,7 +16,7 @@
 
 - Сохранён read-only показ нормализованного состояния monitor в Telegram и Web Dashboard после объединения с текущими изменениями Plugin SDK.
 - Целевой профиль status/Telegram/Web — **90 passed**; полный Python 3.12 набор — **2365 passed, 2 skipped**; compileall и diff-check прошли.
-- Используются только in-memory состояние и тестовые подмены. GitHub Actions PR #236 на `7b1f34d` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Реальные API, продажи, выдача и `main` не затрагивались.
+- Используются только in-memory состояние и тестовые подмены. GitHub Actions PR #236 на `7b1f34d` и post-merge проверки интеграционного SHA `a70d5a9` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. PR #236 объединён в интеграционную ветку; `main` (`b544c53`), реальные API, продажи и выдача не затрагивались.
 
 ## 2026-12-03 — сохранять внешнюю ссылку выдачи в торговом ядре
 

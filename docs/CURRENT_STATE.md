@@ -357,7 +357,7 @@ Preflight принимает только явно переданную карт
 
 - Состояние слушателя показано в общей панели на базе последнего доступного in-memory snapshot; внешние запросы и секреты не затрагиваются.
 - На базе интеграции `974ca1c`: целевой профиль status/Telegram/Web — **90 passed**, полный Python 3.12 набор — **2365 passed, 2 skipped**. `compileall` и `git diff --check` прошли.
-- Проверка относится к PR #236 (`7b1f34d`): GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review завершились успешно. PR #179 пока остаётся открытым как исходный Draft; `main` не менялась.
+- PR #236 (`7b1f34d`) объединён в интеграцию как `a70d5a9`; GitHub показывает исходный PR #179 как merged. PR и post-merge Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли. `main` осталась на `b544c53`.
 
 ## Состояние слушателя Playerok в общей панели — 2026-12-02
 
