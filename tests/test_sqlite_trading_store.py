@@ -867,9 +867,11 @@ def test_manual_external_reconciliation_confirms_delivery_and_is_idempotent(tmp_
 
     reconciled = store.сверить_внешнюю_выдачу(
         attempt.идентификатор, "steam_trade_offer", "1234567001", СостояниеВыдачи.ВЫПОЛНЕНА,
+        operator_id=42, evidence_source="steam_history",
     )
     repeated = store.сверить_внешнюю_выдачу(
         attempt.идентификатор, "steam_trade_offer", "1234567001", СостояниеВыдачи.ВЫПОЛНЕНА,
+        operator_id=42, evidence_source="steam_history",
     )
 
     assert reconciled is True
@@ -901,6 +903,7 @@ def test_manual_external_reconciliation_failure_keeps_stock_locked(tmp_path):
 
     assert store.сверить_внешнюю_выдачу(
         attempt.идентификатор, "steam_trade_offer", "1234567002", СостояниеВыдачи.ОШИБКА,
+        operator_id=42, evidence_source="steam_history",
     ) is True
     retry, should_send = store.начать_выдачу(
         order, reserve.идентификатор, "delivery:manual-reconcile-failed",
@@ -937,7 +940,10 @@ def test_manual_external_reconciliation_rejects_mismatch_and_unresolved_states(
     store.восстановить_прерванные_выдачи()
 
     with pytest.raises((КонфликтРезервирования, ValueError)):
-        store.сверить_внешнюю_выдачу(attempt.идентификатор, provider, reference, state)
+        store.сверить_внешнюю_выдачу(
+            attempt.идентификатор, provider, reference, state,
+            operator_id=42, evidence_source="steam_history",
+        )
 
     assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.НЕИЗВЕСТНО
     assert store.получить_заказ(order.площадка, order.идентификатор).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
@@ -957,6 +963,7 @@ def test_manual_external_reconciliation_only_accepts_unknown_attempt(tmp_path):
     with pytest.raises(КонфликтРезервирования):
         store.сверить_внешнюю_выдачу(
             attempt.идентификатор, "steam_trade_offer", "1234567004", СостояниеВыдачи.ВЫПОЛНЕНА,
+            operator_id=42, evidence_source="steam_history",
         )
 
     assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
@@ -981,6 +988,7 @@ def test_manual_external_reconciliation_rolls_back_on_partial_unit_mismatch(tmp_
     with pytest.raises(ОшибкаТорговогоХранилища, match="физического резерва"):
         store.сверить_внешнюю_выдачу(
             attempt.идентификатор, "steam_trade_offer", "1234567005", СостояниеВыдачи.ВЫПОЛНЕНА,
+            operator_id=42, evidence_source="steam_history",
         )
 
     assert store.получить_выдачу(attempt.идентификатор).состояние is СостояниеВыдачи.НЕИЗВЕСТНО

@@ -13,6 +13,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Авторизованная ручная сверка неопределённой выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_manual_delivery_reconciliation.py tests/test_sqlite_trading_store.py
+```
+
+Проверяются разрешённый и посторонний оператор, отказ при некорректном ID, неизвестной категории или сбое checker, запись actor ID и фиксированной категории в audit JSON без внешней ссылки, а также сохранение резерва при подтверждённом отказе. Используются только временная SQLite и synthetic данные. Фасад не соединён с Telegram/runtime и не обращается к Steam, ASF или площадкам; категория аудита отмечает вид ручной проверки, но не доказывает её достоверность.
+
 ## Ручная сверка неопределённой выдачи
 
 ```powershell
