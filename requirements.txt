@@ -2,3 +2,4 @@ requests
 rsa
 pyTelegramBotAPI
 cryptography>=41.0
+keyring==25.7.0; sys_platform == "win32"

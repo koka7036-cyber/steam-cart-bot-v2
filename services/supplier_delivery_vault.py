@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import uuid
 from types import MappingProxyType
 from typing import Protocol
@@ -30,6 +31,10 @@ _МАКС_МАТЕРИАЛА = 256 * 1024
 _МАКС_ПАРТИИ = 2 * 1024 * 1024
 _МАКС_КОНФИГУРАЦИИ_KEYRING = 65_536
 _ПЕРЕМЕННАЯ_KEYRING = "STEAM_CART_SUPPLIER_VAULT_KEYRING"
+_ПЕРЕМЕННАЯ_ТЕКУЩЕГО_КЛЮЧА = "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID"
+_ПЕРЕМЕННАЯ_СПИСКА_КЛЮЧЕЙ = "STEAM_CART_SUPPLIER_VAULT_KEY_IDS"
+_ПРЕФИКС_WINDOWS_CREDENTIAL = "steam-cart-bot-supplier-vault-"
+_МАКС_ВЕРСИЙ_WINDOWS_KEYRING = 256
 _ИДЕНТИФИКАТОР_ПРОЦЕССА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
 
 
@@ -50,6 +55,39 @@ class ВнешнееКольцоКлючей:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "ключи", MappingProxyType(dict(self.ключи)))
+
+
+def _создать_keyring(current_key_id: object, encoded_keys: object) -> ВнешнееКольцоКлючей:
+    if (
+        not isinstance(current_key_id, str)
+        or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(current_key_id)
+        or not isinstance(encoded_keys, dict)
+        or not encoded_keys
+    ):
+        raise ОшибкаКонфигурацииКлючей("Идентификаторы или количество ключей заданы некорректно")
+
+    keys: dict[str, bytes] = {}
+    for key_id, encoded_key in encoded_keys.items():
+        if (
+            not isinstance(key_id, str)
+            or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(key_id)
+            or not isinstance(encoded_key, str)
+        ):
+            raise ОшибкаКонфигурацииКлючей("Идентификатор или формат ключа задан некорректно")
+        try:
+            decoded_key = base64.b64decode(encoded_key, validate=True)
+        except (binascii.Error, ValueError):
+            raise ОшибкаКонфигурацииКлючей("Ключ должен быть задан стандартным Base64") from None
+        if (
+            len(decoded_key) != 32
+            or base64.b64encode(decoded_key).decode("ascii") != encoded_key
+        ):
+            raise ОшибкаКонфигурацииКлючей("Ключ должен быть каноническим Base64 ровно 32 байтов")
+        keys[key_id] = decoded_key
+
+    if current_key_id not in keys:
+        raise ОшибкаКонфигурацииКлючей("Активная версия ключа отсутствует в keyring")
+    return ВнешнееКольцоКлючей(keys, current_key_id)
 
 
 def настройка_keyring_из_окружения(
@@ -83,38 +121,150 @@ def настройка_keyring_из_окружения(
 
     if not isinstance(config, dict) or set(config) != {"current_key_id", "keys"}:
         raise ОшибкаКонфигурацииКлючей("Структура конфигурации keyring задана некорректно")
-    current_key_id = config["current_key_id"]
-    encoded_keys = config["keys"]
+    return _создать_keyring(config["current_key_id"], config["keys"])
+
+
+def windows_credential_service_for_key(key_id: str) -> str:
+    """Вернуть непредсказуемое имя записи Windows Credential Manager для версии ключа."""
+    if not isinstance(key_id, str) or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(key_id):
+        raise ОшибкаКонфигурацииКлючей("Идентификатор версии ключа задан некорректно")
+    digest = hashlib.sha256(key_id.encode("utf-8")).hexdigest()
+    return f"{_ПРЕФИКС_WINDOWS_CREDENTIAL}{digest}"
+
+
+def добавить_новый_windows_ключ(key_id: str, encoded_key: str) -> None:
+    """Сохранить новую версию в Windows Credential Manager без перезаписи.
+
+    Функция не создаёт ключ и не вызывается автоматически; вызывающий слой
+    должен передать уже полученный Base64 ключ по защищённому каналу.
+    """
+    _создать_keyring(key_id, {key_id: encoded_key})
+    service = windows_credential_service_for_key(key_id)
+    backend = _создать_windows_credential_backend()
+    try:
+        existing_default = backend.get_credential(service, "")
+        existing_version = backend.get_credential(service, key_id)
+    except Exception:
+        raise ОшибкаКонфигурацииКлючей(
+            "Не удалось проверить существующую запись Windows Credential Manager"
+        ) from None
+    if existing_default is not None or existing_version is not None:
+        raise ОшибкаКонфигурацииКлючей(
+            "Запись для этой версии уже существует; перезапись запрещена"
+        )
+
+    try:
+        backend.persist = "local machine"
+        backend.set_password(service, key_id, encoded_key)
+        stored = backend.get_credential(service, key_id)
+    except Exception:
+        raise ОшибкаКонфигурацииКлючей(
+            "Не удалось сохранить версию ключа в Windows Credential Manager"
+        ) from None
+    if (
+        stored is None
+        or getattr(stored, "username", None) != key_id
+        or getattr(stored, "password", None) != encoded_key
+    ):
+        raise ОшибкаКонфигурацииКлючей(
+            "Windows Credential Manager не подтвердил сохранённую версию ключа"
+        )
+
+
+def запросить_и_добавить_windows_ключ(key_id: str) -> None:
+    """Спросить существующий Base64 ключ без эха и добавить новую версию."""
+    import getpass
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            encoded_key = getpass.getpass(
+                "Введите стандартный Base64 существующего ключа AES-256: "
+            )
+        except getpass.GetPassWarning:
+            raise ОшибкаКонфигурацииКлючей(
+                "Безопасный скрытый ввод ключа недоступен в этом терминале"
+            ) from None
+    _создать_keyring(key_id, {key_id: encoded_key})
+    добавить_новый_windows_ключ(key_id, encoded_key)
+
+
+def _создать_windows_credential_backend():
+    if sys.platform != "win32":
+        raise ОшибкаКонфигурацииКлючей("Системный keyring сейчас поддерживается только в Windows")
+    try:
+        from keyring.backends.Windows import WinVaultKeyring
+
+        backend = WinVaultKeyring()
+        if backend.priority <= 0:
+            raise RuntimeError
+    except Exception:
+        raise ОшибкаКонфигурацииКлючей(
+            "Не удалось безопасно подключить Windows Credential Manager"
+        ) from None
+    return backend
+
+
+def настройка_keyring_из_windows_credential_manager(
+    environment: Mapping[str, str] | None = None,
+) -> ВнешнееКольцоКлючей:
+    """Прочитать версии ключей из Windows Credential Manager по явному вызову.
+
+    Используется только явно заданный WinVault backend; автоматический выбор
+    стороннего или файлового keyring backend не выполняется.
+    """
+    if environment is None:
+        environment = os.environ
+    if not isinstance(environment, Mapping):
+        raise ОшибкаКонфигурацииКлючей("Окружение keyring задано некорректно")
+    current_key_id = environment.get(_ПЕРЕМЕННАЯ_ТЕКУЩЕГО_КЛЮЧА)
+    raw_key_ids = environment.get(_ПЕРЕМЕННАЯ_СПИСКА_КЛЮЧЕЙ)
+    if not isinstance(raw_key_ids, str) or not raw_key_ids:
+        raise ОшибкаКонфигурацииКлючей("Не задан список версий Windows keyring")
+    if len(raw_key_ids) > _МАКС_КОНФИГУРАЦИИ_KEYRING:
+        raise ОшибкаКонфигурацииКлючей("Список версий Windows keyring превышает допустимый размер")
+    try:
+        key_ids = json.loads(raw_key_ids)
+    except (ValueError, TypeError, RecursionError):
+        raise ОшибкаКонфигурацииКлючей("Список версий Windows keyring задан некорректно") from None
     if (
         not isinstance(current_key_id, str)
         or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(current_key_id)
-        or not isinstance(encoded_keys, dict)
-        or not encoded_keys
-    ):
-        raise ОшибкаКонфигурацииКлючей("Идентификаторы или количество ключей заданы некорректно")
-
-    keys: dict[str, bytes] = {}
-    for key_id, encoded_key in encoded_keys.items():
-        if (
+        or not isinstance(key_ids, list)
+        or not key_ids
+        or len(key_ids) > _МАКС_ВЕРСИЙ_WINDOWS_KEYRING
+        or any(
             not isinstance(key_id, str)
             or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(key_id)
-            or not isinstance(encoded_key, str)
-        ):
-            raise ОшибкаКонфигурацииКлючей("Идентификатор или формат ключа задан некорректно")
-        try:
-            decoded_key = base64.b64decode(encoded_key, validate=True)
-        except (binascii.Error, ValueError):
-            raise ОшибкаКонфигурацииКлючей("Ключ должен быть задан стандартным Base64") from None
-        if (
-            len(decoded_key) != 32
-            or base64.b64encode(decoded_key).decode("ascii") != encoded_key
-        ):
-            raise ОшибкаКонфигурацииКлючей("Ключ должен быть каноническим Base64 ровно 32 байтов")
-        keys[key_id] = decoded_key
+            for key_id in key_ids
+        )
+        or len(set(key_ids)) != len(key_ids)
+        or current_key_id not in key_ids
+    ):
+        raise ОшибкаКонфигурацииКлючей("Список или активная версия Windows keyring заданы некорректно")
 
-    if current_key_id not in keys:
-        raise ОшибкаКонфигурацииКлючей("Активная версия ключа отсутствует в keyring")
-    return ВнешнееКольцоКлючей(keys, current_key_id)
+    backend = _создать_windows_credential_backend()
+    encoded_keys: dict[str, str] = {}
+    for key_id in key_ids:
+        try:
+            credential = backend.get_credential(
+                windows_credential_service_for_key(key_id), key_id,
+            )
+        except Exception:
+            raise ОшибкаКонфигурацииКлючей(
+                "Не удалось прочитать версию ключа из Windows Credential Manager"
+            ) from None
+        if (
+            credential is None
+            or getattr(credential, "username", None) != key_id
+            or not isinstance(getattr(credential, "password", None), str)
+        ):
+            raise ОшибкаКонфигурацииКлючей(
+                "Версия ключа отсутствует или принадлежит другой записи Windows Credential Manager"
+            )
+        encoded_keys[key_id] = credential.password
+    return _создать_keyring(current_key_id, encoded_keys)
 
 
 class ДекодерПоставки(Protocol):
