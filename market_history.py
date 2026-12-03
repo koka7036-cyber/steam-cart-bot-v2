@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from pathlib import Path
 
 from market_model import ИсторияРынка, РыночноеПредложение, СнимокРынка, собрать_снимок_рынка
@@ -75,20 +75,27 @@ def _deserialize(raw: object) -> ЗаписьИсторииРынка:
     return ЗаписьИсторииРынка(_timestamp(raw.get("timestamp")), собрать_снимок_рынка(product, offers))
 
 
-def загрузить_записи_истории(путь: str | Path, товар: str) -> tuple[ЗаписьИсторииРынка, ...] | None:
+def загрузить_всю_историю_рынка(путь: str | Path) -> tuple[ЗаписьИсторииРынка, ...]:
+    """Загрузить ограниченный файл истории один раз для агрегированной read-only панели."""
     path = Path(путь)
     if not path.exists():
-        return None
+        return ()
     try:
         raw = _read_history_json(path)
         entries = raw.get("entries") if isinstance(raw, dict) else None
         if not isinstance(entries, list):
             raise ValueError("некорректная структура истории рынка")
-        decoded = [_deserialize(item) for item in entries]
-        filtered = tuple(item for item in decoded if item.snapshot.идентификатор_товара == товар.strip())
-        return filtered or None
+        return tuple(_deserialize(item) for item in entries)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError, InvalidOperation) as exc:
         raise ValueError("история рынка повреждена; запись остановлена") from exc
+
+
+def загрузить_записи_истории(путь: str | Path, товар: str) -> tuple[ЗаписьИсторииРынка, ...] | None:
+    filtered = tuple(
+        item for item in загрузить_всю_историю_рынка(путь)
+        if item.snapshot.идентификатор_товара == товар.strip()
+    )
+    return filtered or None
 
 
 def загрузить_историю(путь: str | Path, товар: str) -> ИсторияРынка | None:

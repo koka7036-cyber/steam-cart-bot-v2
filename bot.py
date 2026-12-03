@@ -1037,7 +1037,7 @@ from watchdog_status import build_watchdog_status
 from financial_preview import build_financial_preview, load_financial_records
 from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
-from market_preview import build_market_preview
+from market_preview import build_market_dashboard_snapshot, build_market_preview
 from plugin_preview import (
     build_installed_plugin_preview,
     build_plugin_preview,
@@ -7984,6 +7984,9 @@ def run_bot():
                 ),
                 поставщик_каталога=lambda: load_catalog(PRODUCTS_FILE),
                 поставщик_финансовых_записей=lambda: load_financial_records(FINANCIAL_RECORDS_FILE),
+                поставщик_рынка=lambda лимит: build_market_dashboard_snapshot(
+                    load_catalog(PRODUCTS_FILE), MARKET_HISTORY_FILE, limit=лимит
+                ),
             )
             if dashboard_server is not None:
                 dashboard_thread = запустить_в_потоке(dashboard_server)

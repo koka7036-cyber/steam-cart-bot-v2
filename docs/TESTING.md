@@ -40,6 +40,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Read-only рыночная сводка Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_market_preview.py tests/test_market_history.py tests/test_web_dashboard_status.py
+```
+
+Проверяются загрузка сохранённой истории, агрегирование и предел строк, отсутствие seller/offer ID в DTO, отказ сравнивать разные валюты, аутентификация, параметры лимита, allowlist полей, безопасный отказ provider и русский UI. Используются временные файлы и локальный HTTP-сервер; сетевой скан, реальные цены/лоты и рабочие данные не затрагиваются. Последний целевой результат: **65 passed**; полный `py -3.12 -m pytest -q`: **2454 passed, 2 skipped**. Compileall прошёл.
+
 ## Read-only список заказов Web Dashboard
 
 ```powershell

@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from market_history import ЗаписьИсторииРынка, сохранить_снимок
 from market_model import РыночноеПредложение, собрать_снимок_рынка
-from market_preview import build_market_preview
+from market_preview import build_market_dashboard_snapshot, build_market_preview
 from product_model import Product
 
 
@@ -126,3 +126,71 @@ def test_preview_timestamp_tracks_latest_snapshot_that_survives_filters(tmp_path
 
     assert "снимок 1970-01-01 00:01:40 UTC" in text
     assert "1970-01-01 00:03:20 UTC" not in text
+
+
+def test_dashboard_snapshot_uses_saved_market_data_without_exposing_offer_or_seller_ids(tmp_path):
+    path = tmp_path / "market.json"
+    previous = собрать_снимок_рынка("cards", [
+        РыночноеПредложение("FunPay", "private-old-offer", "cards", 10, "RUB", 3, "private-old-seller"),
+    ])
+    latest = собрать_снимок_рынка("cards", [
+        РыночноеПредложение("FunPay", "private-current-offer", "cards", 12, "RUB", 2, "private-current-seller"),
+    ])
+    сохранить_снимок(path, ЗаписьИсторииРынка(100, previous))
+    сохранить_снимок(path, ЗаписьИсторииРынка(200, latest))
+
+    result = build_market_dashboard_snapshot([product()], path, limit=5)
+
+    assert result == {
+        "лимит": 5,
+        "обрезано": False,
+        "товары": [{
+            "товар_id": "cards",
+            "название": "Steam Cards",
+            "цена_продажи": "20",
+            "валюта_продажи": "RUB",
+            "статус": "есть_снимок",
+            "минимальная_цена": "12",
+            "валюта_рынка": "RUB",
+            "предложений": 1,
+            "доступно": 2,
+            "позиция_цены": "выше минимума рынка",
+            "направление": "вверх",
+            "снимок_utc": "1970-01-01T00:03:20Z",
+        }],
+    }
+    serialized = str(result)
+    assert "private-current-offer" not in serialized
+    assert "private-old-offer" not in serialized
+    assert "private-current-seller" not in serialized
+    assert "private-old-seller" not in serialized
+
+
+def test_dashboard_snapshot_disables_price_comparison_for_different_currencies(tmp_path):
+    path = tmp_path / "market.json"
+    snapshot = собрать_снимок_рынка("cards", [
+        РыночноеПредложение("FunPay", "offer", "cards", 12, "USD"),
+    ])
+    сохранить_снимок(path, ЗаписьИсторииРынка(200, snapshot))
+
+    result = build_market_dashboard_snapshot([product()], path)
+
+    item = result["товары"][0]
+    assert item["валюта_продажи"] == "RUB"
+    assert item["валюта_рынка"] == "USD"
+    assert item["минимальная_цена"] == "12"
+    assert item["позиция_цены"] == "валюты отличаются; сравнение недоступно"
+
+
+def test_dashboard_snapshot_marks_missing_history_and_bounds_product_rows(tmp_path):
+    products = [
+        Product(f"item-{index}", "cards", f"Товар {index}", "local", "source", Decimal("10"), Decimal("20"), "RUB", 1, "trade", "low")
+        for index in range(3)
+    ]
+
+    result = build_market_dashboard_snapshot(products, tmp_path / "missing.json", limit=2)
+
+    assert result["обрезано"] is True
+    assert len(result["товары"]) == 2
+    assert all(item["статус"] == "нет_сохранённого_снимка" for item in result["товары"])
+    assert all(item["минимальная_цена"] is None for item in result["товары"])
