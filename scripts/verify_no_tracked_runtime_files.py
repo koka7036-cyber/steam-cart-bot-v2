@@ -19,6 +19,7 @@ FORBIDDEN_NAMES = {
     "funpay_orders.json",
     "funpay_pending_inputs.json",
     "playerok_orders.json",
+    "playerok_orders.pending-events.json",
     "trading_core.sqlite3",
     "steam_inventory_cooldown.json",
     "watchdog_restarts.json",

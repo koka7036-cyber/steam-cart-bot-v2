@@ -10,8 +10,13 @@ from services.sqlite_trading_store import (
     НедостаточноЕдиниц,
     SQLiteТорговоеХранилище,
 )
-from services.trading_core import Заказ, Выдача, СостояниеЗаказа, СостояниеВыдачи, СостояниеРезерва
-
+from services.trading_core import (
+    Заказ,
+    Выдача,
+    СостояниеЗаказа,
+    СостояниеВыдачи,
+    СостояниеРезерва,
+)
 
 def _заказ(
     order_id: str,
@@ -67,6 +72,62 @@ def test_confirmed_exact_delivery_consumes_all_five_cards_in_one_set(tmp_path):
     assert store.свободные_единицы("steam-card-set") == ()
     assert store.проверить_целостность().здорово
 
+
+def test_composite_order_delivery_consumes_all_physical_asset_units(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    unit_ids = tuple(f"card-{index}" for index in range(5))
+    for index, unit_id in enumerate(unit_ids):
+        store.добавить_единицы(f"card-type-{index}", [unit_id])
+    order = _заказ("composite-delivery", quantity=1)
+    reserve = store.зарезервировать_точные_единицы(order, "reserve-1", unit_ids)
+    attempt, should_send = store.начать_выдачу(order, reserve.идентификатор, "deliver:composite")
+    result = Выдача(
+        attempt.идентификатор, attempt.заказ_id, attempt.резерв_id,
+        attempt.ключ_идемпотентности, СостояниеВыдачи.ВЫПОЛНЕНА,
+    )
+
+    assert should_send is True
+    assert store.зафиксировать_результат_выдачи(result) is True
+    assert store.получить_резерв(reserve.идентификатор).состояние is СостояниеРезерва.ИСПОЛЬЗОВАН
+    assert store.проверить_целостность().здорово
+
+
+def test_composite_order_cancellation_releases_all_physical_asset_units(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    unit_ids = tuple(f"card-{index}" for index in range(5))
+    products = tuple(f"card-type-{index}" for index in range(5))
+    for product_id, unit_id in zip(products, unit_ids):
+        store.добавить_единицы(product_id, [unit_id])
+    order = _заказ("composite-cancel", quantity=1)
+    reserve = store.зарезервировать_точные_единицы(order, "reserve-1", unit_ids)
+
+    released = store.освободить_резерв(
+        reserve.идентификатор,
+        подтверждённое_состояние=СостояниеЗаказа.ОТМЕНЁН,
+    )
+
+    assert released.состояние is СостояниеРезерва.ОСВОБОЖДЁН
+    assert tuple(store.свободные_единицы(product) for product in products) == tuple((unit_id,) for unit_id in unit_ids)
+    assert store.проверить_целостность().здорово
+
+
+def test_composite_order_recovery_marks_all_physical_asset_units_for_review(tmp_path):
+    path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    unit_ids = tuple(f"card-{index}" for index in range(5))
+    for index, unit_id in enumerate(unit_ids):
+        store.добавить_единицы(f"card-type-{index}", [unit_id])
+    order = _заказ("composite-recovery", quantity=1)
+    reserve = store.зарезервировать_точные_единицы(order, "reserve-1", unit_ids)
+    store.начать_выдачу(order, reserve.идентификатор, "deliver:composite-recovery")
+
+    restarted = SQLiteТорговоеХранилище(path)
+    assert restarted.восстановить_прерванные_выдачи() == 1
+
+    recovered = restarted.получить_резерв(reserve.идентификатор)
+    assert recovered.состояние is СостояниеРезерва.РУЧНАЯ_ПРОВЕРКА
+    assert recovered.единицы == unit_ids
+    assert restarted.проверить_целостность().здорово
 
 def test_exact_reservation_replay_requires_the_same_ordered_unit_list(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")

@@ -131,7 +131,8 @@ form.addEventListener('submit', async (event) => {
     const queue = data.сводка_очереди;
     document.querySelector('#сводка-очереди').textContent = queue
       ? `Очередь Playerok: готово ${queue.готово}, отложено ${queue.отложено}, ` +
-        `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}.`
+        `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}, ` +
+        `завершено ${queue.завершено}.`
       : 'Сводка очереди Playerok: не подтверждена.';
     document.querySelector('#обновлено').textContent = `Обновлено: ${data.обновлено}`;
     const list = document.querySelector('#компоненты');
@@ -344,6 +345,7 @@ def создать_сервер(
                             "отложено": snapshot.сводка_очереди.отложено,
                             "обрабатывается": snapshot.сводка_очереди.обрабатывается,
                             "ручная_проверка": snapshot.сводка_очереди.ручная_проверка,
+                            "завершено": snapshot.сводка_очереди.завершено,
                         }
                     ),
                     "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),

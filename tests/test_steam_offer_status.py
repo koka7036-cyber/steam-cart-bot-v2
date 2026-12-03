@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 os.environ.setdefault("TG_TOKEN", "123456:TEST")
 
 
@@ -96,6 +98,51 @@ def test_steam_offer_status_redacts_secret_from_error_text(monkeypatch):
     assert secret not in sent[0]
     assert "[REDACTED]" in sent[0]
     assert "&lt;unsafe&gt;" in sent[0]
+
+
+@pytest.mark.parametrize(("actual_partner", "asset_count", "reason"), [
+    ("999", 1, "wrong_recipient"),
+    ("716429282", 2, "asset_count_mismatch"),
+])
+def test_accepted_offer_status_exposes_unverified_delivery_manual_review(
+    monkeypatch, actual_partner, asset_count, reason,
+):
+    from types import SimpleNamespace
+
+    import bot
+
+    key = "fp-order-TEST123"
+    record = {
+        "key": key,
+        "funpay_order_number": "TEST123",
+        "status": "offer_sent",
+        "steam_trade_offer_id": "111",
+        "expected_steam_partner_id": "716429282",
+        "reservation": {"asset_ids": ["asset-1"]},
+    }
+    data = {"orders": {key: record}, "terminal_order_keys": {}}
+    sent = []
+    monkeypatch.setattr(bot, "get_sent_steam_offer_statuses", lambda: ([{
+        "offer_id": "111", "status": "accepted", "partner_id": actual_partner,
+        "asset_count": asset_count,
+    }], None))
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: data)
+    monkeypatch.setattr(bot, "save_json", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bot, "log_funpay_audit", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bot, "build_admin_keyboard", lambda: None)
+    monkeypatch.setattr(bot.bot, "send_message", lambda _chat, text, **_kwargs: sent.append(str(text)))
+
+    bot.steam_offers_status_cmd(SimpleNamespace(chat=SimpleNamespace(id=7)))
+
+    assert record["status"] == "delivery_uncertain"
+    assert record["reservation"] == {"asset_ids": ["asset-1"]}
+    assert record["manual_review_reason"] == reason
+    assert len(sent) == 1
+    assert "требуется ручная проверка" in sent[0].lower()
+    if reason == "wrong_recipient":
+        assert "получатель" in sent[0].lower()
+    else:
+        assert "количество активов" in sent[0].lower()
 
 
 def test_accepted_offer_is_completed_only_after_partner_and_asset_count_match(monkeypatch):

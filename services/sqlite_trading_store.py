@@ -143,6 +143,7 @@ class SQLiteТорговоеХранилище:
         if not callable(clock):
             raise ValueError("Часы SQLite должны быть вызываемыми")
         self._clock = clock
+        self._schema_ready = False
         self.путь.parent.mkdir(parents=True, exist_ok=True)
         self._применить_миграции()
 
@@ -162,6 +163,12 @@ class SQLiteТорговоеХранилище:
         connection = self._подключиться()
         try:
             connection.execute("BEGIN IMMEDIATE" if запись else "BEGIN")
+            if self._schema_ready:
+                version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                if version != _ВЕРСИЯ_СХЕМЫ:
+                    raise ОшибкаТорговогоХранилища(
+                        "Версия схемы изменилась после открытия хранилища; транзакция остановлена"
+                    )
             yield connection
             connection.commit()
         except Exception:
@@ -619,6 +626,7 @@ class SQLiteТорговоеХранилище:
                     raise ОшибкаТорговогоХранилища(
                         "Попытка выдачи не содержит внешнюю ссылку адаптера"
                     )
+        self._schema_ready = True
 
     @staticmethod
     def _аудит(
@@ -759,7 +767,19 @@ class SQLiteТорговоеХранилище:
         товар_id: str,
         единицы: Iterable[str],
     ) -> bool:
-        """Атомарно добавить доставленный пакет; точный повтор возвращает False."""
+        """Отклонить открытый импорт поставщика, который может содержать секреты."""
+        raise ValueError(
+            "Импорт цифровых данных поставщика разрешён только через зашифрованное хранилище"
+        )
+
+    def _импортировать_legacy_поставку(
+        self,
+        поставщик_id: str,
+        заказ_поставщика_id: str,
+        товар_id: str,
+        единицы: Iterable[str],
+    ) -> bool:
+        """Вспомогательный путь только для тестирования миграции legacy-строк."""
         supplier_id = _идентификатор(поставщик_id, "Идентификатор поставщика", maximum=128)
         supplier_order_id = _идентификатор(
             заказ_поставщика_id, "Идентификатор заказа поставщика", maximum=128,
@@ -1031,7 +1051,7 @@ class SQLiteТорговоеХранилище:
         safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
         with self._транзакция() as connection:
             reserve = connection.execute(
-                """SELECT r.order_platform, r.order_id, r.quantity
+                """SELECT r.order_platform, r.order_id, r.quantity, r.unit_count
                    FROM reservations r
                    JOIN orders o ON o.platform = r.order_platform AND o.order_id = r.order_id
                    JOIN delivery_attempts d ON d.reservation_id = r.reservation_id
@@ -1061,7 +1081,7 @@ class SQLiteТорговоеХранилище:
                    ORDER BY units.ordinal""",
                 (safe_reserve_id,),
             ).fetchall()
-        if len(rows) != reserve["quantity"]:
+        if len(rows) != reserve["unit_count"]:
             raise ОшибкаТорговогоХранилища(
                 "Состав или целостность защищённого материала выдачи не подтверждены"
             )
@@ -1245,8 +1265,9 @@ class SQLiteТорговоеХранилище:
 
     def сохранить_снимок_заказа(
         self, заказ: Заказ, *, ожидаемая_ревизия: int | None,
+        требуемый_claim: ТорговоеСобытие | None = None,
     ) -> bool:
-        """CAS-сохраняет монотонное состояние внешнего заказа без резервирования."""
+        """CAS-сохраняет внешний снимок; опционально fencing-guarded текущим claim."""
         if not isinstance(заказ, Заказ):
             raise ValueError("Требуется нормализованный заказ")
         for value, label, maximum in (
@@ -1262,6 +1283,13 @@ class SQLiteТорговоеХранилище:
             or ожидаемая_ревизия < 1
         ):
             raise ValueError("Ожидаемая ревизия должна быть положительным целым числом или None")
+        if требуемый_claim is not None and (
+            not isinstance(требуемый_claim, ТорговоеСобытие)
+            or not требуемый_claim.claim_token
+            or требуемый_claim.источник != заказ.площадка
+            or требуемый_claim.заказ_id != заказ.идентификатор
+        ):
+            raise ValueError("Claim должен принадлежать снимку заказа и содержать fencing token")
 
         transitions = {
             СостояниеЗаказа.НОВЫЙ: {СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, СостояниеЗаказа.ОПЛАЧЕН},
@@ -1276,6 +1304,21 @@ class SQLiteТорговоеХранилище:
             СостояниеЗаказа.ВЫДАН: {СостояниеЗаказа.ЗАВЕРШЁН},
         }
         with self._транзакция(запись=True) as connection:
+            if требуемый_claim is not None:
+                now = self._текущее_время()
+                claim = connection.execute(
+                    """SELECT state, claim_token, lease_until FROM marketplace_events
+                       WHERE source = ? AND event_id = ?""",
+                    (требуемый_claim.источник, требуемый_claim.идентификатор),
+                ).fetchone()
+                if (
+                    claim is None
+                    or claim["state"] != "processing"
+                    or claim["claim_token"] != требуемый_claim.claim_token
+                    or claim["lease_until"] is None
+                    or claim["lease_until"] <= now
+                ):
+                    return False
             row = connection.execute(
                 "SELECT * FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?",
                 (заказ.площадка, заказ.идентификатор),
@@ -1750,7 +1793,8 @@ class SQLiteТорговоеХранилище:
                        COALESCE(SUM(CASE WHEN state = 'pending' AND available_at <= ? THEN 1 ELSE 0 END), 0) AS ready,
                        COALESCE(SUM(CASE WHEN state = 'pending' AND available_at > ? THEN 1 ELSE 0 END), 0) AS delayed,
                        COALESCE(SUM(CASE WHEN state = 'processing' THEN 1 ELSE 0 END), 0) AS processing,
-                       COALESCE(SUM(CASE WHEN state = 'manual_review' THEN 1 ELSE 0 END), 0) AS manual_review
+                       COALESCE(SUM(CASE WHEN state = 'manual_review' THEN 1 ELSE 0 END), 0) AS manual_review,
+                       COALESCE(SUM(CASE WHEN state = 'processed' THEN 1 ELSE 0 END), 0) AS done
                    FROM marketplace_events WHERE source = ?""",
                 (now, now, safe_source),
             ).fetchone()
@@ -1759,6 +1803,7 @@ class SQLiteТорговоеХранилище:
             "отложено": int(row["delayed"]),
             "обрабатывается": int(row["processing"]),
             "ручная_проверка": int(row["manual_review"]),
+            "завершено": int(row["done"]),
         }
 
     def продлить_аренду(
@@ -2229,7 +2274,6 @@ class SQLiteТорговоеХранилище:
             return self._применить_исход_выдачи(
                 connection, row, reconciliation, СостояниеВыдачи.НЕИЗВЕСТНО,
             )
-
     def восстановить_прерванные_выдачи(self) -> int:
         """Закрыть interrupted intent как unknown, не повторяя внешний вызов."""
         with self._транзакция(запись=True) as connection:
@@ -2240,7 +2284,7 @@ class SQLiteТорговоеХранилище:
                 platform, order_id = row["order_platform"], row["order_id"]
                 delivery_id, reserve_id = row["delivery_id"], row["reservation_id"]
                 reserve = connection.execute(
-                    "SELECT unit_count, state FROM reservations WHERE reservation_id = ?",
+                    "SELECT quantity, unit_count, state FROM reservations WHERE reservation_id = ?",
                     (reserve_id,),
                 ).fetchone()
                 order = connection.execute(
@@ -2337,12 +2381,16 @@ class SQLiteТорговоеХранилище:
                     reserve["order_id"],
                 ),
             )
-            connection.execute(
+            released_units = connection.execute(
                 """UPDATE inventory_units SET state = 'available', reservation_id = NULL,
                        order_platform = NULL, order_id = NULL
                    WHERE reservation_id = ? AND state = 'reserved'""",
                 (safe_id,),
-            )
+            ).rowcount
+            if released_units != reserve["unit_count"]:
+                raise ОшибкаТорговогоХранилища(
+                    "Количество освобождённых складских единиц не совпадает с резервом"
+                )
             self._аудит(
                 connection,
                 reserve["order_platform"],

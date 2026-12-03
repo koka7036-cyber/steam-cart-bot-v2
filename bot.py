@@ -3087,18 +3087,46 @@ def _strictly_reconcile_accepted_offers(statuses):
                 continue
             expected_partner = normalize_steam_account_id(order.get("expected_steam_partner_id"))
             recipient_state = classify_recipient_match(expected_partner, item.get("partner_id"))
-            if recipient_state != "same_profile":
+            reservation = order.get("reservation")
+            asset_ids = reservation.get("asset_ids") if isinstance(reservation, dict) else None
+            expected_asset_count = len(asset_ids) if isinstance(asset_ids, list) else 0
+            raw_asset_count = item.get("asset_count")
+            if isinstance(raw_asset_count, bool):
+                actual_asset_count = None
+            elif isinstance(raw_asset_count, int) and raw_asset_count >= 0:
+                actual_asset_count = str(raw_asset_count)
+            elif (
+                isinstance(raw_asset_count, str)
+                and raw_asset_count.isascii()
+                and raw_asset_count.isdigit()
+                and len(raw_asset_count) <= 10
+            ):
+                actual_asset_count = raw_asset_count.lstrip("0") or "0"
+            else:
+                actual_asset_count = None
+            asset_count_matches = (
+                expected_asset_count > 0
+                and actual_asset_count == str(expected_asset_count)
+            )
+            if recipient_state != "same_profile" or not asset_count_matches:
                 state_before = order.get("status")
                 order["status"] = "delivery_uncertain"
                 order["steam_offer_status"] = "accepted"
                 order["steam_offer_checked_at"] = int(time.time())
-                reason = "wrong_recipient" if recipient_state == "wrong_recipient" else "recipient_unverified"
+                if recipient_state == "wrong_recipient":
+                    reason = "wrong_recipient"
+                elif recipient_state != "same_profile":
+                    reason = "recipient_unverified"
+                else:
+                    reason = "asset_count_mismatch"
                 order["manual_review_reason"] = reason
                 order["updated_at"] = int(time.time())
-                order.setdefault("notes", []).append(
-                    "Steam offer принят, но получатель не подтверждён независимым ожидаемым Steam ID; "
-                    "резерв сохранён, повторная отправка запрещена."
-                )
+                note = {
+                    "wrong_recipient": "Steam offer принят не ожидаемым получателем; резерв сохранён, повторная отправка запрещена.",
+                    "recipient_unverified": "Steam offer принят, но ожидаемый получатель не подтверждён; резерв сохранён, повторная отправка запрещена.",
+                    "asset_count_mismatch": "Steam offer принят, но количество переданных активов не совпало с резервом; резерв сохранён для ручной проверки.",
+                }[reason]
+                order.setdefault("notes", []).append(note)
                 review_changed = True
                 log_funpay_audit(
                     key, "completion", state_before,
@@ -3170,6 +3198,18 @@ def steam_offers_status_cmd(message):
             offer_id = html.escape(offer_key[:40])
             state = {"accepted": "✅ принято", "closed": "⚠️ закрыто", "pending": "⏳ ожидает принятия"}.get(item.get("status"), "неизвестный статус")
             line = f"• Заказ <b>{label}</b> · offer <code>{offer_id}</code> · {state}"
+            review_labels = {
+                "wrong_recipient": "получатель не совпал",
+                "recipient_unverified": "получатель не подтверждён",
+                "asset_count_mismatch": "количество активов не совпало с резервом",
+                "cache_reconcile_failed": "склад не удалось сверить",
+            }
+            if order.get("status") in {
+                "delivery_uncertain", "completion_review", "refund_review",
+                "review", "retry_required",
+            }:
+                reason = review_labels.get(order.get("manual_review_reason"), "исход требует проверки")
+                line += f" · ⚠️ Требуется ручная проверка: {html.escape(reason)}; резерв сохранён"
             if len("\n".join((*lines, line))) > 3300:
                 omitted = True
                 break
@@ -3828,10 +3868,23 @@ def handle_playerok_event(event):
     """Persist a redacted Playerok event and notify only the configured admin."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
+
+    def notify_admin(text, **kwargs):
+        if not admin_id:
+            return False
+        try:
+            bot.send_message(admin_id, text, **kwargs)
+            return True
+        except Exception as exc:
+            logging.warning("Не удалось отправить уведомление Playerok (%s)", type(exc).__name__)
+            return False
+
     event_type = str(event.get("event_type") or "UNKNOWN")
     deal_id = event.get("deal_id")
+    core_event = нормализовать_playerok_событие(event)
     trade_link_result = None
     record = None
+    outbox_snapshot = None
     created = False
     changed = False
     conflict_deal_id = None
@@ -3861,12 +3914,24 @@ def handle_playerok_event(event):
                 if matched is not None:
                     record = matched
                     changed = changed or trade_link_result == "recorded"
+            if core_event is not None and record is not None:
+                if created or changed:
+                    # Write-ahead marker bridges the JSON ledger and SQLite inbox.
+                    # A crash between these writes is repaired by monitor recovery.
+                    record["core_snapshot_sync_pending"] = True
+                if record.get("core_snapshot_sync_pending") is True:
+                    outbox_snapshot = {
+                        key: record.get(key) for key in (
+                            "deal_id", "platform_status", "item_id", "sets",
+                            "fulfillment_status", "mapping_conflict", "updated_at",
+                        )
+                    }
             if created or changed:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
         if admin_id:
-            bot.send_message(admin_id, "⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
+            notify_admin("⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
         return False
 
     try:
@@ -3875,20 +3940,46 @@ def handle_playerok_event(event):
     except Exception as exc:
         logging.error("Событие Playerok сохранено в основном журнале, но не попало во inbox ядра (%s)", type(exc).__name__)
         if admin_id:
-            try:
-                bot.send_message(
-                    admin_id,
-                    "⚠️ Событие сохранено в журнал Playerok, но не попало в очередь ядра. Проверь локальную базу и статус повторного мониторинга.",
-                )
-            except Exception:
-                logging.exception("Не удалось уведомить администратора об ошибке inbox Playerok")
+            notify_admin(
+                "⚠️ Событие сохранено в журнал Playerok, но не попало в очередь ядра. Проверь локальную базу и статус повторного мониторинга."
+            )
         return False
+
+    # Recovery owns the durable marker while relaying a recovered snapshot;
+    # PlayerokMonitor clears it only after this callback returns successfully.
+    if core_event is not None and record is not None and not event.get("is_recovery_sync"):
+        try:
+            with playerok_orders_lock:
+                ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+                current = ledger["orders"].get(record["deal_id"])
+                if isinstance(current, dict) and current.get("core_snapshot_sync_pending") is True:
+                    current_snapshot = {
+                        key: current.get(key) for key in (
+                            "deal_id", "platform_status", "item_id", "sets",
+                            "fulfillment_status", "mapping_conflict", "updated_at",
+                        )
+                    }
+                    # Do not clear a marker written by a newer concurrent event.
+                    if outbox_snapshot is None or current_snapshot == outbox_snapshot:
+                        current["core_snapshot_sync_pending"] = False
+                        try:
+                            save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
+                        except Exception:
+                            current["core_snapshot_sync_pending"] = True
+                            raise
+        except Exception as exc:
+            logging.error("Playerok inbox принят, но маркер восстановления не очищен (%s)", type(exc).__name__)
+            if admin_id:
+                notify_admin(
+                    "⚠️ Событие Playerok уже записано в очередь ядра, но отметка восстановления не очищена. "
+                    "При перезапуске событие будет безопасно отправлено повторно."
+                )
+            return False
 
     try:
         reconciliation = _process_playerok_core_inbox(1)
         if reconciliation.ручная_проверка and admin_id:
-            bot.send_message(
-                admin_id,
+            notify_admin(
                 "⚠️ Событие Playerok не прошло сверку с локальным журналом и каталогом; "
                 "оно переведено в ручную проверку. Используй /playerok_core_preview для диагностики.",
             )
@@ -3901,8 +3992,7 @@ def handle_playerok_event(event):
     if not admin_id:
         return
     if conflict_deal_id:
-        bot.send_message(
-            admin_id,
+        notify_admin(
             f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
             parse_mode="HTML",
         )
@@ -3910,28 +4000,28 @@ def handle_playerok_event(event):
         sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
         item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
         review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
-        bot.send_message(
-            admin_id,
+        if record and record.get("platform_status") == "problem_resolved":
+            review += " Спор на площадке закрыт; сделка требует ручной проверки, автовыдача не выполнялась."
+        notify_admin(
             f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
             parse_mode="HTML",
         )
-    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem"}:
-        bot.send_message(
-            admin_id,
-            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной.",
+    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+        notify_admin(
+            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной."
+            + (" Сделка требует ручной проверки." if record.get("platform_status") == "problem_resolved" else ""),
             parse_mode="HTML",
         )
     if event.get("has_trade_url") and trade_link_result:
         if trade_link_result == "recorded":
-            bot.send_message(
-                admin_id,
+            notify_admin(
                 f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
                 parse_mode="HTML",
             )
         elif trade_link_result == "ambiguous":
-            bot.send_message(admin_id, "⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
+            notify_admin("⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
         elif trade_link_result == "unmatched":
-            bot.send_message(admin_id, "⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
+            notify_admin("⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
 
 
 def _get_playerok_core_store():
@@ -5212,6 +5302,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None):
                 отложено=counts["отложено"],
                 обрабатывается=counts["обрабатывается"],
                 ручная_проверка=counts["ручная_проверка"],
+                завершено=counts.get("завершено", 0),
             )
         except Exception:
             queue_errors = 1
@@ -5299,7 +5390,8 @@ def status_cmd(message):
         queue_status = (
             f"готово {queue_counts.готово}, отложено {queue_counts.отложено}, "
             f"обрабатывается {queue_counts.обрабатывается}, "
-            f"ручная проверка {queue_counts.ручная_проверка}"
+            f"ручная проверка {queue_counts.ручная_проверка}, "
+            f"завершено {queue_counts.завершено}"
         )
     elif status_snapshot.ошибки:
         queue_status = "счётчики недоступны"
@@ -7539,6 +7631,7 @@ def handle_all_messages(message):
                 queue_status = (
                     f"готово {counts.готово}, отложено {counts.отложено}, "
                     f"обрабатывается {counts.обрабатывается}, ручная проверка {counts.ручная_проверка}"
+                    f", завершено {counts.завершено}"
                 )
             elif status_snapshot.ошибки:
                 queue_status = "счётчики недоступны"

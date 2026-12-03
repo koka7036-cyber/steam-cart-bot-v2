@@ -51,6 +51,41 @@ def test_encrypted_backup_round_trip_hides_names_and_contents(tmp_path):
     assert (restored / "nested" / "products.json").read_bytes() == (runtime / "nested" / "products.json").read_bytes()
 
 
+def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path):
+    from playerok_orders import (
+        event_spool_path_for_ledger,
+        list_pending_events,
+        queue_pending_event,
+    )
+
+    runtime = tmp_path / "playerok-runtime"
+    runtime.mkdir()
+    ledger_path = runtime / "playerok_orders.json"
+    spool_path = event_spool_path_for_ledger(ledger_path)
+    event = {
+        "event_type": "ITEM_PAID",
+        "deal_id": "recovery-deal",
+        "status": "paid",
+        "item_id": "steam-one-set",
+        "item_name": "One-set lot",
+        "chat_id": "chat-1",
+        "sets": 1,
+        "has_trade_url": False,
+        "seen_at": 123,
+    }
+    queue_pending_event(event, spool_path)
+    backup_file = tmp_path / "playerok-runtime.scbkp"
+    restored_path = tmp_path / "playerok-runtime-restored"
+
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    restored = backup.restore_backup(backup_file, restored_path, PASSPHRASE)
+
+    assert restored["files"] == 1
+    assert list_pending_events(event_spool_path_for_ledger(restored_path / ledger_path.name)) == [
+        (list_pending_events(spool_path)[0][0], event),
+    ]
+
+
 def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
     runtime = tmp_path / "sqlite-runtime"
     runtime.mkdir()

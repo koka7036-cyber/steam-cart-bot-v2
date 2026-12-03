@@ -210,6 +210,31 @@ def test_import_encrypts_supplier_material_and_reads_only_for_active_authorized_
     assert b"supplier_delivery_access_allowed" in database_bytes
 
 
+def test_composite_order_reads_all_encrypted_supplier_units_for_delivery(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    store_vault = vault(store)
+    imported = store_vault.импортировать_поставку(
+        "LittleFox", ответ(), товар_поставщика_id=42, локальный_товар_id="digital-key",
+        декодер=JSONСписокДекодер(),
+    )
+    assert imported is True
+    unit_ids = store.свободные_единицы("digital-key")
+    order = Заказ(
+        "FakeMarket", "composite-vault-sale", "digital-key", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "composite-vault-sale:key",
+    )
+    reserve = store.зарезервировать_точные_единицы(order, "reserve:composite-vault", unit_ids)
+    store.начать_выдачу(order, reserve.идентификатор, "deliver:composite-vault-sale")
+
+    content = store_vault.получить_для_выдачи(
+        reserve.идентификатор, actor="fake-delivery-adapter",
+    )
+
+    assert tuple(sorted(item.материал for item in content)) == tuple(sorted(СЕКРЕТЫ))
+    assert {item.единица_id for item in content} == set(unit_ids)
+    assert store.проверить_целостность().здорово
+
+
 def test_vault_rejects_unknown_format_and_wrong_quantity_without_partial_import(tmp_path):
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
@@ -388,7 +413,7 @@ def test_v7_database_migrates_to_v8_without_changing_existing_stock_or_reservati
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
     store.добавить_единицы("steam-set", ("steam-asset-1", "steam-asset-2"))
-    store.импортировать_поставку(
+    store._импортировать_legacy_поставку(
         "FakeSupplier", "legacy-v7-delivery", "voucher", ("opaque-legacy-v7",),
     )
     order = Заказ(
@@ -730,7 +755,7 @@ def test_key_rotation_keeps_unit_ids_and_changes_only_encrypted_material(tmp_pat
 
 def test_legacy_plaintext_import_cannot_be_replayed_as_encrypted_supply(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
-    store.импортировать_поставку(
+    store._импортировать_legacy_поставку(
         "LittleFox", "LF-VAULT-0001", "digital-key", ("opaque-legacy-id-1", "opaque-legacy-id-2"),
     )
     store_vault = vault(store)

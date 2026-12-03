@@ -323,7 +323,7 @@ def test_status_endpoint_serializes_unmeasured_counters_as_null():
 
 
 def test_status_endpoint_serializes_measured_playerok_queue_breakdown():
-    queue = СводкаОчереди(готово=2, отложено=1, обрабатывается=3, ручная_проверка=4)
+    queue = СводкаОчереди(готово=2, отложено=1, обрабатывается=3, ручная_проверка=4, завершено=5)
     snapshot = собрать_снимок(
         [КомпонентСостояния("Playerok", Состояние.ОК)],
         сводка_очереди=queue,
@@ -349,4 +349,5 @@ def test_status_endpoint_serializes_measured_playerok_queue_breakdown():
         "отложено": 1,
         "обрабатывается": 3,
         "ручная_проверка": 4,
+        "завершено": 5,
     }

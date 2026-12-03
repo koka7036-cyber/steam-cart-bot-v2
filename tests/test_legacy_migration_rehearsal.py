@@ -53,6 +53,7 @@ def test_репетиция_строит_и_проверяет_только_вр
     assert report.зарезервированных_единиц == 1
     assert report.списанных_единиц == 0
     assert report.sqlite_целостна is True
+    assert report.sqlite_восстановление_проверено is True
     assert report.sqlite_sha256
     assert report.препятствия == ()
     serialized = repr(report)
@@ -199,6 +200,22 @@ def test_ошибка_проверки_целостности_не_возвра�
     assert list(tmp_path.iterdir()) == []
 
 
+def test_ошибка_восстановления_резервной_копии_блокирует_staging(monkeypatch, tmp_path):
+    import services.legacy_migration_rehearsal as rehearsal
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(rehearsal, "_проверить_восстановление", lambda *args: False)
+
+    report = репетировать_миграцию(_orders(), _inventory("222"), _mapping())
+
+    assert report.готова is False
+    assert report.sqlite_целостна is True
+    assert report.sqlite_восстановление_проверено is False
+    assert "sqlite_восстановление_не_подтверждено" in report.препятствия
+    assert report.production_ready is False
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_cli_репетиции_читает_явную_карту_и_не_раскрывает_пути(tmp_path, monkeypatch, capsys):
     from scripts.audit_legacy_migration import main
 
@@ -246,13 +263,22 @@ def test_явное_сохранение_публикует_проверенну
     assert report.готова is True
     assert report.production_ready is False
     assert report.sqlite_sha256
+    assert report.sqlite_восстановление_проверено is True
     assert destination.is_file()
     assert len(report.sqlite_sha256) == 64
     with sqlite3.connect(destination) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         assert connection.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM inventory_units").fetchone()[0] == 2
         assert connection.execute("SELECT COUNT(*) FROM reservations").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM reservation_units").fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM inventory_units WHERE state = 'reserved'"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM inventory_units WHERE state = 'available'"
+        ).fetchone()[0] == 1
     assert (orders, inventory, mapping) == original
 
 
