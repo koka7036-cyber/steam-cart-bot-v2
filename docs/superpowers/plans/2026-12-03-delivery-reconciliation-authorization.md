@@ -55,5 +55,5 @@
 - [x] Обновить русские документы: назначение, ограничение категории источника, отсутствие runtime wiring, команды и локальные результаты.
 - [x] Запустить полный набор `py -3.12 -m pytest -q`: **2275 passed, 2 skipped**. Целевые `compileall`, pyflakes и `git diff --check` прошли.
 - [x] Проверить diff и отсутствие runtime import/call новых методов.
-- [ ] Создать commit, отправить тематическую ветку и открыть Draft PR в текущую базовую ветку Steam.
-- [ ] Проверить GitHub Actions для итогового SHA.
+- [x] Создать commit `a3228ac`, отправить тематическую ветку и открыть Draft PR #225 в базовую ветку `codex/steam-session-registry-2026-12-02`.
+- [x] Проверить GitHub Actions для SHA `a3228ac`: Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.

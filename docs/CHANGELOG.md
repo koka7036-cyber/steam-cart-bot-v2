@@ -3,7 +3,7 @@
 - Добавлен фасад ручной сверки с внедрённым fail-closed checker администратора и закрытым перечнем read-only категорий внешней проверки.
 - Audit JSON фиксирует числовой ID оператора и категорию источника, не копируя provider/reference или свободный текст. SQLite schema не менялась.
 - Фасад не подключён к Telegram/runtime и не обращается к внешним системам. Ручное подтверждение остаётся ответственностью доверенного оператора.
-- Локально: целевые SQLite/reconciliation — **86 passed**, полный набор Python 3.12 — **2275 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub CI ещё не запускался для этого изменения.
+- Локально: целевые SQLite/reconciliation — **86 passed**, полный набор Python 3.12 — **2275 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions для кода `a3228ac` завершились успешно: Python checks runs **47008273477** и **47008227518**, CodeQL run **143919406392** и Dependency Review **47008273480**; Python 3.11/3.12, PowerShell и Playerok SDK smoke прошли.
 
 ## 2026-12-03 — вручную сверять неопределённую выдачу
 
