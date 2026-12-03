@@ -81,6 +81,28 @@ def test_supplier_status_is_read_only_and_never_creates_http_client(monkeypatch)
     assert {key: os.environ.get(key) for key in original} == original
 
 
+def test_supplier_status_lists_all_registered_sources_without_tokens_or_network(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    providers = (
+        HTTPНастройкиПоставщика("first", "https://first.example.test/catalog", "first-private-token"),
+        HTTPНастройкиПоставщика("second", "https://second.example.test/catalog", "second-private-token"),
+    )
+    monkeypatch.setattr(bot, "список_настроек_из_окружения", lambda: providers)
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("status must not issue HTTP")),
+    )
+
+    bot.suppliers_status_cmd(_message())
+
+    assert outputs and "Поставщики (read-only)" in outputs[-1]
+    assert "first.example.test" in outputs[-1]
+    assert "second.example.test" in outputs[-1]
+    assert "first-private-token" not in outputs[-1]
+    assert "second-private-token" not in outputs[-1]
+
+
 def test_supplier_status_is_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "настройки_из_окружения", lambda: (_ for _ in ()).throw(AssertionError("must not load")))

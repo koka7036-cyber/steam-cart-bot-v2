@@ -5,17 +5,18 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Callable, Protocol
 import json
+import math
 import os
 import time
 from urllib.parse import urlparse
 
 import requests
 
-from log_redaction import redact_text
+from log_redaction import redact_text, register_secret
 from supplier_model import (
     РезультатКаталога,
     СостояниеКаталога,
@@ -26,6 +27,8 @@ from supplier_model import (
 _MAX_CATALOG_RESPONSE_BYTES = 2 * 1024 * 1024
 _MAX_CATALOG_ITEMS = 10_000
 _CATALOG_CHUNK_BYTES = 64 * 1024
+_MAX_PROVIDER_CONFIG_BYTES = 16 * 1024
+_MAX_CONFIGURED_PROVIDERS = 32
 
 
 def _read_catalog_payload(response: Any, *, deadline: float) -> object:
@@ -68,12 +71,17 @@ def _read_catalog_payload(response: Any, *, deadline: float) -> object:
 class HTTPНастройкиПоставщика:
     имя: str
     url_каталога: str
-    токен: str = ""
+    токен: str = field(default="", repr=False)
     таймаут_сек: float = 10.0
+    тип_адаптера: str = "default"
 
     def __post_init__(self) -> None:
+        if not isinstance(self.имя, str) or not isinstance(self.url_каталога, str):
+            raise ValueError("имя и URL каталога должны быть строками")
         if not self.имя.strip() or not self.url_каталога.strip():
             raise ValueError("имя и URL каталога обязательны")
+        if not isinstance(self.токен, str) or any(char in self.токен for char in "\r\n"):
+            raise ValueError("токен поставщика имеет неверный формат")
         try:
             parsed = urlparse(self.url_каталога)
             port = parsed.port
@@ -87,6 +95,8 @@ class HTTPНастройкиПоставщика:
             raise ValueError("URL каталога не должен содержать встроенные credentials")
         if not (0 < self.таймаут_сек <= 60):
             raise ValueError("таймаут должен быть в диапазоне 0..60 секунд")
+        if not isinstance(self.тип_адаптера, str) or self.тип_адаптера not in {"default", "littlefox"}:
+            raise ValueError("тип адаптера поставщика не поддерживается")
 
 
 def _normalize_item(source: str, raw: dict[str, Any]) -> ТоварПоставщика:
@@ -348,7 +358,11 @@ class HTTPПоставщикТолькоЧтение:
     ) -> None:
         self.настройки = settings
         self._get = get or requests.get
-        self._adapter = adapter or DefaultSupplierAdapter()
+        self._adapter = adapter or (
+            LittleFoxCatalogAdapter()
+            if settings.тип_адаптера == "littlefox"
+            else DefaultSupplierAdapter()
+        )
 
     def каталог_результат(self) -> РезультатКаталога:
         deadline = time.monotonic() + self.настройки.таймаут_сек
@@ -434,16 +448,75 @@ class LittleFoxПоставщикТолькоЧтение(HTTPПоставщик
         super().__init__(settings, get=get, adapter=adapter or LittleFoxCatalogAdapter())
 
 
-def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTTPНастройкиПоставщика | None:
-    """Загрузить настройки без записи секрета и без сетевого запроса."""
+def _reject_duplicate_config_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("конфигурация поставщиков содержит повторяющиеся поля")
+        result[key] = value
+    return result
+
+
+def список_настроек_из_окружения(prefix: str = "SUPPLIER_") -> tuple[HTTPНастройкиПоставщика, ...]:
+    """Загрузить список read-only каталогов или старую одиночную конфигурацию."""
+    raw_registry = os.getenv(f"{prefix}PROVIDERS_JSON", "")
+    if raw_registry.strip():
+        if len(raw_registry.encode("utf-8")) > _MAX_PROVIDER_CONFIG_BYTES:
+            raise ValueError("конфигурация поставщиков превышает допустимый размер")
+        try:
+            registry = json.loads(raw_registry, object_pairs_hook=_reject_duplicate_config_keys)
+        except (json.JSONDecodeError, UnicodeError, RecursionError):
+            raise ValueError("конфигурация поставщиков содержит некорректный JSON") from None
+        if (
+            not isinstance(registry, list)
+            or not registry
+            or len(registry) > _MAX_CONFIGURED_PROVIDERS
+        ):
+            raise ValueError("список поставщиков должен содержать от 1 до 32 записей")
+        settings_list = []
+        allowed = {"name", "catalog_url", "token", "timeout", "adapter"}
+        for item in registry:
+            if not isinstance(item, dict) or set(item) - allowed:
+                raise ValueError("запись поставщика содержит неподдерживаемые поля")
+            name = item.get("name")
+            url = item.get("catalog_url")
+            token = item.get("token", "")
+            timeout = item.get("timeout", 10)
+            adapter = item.get("adapter", "default")
+            if (
+                not isinstance(name, str)
+                or not isinstance(url, str)
+                or not isinstance(token, str)
+                or isinstance(timeout, bool)
+                or not isinstance(timeout, (int, float))
+                or not math.isfinite(timeout)
+                or not isinstance(adapter, str)
+            ):
+                raise ValueError("поля конфигурации поставщика имеют неверный тип")
+            settings_list.append(HTTPНастройкиПоставщика(name, url, token, float(timeout), adapter))
+        from supplier_health import отпечаток_конфигурации_поставщика
+
+        fingerprints = [отпечаток_конфигурации_поставщика(item) for item in settings_list]
+        if len(fingerprints) != len(set(fingerprints)):
+            raise ValueError("конфигурации поставщиков не должны дублироваться")
+        for fingerprint, settings in zip(fingerprints, settings_list, strict=True):
+            register_secret(f"supplier_registry_{fingerprint}", settings.токен)
+        return tuple(settings_list)
+
     name = os.getenv(f"{prefix}NAME", "").strip()
     url = os.getenv(f"{prefix}CATALOG_URL", "").strip()
     if not name and not url:
-        return None
+        return ()
     if not name or not url:
         raise ValueError("для поставщика нужны NAME и CATALOG_URL")
     timeout = float(os.getenv(f"{prefix}TIMEOUT", "10"))
-    return HTTPНастройкиПоставщика(name, url, os.getenv(f"{prefix}TOKEN", ""), timeout)
+    return (HTTPНастройкиПоставщика(name, url, os.getenv(f"{prefix}TOKEN", ""), timeout),)
+
+
+def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTTPНастройкиПоставщика | None:
+    """Сохранить старый API: вернуть первый каталог из настроенного списка."""
+    settings = список_настроек_из_окружения(prefix)
+    return settings[0] if settings else None
 
 
 def безопасное_описание(настройки: HTTPНастройкиПоставщика | None) -> str:

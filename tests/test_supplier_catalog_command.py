@@ -46,6 +46,61 @@ def test_supplier_catalog_unconfigured_is_explicit_and_network_free(monkeypatch)
     assert outputs and "не настроен" in outputs[-1]
 
 
+def test_supplier_catalog_can_explicitly_select_registry_entry(monkeypatch, tmp_path):
+    outputs = _prepare(monkeypatch, health_path=tmp_path / "supplier_health.json")
+    providers = (
+        SimpleNamespace(имя="first", url_каталога="https://first.example.test/catalog"),
+        SimpleNamespace(имя="second", url_каталога="https://second.example.test/catalog"),
+    )
+    selected = []
+    health_dir = tmp_path / "supplier_health"
+    monkeypatch.setattr(bot, "SUPPLIER_HEALTH_DIR", str(health_dir))
+    monkeypatch.setattr(bot, "список_настроек_из_окружения", lambda: providers)
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda settings: selected.append(settings) or SimpleNamespace(
+            каталог_результат=lambda: SimpleNamespace(
+                состояние=СостояниеКаталога.УСПЕХ,
+                товары=(ТоварПоставщика("second", "p2", "Card", "10", "RUB", 1),),
+                ошибка="",
+            )
+        ),
+    )
+
+    message = _message()
+    message.text = "/supplier_catalog 2"
+    bot.supplier_catalog_cmd(message)
+
+    assert selected == [providers[1]]
+    assert outputs and "Card" in outputs[-1]
+    observations = list(health_dir.glob("*.json"))
+    assert len(observations) == 1
+    stored = observations[0].read_text(encoding="utf-8")
+    assert "second" not in stored
+    assert "https://second.example.test" not in stored
+
+
+def test_supplier_catalog_rejects_bad_registry_index_without_network(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "список_настроек_из_окружения",
+        lambda: (SimpleNamespace(имя="first", url_каталога="https://first.example.test/catalog"),),
+    )
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("invalid index must not request")),
+    )
+
+    message = _message()
+    message.text = "/supplier_catalog 2"
+    bot.supplier_catalog_cmd(message)
+
+    assert outputs and "нет в списке" in outputs[-1]
+
+
 def test_supplier_catalog_reports_supplier_error_without_import(monkeypatch):
     outputs = _prepare(monkeypatch)
     settings = SimpleNamespace(имя="api")

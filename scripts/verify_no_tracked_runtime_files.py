@@ -51,7 +51,7 @@ FORBIDDEN_PREFIXES = (
     "trading_core.sqlite3-",
     "plugin_manager.sqlite3-",
 )
-FORBIDDEN_PARTS = ("steam_sessions/",)
+FORBIDDEN_PARTS = ("steam_sessions/", "supplier_health/")
 
 
 def tracked_files() -> list[str]:

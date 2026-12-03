@@ -33,8 +33,10 @@ from product_faq import preview_product_faq
 from supplier_preview import build_supplier_catalog_preview, build_supplier_import_preview
 from supplier_health import (
     компонент_состояния_поставщика,
+    компоненты_состояния_поставщиков,
     отпечаток_конфигурации_поставщика,
     записать_результат_каталога,
+    записать_результат_поставщика,
 )
 from services.steam_service import (
     SteamInventoryPaginationError,
@@ -103,6 +105,7 @@ PLUGIN_MANAGER_DB_FILE = os.path.join(DATA_DIR, "plugin_manager.sqlite3")
 SUPPLIER_CANDIDATES_FILE = os.path.join(DATA_DIR, "supplier_candidates.json")
 PURCHASE_CANDIDATES_FILE = os.path.join(DATA_DIR, "purchase_candidates.json")
 SUPPLIER_HEALTH_FILE = os.path.join(DATA_DIR, "supplier_health.json")
+SUPPLIER_HEALTH_DIR = os.path.join(DATA_DIR, "supplier_health")
 stock_thresholds_lock = threading.Lock()
 
 def _register_persisted_secrets(filename, data):
@@ -1015,7 +1018,12 @@ from heartbeat import записать_heartbeat
 from runtime.health_service import HeartbeatService
 from runtime.update_service import build_update_available_message, parse_update_status
 from ai_consultant import проанализировать
-from supplier_http import HTTPПоставщикТолькоЧтение, безопасное_описание, настройки_из_окружения
+from supplier_http import (
+    HTTPПоставщикТолькоЧтение,
+    безопасное_описание,
+    настройки_из_окружения,
+    список_настроек_из_окружения,
+)
 from supplier_model import СостояниеКаталога
 from notifications import отправить_телеграм
 from product_model import Product
@@ -4963,7 +4971,7 @@ def pricing_scenario_cmd(message):
         )
 
 
-def _persist_supplier_health_observation(success, started_at, provider_fingerprint):
+def _persist_supplier_health_observation(success, started_at, provider_fingerprint, settings=None):
     duration_ms = max(0, min(120_000, round((time.monotonic() - started_at) * 1000)))
     try:
         записать_результат_каталога(
@@ -4974,6 +4982,20 @@ def _persist_supplier_health_observation(success, started_at, provider_fingerpri
         )
     except Exception as exc:
         logging.warning("Не удалось сохранить статус API поставщика (%s)", type(exc).__name__)
+    if settings is not None:
+        try:
+            providers = список_настроек_из_окружения()
+            if len(providers) > 1 and provider_fingerprint in {
+                отпечаток_конфигурации_поставщика(item) for item in providers
+            }:
+                записать_результат_поставщика(
+                    SUPPLIER_HEALTH_DIR,
+                    settings,
+                    успех=success,
+                    длительность_мс=duration_ms,
+                )
+        except Exception as exc:
+            logging.warning("Не удалось сохранить отдельный статус поставщика (%s)", type(exc).__name__)
 
 
 def _request_supplier_catalog(settings):
@@ -4986,13 +5008,14 @@ def _request_supplier_catalog(settings):
         result = HTTPПоставщикТолькоЧтение(settings).каталог_результат()
     except Exception:
         if provider_fingerprint is not None:
-            _persist_supplier_health_observation(False, started_at, provider_fingerprint)
+            _persist_supplier_health_observation(False, started_at, provider_fingerprint, settings)
         raise
     if provider_fingerprint is not None:
         _persist_supplier_health_observation(
             getattr(result, "состояние", None) is СостояниеКаталога.УСПЕХ,
             started_at,
             provider_fingerprint,
+            settings,
         )
     return result
 
@@ -5004,7 +5027,19 @@ def supplier_catalog_cmd(message):
     if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
         return
     try:
-        settings = настройки_из_окружения()
+        command_args = (message.text or "").partition(" ")[2].strip()
+        if command_args:
+            if not re.fullmatch(r"[1-9][0-9]{0,1}", command_args, flags=re.ASCII):
+                bot.send_message(message.chat.id, "Укажите номер поставщика от 1 до 32.", reply_markup=build_admin_keyboard())
+                return
+            providers = список_настроек_из_окружения()
+            provider_index = int(command_args) - 1
+            if provider_index >= len(providers):
+                bot.send_message(message.chat.id, "Поставщика с таким номером нет в списке.", reply_markup=build_admin_keyboard())
+                return
+            settings = providers[provider_index]
+        else:
+            settings = настройки_из_окружения()
         if settings is None:
             bot.send_message(message.chat.id, "Внешний поставщик не настроен через переменные окружения.", reply_markup=build_admin_keyboard())
             return
@@ -5368,11 +5403,24 @@ def suppliers_status_cmd(message):
         or message.from_user.id != db.get("admin_id")
     ):
         return
+    provider_count = 0
     try:
-        text = безопасное_описание(настройки_из_окружения())
+        provider_settings = список_настроек_из_окружения()
+        provider_count = len(provider_settings)
+        if provider_settings:
+            descriptions = [
+                f"Поставщик {index} (read-only):\n{безопасное_описание(settings)}"
+                for index, settings in enumerate(provider_settings, start=1)
+            ]
+            text = "\n\n".join(descriptions)
+        else:
+            text = безопасное_описание(настройки_из_окружения())
+        if len(text) > 3500:
+            text = "Список поставщиков слишком велик для безопасного просмотра; сократите число или длину подписей."
     except (TypeError, ValueError) as exc:
         text = f"Конфигурация поставщика заблокирована: {type(exc).__name__}"
-    bot.send_message(message.chat.id, "📦 <b>Поставщик (read-only)</b>\n" + html.escape(text), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+    heading = "Поставщики (read-only)" if provider_count > 1 else "Поставщик (read-only)"
+    bot.send_message(message.chat.id, "📦 <b>" + heading + "</b>\n" + html.escape(text), reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
 @bot.message_handler(commands=["ai"])
@@ -5508,19 +5556,32 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
         update_recovery_marker=UPDATE_RECOVERY_MARKER,
     )
+    supplier_api_components = None
     try:
-        supplier_settings = настройки_из_окружения()
-        supplier_fingerprint = (
-            отпечаток_конфигурации_поставщика(supplier_settings)
-            if supplier_settings is not None
-            else None
-        )
+        supplier_settings_list = список_настроек_из_окружения()
+        if len(supplier_settings_list) > 1:
+            supplier_api_components = компоненты_состояния_поставщиков(
+                SUPPLIER_HEALTH_DIR,
+                supplier_settings_list,
+            )
+            supplier_api_component = None
+        else:
+            supplier_settings = supplier_settings_list[0] if supplier_settings_list else None
+            supplier_fingerprint = (
+                отпечаток_конфигурации_поставщика(supplier_settings)
+                if supplier_settings is not None
+                else None
+            )
+            supplier_api_component = компонент_состояния_поставщика(
+                SUPPLIER_HEALTH_FILE,
+                provider_fingerprint=supplier_fingerprint,
+            )
     except (AttributeError, TypeError, ValueError):
-        supplier_fingerprint = ""
-    supplier_api_component = компонент_состояния_поставщика(
-        SUPPLIER_HEALTH_FILE,
-        provider_fingerprint=supplier_fingerprint,
-    )
+        supplier_api_component = КомпонентСостояния(
+            "API поставщиков",
+            Состояние.ОШИБКА,
+            ошибка="Конфигурация поставщиков некорректна или не поддерживается.",
+        )
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,
@@ -5534,6 +5595,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         компонент_резервной_копии=backup_component,
         компонент_восстановления_обновления=update_component,
         компонент_api_поставщика=supplier_api_component,
+        компоненты_api_поставщиков=supplier_api_components,
     )
 
 
@@ -5543,7 +5605,7 @@ def _format_local_infrastructure_status(snapshot):
         f"{html.escape(item.имя)}: <code>{html.escape(item.состояние.value)}</code>; "
         f"{html.escape(item.подробности or item.ошибка or 'состояние не подтверждено')}"
         for item in snapshot.компоненты
-        if item.имя in labels
+        if item.имя in labels or item.имя.startswith("API поставщика ")
     )
 
 

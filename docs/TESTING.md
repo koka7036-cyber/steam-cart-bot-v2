@@ -82,10 +82,10 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 ## Последнее состояние API поставщика
 
 ```powershell
-py -3.12 -m pytest -q tests/test_supplier_health.py tests/test_supplier_catalog_command.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+py -3.12 -m pytest -q tests/test_supplier_health.py tests/test_supplier_http_env.py tests/test_supplier_http.py tests/test_supplier_catalog_command.py tests/test_supplier_status_command.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
 ```
 
-Тесты проверяют безопасную схему записи, защиту от повреждённого/лишнего содержимого, свежий и устаревший результат, запись итогов read-only запроса, отсутствие сетевого вызова из панели Telegram/Web, включение кода в updater и защиту runtime-файла от Git. Секреты и реальные API не используются.
+Тесты проверяют безопасную схему записи, реестр до 32 HTTPS-поставщиков, обратную совместимость legacy env-настроек, сокрытие токенов, выбор адаптера и явного каталога, защиту от повреждённого/лишнего содержимого, раздельные статусы и отсутствие сетевого вызова из панели Telegram/Web. Проверяются updater и игнорирование runtime-файлов. Секреты и реальные API не используются.
 
 ## Источник ключей Supplier Vault для Windows
 

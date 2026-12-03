@@ -306,6 +306,81 @@ def test_store_status_does_not_reuse_health_after_supplier_configuration_changes
     assert "другой конфигурации" in component.подробности
 
 
+def test_store_status_reads_independent_observations_for_each_registered_provider(monkeypatch, tmp_path):
+    import time
+
+    from supplier_health import записать_результат_поставщика
+
+    providers = (
+        SimpleNamespace(имя="first", url_каталога="https://first.example.test/catalog"),
+        SimpleNamespace(имя="second", url_каталога="https://second.example.test/catalog"),
+    )
+    health_dir = tmp_path / "supplier_health"
+    записать_результат_поставщика(
+        health_dir, providers[0], успех=True, длительность_мс=30, время=int(time.time()),
+    )
+    monkeypatch.setattr(bot, "SUPPLIER_HEALTH_DIR", str(health_dir))
+    monkeypatch.setattr(bot, "список_настроек_из_окружения", lambda: providers)
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(bot, "прочитать_сводку_склада", lambda _path: None)
+    monkeypatch.setattr(
+        bot,
+        "компоненты_локальной_инфраструктуры",
+        lambda **_kwargs: (
+            bot.КомпонентСостояния("Резервная копия", bot.Состояние.НЕИЗВЕСТНО),
+            bot.КомпонентСостояния("Восстановление обновления", bot.Состояние.НЕИЗВЕСТНО),
+        ),
+    )
+
+    snapshot = bot._collect_store_status_snapshot(
+        steam_session_valid=False,
+        playerok_state={"state": "stopped"},
+    )
+
+    states = {item.имя: item.состояние for item in snapshot.компоненты}
+    assert states["API поставщика 1"] is bot.Состояние.ОК
+    assert states["API поставщика 2"] is bot.Состояние.НЕИЗВЕСТНО
+    rendered = bot._format_local_infrastructure_status(snapshot)
+    assert "API поставщика 1" in rendered
+    assert "API поставщика 2" in rendered
+
+
+def test_status_snapshot_never_probes_registered_suppliers(monkeypatch, tmp_path):
+    providers = (
+        SimpleNamespace(имя="first", url_каталога="https://first.example.test/catalog"),
+        SimpleNamespace(имя="second", url_каталога="https://second.example.test/catalog"),
+    )
+    monkeypatch.setattr(bot, "SUPPLIER_HEALTH_DIR", str(tmp_path / "supplier_health"))
+    monkeypatch.setattr(bot, "список_настроек_из_окружения", lambda: providers)
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("snapshot must not issue HTTP")),
+    )
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(bot, "прочитать_сводку_склада", lambda _path: None)
+    monkeypatch.setattr(
+        bot,
+        "компоненты_локальной_инфраструктуры",
+        lambda **_kwargs: (
+            bot.КомпонентСостояния("Резервная копия", bot.Состояние.НЕИЗВЕСТНО),
+            bot.КомпонентСостояния("Восстановление обновления", bot.Состояние.НЕИЗВЕСТНО),
+        ),
+    )
+
+    snapshot = bot._collect_store_status_snapshot(
+        steam_session_valid=False,
+        playerok_state={"state": "stopped"},
+    )
+
+    assert [item.состояние for item in snapshot.компоненты if item.имя.startswith("API поставщика ")] == [
+        bot.Состояние.НЕИЗВЕСТНО,
+        bot.Состояние.НЕИЗВЕСТНО,
+    ]
+
+
 def test_status_command_reports_latest_backup_and_manual_update_recovery(monkeypatch, tmp_path):
     outputs = _prepare(monkeypatch)
     backup_dir = tmp_path / "private-backups"
