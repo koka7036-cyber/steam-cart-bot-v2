@@ -2,7 +2,7 @@
 
 - Добавлены `GET /api/orders` и русскоязычная таблица снимков торгового ядра с фильтрами по площадке и состоянию.
 - SQLite reader использует `mode=ro`, проверяет версию/целостность схемы и ограничивает выборку 100 строками; API не раскрывает резервы, данные выдачи, ключи идемпотентности или audit.
-- Проверки: 33 целевых и 2427 полных теста прошли (2 пропущено); compileall, целевой pyflakes и `git diff --check` прошли. PR #264 открыт в integration; Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+- Проверки: 33 целевых и 2427 полных теста прошли (2 пропущено); compileall, целевой pyflakes и `git diff --check` прошли. PR #264 объединён в integration коммитом `be54fb3`; PR-проверки и post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли. Post-merge runs: `47090726781`, `47090726672`.
 
 ## 2026-12-03
 
