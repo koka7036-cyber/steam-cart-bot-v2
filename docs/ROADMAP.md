@@ -1,5 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## Обслуживание GitHub Actions — Node.js 24
+
+- [ ] Обновить checkout, setup-python и upload-artifact до major-версий Node.js 24 и закрепить выбор тестом; завершить после успешных проверок GitHub Actions.
+
 ## Обновление 2026-12-03 — диагностировать конфликт повторной сделки Playerok
 
 При начальной пагинации монитор сравнивает повторный `deal_id` с сохранённым нормализованным снимком статуса, товара, названия и чата. Конфликт возвращает `ConflictingDuplicateDeal`; идентичный повтор остаётся fail-closed как неполная страница из-за проверки полноты `total_count`. Playerok профиль — **134 passed**, полная Python 3.12 регрессия — **2376 passed, 2 skipped**. PR #242 включён в integration commit `34d17c7`; post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли. Реальная площадка не вызывалась.
