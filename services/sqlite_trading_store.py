@@ -36,6 +36,13 @@ _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
 _ИДЕНТИФИКАТОР_АУДИТОРА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
+_ИСТОЧНИКИ_РУЧНОЙ_СВЕРКИ = frozenset({
+    "steam_history",
+    "asf_status",
+    "marketplace_status",
+    "supplier_status",
+    "other_read_only",
+})
 _СОСТОЯНИЯ_РЕЗЕРВА = {
     "reserved": СостояниеРезерва.СОЗДАН,
     "released": СостояниеРезерва.ОСВОБОЖДЁН,
@@ -2093,6 +2100,7 @@ class SQLiteТорговоеХранилище:
         row: sqlite3.Row,
         результат: Выдача,
         исходное_состояние: СостояниеВыдачи,
+        данные_сверки: dict[str, object] | None = None,
     ) -> bool:
         saved = self._собрать_выдачу(row)
         if (
@@ -2165,12 +2173,18 @@ class SQLiteТорговоеХранилище:
             or updated_units.rowcount != reserve_info["unit_count"]
         ):
             raise ОшибкаТорговогоХранилища("Состояние заказа или физического резерва расходится с выдачей")
+        audit_details: dict[str, object] = {
+            "delivery_id": saved.идентификатор,
+            "reservation_id": saved.резерв_id,
+        }
+        if данные_сверки is not None:
+            audit_details.update(данные_сверки)
         self._аудит(
             connection,
             row["order_platform"],
             row["order_id"],
             action,
-            {"delivery_id": saved.идентификатор, "reservation_id": saved.резерв_id},
+            audit_details,
         )
         return True
 
@@ -2199,6 +2213,9 @@ class SQLiteТорговоеХранилище:
         provider: str,
         reference: str,
         result: СостояниеВыдачи,
+        *,
+        operator_id: int,
+        evidence_source: str,
     ) -> bool:
         if not isinstance(result, СостояниеВыдачи) or result not in {
             СостояниеВыдачи.ВЫПОЛНЕНА,
@@ -2208,6 +2225,17 @@ class SQLiteТорговоеХранилище:
         safe_id = _идентификатор(delivery_id, "Идентификатор выдачи")
         safe_provider = _идентификатор(provider, "Идентификатор внешнего провайдера", maximum=64)
         safe_reference = _идентификатор(reference, "Внешняя ссылка выдачи", maximum=256)
+        if (
+            isinstance(operator_id, bool)
+            or not isinstance(operator_id, int)
+            or not 0 < operator_id < (1 << 63)
+        ):
+            raise ValueError("ID оператора ручной сверки задан некорректно")
+        safe_evidence_source = _идентификатор(
+            evidence_source, "Категория источника ручной сверки", maximum=64,
+        )
+        if safe_evidence_source not in _ИСТОЧНИКИ_РУЧНОЙ_СВЕРКИ:
+            raise ValueError("Категория источника ручной сверки не поддерживается")
         with self._транзакция(запись=True) as connection:
             row = connection.execute(
                 "SELECT * FROM delivery_attempts WHERE delivery_id = ?", (safe_id,)
@@ -2227,7 +2255,14 @@ class SQLiteТорговоеХранилище:
                 saved.внешняя_ссылка,
             )
             return self._применить_исход_выдачи(
-                connection, row, reconciliation, СостояниеВыдачи.НЕИЗВЕСТНО,
+                connection,
+                row,
+                reconciliation,
+                СостояниеВыдачи.НЕИЗВЕСТНО,
+                {
+                    "operator_id": operator_id,
+                    "evidence_source": safe_evidence_source,
+                },
             )
 
     def восстановить_прерванные_выдачи(self) -> int:
