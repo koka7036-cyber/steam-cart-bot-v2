@@ -3,7 +3,7 @@
 - Добавлены чистый сценарный builder и авторизованный маршрут `/api/pricing-preview`; интерфейс позволяет временно задать режим, маржу, комиссии и максимум изменения 0–100%.
 - `safe` и `competitive` используют существующую финансовую модель; конкурентный расчёт требует сохранённый снимок рынка в той же валюте.
 - Параметры не сохраняются, результат остаётся DRY RUN и не меняет цены/лоты.
-- Целевой набор — **99 passed**; полная Python 3.12 регрессия — **2474 passed, 2 skipped**; updater import-closure, compileall, целевой pyflakes и diff-check прошли. После первого прогона Windows manifest был расширен новым модулем, затем полная регрессия повторно прошла.
+- Целевой набор — **99 passed**; полная Python 3.12 регрессия — **2474 passed, 2 skipped**; updater import-closure, compileall, целевой pyflakes и diff-check прошли. После первого прогона Windows manifest был расширен новым модулем, затем полная регрессия повторно прошла. PR #270 (`b5a7897`) объединён в integration squash-коммит `22a7fed`; PR и post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли. `main` не изменялась.
 
 ## 2026-12-03 — рыночные снимки в Web Dashboard
 
