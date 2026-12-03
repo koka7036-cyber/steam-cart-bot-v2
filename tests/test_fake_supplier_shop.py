@@ -23,6 +23,7 @@ from tests.fakes.supplier_shop import ЛокальнаяИнтеграцияПо
 from tests.fakes.local_shop import (
     ЛокальнаяВыдача,
     ЛокальныйМагазин,
+    ЛокальныйПлатёжныйШлюз,
     ЛокальнаяПлощадка,
     СобытиеЗаказа,
 )
@@ -170,6 +171,76 @@ def test_processing_supplier_recovery_replenishes_waiting_order_once(tmp_path):
     assert audit.count("supplier_delivery_access_allowed") == 1
     assert "FAKE-DELIVERY-000001" not in repr(audit)
     assert len(restarted_store.свободные_единицы("steam-set")) == 0
+
+
+def test_paid_fake_payment_resumes_after_restart_and_encrypted_supplier_restock(tmp_path):
+    shop_path = tmp_path / "shop.sqlite3"
+    journal_path = tmp_path / "purchase.sqlite3"
+    store = SQLiteТорговоеХранилище(shop_path)
+    market = ЛокальнаяПлощадка()
+    payment_gateway = ЛокальныйПлатёжныйШлюз()
+    order = Заказ(
+        "FakeMarket", "payment-after-restock", "steam-set", 1,
+        СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, "order:payment-after-restock",
+    )
+    delivery = _ВыдачаЧерезVault(_vault(store))
+    shop = ЛокальныйМагазин(store, market, delivery)
+
+    pending = payment_gateway.создать_платёж(order, "payment-restock-1", "199.00", "RUB")
+    market.добавить(pending)
+    assert shop.обработать_следующее() == "ожидает_оплаты"
+    assert store.получить_заказ(order.площадка, order.идентификатор) is None
+    assert delivery.вызовы == 0
+
+    paid = payment_gateway.подтвердить_оплату("payment-restock-1")
+    market.добавить(paid)
+    assert shop.обработать_следующее() == "недостаточно_товара"
+    assert store.получить_заказ(order.площадка, order.идентификатор) is None
+    assert delivery.вызовы == 0
+
+    restarted_store = SQLiteТорговоеХранилище(shop_path)
+    provider = ЛокальныйПоставщик(
+        [товар(доступно=2)], исходный_статус=СостояниеЗакупки.ОБРАБАТЫВАЕТСЯ,
+    )
+    now = [100.0]
+    journal = SQLiteЖурналЗакупок(journal_path, clock=lambda: now[0])
+    purchase = ЛокальнаяЗакупка(provider, journal)
+    request = собрать_план_закупки(
+        ключ_идемпотентности="restock-after-payment-0001",
+        товар_id=42,
+        количество=1,
+        цена_единицы_коп=19900,
+        доступно=2,
+        максимум_итого_коп=19900,
+        client_order_id="payment-after-restock",
+    )
+    created = purchase.создать(request)
+    provider.изменить_статус(created.идентификатор, СостояниеЗакупки.ВЫДАН)
+    now[0] += 5
+    vault = _vault(restarted_store)
+    restarted_delivery = _ВыдачаЧерезVault(vault)
+    restarted_shop = ЛокальныйМагазин(restarted_store, market, restarted_delivery)
+    replenishment = ЛокальнаяИнтеграцияПоставщика(
+        purchase,
+        vault,
+        "steam-set",
+        товар_поставщика_id=42,
+        декодер=_decoder(),
+    )
+
+    assert replenishment.восстановить_и_пополнить(request.ключ_идемпотентности).состояние is СостояниеЗакупки.ВЫДАН
+    assert len(restarted_store.свободные_единицы("steam-set")) == 1
+    assert restarted_shop.обработать_следующее() == "delivered"
+    assert restarted_store.свободные_единицы("steam-set") == ()
+
+    market.повторить(paid)
+    assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
+    assert restarted_delivery.вызовы == 1
+    assert restarted_delivery.материалы == [("FAKE-DELIVERY-000001",)]
+    assert restarted_store.проверить_целостность().здорово is True
+    assert b"FAKE-DELIVERY-000001" not in shop_path.read_bytes()
+    assert b"FAKE-DELIVERY-000001" not in journal_path.read_bytes()
+    assert provider.количество_заказов == 1
 
 
 @pytest.mark.parametrize(
