@@ -3,8 +3,8 @@
 ## 2026-12-04 — устранить CodeQL alert в предпросмотре цен
 
 - [x] Заменить regex для пользовательского числового параметра на ограниченную проверку ASCII-цифр и одной десятичной точки.
-- [x] Проверки `tests/test_pricing_dashboard.py tests/test_web_dashboard_status.py`: **74 passed**; полный набор Python 3.12: **2550 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли.
-- [ ] Проверить CodeQL и остальные CI в Draft PR перед включением исправления в интеграционную ветку.
+- [x] Проверки `tests/test_pricing_dashboard.py tests/test_web_dashboard_status.py`: **74 passed**; полный набор Python 3.12: **2554 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли.
+- [x] На коммите `eff3df5` прошли CodeQL, Python 3.11/3.12, PowerShell, Playerok SDK и Dependency Review; открытых CodeQL alerts для ветки нет.
 
 ## 2026-12-04 — усилить migration restore regression
 
