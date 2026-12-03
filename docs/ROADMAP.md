@@ -2,7 +2,7 @@
 
 ## Обновление 2026-12-03 — проверить сквозной fake поток оплаты и пополнения
 
-Скомпонованы уже существующие фейки оплаты, marketplace inbox, поставщика, encrypted vault и выдачи в одном restart-сценарии: paid-событие ждёт при пустом складе, после fake-поставки возобновляется и выдаёт ровно один раз. Целевой профиль — **105 passed**, полный Python 3.12 набор — **2236 passed, 2 skipped**; `compileall`, pyflakes, diff-check и secret scan прошли. GitHub CI ещё не запускался. Это только тестовый стенд; реальные API и runtime не подключены.
+Скомпонованы уже существующие фейки оплаты, marketplace inbox, поставщика, encrypted vault и выдачи в одном restart-сценарии: paid-событие ждёт при пустом складе, после fake-поставки возобновляется и выдаёт ровно один раз. Целевой профиль — **105 passed**, полный Python 3.12 набор — **2236 passed, 2 skipped**; `compileall`, pyflakes, diff-check и secret scan прошли. GitHub Actions на `507f380` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Это только тестовый стенд; реальные API и runtime не подключены.
 
 ## Обновление 2026-12-03 — быстрее осушать накопившуюся очередь Playerok
 
