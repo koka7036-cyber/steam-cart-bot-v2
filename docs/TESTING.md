@@ -608,3 +608,10 @@ py -3.12 -m pytest -q tests/test_financial_preview.py tests/test_financial_analy
 ## Сверка содержимого восстановленной SQLite при migration rehearsal
 
 `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py` включает сценарий: после создания backup изолированный источник меняется, restored SQLite остаётся структурно целой, но имеет другое число складских единиц. `_проверить_восстановление` должен вернуть отказ по полной сверке строк. Работа идёт только на временных базах.
+## Восстановление Steam-профиля по сохранённому резерву
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py
+```
+
+Проверяются чтение резерва из повторно открытой SQLite, восстановление только исходного SteamID64 и точных asset ID, а также отказ для legacy/malformed unit ID, смешанных профилей и отсутствующей подтверждённой сессии. Профиль адаптера — **15 passed**; совместно с маршрутизацией Steam и local shop — **64 passed**; полная Python 3.12 регрессия — **2541 passed, 2 skipped**. Используются временная SQLite и fake session validator; реальные Steam/ASF и runtime не вызываются.

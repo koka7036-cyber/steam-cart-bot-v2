@@ -188,13 +188,29 @@ def test_adapter_recovers_reserved_profile_from_sqlite_after_restart(tmp_path):
     )
 
     reopened_store = SQLiteТорговоеХранилище(database_path)
+    durable_reservation = reopened_store.получить_резерв("restart-reservation")
+    assert durable_reservation is not None
     recovered = SteamInventoryReservationAdapter(reopened_store).восстановить_профиль_резерва(
-        reservation, sessions,
+        durable_reservation, sessions,
     )
 
     assert recovered.steamid64 == ACCOUNT_B
     assert recovered.asset_ids == assets
-    assert reopened_store.получить_резерв("restart-reservation").единицы == units
+    assert durable_reservation.единицы == units
+
+
+def test_adapter_refuses_to_recover_legacy_unit_ids(tmp_path):
+    reservation = Резерв(
+        "legacy-reservation", "order-legacy", "steam-card-set", ("700",),
+    )
+    sessions = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    sessions.register(ACCOUNT_A, f"{ACCOUNT_A}%7C%7CFAKE-A")
+    adapter = SteamInventoryReservationAdapter(
+        SQLiteТорговоеХранилище(tmp_path / "legacy.sqlite3")
+    )
+
+    with pytest.raises(ValueError, match="некорректный unit ID"):
+        adapter.восстановить_профиль_резерва(reservation, sessions)
 
 
 def test_adapter_refuses_to_recover_reservation_split_across_profiles(tmp_path):
