@@ -14,6 +14,10 @@ Workflow-файлы используют `actions/checkout@v5`, `actions/setup-p
 
 Сценарий сквозной fake-оплаты перенесён с зависимого PR #226 на актуальную интеграционную ветку, уже содержащую Playerok recovery. На объединённом состоянии профиль Playerok/inbox/SQLite + fake-магазин: **249 passed**; полная регрессия Python 3.12: **2247 passed, 2 skipped**. Compileall, pyflakes и `git diff --check` прошли. GitHub Actions для объединённого head запущены после публикации. Реальные API, runtime, оплаты, закупки и выдача не использовались; `main` не изменялась.# ТЕКУЩЕЕ СОСТОЯНИЕ — Steam Cart Bot v2
 
+## Исправить имя переменной пути данных FunPay
+
+Инструкция подключения указывает `CARDBOT_DATA_DIR`, как и runtime; тест предотвращает повторное появление ошибочного `CARD_BOT_DATA_DIR`. В архитектурной таблице рисков удалены устаревшие пункты про незакреплённые runtime-зависимости Windows и опечатку пути данных. Реализация и рабочие данные не менялись.
+
 ## 2026-12-03 — соединить fake-оплату и защищённое пополнение склада
 
 Добавлен сквозной тест `test_paid_fake_payment_resumes_after_restart_and_encrypted_supplier_restock`: после `payment_pending` резерв и operational-заказ отсутствуют; успешная fake-оплата при пустом складе оставляет событие в durable очереди; после переоткрытия SQLite подтверждённая fake-поставка пополняет склад через decoder/vault, очередь продолжает выдачу ровно один раз, replay payment event не запускает повтор. Проверены отсутствие plaintext fake-материала в обоих SQLite-файлах и целостность базы. Профиль `tests/test_local_shop.py tests/test_fake_supplier_shop.py tests/test_sqlite_trading_store.py` — **105 passed**, актуальная полная Python 3.12 регрессия — **2247 passed, 2 skipped**. `compileall`, целевой pyflakes, `git diff --check` и проверка отслеживаемых секретов прошли. GitHub Actions для кода `507f380` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review (runs `47010335471`, `47010287188`, `143926562581`, `47010335420`). Внешняя сеть, runtime, реальные оплаты, закупки и выдача не использовались.

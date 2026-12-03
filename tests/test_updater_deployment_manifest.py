@@ -234,3 +234,12 @@ def test_windows_setup_uses_pinned_runtime_lock_and_updater_deploys_it():
     assert "cryptography==50.0.2" in runtime_lock
     assert "pytest" not in runtime_lock
     assert "coverage" not in runtime_lock
+
+
+def test_funpay_connection_guide_uses_runtime_data_directory_variable():
+    guide = (ROOT / "docs/CONNECT_FUNPAY_RU.md").read_text(encoding="utf-8")
+    runtime = (ROOT / "bot.py").read_text(encoding="utf-8")
+
+    assert "CARDBOT_DATA_DIR" in runtime
+    assert "CARDBOT_DATA_DIR" in guide
+    assert "CARD_BOT_DATA_DIR" not in guide

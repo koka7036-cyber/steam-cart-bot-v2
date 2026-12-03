@@ -1,3 +1,8 @@
+## Исправить путь данных в инструкции FunPay
+
+- Документация теперь использует фактическое имя переменной `CARDBOT_DATA_DIR`; тест сверяет инструкцию с runtime-кодом.
+- Из таблицы рисков удалены два устаревших замечания: ошибка имени переменной исправлена, а Windows-установка уже использует закреплённый runtime lock.
+- Проверка: `py -3.12 -m pytest -q tests/test_updater_deployment_manifest.py` и `git diff --check`. Откат — вернуть документационные строки и убрать контрактный тест; код и runtime-состояние не менялись.
 ## Обновить GitHub Actions до Node.js 24
 
 - В workflow проверки Python обновлены `actions/checkout` до v5 и `actions/setup-python` до v6; в ручном рабочем процессе Cloud Codex обновлены checkout до v5 и upload-artifact до v6.
