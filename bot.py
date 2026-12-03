@@ -7982,6 +7982,7 @@ def run_bot():
                     площадка=площадка,
                     состояние=состояние,
                 ),
+                поставщик_каталога=lambda: load_catalog(PRODUCTS_FILE),
             )
             if dashboard_server is not None:
                 dashboard_thread = запустить_в_потоке(dashboard_server)
