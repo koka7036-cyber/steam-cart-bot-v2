@@ -1,7 +1,7 @@
 """Нормализованный read-only снимок состояния магазина."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -137,6 +137,7 @@ def собрать_снимок_магазина(
     компонент_резервной_копии: КомпонентСостояния | None = None,
     компонент_восстановления_обновления: КомпонентСостояния | None = None,
     компонент_api_поставщика: КомпонентСостояния | None = None,
+    компоненты_api_поставщиков: Sequence[КомпонентСостояния] | None = None,
 ) -> СнимокСостояния:
     """Единообразно собрать read-only статус для Telegram и Web Dashboard.
 
@@ -151,9 +152,30 @@ def собрать_снимок_магазина(
     update_component = _локальный_компонент(
         компонент_восстановления_обновления, "Восстановление обновления",
     )
-    supplier_api_component = _локальный_компонент(
-        компонент_api_поставщика, "API поставщиков",
-    )
+    if компоненты_api_поставщиков is None:
+        supplier_api_components = (
+            _локальный_компонент(компонент_api_поставщика, "API поставщиков"),
+        )
+    else:
+        if (
+            isinstance(компоненты_api_поставщиков, (str, bytes))
+            or not isinstance(компоненты_api_поставщиков, Sequence)
+            or len(компоненты_api_поставщиков) > 32
+            or any(not isinstance(item, КомпонентСостояния) for item in компоненты_api_поставщиков)
+        ):
+            raise ValueError("Список компонентов API поставщиков задан неверно")
+        expected_names = tuple(
+            f"API поставщика {index}"
+            for index in range(1, len(компоненты_api_поставщиков) + 1)
+        )
+        if tuple(item.имя for item in компоненты_api_поставщиков) != expected_names:
+            raise ValueError("Имена компонентов API поставщиков заданы неверно")
+        supplier_api_components = tuple(компоненты_api_поставщиков) or (
+            КомпонентСостояния(
+                "API поставщиков", Состояние.НЕИЗВЕСТНО,
+                подробности="Поставщики не настроены; сетевые запросы не выполнялись.",
+            ),
+        )
     core_state = (
         Состояние.ОШИБКА if ошибка_склада_ядра
         else Состояние.ПРЕДУПРЕЖДЕНИЕ
@@ -184,7 +206,7 @@ def собрать_снимок_магазина(
             ),
             КомпонентСостояния("заказы", Состояние.НЕИЗВЕСТНО),
             КомпонентСостояния("внешние API", Состояние.НЕИЗВЕСТНО),
-            supplier_api_component,
+            *supplier_api_components,
             backup_component,
             update_component,
         ],

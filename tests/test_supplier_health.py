@@ -5,8 +5,10 @@ from types import SimpleNamespace
 
 from supplier_health import (
     компонент_состояния_поставщика,
+    компоненты_состояния_поставщиков,
     отпечаток_конфигурации_поставщика,
     записать_результат_каталога,
+    записать_результат_поставщика,
 )
 from system_status import Состояние
 
@@ -139,3 +141,40 @@ def test_provider_fingerprint_tracks_endpoint_but_ignores_query_and_credentials(
     assert first != changed_path
     assert first != changed_host
     assert len(first) == 64
+
+
+def test_provider_health_records_are_independent_and_do_not_persist_names_or_secrets(tmp_path):
+    first = SimpleNamespace(
+        имя="first-provider", url_каталога="https://first.example.test/catalog?token=FIRST_SECRET",
+    )
+    second = SimpleNamespace(
+        имя="second-provider", url_каталога="https://second.example.test/catalog?token=SECOND_SECRET",
+    )
+    state_dir = tmp_path / "health"
+
+    записать_результат_поставщика(
+        state_dir, first, успех=True, длительность_мс=35, время=990,
+    )
+    записать_результат_поставщика(
+        state_dir, second, успех=False, длительность_мс=80, время=995,
+    )
+
+    components = компоненты_состояния_поставщиков(
+        state_dir, (first, second), сейчас=1000,
+    )
+
+    assert [item.имя for item in components] == ["API поставщика 1", "API поставщика 2"]
+    assert [item.состояние for item in components] == [Состояние.ОК, Состояние.ОШИБКА]
+    assert len(list(state_dir.glob("*.json"))) == 2
+    stored = "".join(path.read_text(encoding="utf-8") for path in state_dir.glob("*.json"))
+    assert "first-provider" not in stored
+    assert "second-provider" not in stored
+    assert "FIRST_SECRET" not in stored
+    assert "SECOND_SECRET" not in stored
+
+
+def test_provider_health_registry_rejects_duplicate_configurations(tmp_path):
+    provider = SimpleNamespace(имя="supplier", url_каталога="https://example.test/catalog")
+
+    with pytest.raises(ValueError, match="не должны дублироваться"):
+        компоненты_состояния_поставщиков(tmp_path, (provider, provider), сейчас=1000)
