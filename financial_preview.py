@@ -11,6 +11,8 @@ from financial_analytics import построить_финансовый_отчё
 MAX_FINANCIAL_PREVIEW_CHARS = 3900
 MAX_FINANCIAL_RECORDS_BYTES = 2 * 1024 * 1024
 MAX_FINANCIAL_RECORDS = 10_000
+MAX_FINANCIAL_GROUP_ROWS = 3
+MAX_FINANCIAL_GROUP_LABEL_CHARS = 48
 
 
 def load_financial_records(path: str | Path) -> tuple[dict, ...]:
@@ -50,6 +52,27 @@ def _money(value: Decimal | None) -> str:
     return "—" if value is None else format(value, "f")
 
 
+def _render_group_lines(title: str, groups: dict[str, dict[str, Decimal | int]] | None) -> list[str]:
+    lines = [f"{title}:"]
+    if not groups:
+        return [*lines, "• Нет явных данных для группировки."]
+    ordered = sorted(
+        groups.items(),
+        key=lambda item: (-item[1]["profit"], item[0]),
+    )
+    for label, totals in ordered[:MAX_FINANCIAL_GROUP_ROWS]:
+        display_label = label[:MAX_FINANCIAL_GROUP_LABEL_CHARS]
+        if len(label) > MAX_FINANCIAL_GROUP_LABEL_CHARS:
+            display_label += "…"
+        lines.append(
+            f"• {html.escape(display_label)}: прибыль {_money(totals['profit'])}; "
+            f"выручка {_money(totals['revenue'])}; заказов {totals['orders']}"
+        )
+    if len(ordered) > MAX_FINANCIAL_GROUP_ROWS:
+        lines.append(f"Показаны {MAX_FINANCIAL_GROUP_ROWS} из {len(ordered)} групп.")
+    return lines
+
+
 def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
     """Render a report without estimating missing financial values."""
     if not isinstance(records, (tuple, list)) or len(records) > MAX_FINANCIAL_RECORDS:
@@ -75,7 +98,10 @@ def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
             f"Маржа: <b>{'—' if report.маржа is None else f'{report.маржа * 100:.2f}%'} </b>",
             f"Средний чек: <b>{_money(report.средний_чек)}</b>",
         ])
-    lines.append("ℹ️ Read-only: цены, комиссии, заказы и финансовые записи не изменялись.")
+        lines.extend(_render_group_lines("Прибыль по товарам", report.по_товарам))
+        lines.extend(_render_group_lines("Прибыль по площадкам", report.по_площадкам))
+        lines.extend(_render_group_lines("Прибыль по поставщикам", report.по_поставщикам))
+    lines.append("ℹ️ Только чтение: цены, комиссии, заказы и финансовые записи не изменялись.")
     text = "\n".join(lines)
     if len(text) > MAX_FINANCIAL_PREVIEW_CHARS:
         return "⚠️ Финансовый отчёт заблокирован: форматированный результат превышает безопасный размер Telegram-сообщения."

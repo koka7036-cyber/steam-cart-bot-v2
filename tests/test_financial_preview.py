@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 import pytest
 
 from financial_preview import (
@@ -18,6 +16,44 @@ def test_preview_renders_explicit_financial_values():
     text = build_financial_preview([row()])
     assert "Выручка: <b>100</b>" in text
     assert "Результат: <b>прибыль 30</b>" in text
+
+
+def test_preview_shows_profit_by_product_platform_and_supplier():
+    records = [
+        {**row("100", "60", "10"), "product": "Пакет A", "platform": "FunPay"},
+        {**row("200", "100", "20"), "product": "Пакет A", "platform": "FunPay"},
+    ]
+
+    text = build_financial_preview(records)
+
+    assert "Прибыль по товарам" in text
+    assert "Пакет A: прибыль 110" in text
+    assert "Прибыль по площадкам" in text
+    assert "FunPay: прибыль 110" in text
+    assert "Прибыль по поставщикам" in text
+    assert "local: прибыль 110" in text
+
+
+def test_preview_escapes_financial_dimension_labels():
+    text = build_financial_preview([{
+        **row(), "product": "<b>код</b>", "platform": "& площадка",
+    }])
+
+    assert "&lt;b&gt;код&lt;/b&gt;" in text
+    assert "<b>код</b>" not in text
+    assert "&amp; площадка" in text
+
+
+def test_preview_limits_dimension_rows_and_keeps_message_bounded():
+    records = [
+        {**row(), "product": f"product-{index}", "platform": f"platform-{index}"}
+        for index in range(10)
+    ]
+
+    text = build_financial_preview(records)
+
+    assert "Показаны 3 из 10 групп" in text
+    assert len(text) <= 3900
 
 
 @pytest.mark.parametrize(

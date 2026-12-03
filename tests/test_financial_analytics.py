@@ -2,8 +2,12 @@ from decimal import Decimal, Inexact, Rounded, localcontext
 from financial_analytics import построить_финансовый_отчёт
 
 
-def row(revenue="100", cost="60", commission="10", supplier="s1"):
-    return {"confirmed": True, "revenue": revenue, "cost": cost, "commission": commission, "supplier": supplier}
+def row(revenue="100", cost="60", commission="10", supplier="s1", product=None, platform=None):
+    return {
+        "confirmed": True, "revenue": revenue, "cost": cost,
+        "commission": commission, "supplier": supplier,
+        "product": product, "platform": platform,
+    }
 
 
 def test_финансовый_отчёт_считает_прибыль_маржу_и_средний_чек():
@@ -21,6 +25,27 @@ def test_финансовый_отчёт_агрегирует_поставщик
     report = построить_финансовый_отчёт([row(), row(supplier="s1")])
     assert report.по_поставщикам["s1"]["orders"] == 2
     assert report.по_поставщикам["s1"]["profit"] == Decimal("60")
+
+
+def test_финансовый_отчёт_агрегирует_прибыль_по_товарам_и_площадкам():
+    report = построить_финансовый_отчёт([
+        row("100", "60", "10", supplier="s1", product="Пакет A", platform="FunPay"),
+        row("200", "100", "20", supplier="s2", product="Пакет A", platform="FunPay"),
+        row("50", "30", "5", supplier="s1", product="Ключ B", platform="Playerok"),
+    ])
+
+    assert report.по_товарам["Пакет A"] == {
+        "orders": 2, "revenue": Decimal("300"), "profit": Decimal("110"),
+    }
+    assert report.по_товарам["Ключ B"] == {
+        "orders": 1, "revenue": Decimal("50"), "profit": Decimal("15"),
+    }
+    assert report.по_площадкам["FunPay"] == {
+        "orders": 2, "revenue": Decimal("300"), "profit": Decimal("110"),
+    }
+    assert report.по_площадкам["Playerok"] == {
+        "orders": 1, "revenue": Decimal("50"), "profit": Decimal("15"),
+    }
 
 
 def test_margin_rounds_down_instead_of_overstating_profitability():
