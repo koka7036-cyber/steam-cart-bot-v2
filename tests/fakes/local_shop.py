@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
+import re
 
 from services.sqlite_trading_store import (
     КонфликтРезервирования,
@@ -28,6 +30,86 @@ from supplier_model import ПоставщикТолькоЧтение, Това�
 class СобытиеЗаказа:
     событие: ТорговоеСобытие
     заказ: Заказ
+
+
+@dataclass(frozen=True)
+class _Платёж:
+    платёж_id: str
+    заказ: Заказ
+    сумма: Decimal
+    валюта: str
+    состояние: str = "pending"
+
+
+class ЛокальныйПлатёжныйШлюз:
+    """Синтетический шлюз для сценариев; не выполняет финансовый IO."""
+
+    _PAYMENT_ID = re.compile(r"[A-Za-z0-9_-]{1,96}\Z", re.ASCII)
+    _CURRENCY = re.compile(r"[A-Z]{3}\Z", re.ASCII)
+
+    def __init__(self) -> None:
+        self._платежи: dict[str, _Платёж] = {}
+
+    def создать_платёж(
+        self, заказ: Заказ, платёж_id: str, сумма: str | int | Decimal, валюта: str,
+    ) -> СобытиеЗаказа:
+        if not isinstance(заказ, Заказ) or заказ.состояние is not СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ:
+            raise ValueError("Для fake платежа требуется неоплаченный заказ")
+        if not isinstance(платёж_id, str) or not self._PAYMENT_ID.fullmatch(платёж_id):
+            raise ValueError("Идентификатор fake платежа задан некорректно")
+        if not isinstance(валюта, str) or not self._CURRENCY.fullmatch(валюта):
+            raise ValueError("Валюта fake платежа задана некорректно")
+        if isinstance(сумма, bool) or isinstance(сумма, float):
+            raise ValueError("Сумма fake платежа задана некорректно")
+        try:
+            amount = Decimal(сумма)
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("Сумма fake платежа задана некорректно") from None
+        if not amount.is_finite() or amount <= 0 or amount > Decimal("1000000000000"):
+            raise ValueError("Сумма fake платежа задана некорректно")
+        normalized_order = replace(заказ, состояние=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
+        payment = _Платёж(платёж_id, normalized_order, amount, валюта)
+        existing = self._платежи.get(платёж_id)
+        if existing is not None and existing != payment:
+            raise ValueError("Повтор fake платежа не совпадает с исходными параметрами")
+        self._платежи.setdefault(платёж_id, payment)
+        return self._событие(self._платежи[платёж_id], "payment_pending")
+
+    def подтвердить_оплату(self, платёж_id: str) -> СобытиеЗаказа:
+        return self._завершить_платёж(платёж_id, "paid")
+
+    def отклонить_оплату(self, платёж_id: str) -> СобытиеЗаказа:
+        return self._завершить_платёж(платёж_id, "failed")
+
+    def _завершить_платёж(self, платёж_id: str, состояние: str) -> СобытиеЗаказа:
+        if not isinstance(платёж_id, str) or not self._PAYMENT_ID.fullmatch(платёж_id):
+            raise ValueError("Идентификатор fake платежа задан некорректно")
+        payment = self._платежи.get(платёж_id)
+        if payment is None:
+            raise ValueError("Fake платеж не найден")
+        if payment.состояние not in {"pending", состояние}:
+            raise ValueError("Fake платеж уже завершён противоположным исходом")
+        if payment.состояние == "pending":
+            payment = replace(payment, состояние=состояние)
+            self._платежи[платёж_id] = payment
+        kind = "paid" if состояние == "paid" else "payment_failed"
+        return self._событие(payment, kind)
+
+    @staticmethod
+    def _событие(payment: _Платёж, kind: str) -> СобытиеЗаказа:
+        state = (
+            СостояниеЗаказа.ОПЛАЧЕН
+            if kind == "paid"
+            else СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ
+        )
+        order = replace(payment.заказ, состояние=state)
+        event_id = f"fake-payment:{payment.платёж_id}:{kind}"
+        return СобытиеЗаказа(
+            ТорговоеСобытие(
+                order.площадка, event_id, kind, event_id, order.идентификатор,
+            ),
+            order,
+        )
 
 
 class ЛокальнаяПлощадка:
@@ -199,6 +281,15 @@ class ЛокальныйМагазин:
                 return "требуется_проверка"
             self._перевести_или_потерять(self._завершить(event))
             return "ожидает_оплаты"
+        if event.тип == "payment_failed":
+            if (
+                order.состояние is not СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ
+                or operational_order is not None
+            ):
+                self._перевести_или_потерять(self._на_проверку(event))
+                return "требуется_проверка"
+            self._перевести_или_потерять(self._завершить(event))
+            return "оплата_не_прошла"
         if event.тип in {"cancelled", "refunded"}:
             target = СостояниеЗаказа.ОТМЕНЁН if event.тип == "cancelled" else СостояниеЗаказа.ВОЗВРАТ
             if order.состояние is not target:
