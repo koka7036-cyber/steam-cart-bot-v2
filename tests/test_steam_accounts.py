@@ -58,6 +58,55 @@ def test_accounts_with_non_ascii_steam_id_digits_are_ignored(tmp_path):
     assert загрузить_аккаунты(path)["accounts"] == {}
 
 
+def test_duplicate_steam_identity_rejects_ambiguous_account_configuration(tmp_path):
+    path = tmp_path / "steam_accounts.json"
+    contents = json.dumps({
+        "active": "first",
+        "accounts": {
+            "first": {
+                "display_name": "Первый профиль",
+                "steam_id": "76561198000000001",
+                "asf_bot": "first-asf",
+            },
+            "alias": {
+                "display_name": "Дублирующий профиль",
+                "steam_id": "76561198000000001",
+                "asf_bot": "second-asf",
+            },
+        },
+    })
+    path.write_text(contents, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="SteamID повторяется"):
+        загрузить_аккаунты(path)
+
+    assert path.read_text(encoding="utf-8") == contents
+
+
+def test_duplicate_asf_profile_rejects_ambiguous_account_configuration(tmp_path):
+    path = tmp_path / "steam_accounts.json"
+    contents = json.dumps({
+        "accounts": {
+            "first": {
+                "display_name": "Первый профиль",
+                "steam_id": "76561198000000001",
+                "asf_bot": "shared-asf",
+            },
+            "second": {
+                "display_name": "Второй профиль",
+                "steam_id": "76561198000000002",
+                "asf_bot": "shared-asf",
+            },
+        },
+    })
+    path.write_text(contents, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="ASF-профиль повторяется"):
+        загрузить_аккаунты(path)
+
+    assert path.read_text(encoding="utf-8") == contents
+
+
 @pytest.mark.parametrize("active", (["main"], {"name": "main"}))
 def test_unhashable_active_value_falls_back_without_rewriting_config(tmp_path, active):
     path = tmp_path / "steam_accounts.json"
