@@ -143,11 +143,76 @@ def test_worker_does_not_process_after_shutdown_is_requested():
     assert calls == []
 
 
+def test_worker_drains_full_batches_with_a_per_cycle_limit():
+    worker_type = _worker_class()
+    assert worker_type is not None, "Нужен управляемый фоновый worker Playerok inbox"
+
+    class StopAfterOneWait:
+        def __init__(self):
+            self.stopped = False
+            self.waits = []
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, timeout):
+            self.waits.append(timeout)
+            self.stopped = True
+            return True
+
+    calls = []
+
+    def process_batch(limit):
+        calls.append(limit)
+        return SimpleNamespace(проверено=limit)
+
+    stop_event = StopAfterOneWait()
+    worker = worker_type(
+        process_batch, batch_size=4, max_batches_per_cycle=3,
+        interval_seconds=0.25,
+    )
+
+    worker.run(stop_event)
+
+    assert calls == [4, 4, 4]
+    assert stop_event.waits == [0.25]
+
+
+def test_worker_stops_draining_when_a_batch_is_not_full():
+    worker_type = _worker_class()
+    assert worker_type is not None, "Нужен управляемый фоновый worker Playerok inbox"
+
+    class StopAfterOneWait:
+        def __init__(self):
+            self.stopped = False
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, _timeout):
+            self.stopped = True
+            return True
+
+    calls = []
+
+    def process_batch(limit):
+        calls.append(limit)
+        return SimpleNamespace(проверено=limit if len(calls) == 1 else limit - 1)
+
+    worker = worker_type(process_batch, batch_size=4, max_batches_per_cycle=3)
+    worker.run(StopAfterOneWait())
+
+    assert calls == [4, 4]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
         ({"batch_size": 0}, "Размер пакета"),
         ({"batch_size": True}, "Размер пакета"),
+        ({"max_batches_per_cycle": 0}, "Число пакетов"),
+        ({"max_batches_per_cycle": 21}, "Число пакетов"),
+        ({"max_batches_per_cycle": True}, "Число пакетов"),
         ({"interval_seconds": 0}, "Интервал worker"),
         ({"interval_seconds": float("inf")}, "Интервал worker"),
     ],
