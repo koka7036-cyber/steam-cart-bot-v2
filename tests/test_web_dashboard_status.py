@@ -19,6 +19,8 @@ def web_server():
         КомпонентСостояния("FunPay", Состояние.ОК),
         КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
         КомпонентСостояния("поставщик", Состояние.ОШИБКА, ошибка="секретная внутренняя причина"),
+        КомпонентСостояния("Резервная копия", Состояние.ПРЕДУПРЕЖДЕНИЕ,
+                           подробности="Последний файл: 2026-12-03 00:00 UTC; содержимое не проверено."),
     ], очередь=2, ошибки=1, доступные_сеты=4, записи_заказов_funpay=7,
         сводка_склада_ядра=СводкаСкладаЯдра(доступно=3, зарезервировано=2, использовано=1, ручная_проверка=0))
     server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
@@ -81,7 +83,11 @@ def test_status_endpoint_returns_shared_snapshot_without_error_details(web_serve
         "использовано": 1,
         "ручная_проверка": 0,
     }
-    assert [item["имя"] for item in payload["компоненты"]] == ["FunPay", "склад", "поставщик"]
+    assert [item["имя"] for item in payload["компоненты"]] == [
+        "FunPay", "склад", "поставщик", "Резервная копия",
+    ]
+    backup_component = payload["компоненты"][-1]
+    assert backup_component["подробности"].endswith("содержимое не проверено.")
     assert "секретная внутренняя причина" not in json.dumps(payload, ensure_ascii=False)
     assert headers["Cache-Control"] == "no-store"
     assert headers["Access-Control-Allow-Origin"] is None
@@ -103,6 +109,8 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "Доступные полные Steam-сеты" in page
     assert "Локальный склад торгового ядра" in page
     assert "сводка_склада_ядра" in script
+    assert "component.подробности" in script
+    assert "details.textContent" in script
     assert "Записи в журнале заказов FunPay" in page
     assert "Подключаемые модули" in page
     assert "Установленные модули" in page

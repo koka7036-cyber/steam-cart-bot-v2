@@ -211,8 +211,10 @@ def test_json_saver_registers_new_credentials_before_first_use(tmp_path, monkeyp
     assert redacted.count("[REDACTED]") == 2
 
 
-def test_status_command_renders_read_only_diagnostics(monkeypatch):
+def test_status_command_renders_read_only_diagnostics(monkeypatch, tmp_path):
     outputs = _prepare(monkeypatch)
+    monkeypatch.delenv("CARDBOT_BACKUP_DIR", raising=False)
+    monkeypatch.setattr(bot, "UPDATE_RECOVERY_MARKER", str(tmp_path / "missing-marker"))
     monkeypatch.setattr(bot.os.path, "isfile", lambda _path: False)
     monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
     monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda cookie: False)
@@ -222,6 +224,32 @@ def test_status_command_renders_read_only_diagnostics(monkeypatch):
     assert "Read-only" in outputs[-1]
     assert "Доступные полные Steam-сеты: не подтверждено" in outputs[-1]
     assert "Записи в журнале заказов FunPay: не подтверждено" in outputs[-1]
+    assert "Резервная копия: <code>неизвестно</code>" in outputs[-1]
+    assert "Восстановление обновления: <code>ок</code>" in outputs[-1]
+
+
+def test_status_command_reports_latest_backup_and_manual_update_recovery(monkeypatch, tmp_path):
+    outputs = _prepare(monkeypatch)
+    backup_dir = tmp_path / "private-backups"
+    backup_dir.mkdir()
+    (backup_dir / "private-backup.scbkp").write_bytes(b"not opened")
+    marker = tmp_path / "recovery-required"
+    marker.write_text("private path", encoding="utf-8")
+    monkeypatch.setenv("CARDBOT_BACKUP_DIR", str(backup_dir))
+    monkeypatch.setattr(bot, "UPDATE_RECOVERY_MARKER", str(marker))
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: False)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: None)
+
+    bot.status_cmd(_message("/status"))
+
+    assert "Резервная копия: <code>предупреждение</code>" in outputs[-1]
+    assert "содержимое не проверено" in outputs[-1]
+    assert "Восстановление обновления: <code>ошибка</code>" in outputs[-1]
+    assert "требуется ручная проверка восстановленной версии" in outputs[-1]
+    assert "private path" not in outputs[-1]
+    assert "private-backup" not in outputs[-1]
 
 
 def test_verified_dashboard_aggregates_require_fresh_valid_sources(monkeypatch):
