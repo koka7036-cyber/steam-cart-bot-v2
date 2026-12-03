@@ -237,6 +237,10 @@ Staging-репетиция legacy FunPay/Steam получила отдельны
 
 Добавлен чистый helper `services/steam_asset_identity.py`: общий склад может хранить один и тот же числовой `assetid` разных SteamID64 без коллизии; parser проверяет версию, диапазоны и каноническую форму. Модуль пока не подключён к inventory cache, SQLite или выдаче; реальные сессии, API и Trade Offers не затрагивались. Профиль Steam asset/accounts/inventory/adapter: **56 passed**; полный Python 3.12 набор: **2 136 passed, 2 skipped**. Compileall, pyflakes целевых файлов и `git diff --check` прошли. CI PR #215: Python 3.11/3.12, CodeQL, Dependency Review, PowerShell и Playerok smoke — **pass**. Риск: адресация account-scoped unit ID не доказывает авторизацию/доступность инвентаря; отдельная маршрутизация Steam web-session к выбранному профилю всё ещё требуется.
 
+## Повторно проверить состояние Playerok после обновления интеграции
+
+Компонент общего статуса использует только текущее in-memory состояние Playerok monitor, не запрашивает внешний API и безопасно показывает неизвестное состояние/ошибку. На интеграционной базе после merge `39b9847` профиль `tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py`: **89 passed**; полный Python 3.12 набор: **2 173 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для head PR #179 завершились успешно: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. По issue #82 PR остаётся Draft и не объединяется; реальные Playerok/Steam операции не запускались.
+
 ## Повторно проверить рекомендации поставщиков на актуальной интеграции
 
 Сведены вместе ручная конвертация валюты и новая защита рекомендации по подтверждённому остатку: кандидат принимает оба независимых признака, включая `exchange_rate_to_sale` и `availability_confirmed=true` для подтверждённого безлимитного наличия. Добавлен регрессионный сценарий совместного использования. `tests/test_supplier_model.py tests/test_supplier_preview.py`: **112 passed**; полный Python 3.12 набор: **2 118 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Сеть и закупки не использовались; GitHub Actions для обновлённого PR ожидают проверок.
@@ -346,8 +350,21 @@ Preflight принимает только явно переданную карт
 - Риск: outbox маркер хранится в том же legacy ledger и требует работающего recovery monitor при следующем старте; отдельного worker для offline backlog нет. Откат — убрать relay и allowlist-поле, удалить тесты/документацию; переключение хранилища не затрагивается.
 - Recovery relay и outbox включены в интеграционную ветку; `main` не менялась.
 
-> Актуальный live-срез: 2026-12-02. Этот блок имеет приоритет над историческими
+> Актуальный live-срез: 2026-12-03. Этот блок имеет приоритет над историческими
 > записями ниже; старые записи сохранены как changelog/evidence history.
+
+## Повторная регрессия общего статуса Playerok — 2026-12-03
+
+- Состояние слушателя показано в общей панели на базе последнего доступного in-memory snapshot; внешние запросы и секреты не затрагиваются.
+- На базе интеграции `974ca1c`: целевой профиль status/Telegram/Web — **90 passed**, полный Python 3.12 набор — **2365 passed, 2 skipped**. `compileall` и `git diff --check` прошли.
+- Проверка относится к PR #236 (`7b1f34d`): GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review завершились успешно. PR #179 пока остаётся открытым как исходный Draft; `main` не менялась.
+
+## Состояние слушателя Playerok в общей панели — 2026-12-02
+
+- Общий read-only snapshot теперь включает Playerok в Telegram `/status`, кнопку проверки состояния и Web Dashboard. Состояние читается из памяти уже существующего monitor; никакие сетевые вызовы и обращения к секретам не добавлены.
+- `listening` отображается как успешное состояние, `connecting`/`stopped` — предупреждение, `error`/`missing_dependency` — ошибка, отсутствующий или неизвестный статус — неизвестное состояние. Сырой текст ошибки SDK не включается в снимок.
+- Проверки: `tests/test_system_status.py`, `tests/test_panel_status_commands.py`, `tests/test_web_dashboard_status.py` — 87 passed; полная Python 3.12 регрессия после обновления кода поверх интеграционной базы — 2 036 passed, 2 skipped. После этого в ветку вошли только документальные изменения PR #180; CI обновлённой ветки выполняется.
+- Риск: состояние отражает память текущего процесса, не делает запрос доступности к Playerok и не подтверждает возможность торговых действий. Откат — вернуть правки `system_status.py`, `bot.py` и соответствующий регрессионный тест; рабочие ledger и настройки не затрагиваются.
 
 ## Выделение границ Steam Trade — 2026-12-02
 
