@@ -387,19 +387,14 @@ SQLite торгового ядра изолирован и не подключё
 ## FunPay cold-start terminal status regression
 
 Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py tests/test_funpay_ledger_fail_closed.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, любой ненулевой объект `reservation` блокирует очистку даже при пустом/неверном значении, а сохранённый резерв продолжает блокировать запуск. Отсутствующее поле и явный `null` допускаются только с терминальным статусом.
-# Plugin lifecycle manager — профиль
+# Plugin SDK: lifecycle и read-only каталог
 
-Команда локального профиля:
+Профиль manager/UI/deployment:
 
 ```powershell
-py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py
+py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
 ```
 
-Профиль использует только временные SQLite-файлы, поддельные пакеты и fake callbacks. Проверяет lifecycle, повторы, зависимости/циклы, строгие проверки прав и источника, ограничения размера, неизвестную версию схемы, восстановление после повторного открытия и отсутствие содержимого пакета в сводке/аудите. Ни один пакет не запускается.
+Профиль использует временные SQLite-файлы, synthetic package bytes и fake callbacks. Проверяет lifecycle, повторы, зависимости/циклы, fail-closed права и источник, ограничения размера, неизвестную схему, восстановление после повторного открытия, отсутствие содержимого пакета в сводке/аудите, read-only доступ, hash-проверку и отображение в Telegram/Web без изменений состояния. Ни один пакет не запускается; production-файлы и внешние API не используются.
 
-Фактические результаты на актуальной интеграционной базе 2026-12-03: профиль плагинов — **41 passed**; полный Python 3.12 набор — **2354 passed, 2 skipped**. `git diff --check` прошёл. GitHub Actions для нового интеграционного PR запускаются после публикации; внешние API и выполнение plugin-кода не проверялись и не вызывались.
-Профиль read-only статуса дополнительно включает `tests/test_web_dashboard_status.py`, `tests/test_panel_status_commands.py` и `tests/test_plugin_preview.py`. Он проверяет отсутствие создания/изменения базы, hash-проверку, редактирование секретных строк, авторизованное отображение и деградацию интерфейса при повреждении базы.
-
-Фактические результаты 2026-12-03 для read-only списка: связанные тесты менеджера, UI и доставки — 121 passed; полный Python 3.12 набор — 2 194 passed, 2 skipped. PowerShell проверка `tests/test_update_bot_integrity.ps1`, compileall, целевой pyflakes, `git diff --check` и проверки `.gitignore` прошли.
-
-Фактические результаты 2026-12-03: профиль плагинов — 41 passed; полный Python 3.12 набор — 2 186 passed, 2 skipped. Compileall, целевой pyflakes и `git diff --check` прошли. Полный набор был выполнен до заключительной проверки целостности кандидата отката; после неё повторён профиль плагинов.
+Фактические результаты на интеграционной голове `d2edbec`, Python 3.12: профиль manager/UI/deployment — **141 passed**; полный набор — **2362 passed, 2 skipped**; базовый plugin manager/registry/preview профиль — **41 passed**; `compileall` и `git diff --check` прошли. Целевой pyflakes для `plugin_manager.py`, `plugin_preview.py` и `web_dashboard.py` чистый. Проверка всего `bot.py` показывает два прежних предупреждения вне изменённых строк (`heartbeat.записать_heartbeat`, `expected_assets`). GitHub Actions итогового PR запускаются после push.
