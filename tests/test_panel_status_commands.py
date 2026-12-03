@@ -228,6 +228,84 @@ def test_status_command_renders_read_only_diagnostics(monkeypatch, tmp_path):
     assert "Восстановление обновления: <code>ок</code>" in outputs[-1]
 
 
+def test_status_command_shows_last_supplier_api_observation_without_network(monkeypatch, tmp_path):
+    import time
+
+    from supplier_health import отпечаток_конфигурации_поставщика, записать_результат_каталога
+
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setenv("SUPPLIER_NAME", "status-provider")
+    monkeypatch.setenv("SUPPLIER_CATALOG_URL", "https://status-provider.example.test/catalog")
+    health_path = tmp_path / "supplier_health.json"
+    записать_результат_каталога(
+        health_path, успех=True, длительность_мс=42,
+        provider_fingerprint=отпечаток_конфигурации_поставщика(
+            SimpleNamespace(имя="status-provider", url_каталога="https://status-provider.example.test/catalog")
+        ),
+        время=int(time.time()),
+    )
+    monkeypatch.setattr(bot, "SUPPLIER_HEALTH_FILE", str(health_path))
+    monkeypatch.setattr(bot, "UPDATE_RECOVERY_MARKER", str(tmp_path / "missing-marker"))
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: False)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+    monkeypatch.setattr(bot, "_get_playerok_monitor_status", lambda: {"state": "stopped"})
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: None)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("status must not contact supplier")),
+    )
+
+    bot.status_cmd(_message("/status"))
+
+    assert outputs and "API поставщиков: <code>ок</code>" in outputs[-1]
+    assert "последнее наблюдение" in outputs[-1]
+    assert "панель не выполняет запросы" in outputs[-1]
+
+
+def test_store_status_does_not_reuse_health_after_supplier_configuration_changes(monkeypatch, tmp_path):
+    import time
+
+    from supplier_health import отпечаток_конфигурации_поставщика, записать_результат_каталога
+
+    monkeypatch.setenv("SUPPLIER_NAME", "old-provider")
+    monkeypatch.setenv("SUPPLIER_CATALOG_URL", "https://old-provider.example.test/catalog")
+    health_path = tmp_path / "supplier_health.json"
+    записать_результат_каталога(
+        health_path, успех=True, длительность_мс=42,
+        provider_fingerprint=отпечаток_конфигурации_поставщика(
+            SimpleNamespace(имя="old-provider", url_каталога="https://old-provider.example.test/catalog")
+        ),
+        время=int(time.time()),
+    )
+    monkeypatch.setattr(bot, "SUPPLIER_HEALTH_FILE", str(health_path))
+    monkeypatch.setenv("SUPPLIER_NAME", "new-provider")
+    monkeypatch.setenv("SUPPLIER_CATALOG_URL", "https://new-provider.example.test/catalog")
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(bot, "прочитать_сводку_склада", lambda _path: None)
+    monkeypatch.setattr(
+        bot,
+        "компоненты_локальной_инфраструктуры",
+        lambda **_kwargs: (
+            bot.КомпонентСостояния("Резервная копия", bot.Состояние.НЕИЗВЕСТНО),
+            bot.КомпонентСостояния("Восстановление обновления", bot.Состояние.НЕИЗВЕСТНО),
+        ),
+    )
+
+    snapshot = bot._collect_store_status_snapshot(
+        steam_session_valid=False,
+        playerok_state={"state": "stopped"},
+    )
+
+    component = next(item for item in snapshot.компоненты if item.имя == "API поставщиков")
+    assert component.состояние is bot.Состояние.НЕИЗВЕСТНО
+    assert "другой конфигурации" in component.подробности
+
+
 def test_status_command_reports_latest_backup_and_manual_update_recovery(monkeypatch, tmp_path):
     outputs = _prepare(monkeypatch)
     backup_dir = tmp_path / "private-backups"

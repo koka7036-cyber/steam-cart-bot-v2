@@ -113,6 +113,38 @@ def test_status_endpoint_returns_shared_snapshot_without_error_details(web_serve
     assert headers["Access-Control-Allow-Origin"] is None
 
 
+def test_status_endpoint_serializes_supplier_api_observation():
+    snapshot = собрать_снимок([
+        КомпонентСостояния(
+            "API поставщиков",
+            Состояние.ПРЕДУПРЕЖДЕНИЕ,
+            задержка_мс=71,
+            подробности="Последнее наблюдение устарело; новых запросов не было.",
+        ),
+    ])
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["компоненты"] == [{
+        "имя": "API поставщиков",
+        "состояние": "предупреждение",
+        "задержка_мс": 71,
+        "подробности": "Последнее наблюдение устарело; новых запросов не было.",
+    }]
+
+
 def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     with urllib.request.urlopen(web_server, timeout=2) as response:
         page = response.read().decode("utf-8")

@@ -55,6 +55,7 @@ def test_store_status_builder_keeps_unverified_inventory_orders_and_apis_unknown
         "Общее торговое ядро": Состояние.НЕИЗВЕСТНО,
         "заказы": Состояние.НЕИЗВЕСТНО,
         "внешние API": Состояние.НЕИЗВЕСТНО,
+        "API поставщиков": Состояние.НЕИЗВЕСТНО,
         "Резервная копия": Состояние.НЕИЗВЕСТНО,
         "Восстановление обновления": Состояние.НЕИЗВЕСТНО,
     }
@@ -91,6 +92,7 @@ def test_store_status_builder_leaves_external_api_unknown_without_live_probe():
     assert states["FunPay"] is Состояние.ОК
     assert states["Steam"] is Состояние.ПРЕДУПРЕЖДЕНИЕ
     assert states["внешние API"] is Состояние.НЕИЗВЕСТНО
+    assert states["API поставщиков"] is Состояние.НЕИЗВЕСТНО
     assert snapshot.очередь == 3
 
 
