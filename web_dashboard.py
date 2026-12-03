@@ -5,7 +5,6 @@ import hmac
 from html.parser import HTMLParser
 import json
 import os
-import re
 import threading
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -36,7 +35,20 @@ _PRICING_ROW_FIELDS = {
     "минимальная_цена", "минимум_рынка", "валюта_рынка", "предложенная_цена",
     "прибыль_после_комиссии", "изменение_процентов", "статус", "причина", "снимок_utc",
 }
-_PRICING_SCENARIO_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?\Z")
+
+
+def _допустимое_десятичное_значение(value: object) -> bool:
+    """Проверить ограниченное ASCII-десятичное число за линейное время."""
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return False
+    целая_часть, разделитель, дробная_часть = value.partition(".")
+    if not целая_часть.isascii() or not целая_часть.isdecimal():
+        return False
+    return not разделитель or (
+        bool(дробная_часть)
+        and дробная_часть.isascii()
+        and дробная_часть.isdecimal()
+    )
 
 
 class _ТекстовыйРендерер(HTMLParser):
@@ -1110,7 +1122,7 @@ def создать_сервер(
                     scenario = {}
                     for field in ("margin", "sale_fee", "supplier_fee", "max_change"):
                         raw_value = params[field][0]
-                        if len(raw_value) > 64 or not _PRICING_SCENARIO_DECIMAL.fullmatch(raw_value):
+                        if not _допустимое_десятичное_значение(raw_value):
                             raise ValueError("Параметр сценария не является допустимым числом")
                         value = Decimal(raw_value)
                         if not is_within_monetary_range(value) or value < 0:
