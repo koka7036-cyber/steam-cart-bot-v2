@@ -445,7 +445,7 @@ py -3.12 -m pytest -q tests/test_supplier_vault_backup_verify.py tests/test_supp
 ## Read-only сводка локального склада ядра
 
 ```powershell
-py -3.12 -m pytest -q tests/test_panel_status_commands.py tests/test_system_status.py tests/test_web_dashboard_status.py
+py -3.12 -m pytest -q tests/test_panel_status_commands.py tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_updater_deployment_manifest.py
 ```
 
-Проверяются агрегирование счётчиков из существующей схемы v11 без создания экземпляра торгового хранилища и запуска миграций, отсутствие изменений файла и SQLite sidecar, fail-closed для отсутствующей/повреждённой базы, generic ошибка без пути, передача только агрегатов в Web API и сохранение неизвестного статуса производственного склада. Последний целевой результат: **112 passed**; полная Python 3.12 регрессия: **2386 passed, 2 skipped**. Используются только временная SQLite и synthetic данные; runtime и внешние API не вызываются.
+Проверяются агрегирование счётчиков из существующей схемы v11 без создания экземпляра торгового хранилища и запуска миграций, отсутствие изменений файла и SQLite sidecar, fail-closed для отсутствующей/повреждённой базы, generic ошибка без пути, передача только агрегатов в Web API, включение нового модуля в updater manifest и сохранение неизвестного статуса производственного склада. Целевой результат: **112 passed**; полная Python 3.12 регрессия: **2386 passed, 2 skipped**. PR #246 и post-merge проверки на integration commit `871f6d3` прошли. Используются только временная SQLite и synthetic данные; runtime и внешние API не вызываются.
