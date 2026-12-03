@@ -2,7 +2,7 @@
 
 - Добавлены `/pricing_scenario` и кнопка в «Инструменты»; интерфейс вызывает общий builder Web Dashboard для safe/competitive расчёта по локальному каталогу и сохранённой истории рынка.
 - Параметры не сохраняются, а цены, лоты, аудит и внешние API не меняются; сообщение ограничено по длине и показывает агрегированный market minimum с датой снимка.
-- Проверка TDD: новый профиль Telegram-команды — **11 passed**; совместный Telegram/Web/market/pricing профиль — **113 passed**; полный Python 3.12 набор — **2485 passed, 2 skipped**. Compileall и diff-check прошли; GitHub CI ожидается после публикации PR.
+- Проверка TDD: новый профиль Telegram-команды — **11 passed**; совместный Telegram/Web/market/pricing профиль — **113 passed**; полный Python 3.12 набор — **2485 passed, 2 skipped**. Compileall и diff-check прошли. PR #272 (`55b7a06`) объединён в integration squash-коммит `a5f2765`; PR и post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли (PR runs `47113706848`, `47113706787`, `47113706792`; post-merge runs `47114297356`, `47114297353`). `main` не изменялась.
 
 ## 2026-12-03 — предпросмотр ценообразования в Web Dashboard
 
