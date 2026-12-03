@@ -1,5 +1,11 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-04 — устранить CodeQL alert в предпросмотре цен
+
+- [x] Заменить regex для пользовательского числового параметра на ограниченную проверку ASCII-цифр и одной десятичной точки.
+- [x] Проверки `tests/test_pricing_dashboard.py tests/test_web_dashboard_status.py`: **74 passed**; полный набор Python 3.12: **2550 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли.
+- [ ] Проверить CodeQL и остальные CI в Draft PR перед включением исправления в интеграционную ветку.
+
 ## 2026-12-04 — усилить migration restore regression
 
 - [x] Проверить, что структурно целая, но содержательно отличающаяся SQLite-копия отклоняется после restore.
