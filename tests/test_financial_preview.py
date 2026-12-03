@@ -3,6 +3,7 @@ import pytest
 from financial_preview import (
     MAX_FINANCIAL_RECORDS,
     MAX_FINANCIAL_RECORDS_BYTES,
+    build_financial_dashboard_snapshot,
     build_financial_preview,
     load_financial_records,
 )
@@ -143,3 +144,60 @@ def test_direct_financial_preview_record_count_is_bounded():
     text = build_financial_preview([{}] * (MAX_FINANCIAL_RECORDS + 1))
 
     assert "превышает безопасный лимит" in text
+
+
+def test_dashboard_snapshot_requires_one_explicit_currency_and_only_returns_aggregates():
+    records = [
+        {
+            **row("100", "60", "10"), "currency": "rub", "product": "Товар A",
+            "platform": "FunPay", "order_id": "private-id",
+        },
+        {**row("200", "100", "20"), "currency": "RUB", "product": "Товар A", "platform": "FunPay"},
+    ]
+
+    result = build_financial_dashboard_snapshot(records)
+
+    assert result["статус"] == "готово"
+    assert result["валюта"] == "RUB"
+    assert result["выручка"] == "300"
+    assert result["себестоимость"] == "160"
+    assert result["комиссии"] == "30"
+    assert result["прибыль"] == "110"
+    assert result["маржа_процентов"] == "36.67"
+    assert result["средний_чек"] == "150"
+    assert "private-id" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [row()],
+        [{**row(), "currency": "RUB"}, {**row(), "currency": "USD"}],
+        [{**row(), "currency": "US"}],
+        [{**row(), "currency": "RUB"}, {"confirmed": True, "currency": "RUB"}],
+    ],
+)
+def test_dashboard_snapshot_fails_closed_for_ambiguous_currency_or_amounts(records):
+    result = build_financial_dashboard_snapshot(records)
+
+    assert result["статус"] == "нужна_проверка"
+    assert result["выручка"] is None
+    assert result["прибыль"] is None
+    assert result["группы"] == {"товары": [], "площадки": [], "поставщики": []}
+
+
+def test_dashboard_snapshot_limits_each_dimension_to_ten_rows():
+    records = [
+        {**row(), "currency": "RUB", "product": f"product-{index}"}
+        for index in range(12)
+    ]
+
+    result = build_financial_dashboard_snapshot(records)
+
+    assert len(result["группы"]["товары"]) == 10
+    assert result["группы_обрезаны"] is True
+
+
+def test_dashboard_snapshot_rejects_non_object_records():
+    with pytest.raises(ValueError):
+        build_financial_dashboard_snapshot((row(), None))

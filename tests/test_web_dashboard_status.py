@@ -136,6 +136,10 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "catalogBody.replaceChildren()" in script
     assert "catalogCell.textContent = value" in script
     assert "Кол-во в каталоге" in page
+    assert "Финансы" in page
+    assert 'id="загрузить-финансы"' in page
+    assert "fetch('/api/finance'" in script
+    assert "financeCell.textContent = value" in script
     assert "item.textContent = `${plugin.название}" in script
     assert "innerHTML" not in script
 
@@ -494,6 +498,138 @@ def test_catalog_endpoint_rejects_malformed_entries_even_beyond_requested_limit(
 
     assert error.value.code == 503
     assert body == "Каталог товаров временно недоступен"
+
+
+def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_records():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    records = (
+        {
+            "confirmed": True, "revenue": "100", "cost": "60", "commission": "10",
+            "currency": "RUB", "supplier": "Поставщик", "product": "Товар A",
+            "platform": "FunPay", "order_id": "private-order-id",
+        },
+        {
+            "confirmed": True, "revenue": "200", "cost": "100", "commission": "20",
+            "currency": "RUB", "supplier": "Поставщик", "product": "Товар A",
+            "platform": "FunPay", "transaction_id": "private-transaction-id",
+        },
+    )
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: records,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/finance"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "статус": "готово",
+        "заказов": 2,
+        "валюта": "RUB",
+        "выручка": "300",
+        "себестоимость": "160",
+        "комиссии": "30",
+        "прибыль": "110",
+        "маржа_процентов": "36.67",
+        "средний_чек": "150",
+        "группы": {
+            "товары": [{"название": "Товар A", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+            "площадки": [{"название": "FunPay", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+            "поставщики": [{"название": "Поставщик", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+        },
+        "группы_обрезаны": False,
+        "причина": None,
+    }
+    serialized = json.dumps(payload)
+    assert "private-order-id" not in serialized
+    assert "private-transaction-id" not in serialized
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [{"confirmed": True, "revenue": "100", "cost": "60", "commission": "10"}],
+        [
+            {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10", "currency": "RUB"},
+            {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10", "currency": "USD"},
+        ],
+        [{"confirmed": True, "revenue": "100", "cost": "60", "commission": "10", "currency": "RUB"},
+         {"confirmed": True, "revenue": "100"}],
+    ],
+)
+def test_finance_endpoint_hides_totals_when_currency_or_financial_values_are_ambiguous(records):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: records,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/finance",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["статус"] == "нужна_проверка"
+    assert payload["валюта"] is None
+    assert payload["выручка"] is None
+    assert payload["прибыль"] is None
+    assert payload["группы"] == {"товары": [], "площадки": [], "поставщики": []}
+    assert payload["причина"]
+
+
+def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: calls.append(True) or (),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/finance?unexpected=1",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
 
 
 def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():
