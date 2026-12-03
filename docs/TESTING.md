@@ -36,6 +36,16 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Восстановление SQLite Plugin SDK из зашифрованной копии
+
+```powershell
+py -3.12 -m pytest -q tests/test_runtime_backup.py::test_plugin_manager_state_survives_encrypted_backup_restore
+```
+
+Проверяется offline round-trip синтетической базы менеджера модулей: сохранение состояния установки, BLOB-пакета, SHA-256-проверки при повторном открытии и аудита. База и архив создаются во временной директории; тест не обращается к runtime `C:\CardBot` и не запускает код расширения.
+
+Профиль `py -3.12 -m pytest -q tests/test_runtime_backup.py`: **20 passed**.
+
 ## Read-only финансовые сводки по товарам и площадкам
 
 ```powershell
