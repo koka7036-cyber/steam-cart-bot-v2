@@ -145,6 +145,12 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "fetch(`/api/market?${params}`" in script
     assert "Только сохранённые локальные снимки" in page
     assert "item.textContent = `${plugin.название}" in script
+    assert "Предпросмотр цены — DRY RUN" in page
+    assert 'id="рассчитать-цену"' in page
+    assert 'id="предел-изменения"' in page
+    assert "fetch(`/api/pricing-preview?${params}`" in script
+    assert "max_change: maxChange" in script
+    assert "pricingCell.textContent = value" in script
     assert "innerHTML" not in script
 
 
@@ -339,6 +345,139 @@ def test_market_endpoint_fails_closed_on_unexpected_provider_fields():
     assert error.value.code == 503
     assert "private-seller-id" not in body
     assert "временно недоступны" in body
+
+
+def test_pricing_preview_endpoint_is_authenticated_and_returns_only_safe_dry_run_dto():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    preview = {
+        "лимит": 1,
+        "обрезано": False,
+        "режим": "safe",
+        "целевая_маржа": "0.2",
+        "комиссия_продажи": "0.1",
+        "комиссия_поставщика": "2",
+        "лимит_изменения_процентов": "100",
+        "товары": [{
+            "товар_id": "steam-set",
+            "название": "Набор карточек",
+            "валюта": "RUB",
+            "цена_сейчас": "60",
+            "себестоимость_сценария": "52",
+            "минимальная_цена": "74.28571428571428571428571429",
+            "минимум_рынка": None,
+            "валюта_рынка": None,
+            "предложенная_цена": "74.28571428571428571428571429",
+            "прибыль_после_комиссии": "14.85714285714285714285714286",
+            "изменение_процентов": "23.80952380952380952380952382",
+            "статус": "dry_run",
+            "причина": "Расчёт выполнен; изменение требует ручной проверки.",
+            "снимок_utc": None,
+        }],
+    }
+    calls = []
+
+    def provider(limit, mode, margin, sale_fee, supplier_fee, max_change):
+        calls.append((limit, mode, margin, sale_fee, supplier_fee, max_change))
+        return preview
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_предпросмотра_цен=provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/pricing-preview?mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=2&max_change=100&limit=1"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == preview
+    assert calls == [(1, "safe", Decimal("0.2"), Decimal("0.1"), Decimal("2"), Decimal("100"))]
+    assert "seller_id" not in json.dumps(payload)
+    assert "offer_id" not in json.dumps(payload)
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", [
+    "mode=aggressive&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=1&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.8&sale_fee=0.2&supplier_fee=0&max_change=100",
+    "mode=safe&margin=-0.1&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=1e1001&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=101",
+    "mode=safe&margin=0.2&sale_fee=0.1",
+    "mode=safe&margin=0.2&margin=0.3&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=100&unknown=x",
+])
+def test_pricing_preview_endpoint_rejects_invalid_scenario_without_calling_provider(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_предпросмотра_цен=lambda *_args: calls.append(True) or {},
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/pricing-preview?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_pricing_preview_endpoint_fails_closed_on_extra_provider_fields():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_предпросмотра_цен=lambda *_args: {
+            "сырой_ключ": "private-value",
+        },
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/pricing-preview?mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=100",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "private-value" not in body
+    assert "временно недоступен" in body
 
 
 def test_supplier_comparison_is_unavailable_without_provider_and_hides_provider_errors(web_server):

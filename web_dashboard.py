@@ -5,15 +5,17 @@ import hmac
 from html.parser import HTMLParser
 import json
 import os
+import re
 import threading
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_snapshot
+from decimal_limits import is_within_monetary_range
 from product_model import Product
 from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
 from system_status import СнимокСостояния
@@ -29,6 +31,12 @@ _MARKET_ROW_FIELDS = {
     "минимальная_цена", "валюта_рынка", "предложений", "доступно",
     "позиция_цены", "направление", "снимок_utc",
 }
+_PRICING_ROW_FIELDS = {
+    "товар_id", "название", "валюта", "цена_сейчас", "себестоимость_сценария",
+    "минимальная_цена", "минимум_рынка", "валюта_рынка", "предложенная_цена",
+    "прибыль_после_комиссии", "изменение_процентов", "статус", "причина", "снимок_utc",
+}
+_PRICING_SCENARIO_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?\Z")
 
 
 class _ТекстовыйРендерер(HTMLParser):
@@ -151,6 +159,28 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    <h2>Предпросмотр цены — DRY RUN</h2>
+    <div class="card">
+      <p>Сценарные параметры действуют только для этого запроса и не сохраняются. Комиссия поставщика — сумма на единицу; маржа и комиссия продажи — доли от цены. В конкурентном режиме используются только сохранённые снимки, которые могут устареть. Расчёт ничего не публикует.</p>
+      <label for="режим-цены">Режим расчёта</label>
+      <select id="режим-цены"><option value="safe">Безопасный</option><option value="competitive">Конкурентный по сохранённому рынку</option></select>
+      <label for="целевая-маржа">Целевая маржа (доля от 0 до 1)</label>
+      <input id="целевая-маржа" type="number" min="0" max="0.999999999" step="any" required>
+      <label for="комиссия-продажи">Комиссия продажи (доля от 0 до 1)</label>
+      <input id="комиссия-продажи" type="number" min="0" max="0.999999999" step="any" required>
+      <label for="комиссия-поставщика">Дополнительная комиссия поставщика (сумма на товар в валюте каталога)</label>
+      <input id="комиссия-поставщика" type="number" min="0" step="any" required>
+      <label for="предел-изменения">Максимальное изменение цены (проценты, от 0 до 100)</label>
+      <input id="предел-изменения" type="number" min="0" max="100" step="any" required>
+      <button id="рассчитать-цену" type="button">Рассчитать сценарий</button>
+      <p id="статус-цен" role="status" aria-live="polite">Ценовой сценарий не рассчитан.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Товар</th><th>Цена сейчас</th><th>Себестоимость сценария</th><th>Минимум с маржой</th><th>Минимум рынка</th><th>Снимок рынка UTC</th><th>Цена DRY RUN</th><th>Прибыль по сценарию</th><th>Изменение</th><th>Статус</th></tr></thead>
+          <tbody id="строки-цен"></tbody>
+        </table>
+      </div>
+    </div>
     <h2>Финансы</h2>
     <div class="card">
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
@@ -207,6 +237,9 @@ const catalogBody = document.querySelector('#строки-каталога');
 const marketButton = document.querySelector('#показать-рынок');
 const marketStatus = document.querySelector('#статус-рынка');
 const marketBody = document.querySelector('#строки-рынка');
+const pricingButton = document.querySelector('#рассчитать-цену');
+const pricingStatus = document.querySelector('#статус-цен');
+const pricingBody = document.querySelector('#строки-цен');
 tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
 const orderStates = {
@@ -348,6 +381,65 @@ marketButton.addEventListener('click', async () => {
   } catch {
     marketBody.replaceChildren();
     marketStatus.textContent = 'Не удалось получить сохранённые снимки рынка.';
+  }
+});
+
+pricingButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const margin = document.querySelector('#целевая-маржа').value.trim();
+  const saleFee = document.querySelector('#комиссия-продажи').value.trim();
+  const supplierFee = document.querySelector('#комиссия-поставщика').value.trim();
+  const maxChange = document.querySelector('#предел-изменения').value.trim();
+  pricingBody.replaceChildren();
+  if (!margin || !saleFee || !supplierFee || !maxChange) {
+    pricingStatus.textContent = 'Укажите маржу, комиссии и предел изменения для сценария.';
+    return;
+  }
+  const params = new URLSearchParams({
+    mode: document.querySelector('#режим-цены').value,
+    margin, sale_fee: saleFee, supplier_fee: supplierFee,
+    max_change: maxChange, limit: '50'
+  });
+  pricingStatus.textContent = 'Рассчитываю сценарий цены…';
+  try {
+    const response = await fetch(`/api/pricing-preview?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      pricingStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Предпросмотр цены временно недоступен; проверьте параметры сценария.';
+      return;
+    }
+    const data = await response.json();
+    for (const product of data.товары) {
+      const row = document.createElement('tr');
+      const values = [
+        `${product.название} (${product.товар_id})`,
+        `${product.цена_сейчас} ${product.валюта}`,
+        `${product.себестоимость_сценария} ${product.валюта}`,
+        product.минимальная_цена === null ? '—' : `${product.минимальная_цена} ${product.валюта}`,
+        product.минимум_рынка === null ? '—' : `${product.минимум_рынка} ${product.валюта_рынка || ''}`.trim(),
+        product.снимок_utc || '—',
+        product.предложенная_цена === null ? '—' : `${product.предложенная_цена} ${product.валюта}`,
+        product.прибыль_после_комиссии === null ? '—' : `${product.прибыль_после_комиссии} ${product.валюта}`,
+        product.изменение_процентов === null ? '—' : `${product.изменение_процентов}%`,
+        product.статус === 'dry_run' ? 'DRY RUN — требуется ручное решение' : `Остановлено: ${product.причина}`
+      ];
+      for (const value of values) {
+        const pricingCell = document.createElement('td');
+        pricingCell.textContent = value;
+        row.append(pricingCell);
+      }
+      pricingBody.append(row);
+    }
+    pricingStatus.textContent = data.обрезано
+      ? `Рассчитано ${data.товары.length} товаров; список ограничен. Результаты не сохранены.`
+      : `Сценарий «${data.режим === 'safe' ? 'Безопасный' : 'Конкурентный'}»: ${data.товары.length} товаров. Результаты не сохранены.`;
+  } catch {
+    pricingBody.replaceChildren();
+    pricingStatus.textContent = 'Не удалось рассчитать ценовой сценарий.';
   }
 });
 
@@ -564,6 +656,7 @@ def создать_сервер(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
+    поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -588,6 +681,8 @@ def создать_сервер(
         raise ValueError("Источник финансовых записей должен быть вызываемым")
     if поставщик_рынка is not None and not callable(поставщик_рынка):
         raise ValueError("Источник рыночной сводки должен быть вызываемым")
+    if поставщик_предпросмотра_цен is not None and not callable(поставщик_предпросмотра_цен):
+        raise ValueError("Источник предпросмотра цен должен быть вызываемым")
     if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
         raise ValueError("Источник установленных модулей должен быть вызываемым")
 
@@ -984,6 +1079,156 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/pricing-preview":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_предпросмотра_цен is None:
+                    self._ответ(
+                        503,
+                        "Предпросмотр цены временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    allowed = {"mode", "margin", "sale_fee", "supplier_fee", "max_change", "limit"}
+                    if set(params) - allowed or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры сценария")
+                    if not {"mode", "margin", "sale_fee", "supplier_fee", "max_change"} <= set(params):
+                        raise ValueError("Не заданы все параметры сценария")
+                    mode = params["mode"][0]
+                    if mode not in {"safe", "competitive"}:
+                        raise ValueError("Режим предпросмотра не поддерживается")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит сценария")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= _MAX_MARKET_PRODUCTS_PER_RESPONSE:
+                        raise ValueError("Лимит сценария вне диапазона")
+
+                    scenario = {}
+                    for field in ("margin", "sale_fee", "supplier_fee", "max_change"):
+                        raw_value = params[field][0]
+                        if len(raw_value) > 64 or not _PRICING_SCENARIO_DECIMAL.fullmatch(raw_value):
+                            raise ValueError("Параметр сценария не является допустимым числом")
+                        value = Decimal(raw_value)
+                        if not is_within_monetary_range(value) or value < 0:
+                            raise ValueError("Параметр сценария вне допустимого диапазона")
+                        if field in {"margin", "sale_fee"} and value >= 1:
+                            raise ValueError("Доля сценария должна быть меньше 1")
+                        if field == "max_change" and value > 100:
+                            raise ValueError("Предел изменения не может превышать 100 процентов")
+                        scenario[field] = value
+                    if scenario["margin"] + scenario["sale_fee"] >= 1:
+                        raise ValueError("Маржа вместе с комиссией должна быть меньше 1")
+                except (InvalidOperation, TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры ценового сценария заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    payload = поставщик_предпросмотра_цен(
+                        limit, mode, scenario["margin"], scenario["sale_fee"],
+                        scenario["supplier_fee"], scenario["max_change"],
+                    )
+                    expected_top = {
+                        "лимит", "обрезано", "режим", "целевая_маржа", "комиссия_продажи",
+                        "комиссия_поставщика", "лимит_изменения_процентов", "товары",
+                    }
+                    if (
+                        not isinstance(payload, dict) or set(payload) != expected_top
+                        or isinstance(payload["лимит"], bool) or not isinstance(payload["лимит"], int)
+                        or payload["лимит"] != limit
+                        or not isinstance(payload["обрезано"], bool)
+                        or payload["режим"] != mode
+                        or not isinstance(payload["товары"], (tuple, list))
+                        or len(payload["товары"]) > limit
+                    ):
+                        raise ValueError("Источник вернул неподтверждённый ценовой сценарий")
+                    for field, query_field in (
+                        ("целевая_маржа", "margin"),
+                        ("комиссия_продажи", "sale_fee"),
+                        ("комиссия_поставщика", "supplier_fee"),
+                    ):
+                        raw_value = payload[field]
+                        if not isinstance(raw_value, str) or len(raw_value) > 64:
+                            raise ValueError("Параметры ответа не подтверждены")
+                        if Decimal(raw_value) != scenario[query_field]:
+                            raise ValueError("Параметры ответа расходятся с запросом")
+                    raw_change_limit = payload["лимит_изменения_процентов"]
+                    if (
+                        not isinstance(raw_change_limit, str) or len(raw_change_limit) > 64
+                        or Decimal(raw_change_limit) != scenario["max_change"]
+                    ):
+                        raise ValueError("Предел изменения в ответе не подтверждён")
+
+                    rows = []
+                    text_limits = {"товар_id": 128, "название": 200, "валюта": 12, "статус": 24, "причина": 128}
+                    amount_fields = {
+                        "цена_сейчас": False, "себестоимость_сценария": False,
+                        "минимальная_цена": False, "минимум_рынка": False,
+                        "предложенная_цена": False, "прибыль_после_комиссии": True,
+                        "изменение_процентов": True,
+                    }
+                    for row in payload["товары"]:
+                        if not isinstance(row, dict) or set(row) != _PRICING_ROW_FIELDS:
+                            raise ValueError("Источник вернул неподтверждённые поля ценового сценария")
+                        safe_row = {}
+                        for field, max_length in text_limits.items():
+                            value = row[field]
+                            if (
+                                not isinstance(value, str) or not value.strip() or len(value) > max_length
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Текст ценового сценария не подтверждён")
+                            safe_row[field] = value.strip()
+                        if safe_row["статус"] not in {"dry_run", "остановить"}:
+                            raise ValueError("Статус сценария не подтверждён")
+                        for field, allow_negative in amount_fields.items():
+                            value = row[field]
+                            if value is not None:
+                                if not isinstance(value, str) or len(value) > 64:
+                                    raise ValueError("Денежное значение сценария не подтверждено")
+                                amount = Decimal(value)
+                                if not amount.is_finite() or (not allow_negative and amount < 0):
+                                    raise ValueError("Денежное значение сценария не подтверждено")
+                            safe_row[field] = value
+                        for field in ("валюта_рынка", "снимок_utc"):
+                            value = row[field]
+                            if value is not None and (
+                                not isinstance(value, str) or not value.strip() or len(value) > 32
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Снимок сценария не подтверждён")
+                            safe_row[field] = value
+                        if safe_row["снимок_utc"] is not None:
+                            datetime.strptime(safe_row["снимок_utc"], "%Y-%m-%dT%H:%M:%SZ")
+                        if safe_row["статус"] == "dry_run" and safe_row["предложенная_цена"] is None:
+                            raise ValueError("Цена DRY RUN отсутствует")
+                        rows.append(safe_row)
+                    safe_payload = {
+                        "лимит": limit, "обрезано": payload["обрезано"], "режим": mode,
+                        "целевая_маржа": payload["целевая_маржа"],
+                        "комиссия_продажи": payload["комиссия_продажи"],
+                        "комиссия_поставщика": payload["комиссия_поставщика"],
+                        "лимит_изменения_процентов": raw_change_limit,
+                        "товары": rows,
+                    }
+                    body = json.dumps(safe_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError("Слишком большой ответ сценария")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Предпросмотр цены временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path != "/api/status":
                 self._ответ(404, b"Not found", "text/plain; charset=utf-8")
                 return
@@ -1093,6 +1338,7 @@ def запустить_если_включена(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
+    поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -1116,6 +1362,7 @@ def запустить_если_включена(
         поставщик_каталога=поставщик_каталога,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
         поставщик_рынка=поставщик_рынка,
+        поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
         адрес="127.0.0.1",
         порт=port,
     )

@@ -48,6 +48,14 @@ py -3.12 -m pytest -q tests/test_market_preview.py tests/test_market_history.py 
 
 Проверяются загрузка сохранённой истории, агрегирование и предел строк, отсутствие seller/offer ID в DTO, отказ сравнивать разные валюты, аутентификация, параметры лимита, allowlist полей, безопасный отказ provider и русский UI. Используются временные файлы и локальный HTTP-сервер; сетевой скан, реальные цены/лоты и рабочие данные не затрагиваются. Последний целевой результат: **65 passed**; полный `py -3.12 -m pytest -q`: **2454 passed, 2 skipped**. Compileall прошёл.
 
+## Предпросмотр ценообразования DRY RUN в Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_pricing_dashboard.py tests/test_pricing_model.py tests/test_market_history.py tests/test_web_dashboard_status.py
+```
+
+Проверяются сценарии комиссий и маржи, безопасный и конкурентный режимы, предел изменения цены, отсутствие либо другая валюта локального market snapshot, границы query-параметров, Bearer auth, allowlist DTO и русский DOM-контракт. Все торговые сведения создаются во временных файлах; источники цен, лоты и постоянные параметры не изменяются. Целевой профиль — **99 passed**; полный `py -3.12 -m pytest -q`: **2474 passed, 2 skipped**. Также проверены замыкание импортов Windows updater-манифеста, compileall, целевой pyflakes и `git diff --check`.
+
 ## Read-only список заказов Web Dashboard
 
 ```powershell

@@ -1038,6 +1038,7 @@ from financial_preview import build_financial_preview, load_financial_records
 from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
 from market_preview import build_market_dashboard_snapshot, build_market_preview
+from pricing_dashboard import build_pricing_dashboard_snapshot
 from plugin_preview import (
     build_installed_plugin_preview,
     build_plugin_preview,
@@ -7986,6 +7987,16 @@ def run_bot():
                 поставщик_финансовых_записей=lambda: load_financial_records(FINANCIAL_RECORDS_FILE),
                 поставщик_рынка=lambda лимит: build_market_dashboard_snapshot(
                     load_catalog(PRODUCTS_FILE), MARKET_HISTORY_FILE, limit=лимит
+                ),
+                поставщик_предпросмотра_цен=lambda лимит, режим, маржа, комиссия_продажи, комиссия_поставщика, предел_изменения: build_pricing_dashboard_snapshot(
+                    load_catalog(PRODUCTS_FILE),
+                    MARKET_HISTORY_FILE,
+                    mode=режим,
+                    margin=маржа,
+                    sale_fee=комиссия_продажи,
+                    supplier_fee=комиссия_поставщика,
+                    max_change_percent=предел_изменения,
+                    limit=лимит,
                 ),
             )
             if dashboard_server is not None:
