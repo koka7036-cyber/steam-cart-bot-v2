@@ -158,16 +158,16 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
     assert state["listener"] is not None
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
-    assert len(state["events"]) == 3
-    event = state["events"][2]
+    assert len(state["events"]) == 4
+    event = state["events"][0]
     assert event["is_initial_sync"] is True
     assert event["deal_id"] == "open-deal-1"
     assert event["sets"] == 1
     assert "tradeoffer/new" not in event["item_name"]
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
-    assert [event["has_trade_url"] for event in state["events"][:2]] == [False, True]
-    assert state["events"][1]["message_id"] == "message-1"
+    assert [event["has_trade_url"] for event in state["events"][1:3]] == [False, True]
+    assert state["events"][2]["message_id"] == "message-1"
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
     assert monitor.status()["last_event_error"] == "SenderUnavailable"
@@ -451,7 +451,58 @@ def test_deal_problem_flag_and_events_take_precedence(event_type, status, has_pr
     assert _deal_status(deal, event_type) == expected
 
 
-def test_listener_starts_before_sync_and_periodic_sync_reports_recovery(monkeypatch):
+def test_initial_sync_error_prevents_listener_start(monkeypatch):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    monkeypatch.setattr("playerok_monitor.require_production_operation", lambda *_: None)
+    starts = []
+
+    class Account:
+        def __init__(self, **kwargs):
+            pass
+
+        @property
+        def me(self):
+            async def profile():
+                return types.SimpleNamespace(username="seller", id="seller")
+            return profile()
+
+    class Listener:
+        def __init__(self, account):
+            class Router:
+                def __getattr__(self, name):
+                    if not name.startswith("on_"):
+                        raise AttributeError(name)
+                    return lambda: lambda callback: callback
+
+            self._router = Router()
+
+        async def start(self):
+            starts.append(True)
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = Account
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+
+    monitor = PlayerokMonitor(token="synthetic")
+
+    async def failed_sync(*args, **kwargs):
+        return 0, "OSError"
+
+    monkeypatch.setattr(monitor, "_sync_open_deals", failed_sync)
+    with pytest.raises(RuntimeError, match="initial reconciliation"):
+        asyncio.run(monitor._run())
+
+    assert starts == []
+    assert monitor.status()["last_sync_error"] == "OSError"
+
+
+def test_initial_sync_failure_blocks_listener_then_successful_retry_starts(monkeypatch):
     monkeypatch.setenv("CARD_BOT_MODE", "production")
     calls = []
     statuses = []
@@ -516,15 +567,21 @@ def test_listener_starts_before_sync_and_periodic_sync_reports_recovery(monkeypa
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr("playerok_monitor.asyncio.sleep", sleep)
     monitor = PlayerokMonitor(token="test", on_event=events.append, on_status=statuses.append)
+
+    with pytest.raises(RuntimeError, match="initial reconciliation"):
+        asyncio.run(monitor._run())
+    assert calls == ["sync"]
+    assert monitor.status()["last_sync_error"] == "OSError"
+    assert events == []
+
     with pytest.raises(StopAfterListenerStart):
         asyncio.run(monitor._run())
 
-    assert calls == ["start", "sync", "sync"]
-    assert events[0]["is_initial_sync"] is False
+    assert calls == ["sync", "sync", "start", "sync", "sync"]
+    assert events[0]["is_initial_sync"] is True
     assert monitor.status()["last_sync_error"] is None
     assert monitor.status()["last_sync_count"] == 1
-    assert any(state["last_sync_error"] == "OSError" for state in statuses)
-    assert statuses[-1]["last_sync_error"] is None
+    assert statuses[-1]["state"] == "listening"
 
 
 def test_stopped_listener_is_not_reported_listening_after_initial_sync(monkeypatch):
@@ -1179,6 +1236,11 @@ def test_incomplete_stream_event_is_reported(monkeypatch, event_type, event, exp
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
 
     monitor = PlayerokMonitor(token="test", on_event=events.append)
+
+    async def successful_sync(*args, **kwargs):
+        return 0, None
+
+    monkeypatch.setattr(monitor, "_sync_open_deals", successful_sync)
     with pytest.raises(StopAfterListenerStart):
         asyncio.run(monitor._run())
     assert monitor.status()["last_event_error"] == expected

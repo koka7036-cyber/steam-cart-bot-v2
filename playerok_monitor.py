@@ -485,7 +485,8 @@ class PlayerokMonitor:
                 self._sync_cursor = cursor
             return scanned, "SyncPageLimitReached"
         except Exception as exc:
-            # Keep streaming events even if the initial reconciliation endpoint fails.
+            # Return a sanitized error so startup can remain closed until the
+            # initial reconciliation is complete.
             return scanned, type(exc).__name__
 
     async def _update_sync(self, account: Any, *, is_initial_sync: bool) -> None:
@@ -683,11 +684,26 @@ class PlayerokMonitor:
         if installed != len(event_routes):
             raise RuntimeError("Playerok listener exposes incomplete event routes")
 
+        # Do not subscribe to live events from a potentially incomplete ledger.
+        # If reconciliation fails, _thread_main retries through its normal
+        # bounded reconnect policy.
+        await self._update_sync(account, is_initial_sync=True)
+        with self._lock:
+            initial_sync_error = self._state["last_sync_error"]
+        if initial_sync_error:
+            raise RuntimeError("Playerok initial reconciliation failed")
+
         # The SDK's start() is async and must be awaited inside this loop.
         with self._lock:
             self._listener = listener
         await listener.start()
-        await self._update_sync(account, is_initial_sync=True)
+        # Close the small gap between the first snapshot and subscription.
+        # Any failure here tears down the just-started listener and retries.
+        await self._update_sync(account, is_initial_sync=False)
+        with self._lock:
+            post_start_sync_error = self._state["last_sync_error"]
+        if post_start_sync_error:
+            raise RuntimeError("Playerok reconciliation after listener start failed")
         _check_listener_tasks(listener)
         self._set_status("listening", username=str(username))
         while True:
