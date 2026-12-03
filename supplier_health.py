@@ -23,7 +23,7 @@ _FINGERPRINT_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def отпечаток_конфигурации_поставщика(settings: Any) -> str:
-    """Вернуть непрозрачный отпечаток имени поставщика и authority URL без пути/секретов."""
+    """Вернуть отпечаток имени и endpoint без записи URL, query, credentials или пути."""
     name = getattr(settings, "имя", None)
     catalog_url = getattr(settings, "url_каталога", None)
     if not isinstance(name, str) or not name.strip() or not isinstance(catalog_url, str):
@@ -41,7 +41,9 @@ def отпечаток_конфигурации_поставщика(settings: A
         authority = f"[{authority}]"
     if port is not None:
         authority = f"{authority}:{port}"
-    material = f"{name.strip().casefold()}\n{authority}".encode("utf-8")
+    material = (
+        f"{name.strip().casefold()}\n{parsed.scheme.casefold()}\n{authority}\n{parsed.path}"
+    ).encode("utf-8")
     return hashlib.sha256(material).hexdigest()
 
 

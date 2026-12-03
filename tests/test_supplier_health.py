@@ -121,17 +121,21 @@ def test_observation_is_unknown_for_a_different_provider_configuration(tmp_path)
     assert "другой конфигурации" in component.подробности
 
 
-def test_provider_fingerprint_ignores_catalog_path_query_and_credentials():
+def test_provider_fingerprint_tracks_endpoint_but_ignores_query_and_credentials():
     first = отпечаток_конфигурации_поставщика(
         SimpleNamespace(имя="Supplier", url_каталога="https://user:pass@example.test/v1?token=secret")
     )
-    same_authority = отпечаток_конфигурации_поставщика(
-        SimpleNamespace(имя="supplier", url_каталога="https://example.test/other?key=another")
+    same_endpoint = отпечаток_конфигурации_поставщика(
+        SimpleNamespace(имя="supplier", url_каталога="https://example.test/v1?key=another")
+    )
+    changed_path = отпечаток_конфигурации_поставщика(
+        SimpleNamespace(имя="supplier", url_каталога="https://example.test/v2?key=another")
     )
     changed_host = отпечаток_конфигурации_поставщика(
-        SimpleNamespace(имя="supplier", url_каталога="https://other.example.test/other")
+        SimpleNamespace(имя="supplier", url_каталога="https://other.example.test/v1")
     )
 
-    assert first == same_authority
+    assert first == same_endpoint
+    assert first != changed_path
     assert first != changed_host
     assert len(first) == 64
