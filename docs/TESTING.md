@@ -329,4 +329,4 @@ SQLite торгового ядра изолирован и не подключё
 
 ## FunPay cold-start terminal status regression
 
-Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, а любой сохранённый резерв продолжает блокировать запуск.
+Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py tests/test_funpay_ledger_fail_closed.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, любой ненулевой объект `reservation` блокирует очистку даже при пустом/неверном значении, а сохранённый резерв продолжает блокировать запуск. Отсутствующее поле и явный `null` допускаются только с терминальным статусом.
