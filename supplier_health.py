@@ -9,7 +9,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 from urllib.parse import urlsplit
 
 from system_status import КомпонентСостояния, Состояние
@@ -20,6 +20,7 @@ _FRESHNESS_SECONDS = 15 * 60
 _LEGACY_KEYS = {"version", "checked_at", "success", "duration_ms"}
 _EXPECTED_KEYS = {"version", "checked_at", "success", "duration_ms", "provider_fingerprint"}
 _FINGERPRINT_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
+_MAX_CONFIGURED_PROVIDERS = 32
 
 
 def отпечаток_конфигурации_поставщика(settings: Any) -> str:
@@ -93,6 +94,26 @@ def записать_результат_каталога(
             os.unlink(temporary)
         except FileNotFoundError:
             pass
+
+
+def записать_результат_поставщика(
+    каталог: str | Path,
+    settings: Any,
+    *,
+    успех: bool,
+    длительность_мс: int,
+    время: int | None = None,
+) -> None:
+    """Сохранить последнее наблюдение поставщика в отдельный файл по отпечатку."""
+    fingerprint = отпечаток_конфигурации_поставщика(settings)
+    путь = Path(каталог) / f"{fingerprint}.json"
+    записать_результат_каталога(
+        путь,
+        успех=успех,
+        длительность_мс=длительность_мс,
+        provider_fingerprint=fingerprint,
+        время=время,
+    )
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -240,3 +261,43 @@ def компонент_состояния_поставщика(
         задержка_мс=state["duration_ms"],
         подробности=f"{outcome} {age_text}; это последнее наблюдение, панель не выполняет запросы.",
     )
+
+
+def компоненты_состояния_поставщиков(
+    каталог: str | Path,
+    providers: Sequence[Any],
+    *,
+    сейчас: float | None = None,
+    устаревание_секунд: int = _FRESHNESS_SECONDS,
+) -> tuple[КомпонентСостояния, ...]:
+    """Собрать независимые статусы настроенных поставщиков без сетевых вызовов.
+
+    Имя поставщика и endpoint не записываются в storage. Порядок компонентов
+    соответствует порядку настроек, чтобы не раскрывать произвольные labels.
+    """
+    if isinstance(providers, (str, bytes)) or not isinstance(providers, Sequence):
+        raise ValueError("список поставщиков задан неверно")
+    if len(providers) > _MAX_CONFIGURED_PROVIDERS:
+        raise ValueError("превышено допустимое число настроенных поставщиков")
+    fingerprints = [отпечаток_конфигурации_поставщика(item) for item in providers]
+    if len(fingerprints) != len(set(fingerprints)):
+        raise ValueError("конфигурации поставщиков не должны дублироваться")
+    root = Path(каталог)
+    components = []
+    for index, fingerprint in enumerate(fingerprints, start=1):
+        component = компонент_состояния_поставщика(
+            root / f"{fingerprint}.json",
+            provider_fingerprint=fingerprint,
+            сейчас=сейчас,
+            устаревание_секунд=устаревание_секунд,
+        )
+        components.append(
+            КомпонентСостояния(
+                f"API поставщика {index}",
+                component.состояние,
+                задержка_мс=component.задержка_мс,
+                ошибка=component.ошибка,
+                подробности=component.подробности,
+            )
+        )
+    return tuple(components)

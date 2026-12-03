@@ -96,6 +96,22 @@ def test_store_status_builder_leaves_external_api_unknown_without_live_probe():
     assert snapshot.очередь == 3
 
 
+def test_store_status_builder_includes_each_provider_component_in_shared_snapshot():
+    snapshot = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=False,
+        компоненты_api_поставщиков=(
+            КомпонентСостояния("API поставщика 1", Состояние.ОК),
+            КомпонентСостояния("API поставщика 2", Состояние.ПРЕДУПРЕЖДЕНИЕ),
+        ),
+    )
+
+    states = {item.имя: item.состояние for item in snapshot.компоненты}
+    assert states["API поставщика 1"] is Состояние.ОК
+    assert states["API поставщика 2"] is Состояние.ПРЕДУПРЕЖДЕНИЕ
+    assert "API поставщиков" not in states
+
+
 def test_store_status_builder_does_not_claim_unmeasured_queue_or_error_counts_are_zero():
     snapshot = собрать_снимок_магазина(
         funpay_online=False,
