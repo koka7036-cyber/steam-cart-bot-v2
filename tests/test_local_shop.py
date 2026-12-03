@@ -309,6 +309,23 @@ def test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once
     assert saved_delivery.внешняя_ссылка == "9876543210"
     assert cookie_b.encode() not in database_path.read_bytes()
 
+    recovery_store = SQLiteТорговоеХранилище(database_path)
+    recovered_reservation = recovery_store.получить_резерв_заказа(
+        "FakeMarket", paid.заказ.идентификатор,
+    )
+    recovery_sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    recovery_sessions.register(account_b, cookie_b)
+    recovered_profile = SteamInventoryReservationAdapter(
+        recovery_store,
+    ).восстановить_профиль_резерва(recovered_reservation, recovery_sessions)
+    assert recovered_profile.steamid64 == account_b
+    assert recovered_profile.asset_ids == full_b
+    assert recovery_store.свободные_единицы("steam-set") == tuple(
+        сформировать_идентификатор_единицы(account_a, asset_id)
+        for asset_id in partial_a
+    )
+    assert len(requests) == 1
+
     reconciliation = АдминистративнаяСверкаВыдачи(store, lambda actor: actor == 42)
     assert reconciliation.сверить(
         operator_id=42,
