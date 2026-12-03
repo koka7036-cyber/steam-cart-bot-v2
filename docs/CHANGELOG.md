@@ -12,6 +12,12 @@
 - Исправлена проверка числа физических единиц при фиксации обычной выдачи и восстановлении прерванной выдачи: сравнение выполняется с `unit_count`, а не с количеством комплектов. До исправления тест воспроизводил ошибку на одном комплекте из пяти карточек.
 - Используются только временная SQLite и синтетические ID; runtime и внешние API не вызываются. Профиль SQLite/резервов/контрактов/поставок: **138 passed**; полный Python 3.12 набор — **2262 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions для `1c1c83d39562ee2660ff25fbbee76c653b8a47b9`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **PASS**. Проверку полномочий и достоверности внешнего результата должен выполнить будущий вызывающий административный слой; store к runtime не подключён.
 
+## 2026-12-03 — повторно проверить статус Playerok на актуальной интеграции
+
+- Сохранён read-only показ нормализованного состояния monitor в Telegram и Web Dashboard после объединения с текущими изменениями Plugin SDK.
+- Целевой профиль status/Telegram/Web — **90 passed**; полный Python 3.12 набор — **2365 passed, 2 skipped**; compileall и diff-check прошли.
+- Используются только in-memory состояние и тестовые подмены. CI опубликованной ветки ожидается; реальные API, продажи, выдача и `main` не затрагивались.
+
 ## 2026-12-03 — сохранять внешнюю ссылку выдачи в торговом ядре
 
 - Схема SQLite v11 добавляет пару `external_provider` / `external_reference` к durable попытке выдачи. Первая привязка атомарна, точный повтор идемпотентен, замена пары и её повторное использование другим intent отклоняются.
@@ -259,6 +265,17 @@
 - Добавлен чистый составной unit ID `steam-card:v1:<SteamID64>:<assetid>` и обратный parser. Повторяющийся `assetid` у разных аккаунтов получает независимую идентичность; SteamID64 и asset ID проверяются по формату и диапазону, asset ID нормализуется.
 - Тесты: account/inventory/Steam adapter profile — **56 passed**; полный Python 3.12 набор — **2 136 passed, 2 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions для PR #215: Python 3.11/3.12, CodeQL, Dependency Review, PowerShell и Playerok smoke — **pass**.
 - Helper не подключён к runtime/SQLite, не вызывает API и не меняет сессии или выдачу. Откат — удалить `services/steam_asset_identity.py`, его тест и ссылки в архитектуре/текущем состоянии.
+
+## 2026-12-02 — перепроверить Playerok status snapshot на новой интеграции
+
+- После merge `39b9847` повторно проверены общий Telegram/Web status: профиль — **89 passed**, полный Python 3.12 набор — **2 173 passed, 2 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions head PR #179: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **успешно**. Проверки используют in-memory состояние; внешние запросы и торговые операции не выполнялись. PR остаётся Draft и не объединяется согласно issue #82.
+
+## 2026-12-02 — Добавить Playerok в общую read-only панель
+
+- Общий snapshot Telegram и Web Dashboard теперь отображает состояние существующего Playerok monitor. Новый компонент использует только in-memory status, без сетевого запроса; неизвестные состояния остаются неизвестными, а ошибки SDK заменяются общим русским сообщением.
+- `/status`, кнопка состояния и read-only рекомендации показывают нормализованное состояние Playerok.
+- Проверки: профиль system status/Telegram/Web Dashboard — 87 passed; полный Python 3.12 набор — 2 032 passed, 2 skipped; `compileall` и `git diff --check` прошли.
+- Откат: вернуть изменения `system_status.py`, `bot.py`, тестов и удалить этот раздел. Playerok ledger, настройки, рынок и Steam операции не менялись.
 
 ## 2026-12-02 — совместить курс валюты с подтверждением остатка поставщика
 

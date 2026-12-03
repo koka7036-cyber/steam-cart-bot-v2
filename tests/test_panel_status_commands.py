@@ -166,6 +166,7 @@ def test_ai_command_does_not_mark_unverified_orders_or_external_apis_healthy(mon
     components = {component.имя: component.состояние for component in captured[0].компоненты}
     assert bot.SESSION_FILE not in loaded_files
     assert components["Steam"] == bot.Состояние.НЕИЗВЕСТНО
+    assert components["Playerok"] == bot.Состояние.НЕИЗВЕСТНО
     assert components["склад"] == bot.Состояние.НЕИЗВЕСТНО
     assert components["заказы"] == bot.Состояние.НЕИЗВЕСТНО
     assert components["внешние API"] == bot.Состояние.НЕИЗВЕСТНО
@@ -284,6 +285,19 @@ def test_status_command_reports_existing_playerok_queue_without_opening_store(mo
     assert "event" not in outputs[-1]
 
 
+def test_status_command_reports_playerok_listener_state_without_raw_error(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "_get_playerok_monitor_status", lambda: {
+        "state": "error",
+        "last_error": "synthetic private token detail",
+    })
+
+    bot.status_cmd(_message("/status"))
+
+    assert "ошибка слушателя" in outputs[-1]
+    assert "synthetic private token detail" not in outputs[-1]
+
+
 def test_shared_status_snapshot_includes_queue_counts_only_from_existing_core_store(monkeypatch):
     counts = {"готово": 2, "отложено": 1, "обрабатывается": 3, "ручная_проверка": 4, "завершено": 5}
     store = SimpleNamespace(сводка_очереди=lambda source: counts)
@@ -300,6 +314,18 @@ def test_shared_status_snapshot_includes_queue_counts_only_from_existing_core_st
     assert snapshot.очередь == 10
     assert snapshot.ошибки == 0
     assert snapshot.сводка_очереди == bot.СводкаОчереди(**counts)
+
+
+def test_shared_status_snapshot_includes_playerok_monitor_health_without_network(monkeypatch):
+    monkeypatch.setattr(bot, "_playerok_core_store", None)
+    monkeypatch.setattr(bot, "_get_playerok_monitor_status", lambda: {"state": "listening"})
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+
+    snapshot = bot._collect_store_status_snapshot(steam_session_valid=False)
+
+    playerok = next(item for item in snapshot.компоненты if item.имя == "Playerok")
+    assert playerok.состояние is bot.Состояние.ОК
 
 
 def test_shared_status_snapshot_reports_queue_read_failure_without_opening_database(monkeypatch):
