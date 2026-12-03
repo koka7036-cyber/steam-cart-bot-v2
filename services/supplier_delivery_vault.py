@@ -134,6 +134,14 @@ class ВыдаваемыйМатериал:
 
 
 @dataclass(frozen=True)
+class ОтчётПакетнойРотации:
+    """Сводка пакетной ротации без раскрытия ссылок партий."""
+
+    перешифровано: int
+    уже_актуально: int
+
+
+@dataclass(frozen=True)
 class ОтчётКлючейВосстановления:
     """Безопасная сводка доступности версий без проверки или раскрытия материала."""
 
@@ -458,6 +466,60 @@ class ЗашифрованноеХранилищеВыдачи:
         except Exception:
             raise ОшибкаХранилищаВыдачи("Ротация ключа не сохранена; прежняя версия сохранена") from None
         return True
+
+    def ротировать_все_поставки(self) -> ОтчётПакетнойРотации:
+        """Проверить все партии до ротации и возобновляемо сменить их ключи."""
+        if self._хранилище.количество_незашифрованных_поставок():
+            raise ОшибкаХранилищаВыдачи(
+                "Пакетная ротация остановлена: найдены поставки без подтверждённого шифрования"
+            )
+
+        references = self._хранилище.защищённые_поставки_для_проверки()
+        planned: list[tuple[str, str, str]] = []
+        already_current = 0
+        for supplier_id, supplier_order_id in references:
+            receipt = self._хранилище.получить_метаданные_защищённой_поставки(
+                supplier_id, supplier_order_id,
+            )
+            if receipt is None or receipt.ключ_id is None or receipt.material_hmac is None:
+                raise ОшибкаХранилищаВыдачи(
+                    "Пакетная ротация остановлена: состав поставок изменился"
+                )
+            self.проверить_криптографическую_целостность_поставки(
+                supplier_id, supplier_order_id,
+            )
+            if receipt.ключ_id == self._текущий_ключ_id:
+                already_current += 1
+            else:
+                planned.append((supplier_id, supplier_order_id, receipt.ключ_id))
+
+        rotated = 0
+        for supplier_id, supplier_order_id, expected_key_id in planned:
+            receipt = self._хранилище.получить_метаданные_защищённой_поставки(
+                supplier_id, supplier_order_id,
+            )
+            if receipt is None or receipt.ключ_id is None:
+                raise ОшибкаХранилищаВыдачи(
+                    "Пакетная ротация остановлена: состав поставок изменился"
+                )
+            if receipt.ключ_id == self._текущий_ключ_id:
+                already_current += 1
+                continue
+            if receipt.ключ_id != expected_key_id:
+                raise ОшибкаХранилищаВыдачи(
+                    "Пакетная ротация остановлена: версия ключа изменилась во время операции"
+                )
+            self.ротировать_ключ(supplier_id, supplier_order_id)
+            rotated += 1
+
+        if self._хранилище.количество_незашифрованных_поставок() or any(
+            key_id != self._текущий_ключ_id
+            for key_id in self._хранилище.версии_ключей_защищённых_поставок()
+        ):
+            raise ОшибкаХранилищаВыдачи(
+                "Пакетная ротация остановлена: остались поставки на другой версии ключа"
+            )
+        return ОтчётПакетнойРотации(rotated, already_current)
 
     @staticmethod
     def _проверить_материалы(

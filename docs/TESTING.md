@@ -456,3 +456,11 @@ py -3.12 -m pytest -q tests/test_local_shop.py tests/test_steam_account_routing.
 ```
 
 Проверяется полный путь fake-заказа через SQLite, выбор аккаунта по свежему owner-scoped снимку и явной карте товара, точный резерв из пяти карточек одного профиля и отсутствие повторного резервирования при повторе события после перезапуска. В тесте один аккаунт имеет лишь три карточки, второй — полный набор. Целевой результат: **74 passed**; полная Python 3.12 регрессия: **2387 passed, 2 skipped**. PR #248 слит в integration commit `18f3bf7e2bd854ce7ce3f6e9531b1068287028ce`; post-merge Python checks `47053736632`, CodeQL `47053736598`, PR Python checks `47053746361`, PR CodeQL `47053746304` и Dependency Review `47053746296` прошли. Steam/ASF/runtime и внешние площадки не вызываются.
+
+## Пакетная ротация защищённых поставок
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py tests/test_supplier_inventory.py tests/test_fake_supplier_shop.py tests/test_supplier_vault_backup_verify.py
+```
+
+Проверяются предварительная проверка AEAD/HMAC всех партий до первой записи, отказ при legacy незашифрованной поставке, сохранение unit ID, повторный вызов без лишних изменений и продолжение после искусственного сбоя записи. Целевой результат: **49 passed**; полный Python 3.12 набор: **2391 passed, 2 skipped**. Используются синтетические ключи/коды и временная SQLite; runtime и внешние операции не вызываются.
