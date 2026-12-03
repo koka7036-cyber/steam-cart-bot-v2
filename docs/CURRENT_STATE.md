@@ -1,6 +1,6 @@
 ## 2026-12-03 — закрыть FunPay mapping по текстовому кандидату
 
-Публичный helper `mapped_sets_for_order()` ранее мог вернуть число комплектов на основании lot ID, который FunPay Cardinal вычисляет поиском описания в `order.description`. Хотя вызовов из runtime не найдено, такая поверхность противоречила fail-closed ограничению. Helper сохранён для совместимости, но теперь всегда отклоняет mapping; read-only preview остаётся визуальной подсказкой без записи состояния. Целевой профиль: **84 passed**; полная Python 3.12 регрессия: **2401 passed, 2 skipped**. Реальные API, заказы, резервы, товар и выдача не менялись. GitHub Actions ожидаются.
+Публичный helper `mapped_sets_for_order()` ранее мог вернуть число комплектов на основании lot ID, который FunPay Cardinal вычисляет поиском описания в `order.description`. Хотя вызовов из runtime не найдено, такая поверхность противоречила fail-closed ограничению. Helper сохранён для совместимости, но теперь всегда отклоняет mapping; read-only preview остаётся визуальной подсказкой без записи состояния. Целевой профиль: **84 passed**; полная Python 3.12 регрессия: **2401 passed, 2 skipped**. PR #254 и post-merge Actions на integration commit `8552b4d` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Реальные API, заказы, резервы, товар и выдача не менялись; `main` не затрагивалась.
 
 ## GitHub Actions используют Node.js 24
 
