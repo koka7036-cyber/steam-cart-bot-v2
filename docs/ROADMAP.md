@@ -2,7 +2,7 @@
 
 ## Обновление 2026-12-03 — проверять восстановление Supplier Vault без раскрытия материала
 
-Добавлен offline preflight закрытой SQLite schema v11: временная копия, структурная проверка, keyring coverage, AEAD/HMAC всех encrypted receipts, отказ при legacy plaintext receipts. Целевой набор — **109 passed**, полный набор Python 3.12 — **2371 passed, 2 skipped**; compileall, pyflakes и diff-check прошли. Временные тесты проверяют неверный/отсутствующий ключ, tamper, sidecar и отсутствие изменений исходного файла. Реальные backup, ключи, закупки и runtime не используются; CI проверит опубликованный PR.
+Добавлен offline preflight закрытой SQLite schema v11: временная копия, структурная проверка, keyring coverage, AEAD/HMAC всех encrypted receipts, отказ при legacy plaintext receipts. Целевой набор — **109 passed**, полный набор Python 3.12 — **2371 passed, 2 skipped**; compileall, pyflakes и diff-check прошли. Временные тесты проверяют неверный/отсутствующий ключ, tamper, sidecar и отсутствие изменений исходного файла. Все GitHub Actions PR #238 и post-merge проверки на `7405233` прошли; изменение включено в интеграционную ветку. `main` не менялась.
 
 ## Обновление 2026-12-03 — соединить fake-магазин и Playerok recovery
 

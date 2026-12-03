@@ -413,4 +413,4 @@ py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py
 py -3.12 -m pytest -q tests/test_supplier_vault_backup_verify.py tests/test_supplier_delivery_vault.py tests/test_sqlite_trading_store.py
 ```
 
-Профиль — **109 passed**; полный `py -3.12 -m pytest -q` — **2371 passed, 2 skipped**. Он проверяет успешный случай, отсутствующую/неверную версию ключа, подмену ciphertext, legacy receipt без шифрования, sidecar и неподдерживаемую схему; исходный snapshot остаётся неизменным. `compileall`, целевой pyflakes и `git diff --check` прошли. В тестах только временная SQLite и synthetic secrets.
+Профиль — **109 passed**; полный `py -3.12 -m pytest -q` — **2371 passed, 2 skipped**. Он проверяет успешный случай, отсутствующую/неверную версию ключа, подмену ciphertext, legacy receipt без шифрования, sidecar и неподдерживаемую схему; исходный snapshot остаётся неизменным. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions PR #238 и post-merge SHA `7405233` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. В тестах только временная SQLite и synthetic secrets.

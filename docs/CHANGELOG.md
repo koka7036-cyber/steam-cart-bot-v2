@@ -2,7 +2,7 @@
 
 - Добавлен standalone read-only verifier для закрытого SQLite schema v11. Он проверяет структуру копии, наличие версий keyring и AEAD/HMAC всех защищённых партий, не раскрывая поставочные ID или цифровой материал.
 - Неверный/отсутствующий ключ, изменённый ciphertext, legacy незашифрованные receipts, sidecar и неподдерживаемая схема закрывают проверку. Исходная копия остаётся неизменной; тесты используют временную SQLite и фиктивные ключи.
-- Целевой профиль — **109 passed**, полный Python 3.12 — **2371 passed, 2 skipped**. Compileall, pyflakes изменённых файлов и `git diff --check` прошли. Bulk rotation, production key delivery и runtime integration не реализованы.
+- Целевой профиль — **109 passed**, полный Python 3.12 — **2371 passed, 2 skipped**. Compileall, pyflakes изменённых файлов и `git diff --check` прошли. PR #238 на `82e93f6` и post-merge CI integration SHA `7405233` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Bulk rotation, production key delivery и runtime integration не реализованы; `main` не менялась.
 
 ## 2026-12-03 — добавить изолированную авторизацию ручной сверки
 
