@@ -36,6 +36,16 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Read-only финансовые сводки по товарам и площадкам
+
+```powershell
+py -3.12 -m pytest -q tests/test_financial_analytics.py tests/test_financial_preview.py tests/test_financial_preview_command.py
+```
+
+Проверяются агрегирование подтверждённых сумм по товару, площадке и поставщику, безопасная обработка подписей, ограниченное число строк и размер Telegram-сообщения, а также существующая административная команда. Проверки используют синтетические записи и не меняют цены, заказы, финансовые данные или внешние площадки.
+
+Последний целевой результат: **32 passed**. Полный `py -3.12 -m pytest -q`: **2395 passed, 2 skipped**.
+
 ## Авторизованная ручная сверка неопределённой выдачи
 
 ```powershell
