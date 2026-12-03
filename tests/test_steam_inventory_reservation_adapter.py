@@ -173,3 +173,72 @@ def test_adapter_fails_closed_when_session_is_missing_or_revoked(tmp_path):
     assert store.получить_заказ("FunPay", "missing-session") is None
     assert store.получить_заказ("FunPay", "revoked-session") is None
     assert store.свободные_единицы("steam-card-set") == units
+
+
+def test_adapter_recovers_reserved_profile_from_sqlite_after_restart(tmp_path):
+    database_path = tmp_path / "trading.sqlite3"
+    assets = ("700", "701", "702", "703", "704")
+    units = tuple(f"steam-card:v1:{ACCOUNT_B}:{asset_id}" for asset_id in assets)
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-card-set", units)
+    sessions = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    sessions.register(ACCOUNT_B, f"{ACCOUNT_B}%7C%7CRESTART-SESSION")
+    reservation = SteamInventoryReservationAdapter(store).зарезервировать_наборы_для_сессии(
+        _order("restart-order"), "restart-reservation", sessions, ACCOUNT_B, assets,
+    )
+
+    reopened_store = SQLiteТорговоеХранилище(database_path)
+    durable_reservation = reopened_store.получить_резерв("restart-reservation")
+    assert durable_reservation is not None
+    recovered = SteamInventoryReservationAdapter(reopened_store).восстановить_профиль_резерва(
+        durable_reservation, sessions,
+    )
+
+    assert recovered.steamid64 == ACCOUNT_B
+    assert recovered.asset_ids == assets
+    assert durable_reservation.единицы == units
+
+
+def test_adapter_refuses_to_recover_legacy_unit_ids(tmp_path):
+    reservation = Резерв(
+        "legacy-reservation", "order-legacy", "steam-card-set", ("700",),
+    )
+    sessions = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    sessions.register(ACCOUNT_A, f"{ACCOUNT_A}%7C%7CFAKE-A")
+    adapter = SteamInventoryReservationAdapter(
+        SQLiteТорговоеХранилище(tmp_path / "legacy.sqlite3")
+    )
+
+    with pytest.raises(ValueError, match="некорректный unit ID"):
+        adapter.восстановить_профиль_резерва(reservation, sessions)
+
+
+def test_adapter_refuses_to_recover_reservation_split_across_profiles(tmp_path):
+    reservation = Резерв(
+        "mixed-reservation", "order-mixed", "steam-card-set",
+        (f"steam-card:v1:{ACCOUNT_A}:700", f"steam-card:v1:{ACCOUNT_B}:701"),
+    )
+    sessions = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    sessions.register(ACCOUNT_A, f"{ACCOUNT_A}%7C%7CFAKE-A")
+    sessions.register(ACCOUNT_B, f"{ACCOUNT_B}%7C%7CFAKE-B")
+
+    with pytest.raises(ValueError, match="нескольким Steam-аккаунтам"):
+        adapter = SteamInventoryReservationAdapter(
+            SQLiteТорговоеХранилище(tmp_path / "mixed.sqlite3")
+        )
+        adapter.восстановить_профиль_резерва(reservation, sessions)
+
+
+def test_adapter_refuses_recovery_when_reserved_profile_session_is_missing(tmp_path):
+    reservation = Резерв(
+        "profile-reservation", "order-profile", "steam-card-set",
+        (f"steam-card:v1:{ACCOUNT_A}:700",),
+    )
+    sessions = SteamSessionRegistry(lambda _steam_id, _cookie: True)
+    sessions.register(ACCOUNT_B, f"{ACCOUNT_B}%7C%7CFAKE-B")
+
+    with pytest.raises(ValueError, match="не подтверждена"):
+        adapter = SteamInventoryReservationAdapter(
+            SQLiteТорговоеХранилище(tmp_path / "missing-session.sqlite3")
+        )
+        adapter.восстановить_профиль_резерва(reservation, sessions)
