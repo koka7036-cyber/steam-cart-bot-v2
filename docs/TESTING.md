@@ -1,4 +1,11 @@
 
+## Профильный Steam Trade transport (изолированный fake)
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_session_registry.py
+```
+
+Проверяются привязка cookie к точному профилю, отказ при отсутствии/несовпадении профиля, проверка session ID, однократный запрос и безопасный `unknown` при таймауте. Используются только синтетические cookie и fake HTTP; runtime, живая Steam-сессия и реальные Trade Offers не вызываются.
 ## Устранение повторного CI на интеграционной ветке
 
 `py -3.12 -m pytest -q tests/test_workflow_duplicate_ci.py` проверяет, что Python, Windows/PowerShell, Playerok smoke и CodeQL jobs пропускают PR-запуск, когда head PR — сама интеграционная ветка. Push-запуски интеграции и PR-проверки feature-веток сохраняются. Локально: **2 passed**; полная Python 3.12 регрессия — **2406 passed, 2 skipped**. После merge `2a5f378` Python checks и CodeQL прошли на push, а соответствующие jobs открытого PR #132 были `skipped` (Actions `47079284461`, `47079284370`, `47079294702`, `47079294818`).

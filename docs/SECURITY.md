@@ -4,6 +4,8 @@
 
 `SteamAccountInventoryReader` передаёт cookie только fetcher-у после проверки реестром; результат snapshot содержит account-scoped ID, но не cookie. Ошибки fetcher-а и преобразования не возвращают сырые сообщения, чтобы не раскрыть секрет. Сам reader не пишет в cache/store и не отправляет изменяющие Steam запросы. Отдельная runtime-обвязка `update_inventory_cache()` преобразует только полный снимок, сохраняет его через существующую проверку reservation/voucher-состояния и не заменяет кэш при ошибке.
 
+`SteamProfileTradeTransport` выбирает сессию из того же реестра по точному SteamID64; caller не передаёт cookie напрямую. Он отправляет один запрос на фиксированный Steam endpoint и не повторяет POST. `SteamTradeAdapter.create_offer_for_account()` скрывает сетевую ошибку и возвращает `unknown`. Этот путь пока изолирован и не подключён к runtime, а его тесты используют только синтетические cookies и fake HTTP.
+
 `проектировать_остаток_аккаунта()` — изолированная проекция для одного SteamID: резервы, ваучеры и tombstone исключаются только из совпадающего профиля. Ownerless legacy reservation/voucher/tombstone и плоские проданные ID без полного покрытия `consumed_asset_ids_by_steamid` приводят к нулевому доступному остатку. Проекция пока не включена в live runtime, а многопрофильные выдача и выбор аккаунта остаются выключенными.
 
 ## Обязательные инварианты

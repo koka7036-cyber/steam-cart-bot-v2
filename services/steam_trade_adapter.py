@@ -13,9 +13,33 @@ class SteamTradeAdapter:
     """Создаёт одно предложение и нормализует ответ без повтора запроса."""
 
     def __init__(self, transport: Any) -> None:
-        if not callable(getattr(transport, "send_offer_form", None)):
+        if not any(
+            callable(getattr(transport, method, None))
+            for method in ("send_offer_form", "send_offer_form_for_account")
+        ):
             raise TypeError("Транспорт Steam должен поддерживать отправку формы предложения")
         self._transport = transport
+
+    @staticmethod
+    def _classify_response(response: Any) -> РезультатОтветаSteam:
+        status_code = response.status_code
+        if status_code in {408, 409, 429} or status_code >= 500:
+            return классифицировать_ответ_создания_предложения(status_code, None)
+
+        try:
+            body = response.json()
+        except Exception:
+            return классифицировать_ответ_создания_предложения(
+                status_code, None, ошибка_разбора=True
+            )
+        return классифицировать_ответ_создания_предложения(status_code, body)
+
+    @staticmethod
+    def _unknown_result() -> РезультатОтветаSteam:
+        return РезультатОтветаSteam(
+            "unknown",
+            "Связь со Steam прервалась; результат неясен. Повтор запрещён.",
+        )
 
     def create_offer(
         self,
@@ -27,23 +51,28 @@ class SteamTradeAdapter:
         """Отправить форму ровно один раз и вернуть безопасный нормализованный исход."""
         try:
             response = self._transport.send_offer_form(data=data, cookies=cookies, headers=headers)
-            status_code = response.status_code
-            if status_code in {408, 409, 429} or status_code >= 500:
-                return классифицировать_ответ_создания_предложения(status_code, None)
-
-            try:
-                body = response.json()
-            except Exception:
-                return классифицировать_ответ_создания_предложения(
-                    status_code, None, ошибка_разбора=True
-                )
-            return классифицировать_ответ_создания_предложения(
-                status_code, body
-            )
+            return self._classify_response(response)
         except Exception:
             # POST мог завершиться на стороне Steam до сетевой ошибки; сохраняем
             # неизвестный исход и не повторяем запрос и не раскрываем исключение.
-            return РезультатОтветаSteam(
-                "unknown",
-                "Связь со Steam прервалась; результат неясен. Повтор запрещён.",
+            return self._unknown_result()
+
+    def create_offer_for_account(
+        self,
+        *,
+        steamid64: str,
+        data: dict[str, Any],
+        headers: dict[str, str],
+    ) -> РезультатОтветаSteam:
+        """Создать предложение с cookie только выбранного проверенного профиля.
+
+        Этот метод предназначен для изолированных профилей и не включён в
+        runtime выдачи. Неопределённый результат никогда не повторяется.
+        """
+        try:
+            response = self._transport.send_offer_form_for_account(
+                steamid64=steamid64, data=data, headers=headers
             )
+            return self._classify_response(response)
+        except Exception:
+            return self._unknown_result()
