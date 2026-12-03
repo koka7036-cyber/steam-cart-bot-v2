@@ -6,7 +6,7 @@
 
 ## Обновление 2026-12-03 — перепроверить Playerok status на актуальной интеграции
 
-Общий read-only snapshot Telegram/Web сохраняет состояние Playerok monitor после обновления integration base `974ca1c`. Целевой профиль — **90 passed**, полный Python 3.12 набор — **2365 passed, 2 skipped**; compileall и diff-check прошли. Все GitHub Actions PR #236 на `7b1f34d` прошли; изменение готово для объединения только в отдельную интеграционную ветку.
+Общий read-only snapshot Telegram/Web сохраняет состояние Playerok monitor после обновления integration base `974ca1c`. Целевой профиль — **90 passed**, полный Python 3.12 набор — **2365 passed, 2 skipped**; compileall и diff-check прошли. Все GitHub Actions PR #236 на `7b1f34d` и post-merge проверки интеграции `a70d5a9` прошли; изменение включено в отдельную интеграционную ветку, `main` не менялась.
 
 ## Обновление 2026-12-03 — проверить сквозной fake поток оплаты и пополнения
 
