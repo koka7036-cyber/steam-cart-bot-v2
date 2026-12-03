@@ -37,11 +37,14 @@ class МанифестМодуля:
     уровень_риска: УровеньДоверия = УровеньДоверия.ТРЕБУЕТ_ПРОВЕРКИ
     совместимая_версия_проекта: str = ""
     журнал_изменений: tuple[str, ...] = ()
+    лицензия: str = "не указана"
 
     def __post_init__(self) -> None:
-        text_fields = (self.название, self.версия, self.автор_источник, self.совместимая_версия_проекта)
+        text_fields = (self.название, self.версия, self.автор_источник, self.совместимая_версия_проекта, self.лицензия)
         if any(not isinstance(value, str) or not value.strip() for value in text_fields):
             raise ОшибкаМодуля("обязательные поля манифеста не могут быть пустыми")
+        if any(len(value) > 256 for value in text_fields):
+            raise ОшибкаМодуля("текстовые поля манифеста не должны превышать 256 символов")
         if not isinstance(self.уровень_риска, УровеньДоверия):
             raise ОшибкаМодуля("неверный уровень доверия")
         if len(self.контрольная_сумма) != 64 or any(c not in "0123456789abcdef" for c in self.контрольная_сумма.lower()):
