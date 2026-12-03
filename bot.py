@@ -999,6 +999,10 @@ from system_status import (
     собрать_снимок,
     собрать_снимок_магазина,
 )
+from services.sqlite_trading_read_model import (
+    ОшибкаЧтенияСводкиСклада,
+    прочитать_сводку_склада,
+)
 from heartbeat import записать_heartbeat
 from runtime.health_service import HeartbeatService
 from runtime.update_service import build_update_available_message, parse_update_status
@@ -5333,6 +5337,12 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         except Exception:
             queue_errors = 1
     available_sets, funpay_order_rows = _collect_verified_dashboard_counts()
+    core_warehouse_summary = None
+    core_warehouse_error = False
+    try:
+        core_warehouse_summary = прочитать_сводку_склада(TRADING_CORE_DB_FILE)
+    except ОшибкаЧтенияСводкиСклада:
+        core_warehouse_error = True
     return собрать_снимок_магазина(
         funpay_online=_funpay_connection_is_fresh(),
         steam_session_valid=steam_session_valid,
@@ -5341,6 +5351,8 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         сводка_очереди=queue_summary,
         доступные_сеты=available_sets,
         записи_заказов_funpay=funpay_order_rows,
+        сводка_склада_ядра=core_warehouse_summary,
+        ошибка_склада_ядра=core_warehouse_error,
     )
 
 
@@ -5426,6 +5438,17 @@ def status_cmd(message):
         )
     elif status_snapshot.ошибки:
         queue_status = "счётчики недоступны"
+    core_stock = status_snapshot.сводка_склада_ядра
+    core_stock_status = (
+        f"свободно {core_stock.доступно}, резерв {core_stock.зарезервировано}, "
+        f"использовано {core_stock.использовано}, ручная проверка {core_stock.ручная_проверка}"
+        if core_stock is not None
+        else "недоступно" if any(
+            item.имя == "Общее торговое ядро" and item.состояние is Состояние.ОШИБКА
+            for item in status_snapshot.компоненты
+        )
+        else "не подтверждено"
+    )
     diagnostics = (
         "🔎 <b>Диагностика магазина</b>\n"
         f"Общий статус: <code>{html.escape(status_snapshot.состояние.value)}</code>\n"
@@ -5434,6 +5457,7 @@ def status_cmd(message):
         f"Кэш склада: {cache_status}\n"
         f"Доступные полные Steam-сеты: {status_snapshot.доступные_сеты if status_snapshot.доступные_сеты is not None else 'не подтверждено'}\n"
         f"Записи в журнале заказов FunPay: {status_snapshot.записи_заказов_funpay if status_snapshot.записи_заказов_funpay is not None else 'не подтверждено'}\n"
+        f"Склад торгового ядра (локально): {core_stock_status}\n"
         f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; ключ {'настроен' if str(cfg.get('golden_key', '')).strip() else 'не задан'}\n"
         f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
         f"Очередь ядра Playerok: {queue_status}\n"

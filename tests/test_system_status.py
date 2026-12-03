@@ -7,6 +7,7 @@ from system_status import (
     собрать_снимок,
     собрать_снимок_магазина,
 )
+from services.sqlite_trading_read_model import СводкаСкладаЯдра
 
 
 def test_snapshot_aggregates_required_components():
@@ -51,6 +52,7 @@ def test_store_status_builder_keeps_unverified_inventory_orders_and_apis_unknown
         "Steam": Состояние.ОК,
         "Telegram": Состояние.ОК,
         "склад": Состояние.НЕИЗВЕСТНО,
+        "Общее торговое ядро": Состояние.НЕИЗВЕСТНО,
         "заказы": Состояние.НЕИЗВЕСТНО,
         "внешние API": Состояние.НЕИЗВЕСТНО,
     }
@@ -140,3 +142,35 @@ def test_store_status_accepts_explicitly_verified_inventory_and_funpay_ledger_co
 
     assert snapshot.доступные_сеты == 5
     assert snapshot.записи_заказов_funpay == 12
+
+
+def test_core_warehouse_summary_changes_only_local_core_component():
+    summary = СводкаСкладаЯдра(доступно=3, зарезервировано=2, использовано=1, ручная_проверка=0)
+    snapshot = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=False,
+        сводка_склада_ядра=summary,
+    )
+    states = {item.имя: item.состояние for item in snapshot.компоненты}
+
+    assert snapshot.сводка_склада_ядра == summary
+    assert states["Общее торговое ядро"] is Состояние.ОК
+    assert states["склад"] is Состояние.НЕИЗВЕСТНО
+
+
+def test_core_warehouse_read_error_is_generic_and_fail_closed():
+    snapshot = собрать_снимок_магазина(
+        funpay_online=False,
+        steam_session_valid=False,
+        ошибка_склада_ядра=True,
+    )
+    component = next(item for item in snapshot.компоненты if item.имя == "Общее торговое ядро")
+
+    assert component.состояние is Состояние.ОШИБКА
+    assert component.ошибка == "Локальная база торгового ядра недоступна или повреждена."
+
+
+@pytest.mark.parametrize("value", [-1, True, 1.5])
+def test_core_warehouse_summary_rejects_invalid_counts(value):
+    with pytest.raises(ValueError):
+        СводкаСкладаЯдра(доступно=value, зарезервировано=0, использовано=0, ручная_проверка=0)

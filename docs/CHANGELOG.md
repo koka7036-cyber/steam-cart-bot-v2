@@ -654,3 +654,7 @@
 - Telegram `/plugins` и Web Dashboard показывают установленное состояние из SQLite `mode=ro`; полный install/update control из UI не предоставляется.
 - `plugin_manager.py` добавлен в updater application manifest; SQLite база менеджера и её journal/WAL sidecar запрещены к Git tracking.
 - Проверки на актуальной интеграционной голове: профиль manager/UI/deployment — 141 passed; полный Python 3.12 — 2362 passed, 2 skipped; updater integrity и `git diff --check` прошли.
+
+## 2026-12-03 — read-only сводка локального склада ядра
+
+Добавлены агрегаты локального SQLite склада в общий статус Telegram и Web Dashboard. Чтение ограничено существующей базой схемы v11 в режиме `mode=ro`, только счётчики состояний; миграции, создание базы и раскрытие складских ID исключены. Повреждение отображается безопасным общим сообщением; отсутствие базы не интерпретируется как пустой склад. Целевые проверки: **112 passed** (статусные тесты и updater manifest); полная Python 3.12 регрессия: **2386 passed, 2 skipped**. CI и PR ожидаются. Риск: локальные данные не подтверждают производственный остаток. Откатить удалением `services/sqlite_trading_read_model.py` и соответствующих изменений в статусе/тестах.
