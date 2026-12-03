@@ -45,6 +45,8 @@ _DEFAULT_USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 )
 _PLAYEROK_READ_TIMEOUT_SECONDS = 20
+_SYNC_PAGE_SIZE = 24
+_SYNC_CURSOR_MAX_LENGTH = 4096
 _SYNC_KNOWN_DEAL_STATUSES = {
     "PAID", "PENDING", "SENT", "CONFIRMED",
     "CONFIRMED_AUTOMATICALLY", "ROLLED_BACK",
@@ -386,13 +388,12 @@ class PlayerokMonitor:
         seen_cursors = set()
         scanned = 0
         cursor = None
+        expected_total = None
         try:
-            # The SDK limits each page to 24. This bounded pass remains fail-closed
-            # when more than 120 deals exist; cursor continuation is separate work.
-            for _ in range(5):
+            while True:
                 page = await asyncio.wait_for(
                     account.get_deals(
-                        count=24,
+                        count=_SYNC_PAGE_SIZE,
                         # Include terminal statuses so missed callbacks do not
                         # leave old deals absent from the local ledger.
                         statuses=None,
@@ -402,8 +403,20 @@ class PlayerokMonitor:
                     timeout=_PLAYEROK_READ_TIMEOUT_SECONDS,
                 )
                 deals = _get(page, "deals")
-                if deals is None:
+                if not isinstance(deals, list) or len(deals) > _SYNC_PAGE_SIZE:
                     return scanned, "IncompleteDealPage"
+                page_total = _get(page, "total_count", "totalCount")
+                if page_total is not None:
+                    if (
+                        isinstance(page_total, bool)
+                        or not isinstance(page_total, int)
+                        or page_total < 0
+                    ):
+                        return scanned, "IncompleteDealCount"
+                    if expected_total is None:
+                        expected_total = page_total
+                    elif expected_total != page_total:
+                        return scanned, "InconsistentDealCount"
                 missing_id = False
                 for deal in deals:
                     deal_id = _get(deal, "id")
@@ -417,9 +430,13 @@ class PlayerokMonitor:
                     if direction != "OUT" or raw_status not in _SYNC_KNOWN_DEAL_STATUSES:
                         return scanned, "UnexpectedDealInSync"
                     deal_id = str(deal_id)
-                    if deal_id in blocked_ids or deal_id in seen_ids:
-                        continue
+                    if deal_id in seen_ids:
+                        return scanned, "IncompleteDealPage"
                     seen_ids.add(deal_id)
+                    if expected_total is not None and len(seen_ids) > expected_total:
+                        return scanned, "IncompleteDealCount"
+                    if deal_id in blocked_ids:
+                        continue
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
                     item_id = _get(item, "id")
@@ -449,18 +466,24 @@ class PlayerokMonitor:
                 if not isinstance(has_next, bool):
                     return scanned, "IncompleteDealPage"
                 if not has_next:
+                    if expected_total is not None and len(seen_ids) != expected_total:
+                        return scanned, "IncompleteDealCount"
                     return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
                 if (
                     not isinstance(next_cursor, str)
                     or not next_cursor
+                    or len(next_cursor) > _SYNC_CURSOR_MAX_LENGTH
                     or next_cursor == cursor
                     or next_cursor in seen_cursors
                 ):
                     return scanned, "IncompletePagination"
+                if not deals:
+                    return scanned, "IncompleteDealPage"
+                if expected_total is not None and len(seen_ids) >= expected_total:
+                    return scanned, "IncompleteDealCount"
                 seen_cursors.add(next_cursor)
                 cursor = next_cursor
-            return scanned, "SyncPageLimitReached"
         except Exception as exc:
             # Report incomplete reconciliation; _run() must stop before listener.start().
             return scanned, type(exc).__name__

@@ -230,6 +230,7 @@ def test_sync_requests_and_accepts_all_known_seller_statuses(monkeypatch):
                     types.SimpleNamespace(id=status, direction="OUT", status=status)
                     for status in expected
                 ],
+                total_count=len(expected),
                 page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
             )
 
@@ -241,20 +242,127 @@ def test_sync_requests_and_accepts_all_known_seller_statuses(monkeypatch):
     assert {event["deal_id"]: event["status"] for event in events} == expected
 
 
-def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
+def test_sync_continues_beyond_five_pages(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursors.append(kwargs["after_cursor"])
+            page_number = int(kwargs["after_cursor"] or 0) + 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(
+                    id=f"deal-{page_number}", direction="OUT", status="PAID",
+                )],
+                total_count=7,
+                page_info=types.SimpleNamespace(
+                    has_next_page=page_number < 7,
+                    end_cursor=str(page_number) if page_number < 7 else None,
+                )
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (7, None)
+    assert cursors == [None, "1", "2", "3", "4", "5", "6"]
+
+
+def test_sync_rejects_total_count_change_between_pages(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
 
     class Account:
         async def get_deals(self, **kwargs):
-            cursor = int(kwargs["after_cursor"] or 0) + 1
             return types.SimpleNamespace(
-                deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=str(cursor))
+                deals=(
+                    [types.SimpleNamespace(id="first", direction="OUT", status="PAID")]
+                    if kwargs["after_cursor"] is None else []
+                ),
+                total_count=10 if kwargs["after_cursor"] is None else 11,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
             )
 
-    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "SyncPageLimitReached")
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        1, "InconsistentDealCount",
+    )
+
+
+def test_sync_rejects_final_total_count_mismatch(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        0, "IncompleteDealCount",
+    )
+
+
+def test_sync_rejects_duplicate_deal_across_pages(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="same", direction="OUT", status="PAID")],
+                total_count=2,
+                page_info=types.SimpleNamespace(
+                    has_next_page=kwargs["after_cursor"] is None,
+                    end_cursor="next" if kwargs["after_cursor"] is None else None,
+                ),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        1, "IncompleteDealPage",
+    )
+
+
+def test_sync_rejects_more_unique_deals_than_total_count(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[
+                    types.SimpleNamespace(id=deal_id, direction="OUT", status="PAID")
+                    for deal_id in ("one", "two")
+                ],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        1, "IncompleteDealCount",
+    )
+
+
+def test_sync_rejects_empty_page_that_claims_more_results(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        0, "IncompleteDealPage",
+    )
 
 
 def test_sync_rejects_cursor_cycle_before_page_limit(monkeypatch):
@@ -269,10 +377,12 @@ def test_sync_rejects_cursor_cycle_before_page_limit(monkeypatch):
             cursors.append(kwargs["after_cursor"])
             next_cursor = {None: "cursor-a", "cursor-a": "cursor-b", "cursor-b": "cursor-a"}[kwargs["after_cursor"]]
             return types.SimpleNamespace(
-                deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=next_cursor)
+                deals=[types.SimpleNamespace(
+                    id=f"deal-{len(cursors)}", direction="OUT", status="PAID",
+                )], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=next_cursor)
             )
 
-    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "IncompletePagination")
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (3, "IncompletePagination")
     assert cursors == [None, "cursor-a", "cursor-b"]
 
 
