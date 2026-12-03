@@ -1,3 +1,5 @@
+import pytest
+
 from funpay_orders import count_cancelled_orders, funpay_cold_start_blockers, filter_reserved_assets
 
 
@@ -18,6 +20,18 @@ def test_dashboard_does_not_double_count_refund_flag_and_cancelled_status():
 
 def test_cancelled_order_is_terminal_for_cold_start():
     assert funpay_cold_start_blockers({"order": {"status": "cancelled", "reservation": None}}) == []
+
+
+@pytest.mark.parametrize("status", ("delivered", "refunded_cancelled"))
+def test_closed_funpay_statuses_are_terminal_for_cold_start_without_reservation(status):
+    assert funpay_cold_start_blockers({"order": {"status": status, "reservation": None}}) == []
+
+
+@pytest.mark.parametrize("status", ("delivered", "refunded_cancelled"))
+def test_closed_funpay_statuses_still_block_cold_start_with_reservation(status):
+    assert funpay_cold_start_blockers({
+        "order": {"status": status, "reservation": {"asset_ids": ["1"]}}
+    }) == [("order", status)]
 
 
 def test_cancelled_order_with_stale_reservation_stays_excluded_from_available_stock():

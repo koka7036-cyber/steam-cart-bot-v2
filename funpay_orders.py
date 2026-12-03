@@ -1021,7 +1021,9 @@ def funpay_cold_start_blockers(orders: dict) -> list[tuple[str, str]]:
             blockers.append((str(key), "invalid_record"))
             continue
         status = str(record.get("status", "unknown"))
-        if status not in {"completed", "cancelled", "refunded"} or record.get("reservation"):
+        if status not in {
+            "completed", "delivered", "cancelled", "refunded", "refunded_cancelled",
+        } or record.get("reservation"):
             blockers.append((str(key), status))
     return blockers
 

@@ -326,3 +326,7 @@ SQLite торгового ядра изолирован и не подключё
 - Полный `py -3.12 -m pytest -q`: 2 118 passed, 2 skipped.
 - Compileall, целевой pyflakes и `git diff --check` прошли.
 - Проверки используют локальные данные; сетевые запросы и закупки не выполнялись.
+
+## FunPay cold-start terminal status regression
+
+Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, а любой сохранённый резерв продолжает блокировать запуск.
