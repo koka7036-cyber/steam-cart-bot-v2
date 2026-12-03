@@ -1,3 +1,7 @@
+## GitHub Actions используют Node.js 24
+
+Workflow-файлы используют `actions/checkout@v5`, `actions/setup-python@v6` и `actions/upload-artifact@v6`, чтобы убрать предупреждения о запуске JavaScript actions на Node.js 20. Контрактный тест проверяет, что старые major-версии checkout v4, setup-python v5 и upload-artifact v4 не возвращаются.
+
 ## 2026-12-03 — различать конфликтующие повторные сделки Playerok
 
 Начальная read-only сверка сохраняет нормализованный снимок каждого `deal_id`. Повтор со сменой статуса, ID товара, нормализованного названия лота или chat ID теперь возвращает `ConflictingDuplicateDeal`; повтор идентичной записи всё ещё завершает сверку как неполная страница, а не пропускается, чтобы сохранить обязательную сверку числа уникальных сделок с `total_count`. Listener не запускается при обоих случаях. Playerok профиль — **134 passed**; полная Python 3.12 регрессия — **2376 passed, 2 skipped**. Compileall, pyflakes и `git diff --check` прошли. Тесты используют синтетические страницы; внешние API и сделки не вызываются. PR #242 включён в integration commit `34d17c7`; post-merge Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.
