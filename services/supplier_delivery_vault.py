@@ -171,6 +171,121 @@ def добавить_новый_windows_ключ(key_id: str, encoded_key: str) 
         )
 
 
+@dataclass(frozen=True)
+class ОтчётВосстановленияWindowsKeyring:
+    """Сводка восстановления без ключевых значений."""
+
+    добавлено: int
+    уже_существовало: int
+
+
+def восстановить_windows_keyring(
+    keyring: ВнешнееКольцоКлючей,
+    *,
+    backend=None,
+) -> ОтчётВосстановленияWindowsKeyring:
+    """Добавить отсутствующие версии, заранее проверив все существующие записи.
+
+    Повтор после сбоя безопасен: совпадающие записи пропускаются, отличающиеся
+    блокируют запись. Backend можно передать явно только для fake-тестов.
+    """
+    if not isinstance(keyring, ВнешнееКольцоКлючей):
+        raise ОшибкаКонфигурацииКлючей("Архив содержит неподдерживаемый keyring")
+    try:
+        encoded_keys = {
+            key_id: base64.b64encode(value).decode("ascii")
+            for key_id, value in keyring.ключи.items()
+        }
+        keyring = _создать_keyring(keyring.текущий_ключ_id, encoded_keys)
+    except (AttributeError, TypeError, ОшибкаКонфигурацииКлючей):
+        raise ОшибкаКонфигурацииКлючей("Архив содержит некорректные версии ключей") from None
+    if len(keyring.ключи) > _МАКС_ВЕРСИЙ_WINDOWS_KEYRING:
+        raise ОшибкаКонфигурацииКлючей("Архив содержит слишком много версий ключей")
+    if backend is None:
+        backend = _создать_windows_credential_backend()
+
+    present: set[str] = set()
+    missing: list[str] = []
+    expected_encoded = {
+        key_id: base64.b64encode(value).decode("ascii")
+        for key_id, value in keyring.ключи.items()
+    }
+    for key_id, encoded_key in expected_encoded.items():
+        service = windows_credential_service_for_key(key_id)
+        try:
+            existing_default = backend.get_credential(service, "")
+            existing_version = backend.get_credential(service, key_id)
+        except Exception:
+            raise ОшибкаКонфигурацииКлючей(
+                "Не удалось проверить существующие записи перед восстановлением"
+            ) from None
+        if existing_default is not None and getattr(existing_default, "username", None) != key_id:
+            raise ОшибкаКонфигурацииКлючей(
+                "Обнаружен конфликт версии keyring; восстановление отменено"
+            )
+        if existing_version is not None:
+            if (
+                getattr(existing_version, "username", None) != key_id
+                or getattr(existing_version, "password", None) != encoded_key
+            ):
+                raise ОшибкаКонфигурацииКлючей(
+                    "Обнаружен конфликт версии keyring; восстановление отменено"
+                )
+            present.add(key_id)
+        elif existing_default is not None:
+            raise ОшибкаКонфигурацииКлючей(
+                "Обнаружен конфликт версии keyring; восстановление отменено"
+            )
+        else:
+            missing.append(key_id)
+
+    added = 0
+    for key_id in missing:
+        service = windows_credential_service_for_key(key_id)
+        encoded_key = expected_encoded[key_id]
+        try:
+            # Повторно проверить конкретную запись перед операцией, поскольку
+            # CredentialWrite заменяет запись с тем же target/username.
+            existing_default = backend.get_credential(service, "")
+            existing_version = backend.get_credential(service, key_id)
+            if existing_default is not None or existing_version is not None:
+                if (
+                    existing_default is not None
+                    and getattr(existing_default, "username", None) != key_id
+                ) or (
+                    existing_version is None
+                    or getattr(existing_version, "username", None) != key_id
+                    or getattr(existing_version, "password", None) != encoded_key
+                ):
+                    raise ОшибкаКонфигурацииКлючей(
+                        "Обнаружен конфликт версии keyring; повтор восстановления безопасен"
+                    )
+                present.add(key_id)
+                continue
+            backend.persist = "local machine"
+            backend.set_password(service, key_id, encoded_key)
+            stored = backend.get_credential(service, key_id)
+        except ОшибкаКонфигурацииКлючей:
+            raise
+        except Exception:
+            raise ОшибкаКонфигурацииКлючей(
+                "Восстановление могло сохранить часть отсутствующих версий; повтор безопасен"
+            ) from None
+        if (
+            stored is None
+            or getattr(stored, "username", None) != key_id
+            or getattr(stored, "password", None) != encoded_key
+        ):
+            raise ОшибкаКонфигурацииКлючей(
+                "Восстановление могло сохранить часть отсутствующих версий; повтор безопасен"
+            )
+        added += 1
+    return ОтчётВосстановленияWindowsKeyring(
+        добавлено=added,
+        уже_существовало=len(present),
+    )
+
+
 def запросить_и_добавить_windows_ключ(key_id: str) -> None:
     """Спросить существующий Base64 ключ без эха и добавить новую версию."""
     import getpass

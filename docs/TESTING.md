@@ -602,3 +602,6 @@ py -3.12 -m pytest -q tests/test_financial_preview.py tests/test_financial_analy
 ```
 
 Проверяются авторизация, агрегирование только явно подтверждённых записей, отсутствие raw ID, единая валюта, fail-closed для смешанных валют/неполных сумм, ограничение групп и русская таблица. Финансовые записи, цены и заказы не меняются.
+## Зашифрованная резервная копия keyring поставщика
+
+`py -3.12 -m pytest -q tests/test_supplier_keyring_backup.py tests/test_manage_supplier_keyring_backup.py tests/test_supplier_delivery_vault.py` проверяет шифрование/расшифрование, некорректный архив, неверную фразу, CLI и восстановление через fake Credential Manager. Тесты не читают и не записывают реальный Windows Credential Manager.
