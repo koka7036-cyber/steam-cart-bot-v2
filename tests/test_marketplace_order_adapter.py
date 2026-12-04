@@ -273,3 +273,38 @@ def test_playerok_paid_platform_status_conflicting_with_sent_fulfillment_require
     }, товар_id="p1")
 
     assert result.заказ.состояние == СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
+
+
+@pytest.mark.parametrize("surrogate", ("\ud800", "\udfff"))
+def test_playerok_projection_rejects_surrogate_in_deal_id(surrogate):
+    record = _playerok_record()
+    record["deal_id"] = f"deal{surrogate}id"
+
+    result = проецировать_playerok_заказ(record, товар_id="cards-one")
+
+    assert result.заказ is None
+    assert result.причина == "stable_order_id_missing"
+
+
+@pytest.mark.parametrize("surrogate", ("\ud800", "\udfff"))
+def test_playerok_projection_rejects_surrogate_in_product_id(surrogate):
+    result = проецировать_playerok_заказ(
+        _playerok_record(), товар_id=f"cards{surrogate}one",
+    )
+
+    assert result.заказ is None
+    assert result.причина == "product_identity_missing"
+
+
+@pytest.mark.parametrize("surrogate", ("\ud800", "\udfff"))
+def test_funpay_projection_rejects_surrogate_in_order_id(surrogate):
+    record = {
+        "funpay_order_number": f"ABCD{surrogate}",
+        "sets_total": 1,
+        "status": "reserved",
+    }
+
+    result = проецировать_funpay_заказ(record, товар_id="cards-one")
+
+    assert result.заказ is None
+    assert result.причина == "stable_order_id_missing"
