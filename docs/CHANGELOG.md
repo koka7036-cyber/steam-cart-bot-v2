@@ -1,3 +1,7 @@
+## 2026-12-04 — уточнить статус защищённого импорта поставок
+
+Убрано противоречие в `docs/SUPPLIER_SDK.md`: актуальная SQLite schema — v11; facade принимает цифровой материал только через vault и привязанный decoder, а открытый импорт caller-provided `unit_id` запрещён. Изолированный путь соответствует критериям Issue #150; runtime-подключение намеренно отсутствует, multi-unit формат LittleFox без подтверждённого контракта отклоняется. Полный кодовый CI на `6540600` прошёл (Python checks `47246319613`, CodeQL `47246319577`, Dependency Review `47246327490`); документационная правка проверена `git diff --check`, тесты повторно не запускались.
+
 ## 2026-12-04 — подключить runtime-реестр поставщиков и opt-in монитор
 
 Добавлены строгий `SUPPLIER_PROVIDERS_JSON` (до 32 записей, JSON schema allowlist, duplicate detection, limit 16 КиБ, защита от глубокой вложенности, redaction секретов) и поддержка `adapter=default|littlefox`; прежние `SUPPLIER_*` env-настройки продолжают работать, одновременная конфигурация запрещена. Telegram `/suppliers` показывает нумерованные настройки без секретов, `/supplier_catalog НОМЕР` выполняет явный read-only запрос выбранного каталога. Telegram/Web snapshot читает независимые hash-привязанные статусы; runtime health-директория добавлена в Git ignore и denylist.
