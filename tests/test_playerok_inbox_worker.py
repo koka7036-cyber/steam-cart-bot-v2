@@ -57,6 +57,7 @@ def _bot_worker_starter(monkeypatch, *, token, database_exists):
     stop_event = SimpleNamespace(
         cleared=False,
         stopped=False,
+        is_set=lambda: stop_event.stopped,
         clear=lambda: setattr(stop_event, "cleared", True),
         set=lambda: setattr(stop_event, "stopped", True),
     )
@@ -282,6 +283,21 @@ def test_bot_starts_one_managed_playerok_worker_when_enabled(token, database_exi
         "interval_seconds": 15,
         "logger": "synthetic-logger",
     }
+
+
+def test_bot_does_not_report_stopping_worker_as_running(monkeypatch):
+    runtime, _function = _bot_worker_starter(
+        monkeypatch, token="synthetic-token", database_exists=False,
+    )
+    assert runtime is not None
+    old_thread = SimpleNamespace(is_alive=lambda: True)
+    runtime.namespace["_playerok_core_worker_thread"] = old_thread
+    runtime.stop.stopped = True
+
+    assert runtime.start() is False
+    assert runtime.threads == []
+    assert runtime.workers == []
+    assert runtime.stop.stopped is True
 
 
 def test_bot_worker_start_failure_is_reported_without_hiding_exception(monkeypatch, caplog):

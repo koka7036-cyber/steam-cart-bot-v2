@@ -4105,6 +4105,10 @@ def start_playerok_core_inbox_worker():
         _playerok_core_worker_thread is not None
         and _playerok_core_worker_thread.is_alive()
     ):
+        # Поток, которому уже отправлен stop, ещё завершает текущую итерацию.
+        # Не сообщаем об успешном запуске и не создаём параллельный worker.
+        if _playerok_core_worker_stop.is_set():
+            return False
         return True
     _playerok_core_worker_stop.clear()
     try:
