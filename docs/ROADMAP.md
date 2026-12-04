@@ -6,7 +6,7 @@
 - [x] Продолжить pagination после повтора; не публиковать повторное событие и оставить проверку уникального количества против `total_count`.
 - [x] Сохранить отказ `ConflictingDuplicateDeal` для отличающихся снимков; тестировать полное восстановление обхода fake-страницами.
 - [x] Playerok monitor — **67 passed**; полная Python 3.12 регрессия — **2629 passed, 2 skipped**.
-- [ ] GitHub CI для тематического PR ещё не запускался.
+- [x] PR #310: GitHub Actions Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47273774306` прошёл; CodeQL `47273774229` и Dependency Review `47273774290` прошли.
 
 ## 2026-12-04 — применять новое расписание API поставщика
 
