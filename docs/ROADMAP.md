@@ -1,4 +1,9 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
+## Состояние аудита Playerok
+
+- [x] Issue #67 закрыт после read-only/mock аудита на SHA `ad58e93b264cb3978f7aea333daf8f915beaffab`: профиль тестов — **182 passed**, GitHub Actions Python, CodeQL и Dependency Review успешны.
+- [ ] Полная operational-интеграция Playerok не завершена; Draft PR #174 и критерии Issue #82 остаются открытыми. Родительский audit Issue #62 остаётся открытым.
+- Реальные заказы, площадка, бот, Steam/ASF, склад production и выдача не использовались.
 
 ## 2026-12-04 — устранить CodeQL alert в предпросмотре цен
 
