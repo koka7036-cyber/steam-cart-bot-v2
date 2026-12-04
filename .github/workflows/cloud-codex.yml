@@ -125,7 +125,7 @@ jobs:
 
       - name: Upload proposed patch for human review
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: codex-proposed-patch-${{ github.run_id }}
           path: proposed.patch
