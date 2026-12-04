@@ -1,5 +1,13 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-04 — проверка строгих ID в Playerok INITIAL_SYNC после слияния
+
+- [x] Обновить read-only сверку сделки, товара и чата теми же строгими границами ID, что используются callback и durable inbox.
+- [x] Целевой профиль после обновления integration base: Playerok monitor/orders/event adapter/inbox worker — **165 passed**; `git diff --check` прошёл.
+- [x] PR #317 squash-слит только в integration SHA `3e3bbf6414b6af4f5ec048adcad2bca2da0980b6`. На PR head прошли Python checks [47307524307](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47307524307), CodeQL [47307524429](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47307524429) и Dependency Review [47307524409](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47307524409); на merge SHA прошли Python checks [47308032784](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47308032784), CodeQL [47308032790](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47308032790) и Dependency Review [47308040440](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47308040440).
+- [x] Тесты используют fake SDK; внешняя площадка, бот, Steam/ASF, production ledger и выдача не запускались. `main` не менялась.
+- [ ] Не считать строгую валидацию ID подтверждением полноты удалённого Playerok snapshot или разрешением на выдачу.
+
 ## 2026-12-04 — read-only источник Azure Key Vault для Supplier Vault
 
 - [x] Добавить явный selector `azure_key_vault` с Managed Identity; Windows остаётся default.
