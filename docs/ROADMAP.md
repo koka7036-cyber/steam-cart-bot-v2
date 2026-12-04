@@ -6,7 +6,7 @@
 - [x] Читать только имена секретов для перечисленных ключевых версий через `get_secret`, без list/write и без fallback на локальные credentials.
 - [x] Закрепить Azure SDK отдельно от базовой установки и добавить audit lock в CI/updater.
 - [x] Локально: полный набор Python 3.12 — **2660 passed, 2 skipped**; три lock-файла прошли `pip-audit`; `git diff --check` пройден.
-- [ ] Проверить Python 3.11/3.12 CI, CodeQL, Dependency Review и post-merge CI.
+- [x] PR #314: Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли; после merge SHA `9fb53d62ab65e7237440e08d10345738d5259a82` Python checks run [47286897226](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897226) и CodeQL run [47286897174](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897174) также прошли. Dependency Review выполняется только для PR, поэтому post-merge повтор этой проверки workflow не предусмотрен.
 - [ ] Generic VPS source, реальный Azure restore и производственное подключение остаются отдельными задачами.
 
 
