@@ -729,3 +729,11 @@ GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887
 
 Результат после изменения: **64 passed** для профильного transport/adapter/fake shop; полный `py -3.12 -m pytest -q` — **2692 passed, 3 skipped** за 136,03 с.
 Профильный транспорт также передаёт `allow_redirects=False`; проверка выполняется точным сравнением аргументов fake callable. После изменения полный `py -3.12 -m pytest -q`: **2692 passed, 3 skipped** за 136,15 с.
+
+## Runtime Steam POST без HTTP-перенаправлений
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_steam_trade_response.py tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py
+```
+
+Профиль проверяет, что runtime transport передаёт `allow_redirects=False`, а ответы 301/302/303/307/308 остаются `unknown`, даже если тело содержит `tradeofferid`. Результат — **41 passed**; полный Python 3.12 набор — **2697 passed, 3 skipped**. Используются только fake callable и синтетические данные; реальные Steam-запросы, бот, ASF и Trade Offers не запускаются.

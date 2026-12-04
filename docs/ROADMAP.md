@@ -944,5 +944,7 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 - [ ] Проверка этих внутренних полей не заменяет авторизацию покупателя и не разрешает включать runtime/live POST.
 ## 2026-12-04 — запретить перенаправления Steam POST
 
-- [x] Один transport-вызов больше не следует автоматически за HTTP redirect; повтор запроса не добавлен.
-- [x] Регрессия: профиль **64 passed**, полный набор **2692 passed, 3 skipped**; проверки остаются fake-only.
+- [x] Отключить redirects в профильном и фактически используемом runtime `SteamTradeTransport`; повтор запроса не добавлен.
+- [x] Классифицировать все стандартные 3xx ответы как `unknown`, даже если тело содержит `tradeofferid`.
+- [x] Fake-регрессия: связанный профиль **41 passed**, полный набор **2697 passed, 3 skipped**; compileall, pyflakes и `git diff --check` прошли.
+- [ ] Проверка остаётся fake-only; runtime/Steam POST не запускались, а исторический recipient mismatch остаётся в ручной проверке.

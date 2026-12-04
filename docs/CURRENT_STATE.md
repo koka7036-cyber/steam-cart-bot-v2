@@ -1427,3 +1427,7 @@ PR #268 объединён в integration squash-коммит `de8899a`; про�
 ## 2026-12-04 — запретить перенаправления профильного Steam POST
 
 Профильный transport явно запрещает HTTP redirects, чтобы запрос к Steam не порождал скрытый дополнительный вызов. Тест проверяет параметр на fake callable; профиль — **64 passed**, полный набор — **2692 passed, 3 skipped**. compileall, целевой pyflakes и `git diff --check` прошли. Live Steam, бот, ASF и выдача не запускались.
+
+## 2026-12-04 — защита runtime Steam POST от перенаправлений
+
+Общий runtime `SteamTradeTransport` теперь тоже запрещает HTTP redirects. Ответы 3xx fail-closed классифицируются как `unknown`, даже при наличии `tradeofferid`; автоматического повтора нет. Связанный профиль — **41 passed**, полный Python 3.12 набор — **2697 passed, 3 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. Проверялись только fake HTTP вызовы; Steam, бот, ASF и реальные передачи не запускались. Неизвестный исторический исход уже созданного Trade Offer это изменение не разрешает.
