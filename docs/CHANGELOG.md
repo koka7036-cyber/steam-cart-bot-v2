@@ -4,7 +4,7 @@
 
 ## 2026-12-04 — закрыть ложное подтверждение сделки Playerok с активной проблемой
 
-Если read-only API одновременно сообщает `CONFIRMED` и `has_problem=true`, монитор теперь выбирает `problem`. Это сохраняет ручную/неуспешную трактовку противоречивого снимка и исключает ложное состояние подтверждения. Регрессия сначала воспроизвела прежний результат `confirmed`; Playerok профиль — **294 passed**, полный набор Python 3.12 — **797 passed**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions нового коммита ожидаются после push. Реальные сделки не затрагивались; откат — revert изменения `_deal_status` и его теста.
+Если read-only API одновременно сообщает `CONFIRMED` и `has_problem=true`, монитор теперь выбирает `problem`. Это сохраняет ручную/неуспешную трактовку противоречивого снимка и исключает ложное состояние подтверждения. Регрессия сначала воспроизвела прежний результат `confirmed`; Playerok профиль — **294 passed**, полный набор Python 3.12 — **797 passed**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub Actions run [47298709258](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47298709258) прошёл tests, PowerShell syntax и Playerok SDK smoke. Реальные сделки не затрагивались; откат — revert изменения `_deal_status` и его теста.
 
 ## 2026-12-04 — восстанавливать проверенный snapshot в изолированную папку
 

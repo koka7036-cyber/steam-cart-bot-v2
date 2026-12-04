@@ -2,7 +2,7 @@
 
 ## Противоречивый статус Playerok — 2026-12-04
 
-Синтетический тест подтвердил, что `CONFIRMED` вместе с `has_problem=true` не должен становиться подтверждённой выдачей: до исправления он давал `confirmed`, после — `problem`. Команда `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **294 passed**; `py -3.12 -m pytest -q` — **797 passed**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions на обновлённом коммите ожидаются после push.
+Синтетический тест подтвердил, что `CONFIRMED` вместе с `has_problem=true` не должен становиться подтверждённой выдачей: до исправления он давал `confirmed`, после — `problem`. Команда `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **294 passed**; `py -3.12 -m pytest -q` — **797 passed**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions run [47298709258](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47298709258) прошёл tests, PowerShell syntax и Playerok SDK smoke.
 
 ## Изолированное восстановление backup — 2026-12-04
 

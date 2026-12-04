@@ -5,7 +5,7 @@
 - [x] Если API возвращает `status=CONFIRMED` одновременно с `has_problem=true`, переводить наблюдение в безопасное состояние `problem`.
 - [x] RED: прежняя проверка ожидала `confirmed`; исправленный синтетический сценарий воспроизводил ошибку до изменения.
 - [x] Профиль мониторинга, заказов, уведомлений и inbox: **294 passed**; полный набор Python 3.12: **797 passed**.
-- [x] `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions для обновлённого PR #176 ожидаются после push.
+- [x] `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions run [47298709258](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47298709258) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
 - [x] Внешняя площадка, runtime и торговые операции не запускались. Откат — вернуть прежний порядок приоритетов в `_deal_status` и тестах.
 
 ## 2026-12-04 — изолированное восстановление проверенного snapshot
