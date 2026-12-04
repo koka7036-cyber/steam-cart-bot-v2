@@ -14,8 +14,11 @@ from playerok_orders import (
     defer_pending_notification,
     get_pending_notification,
     load_orders,
+    mark_pending_notification_manual_review,
+    mark_pending_notification_sending,
     peek_due_pending_notification,
     peek_pending_event,
+    peek_uncertain_pending_notification,
     save_orders,
 )
 
@@ -76,7 +79,22 @@ def _drain_notifications_locked(
     while True:
         with order_lock:
             ledger = load_orders(path)
-            pending = peek_due_pending_notification(ledger, now=int(time.time()))
+            uncertain = peek_uncertain_pending_notification(ledger)
+            if uncertain is not None:
+                mark_pending_notification_manual_review(
+                    ledger, uncertain["notification_id"],
+                )
+                save_orders(ledger, path)
+                pending = None
+            else:
+                pending = peek_due_pending_notification(ledger, now=int(time.time()))
+        if uncertain is not None:
+            logging.error(
+                "Исход отправки уведомления Playerok не подтверждён; повтор запрещён, требуется ручная сверка (%s)",
+                uncertain["notification_id"][:12],
+            )
+            notifications_processed += 1
+            continue
         if pending is None:
             return True
         if notification_handler is None:
@@ -87,11 +105,34 @@ def _drain_notifications_locked(
             )
             return True
 
+        with order_lock:
+            ledger = load_orders(path)
+            current = get_pending_notification(ledger, pending["notification_id"])
+            if current is None or current["delivery_state"] != "pending":
+                return False
+            if not mark_pending_notification_sending(ledger, pending["notification_id"]):
+                return False
+            save_orders(ledger, path)
+
         try:
             result = notification_handler(dict(pending))
         except Exception as exc:
-            result = False
-            delivery_error = type(exc).__name__
+            with order_lock:
+                ledger = load_orders(path)
+                current = get_pending_notification(ledger, pending["notification_id"])
+                if current is None or current["delivery_state"] != "sending":
+                    return False
+                if not mark_pending_notification_manual_review(
+                    ledger, pending["notification_id"],
+                ):
+                    return False
+                save_orders(ledger, path)
+            logging.error(
+                "Исход отправки уведомления Playerok не подтверждён (%s); повтор запрещён, требуется ручная сверка (%s)",
+                type(exc).__name__, pending["notification_id"][:12],
+            )
+            notifications_processed += 1
+            continue
         else:
             delivery_error = "NotDelivered"
         if result is False:
@@ -138,9 +179,10 @@ def _drain_notifications(
     with order_lock:
         ledger = load_orders(path)
         pending = peek_due_pending_notification(ledger, now=int(time.time()))
-    if pending is None:
+        uncertain = peek_uncertain_pending_notification(ledger)
+    if pending is None and uncertain is None:
         return True
-    if notification_handler is None:
+    if pending is not None and notification_handler is None:
         return False
     try:
         with notification_lock:

@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Не повторять неясную отправку Telegram-уведомления Playerok — 2026-12-04
+
+Новые синтетические тесты проверили: timeout после возможного принятия сообщения не вызывает автоматический повтор; сбой записи ACK после успешного send оставляет `sending`, а при восстановлении переводится в `manual_review`; старый outbox без состояния остаётся совместимым; явный отрицательный ответ отправителя продолжает отложенный retry. Профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **305 passed**. Полный `py -3.12 -m pytest -q` — **804 passed**. `compileall`, целевой pyflakes `playerok_inbox.py playerok_orders.py tests/test_playerok_notifications.py` и `git diff --check` прошли. GitHub CI для обновлённого PR #176 будет проверен после push. Внешний Telegram, Playerok, FunPay, Steam/ASF, runtime и рабочие данные не вызывались.
+
 ## Bootstrap администратора перед подключением Playerok — 2026-12-04
 
 Добавлены синтетические регрессии: до настройки администратора клиент Playerok не создаётся; после первого успешного приватного bootstrap вызывается запуск монитора; повторный `/start` существующего администратора не создаёт повторный запуск. Команда `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **302 passed**. Полный `py -3.12 -m pytest -q` — **801 passed**. Compileall, pyflakes двух изменённых тестовых файлов и `git diff --check` прошли. Использованы fake/stub объекты; сеть, runtime-бот, внешние операции, Steam/ASF и рабочие данные не затрагивались. GitHub Actions для нового коммита ещё не запускались.

@@ -502,15 +502,18 @@ def playerok_notification_id(event: dict, kind: str) -> str:
 
 
 def _sanitize_pending_notification(entry: Any) -> dict:
-    if not isinstance(entry, dict) or set(entry) != {
-        "notification_id", "chat_id", "text", "attempts", "retry_after",
-    }:
+    legacy_fields = {"notification_id", "chat_id", "text", "attempts", "retry_after"}
+    if (
+        not isinstance(entry, dict)
+        or frozenset(entry) not in {frozenset(legacy_fields), frozenset(legacy_fields | {"delivery_state"})}
+    ):
         raise ValueError("Invalid Playerok pending notification record")
     notification_id = entry.get("notification_id")
     chat_id = entry.get("chat_id")
     text = entry.get("text")
     attempts = entry.get("attempts")
     retry_after = entry.get("retry_after")
+    delivery_state = entry.get("delivery_state", "pending")
     if not isinstance(notification_id, str) or not re.fullmatch(r"[0-9a-f]{64}", notification_id):
         raise ValueError("Invalid Playerok notification ID")
     if not isinstance(chat_id, str) or _safe_id(chat_id) != chat_id:
@@ -523,6 +526,8 @@ def _sanitize_pending_notification(entry: Any) -> dict:
         or not isinstance(retry_after, int)
         or isinstance(retry_after, bool)
         or retry_after < 0
+        or not isinstance(delivery_state, str)
+        or delivery_state not in {"pending", "sending", "manual_review"}
     ):
         raise ValueError("Invalid Playerok notification retry state")
     if (
@@ -540,6 +545,7 @@ def _sanitize_pending_notification(entry: Any) -> dict:
         "text": text,
         "attempts": attempts,
         "retry_after": retry_after,
+        "delivery_state": delivery_state,
     }
 
 
@@ -562,6 +568,7 @@ def enqueue_pending_notification(
         "text": safe_text,
         "attempts": 0,
         "retry_after": 0,
+        "delivery_state": "pending",
     })
     pending = ledger.setdefault("pending_notifications", [])
     if not isinstance(pending, list):
@@ -593,7 +600,19 @@ def peek_due_pending_notification(ledger: dict, *, now: int) -> dict | None:
         raise ValueError("Invalid Playerok notification queue")
     for entry in pending:
         safe_entry = _sanitize_pending_notification(entry)
-        if safe_entry["retry_after"] <= now:
+        if safe_entry["delivery_state"] == "pending" and safe_entry["retry_after"] <= now:
+            return safe_entry
+    return None
+
+
+def peek_uncertain_pending_notification(ledger: dict) -> dict | None:
+    """Return a notification interrupted after dispatch began and not safe to resend."""
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    for entry in pending:
+        safe_entry = _sanitize_pending_notification(entry)
+        if safe_entry["delivery_state"] == "sending":
             return safe_entry
     return None
 
@@ -628,6 +647,34 @@ def acknowledge_pending_notification(ledger: dict, notification_id: Any) -> bool
     return False
 
 
+def mark_pending_notification_sending(ledger: dict, notification_id: Any) -> bool:
+    """Persist the external-send boundary before invoking Telegram."""
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    safe_pending = [_sanitize_pending_notification(item) for item in pending]
+    for index, item in enumerate(safe_pending):
+        if item["notification_id"] == notification_id and item["delivery_state"] == "pending":
+            item["delivery_state"] = "sending"
+            pending[index] = item
+            return True
+    return False
+
+
+def mark_pending_notification_manual_review(ledger: dict, notification_id: Any) -> bool:
+    """Quarantine an ambiguous send result instead of risking a duplicate message."""
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    safe_pending = [_sanitize_pending_notification(item) for item in pending]
+    for index, item in enumerate(safe_pending):
+        if item["notification_id"] == notification_id and item["delivery_state"] == "sending":
+            item["delivery_state"] = "manual_review"
+            pending[index] = item
+            return True
+    return False
+
+
 def defer_pending_notification(
     ledger: dict,
     notification_id: Any,
@@ -651,6 +698,7 @@ def defer_pending_notification(
         if item["notification_id"] == notification_id:
             item["attempts"] += 1
             item["retry_after"] = retry_after
+            item["delivery_state"] = "pending"
             pending[index] = item
             return item["attempts"]
     return None

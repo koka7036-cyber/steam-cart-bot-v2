@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
+import playerok_inbox
 from playerok_inbox import drain_pending, enqueue_and_drain
 from playerok_orders import (
     acknowledge_pending_notification,
@@ -43,6 +44,7 @@ def test_notification_outbox_round_trips_redacts_and_deduplicates(tmp_path):
         "text": "Playerok: [секрет скрыт] [URL скрыта]",
         "attempts": 0,
         "retry_after": 0,
+        "delivery_state": "pending",
     }
     assert enqueue_pending_notification(
         restored,
@@ -56,6 +58,26 @@ def test_notification_outbox_round_trips_redacts_and_deduplicates(tmp_path):
 
     assert acknowledge_pending_notification(restored, "a" * 64) is True
     assert "pending_notifications" not in restored
+
+
+def test_legacy_notification_without_delivery_state_remains_pending(tmp_path):
+    import json
+
+    path = tmp_path / "legacy-playerok.json"
+    path.write_text(json.dumps({
+        "orders": {},
+        "pending_notifications": [{
+            "notification_id": "b" * 64,
+            "chat_id": "42",
+            "text": "Старое ожидающее уведомление",
+            "attempts": 0,
+            "retry_after": 0,
+        }],
+    }), encoding="utf-8")
+
+    restored = load_orders(path)
+
+    assert peek_pending_notification(restored)["delivery_state"] == "pending"
 
 
 def test_notification_retry_is_backed_off_and_does_not_block_event_recovery(tmp_path, monkeypatch):
@@ -72,7 +94,7 @@ def test_notification_retry_is_backed_off_and_does_not_block_event_recovery(tmp_
     def send(notification):
         attempts.append(notification["notification_id"])
         if len(attempts) == 1:
-            raise OSError("synthetic Telegram outage")
+            return False
         return True
 
     args = {
@@ -93,6 +115,70 @@ def test_notification_retry_is_backed_off_and_does_not_block_event_recovery(tmp_
     assert drain_pending(path, **args) is True
     assert attempts == ["e" * 64, "e" * 64]
     assert peek_pending_notification(load_orders(path)) is None
+
+
+def test_notification_ack_write_failure_quarantines_before_automatic_resend(tmp_path, monkeypatch):
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+    enqueue_pending_notification(
+        ledger, notification_id="f" * 64, chat_id="42", text="Синтетическое уведомление",
+    )
+    save_orders(ledger, path)
+    real_save = playerok_inbox.save_orders
+    save_calls = 0
+    sent = []
+
+    def fail_ack_save(current, target):
+        nonlocal save_calls
+        save_calls += 1
+        if save_calls == 2:
+            raise OSError("synthetic ack write failure")
+        real_save(current, target)
+
+    monkeypatch.setattr(playerok_inbox, "save_orders", fail_ack_save)
+    args = {
+        "order_lock": threading.RLock(),
+        "inbox_lock": threading.RLock(),
+        "handler": lambda _event: True,
+        "notification_handler": lambda item: sent.append(item["notification_id"]) or True,
+    }
+
+    assert drain_pending(path, **args) is False
+    assert sent == ["f" * 64]
+    assert load_orders(path)["pending_notifications"][0]["delivery_state"] == "sending"
+
+    monkeypatch.setattr(playerok_inbox, "save_orders", real_save)
+    assert drain_pending(path, **args) is True
+    persisted = load_orders(path)["pending_notifications"]
+    assert sent == ["f" * 64]
+    assert persisted[0]["delivery_state"] == "manual_review"
+
+
+def test_notification_transport_exception_is_not_retried_automatically(tmp_path):
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+    enqueue_pending_notification(
+        ledger, notification_id="9" * 64, chat_id="42", text="Синтетическое уведомление",
+    )
+    save_orders(ledger, path)
+    attempts = []
+
+    def ambiguous_send(notification):
+        attempts.append(notification["notification_id"])
+        raise TimeoutError("synthetic response timeout after acceptance")
+
+    args = {
+        "order_lock": threading.RLock(),
+        "inbox_lock": threading.RLock(),
+        "handler": lambda _event: True,
+        "notification_handler": ambiguous_send,
+    }
+
+    assert drain_pending(path, **args) is True
+    assert drain_pending(path, **args) is True
+    persisted = load_orders(path)["pending_notifications"]
+    assert attempts == ["9" * 64]
+    assert persisted[0]["delivery_state"] == "manual_review"
 
 
 def test_slow_notification_send_does_not_block_durable_event_ingest(tmp_path):
@@ -300,7 +386,7 @@ def test_real_playerok_handler_keeps_notification_durable_after_delivery_failure
     def send(notification):
         attempts.append(notification["notification_id"])
         if len(attempts) == 1:
-            raise OSError("synthetic Telegram outage")
+            return False
         return True
 
     args = {
