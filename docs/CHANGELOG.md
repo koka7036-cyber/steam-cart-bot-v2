@@ -1,3 +1,7 @@
+## 2026-12-04 — проверить конфликт общего склада между площадками
+
+Добавлена конкурентная регрессия для FunPay и Playerok через два независимых SQLite-подключения: физическую единицу может получить только один заказ и его marketplace identity сохраняется. Профиль резерва — **17 passed**, полная Python 3.12 регрессия — **2618 passed, 2 skipped**. Торговая логика и runtime не менялись.
+
 ## 2026-12-04 — безопасно загружать Supplier Vault только по opt-in
 
 Добавлена фабрика runtime keyring: unset/`0` не читают Credential Manager; включение возможно только точным `STEAM_CART_SUPPLIER_VAULT_ENABLED=1`, с обязательной SQLite store и явной политикой доступа. Ошибки keyring закрывают путь. Фабрика пока не подключена к Telegram-боту и импорту; реальный runtime не менялся. Тесты vault/runtime: **55 passed**; compile, целевой pyflakes и diff-check прошли. PR #301 влит в integration как `ed028fe`; pre-merge Python 3.11/3.12, PowerShell, Playerok smoke, CodeQL и Dependency Review прошли; post-merge Python `47249873605`, CodeQL `47249873625` и Dependency Review `47249883563` также прошли. `main` не менялась.
