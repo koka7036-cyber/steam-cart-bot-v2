@@ -1,5 +1,13 @@
 # Дорожная карта Steam Cart Bot 3.0
 
+## 2026-12-04 — резервная копия Playerok ledger
+
+- [x] Добавить существующий `playerok_orders.json` в новый backup и проверять SHA-256.
+- [x] Валидировать структуру журнала в read-only диагностике без вывода содержимого.
+- [x] Сохранить совместимость старых manifest v1 без Playerok ledger.
+- [ ] Добавить расписание backup и проверенный restore workflow отдельным изменением.
+- [x] Offline recovery: **22 passed**; полный набор Python 3.12: **792 passed**; PR #176 остаётся Draft.
+
 Статусы ниже отражают проверенное состояние исходников и CI на 2026-12-04. «В работе» не означает готовность к production.
 
 ## 2026-12-04 — fail-closed результат callback Playerok

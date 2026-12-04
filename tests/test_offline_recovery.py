@@ -2,7 +2,6 @@ import hashlib
 import io
 import json
 import multiprocessing
-import os
 import uuid
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -264,6 +263,79 @@ def test_backup_and_verify_check_completeness_and_hashes(tmp_path):
         for entry in manifest["files"]
         if entry["present"]
     )
+
+
+def test_backup_includes_playerok_ledger_and_checks_its_hash(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    playerok_bytes = b'{"orders": {}}\n'
+    (data_dir / "playerok_orders.json").write_bytes(playerok_bytes)
+    lock = offline_recovery.InterProcessFileLock(
+        tmp_path / "runtime.lock", timeout=3
+    )
+    backup_dir = tmp_path / "backup"
+
+    offline_recovery.create_backup(data_dir, backup_dir, lock=lock)
+    manifest = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8"))
+    playerok_entry = next(
+        entry for entry in manifest["files"]
+        if entry["file"] == "playerok_orders.json"
+    )
+
+    assert (backup_dir / "playerok_orders.json").read_bytes() == playerok_bytes
+    assert playerok_entry["sha256"] == hashlib.sha256(playerok_bytes).hexdigest()
+    (backup_dir / "playerok_orders.json").write_bytes(b'{"orders": {"tampered": {}}}\n')
+    result = offline_recovery.verify_backup(backup_dir)
+    assert not result["valid"]
+    assert any("playerok_orders.json" in issue and "SHA-256" in issue for issue in result["issues"])
+
+
+def test_diagnose_flags_invalid_playerok_ledger_without_exposing_contents(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    _write_json(
+        data_dir / "playerok_orders.json",
+        {"orders": {
+            "secret-id": {
+                "deal_id": "secret-id",
+                "platform_status": "not-a-real-status",
+                "fulfillment_status": "unknown",
+            }
+        }},
+    )
+    lock = offline_recovery.InterProcessFileLock(
+        tmp_path / "runtime.lock", timeout=3
+    )
+
+    report = offline_recovery.diagnose_data_directory(data_dir, lock=lock)
+    finding = next(
+        item for item in report["findings"]
+        if item["file"] == "playerok_orders.json"
+    )
+
+    assert finding["risk"] == "CRITICAL"
+    assert "secret-id" not in json.dumps(report, ensure_ascii=False)
+
+
+def test_verify_accepts_legacy_manifest_without_playerok_entry(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    lock = offline_recovery.InterProcessFileLock(
+        tmp_path / "runtime.lock", timeout=3
+    )
+    backup_dir = tmp_path / "backup"
+    offline_recovery.create_backup(data_dir, backup_dir, lock=lock)
+    manifest_path = backup_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = [
+        entry for entry in manifest["files"]
+        if entry["file"] != "playerok_orders.json"
+    ]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = offline_recovery.verify_backup(backup_dir)
+
+    assert result["valid"]
 
 
 def test_verify_rejects_missing_files_and_checksum_mismatch(tmp_path):

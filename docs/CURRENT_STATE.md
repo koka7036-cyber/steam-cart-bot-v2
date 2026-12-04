@@ -2,6 +2,10 @@
 
 Обновлено: 2026-12-04. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Текущий кодовый SHA фиксируется историей Git и PR; предыдущие CI свидетельства указаны отдельно.
 
+## Playerok ledger в проверенных backup — 2026-12-04
+
+`offline_recovery.py` включает существующий `playerok_orders.json` в новый snapshot с SHA-256 и валидирует его структуру без вывода содержимого. Отсутствующий файл допустим: журнал создаётся при первой записи. Старые manifest v1 без Playerok entry продолжают проверяться. Повреждённая структура даёт CRITICAL. Проверки: offline recovery **22 passed**, полный набор **792 passed**, compileall, pyflakes, `git diff --check`. Автоматическое расписание backup и восстановление файлов этим изменением не добавлены. Откат: revert коммита; исходные runtime-данные не затрагиваются.
+
 ## Отклонять управляющие символы в ID Playerok — 2026-12-04
 
 `_safe_id()` теперь отклоняет управляющие символы C0/C1 и Unicode-разделители строк U+2028/U+2029. До исправления шесть вариантов в ID проходили валидацию и сохранялись в pending event, затем могли попасть в многострочные уведомления администратора; HTML-экранирование не удаляло перевод строки. RED: **6 failed**; GREEN: профиль `tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` — **293 passed**; полный набор Python 3.12 — **789 passed**. `compileall`, pyflakes и `git diff --check` прошли. GitHub Actions run [47262721601](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47262721601) для `46a296c` прошёл tests, Playerok SDK smoke и PowerShell syntax. Внешние API и рабочие данные не использовались; PR #176 остаётся Draft.

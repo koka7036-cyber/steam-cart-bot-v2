@@ -26,6 +26,7 @@ from funpay_orders import (
     _validate_funpay_order_ledger,
     reserved_asset_owners,
 )
+from playerok_orders import _sanitize_ledger
 from shared_storage_lock import InterProcessFileLock
 from shared_storage_lock import SharedDataLockError
 from steam_accounts import account_cache_name, is_account_cache_name
@@ -36,6 +37,7 @@ _DATA_FILES = (
     "asset_release_recovery_audit.json",
     "funpay_orders.json",
     ".funpay_orders.json.initialized",
+    "playerok_orders.json",
     "vouchers.json",
     ".vouchers.json.initialized",
     "inventory_cache.json",
@@ -45,6 +47,7 @@ _FILE_ROLES = {
     "asset_release_recovery_audit.json": "аудит ручного восстановления",
     "funpay_orders.json": "FunPay ledger, lifecycle и аудит сверки",
     ".funpay_orders.json.initialized": "маркер инициализации FunPay ledger",
+    "playerok_orders.json": "журнал заказов, событий и уведомлений Playerok",
     "vouchers.json": "резервы voucher-кодов",
     ".vouchers.json.initialized": "маркер инициализации voucher-резервов",
     "inventory_cache.json": "кэш Steam-активов",
@@ -87,7 +90,11 @@ _MANIFEST_VERSION = 1
 
 
 def _data_files(data_dir: Path) -> tuple[str, ...]:
-    return _DATA_FILES + tuple(sorted(
+    fixed_files = tuple(
+        name for name in _DATA_FILES
+        if name != "playerok_orders.json" or (data_dir / name).exists()
+    )
+    return fixed_files + tuple(sorted(
         path.name for path in data_dir.iterdir()
         if is_account_cache_name(path.name) or path.name == "steam_accounts.json"
     ))
@@ -508,6 +515,28 @@ def diagnose_data_directory(data_dir: str | os.PathLike[str], *, lock) -> dict:
                             )
                         )
 
+        playerok_raw = parsed.get("playerok_orders.json")
+        if playerok_raw is not None:
+            try:
+                _sanitize_ledger(playerok_raw)
+            except (TypeError, ValueError) as exc:
+                findings.append(
+                    _risk(
+                        "CRITICAL",
+                        "playerok_orders.json",
+                        f"Журнал Playerok не прошёл проверку структуры: {type(exc).__name__}.",
+                        "Сохранить оригинал; восстановить только из проверенной копии.",
+                    )
+                )
+        elif (root / "playerok_orders.json").exists():
+            findings.append(
+                _risk(
+                    "CRITICAL",
+                    "playerok_orders.json",
+                    "Журнал Playerok не декодируется как JSON.",
+                    "Сохранить оригинал; восстановить только из проверенной копии.",
+                )
+            )
         voucher_raw = parsed.get("vouchers.json")
         vouchers = None
         if voucher_raw is not None:
@@ -836,7 +865,7 @@ def verify_backup(backup_dir: str | os.PathLike[str]) -> dict:
         }
     try:
         manifest = _read_json(manifest_path)
-    except (FileNotFoundError, OfflineRecoveryError) as exc:
+    except (FileNotFoundError, OfflineRecoveryError):
         return {
             "valid": False,
             "backup_directory": str(root),
@@ -860,7 +889,7 @@ def verify_backup(backup_dir: str | os.PathLike[str]) -> dict:
     names = [entry.get("file") for entry in entries if isinstance(entry, dict)]
     if (
         len(names) != len(entries)
-        or not set(_DATA_FILES).issubset(names)
+        or not (set(_DATA_FILES) - {"playerok_orders.json"}).issubset(names)
         or any(
             name not in _DATA_FILES and name != "steam_accounts.json"
             and not is_account_cache_name(name) for name in names

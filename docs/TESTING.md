@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Backup и диагностика Playerok — 2026-12-04
+
+`offline_recovery.py` проверяет файл `playerok_orders.json`, если он существует. Новый backup включает байты журнала и SHA-256; старые manifest v1 без этой записи совместимы. Добавлены проверки hash mismatch, legacy manifest и повреждённой схемы без раскрытия содержимого. Профиль offline recovery: **22 passed**; полный набор Python 3.12: **792 passed**. Preflight тестовая пустая запись приведена к схеме `{"orders":{}}`. Плановое резервное копирование и restore пока отдельно не реализованы.
+
 ## Локальные команды
 
 Python-тесты запускаются из корня репозитория. Базовые зависимости перечислены в `requirements.txt`, тестовые — в `requirements-dev.txt`, необязательный SDK Playerok — в `requirements-playerok.txt`.
