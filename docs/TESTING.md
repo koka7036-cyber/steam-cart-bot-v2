@@ -690,3 +690,11 @@ py -3.12 -m pytest -q tests/test_supplier_azure_key_vault.py tests/test_supplier
 Проверяются явный выбор Azure источника, HTTPS hostname validation до создания credential, чтение только заявленных исторических/активной версии без `list`, Managed Identity client ID, закрытие SDK client/credential, отказ при недостающем или некорректном ключе и redaction ошибок. SDK surface smoke пропускается, если необязательные Azure пакеты не установлены. Все сетевые вызовы заменены fake client; live Azure, bot и supplier vault runtime не запускаются.
 
 Для PR #314 GitHub Actions run [47286403324](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403324) подтвердил тесты Python 3.11/3.12, PowerShell и Playerok SDK smoke; CodeQL [47286403322](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403322) и Dependency Review [47286403339](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403339) прошли до слияния. На точном integration SHA `9fb53d62ab65e7237440e08d10345738d5259a82` post-merge Python checks [47286897226](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897226) и CodeQL [47286897174](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897174) прошли. Dependency Review workflow запускается только на PR; post-merge Dependency Review не настроен. Эти CI результаты не доказывают подключение к реальному Azure или восстановление production keyring.
+
+## Строгие ID в начальной сверке Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py tests/test_playerok_inbox_worker.py
+```
+
+Профиль проверяет отказ до публикации `INITIAL_SYNC` при некорректных ID сделки, товара или чата, безопасную нормализацию числового ID и связанный inbox worker. На обновлённом integration base результат — **165 passed**. Используются fake SDK и синтетические данные; сеть, бот, Steam/ASF, рабочий ledger и выдача не запускаются.
