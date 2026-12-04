@@ -1,6 +1,6 @@
 ## 2026-12-04 — отклонять Unicode-разделители в callback ID Playerok
 
-`services/playerok_event_adapter.py` теперь закрывает callback до помещения в inbox, если `deal_id` или `item_id` содержит C1 control либо U+2028/U+2029. До исправления шесть синтетических вариантов принимались; после — профиль нормализатора **11 passed**, полная Python 3.12 регрессия **2635 passed, 2 skipped**. Целевые `compileall`, `pyflakes` и `git diff --check` прошли. GitHub CI ожидается после публикации PR; внешняя площадка, runtime и выдача не использовались.
+`services/playerok_event_adapter.py` теперь закрывает callback до помещения в inbox, если `deal_id` или `item_id` содержит C1 control либо U+2028/U+2029. До исправления шесть синтетических вариантов принимались; после — профиль нормализатора **11 passed**, полная Python 3.12 регрессия **2635 passed, 2 skipped**. GitHub Actions PR #311: Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review — **успешно** (runs `47275948252`, `47275948298`, `47275948283`). Целевые `compileall`, `pyflakes` и `git diff --check` прошли; внешняя площадка, runtime и выдача не использовались.
 
 ## 2026-12-04 — продолжать сверку Playerok после идентичного повтора
 

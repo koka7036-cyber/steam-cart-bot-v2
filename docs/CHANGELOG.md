@@ -1,6 +1,6 @@
 ## 2026-12-04 — отклонять Unicode-разделители в callback ID Playerok
 
-Нормализатор Playerok callback теперь отклоняет C1 controls и U+2028/U+2029 в `deal_id` и `item_id` до записи события в durable inbox. RED: **6 failed** на синтетических значениях; профиль `tests/test_playerok_event_adapter.py` — **11 passed**; полная Python 3.12 регрессия — **2635 passed, 2 skipped**. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub CI для этого изменения ещё не запускался. Live Playerok, рабочий ledger, бот, Steam/ASF и выдача не запускались; `main` не менялась. Откат — вернуть предыдущие фильтры и убрать тесты.
+Нормализатор Playerok callback теперь отклоняет C1 controls и U+2028/U+2029 в `deal_id` и `item_id` до записи события в durable inbox. RED: **6 failed** на синтетических значениях; профиль `tests/test_playerok_event_adapter.py` — **11 passed**; полная Python 3.12 регрессия — **2635 passed, 2 skipped**. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions для PR #311: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47275948252` **success**; CodeQL — `47275948298` **success**; Dependency Review — `47275948283` **success**. Live Playerok, рабочий ledger, бот, Steam/ASF и выдача не запускались; `main` не менялась. Откат — вернуть предыдущие фильтры и убрать тесты.
 
 ## 2026-12-04 — продолжать Playerok сверку после точного повтора сделки
 

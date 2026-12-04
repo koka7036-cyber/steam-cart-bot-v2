@@ -5,7 +5,7 @@
 - [x] Отклонять C1 controls и U+2028/U+2029 в `deal_id` и `item_id` до помещения события в inbox.
 - [x] Регрессия: **6 failed** до исправления; профиль callback adapter — **11 passed**; полная Python 3.12 — **2635 passed, 2 skipped**.
 - [x] `compileall`, целевой `pyflakes` и `git diff --check` прошли; live Playerok и runtime не запускались.
-- [ ] GitHub CI для тематического PR ещё не запускался.
+- [x] PR #311: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47275948252` прошёл; CodeQL `47275948298` и Dependency Review `47275948283` прошли.
 
 ## 2026-12-04 — продолжать пагинацию после идентичного снимка
 
