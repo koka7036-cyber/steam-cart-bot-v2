@@ -1,5 +1,9 @@
 # Текущее состояние проекта
 
+## Playerok: конфликт `CONFIRMED` и активной проблемы — 2026-12-04
+
+При наблюдении `status=CONFIRMED` вместе с `has_problem=true` адаптер теперь публикует только безопасный `problem`, чтобы не представить противоречивую сделку подтверждённой. RED воспроизвёл прежнее ложное `confirmed`; GREEN: четыре набора Playerok monitor/orders/notifications/inbox — **294 passed**, полный набор Python 3.12 — **797 passed**, `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions обновлённого коммита ожидаются после push. Операции выполнялись только на синтетических данных; бот, Playerok, Steam/ASF, рабочие данные и выдача не запускались. Откат — revert логики и теста. PR #176 остаётся Draft; `main` не изменялась.
+
 Обновлено: 2026-12-04. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Текущий кодовый SHA фиксируется историей Git и PR; предыдущие CI свидетельства указаны отдельно.
 
 ## Playerok ledger в проверенных backup — 2026-12-04

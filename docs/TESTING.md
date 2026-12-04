@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Противоречивый статус Playerok — 2026-12-04
+
+Синтетический тест подтвердил, что `CONFIRMED` вместе с `has_problem=true` не должен становиться подтверждённой выдачей: до исправления он давал `confirmed`, после — `problem`. Команда `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **294 passed**; `py -3.12 -m pytest -q` — **797 passed**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions на обновлённом коммите ожидаются после push.
+
 ## Изолированное восстановление backup — 2026-12-04
 
 Добавлены synthetic-only проверки восстановления согласованного snapshot в новую папку через API и CLI, отказа при существующем назначении и отказа при неполном backup. Восстановление сверяет исходные и записанные SHA-256, запускает read-only диагностику и не копирует manifest в рабочую папку. Профиль `tests/test_offline_recovery.py` — **26 passed**; полный набор Python 3.12 — **796 passed**. Pyflakes, compileall и `git diff --check` прошли. Ни один рабочий каталог или внешний сервис не использовался.
