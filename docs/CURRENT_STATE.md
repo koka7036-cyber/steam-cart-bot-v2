@@ -2,6 +2,10 @@
 
 Обновлено: 2026-12-04. Описание относится к рабочей ветке `playerok-autonomous-development`, Draft PR #176. Текущий кодовый SHA фиксируется историей Git и PR; предыдущие CI свидетельства указаны отдельно.
 
+## Отклонять управляющие символы в ID Playerok — 2026-12-04
+
+`_safe_id()` теперь отклоняет управляющие символы C0/C1 и Unicode-разделители строк U+2028/U+2029. До исправления шесть вариантов в ID проходили валидацию и сохранялись в pending event, затем могли попасть в многострочные уведомления администратора; HTML-экранирование не удаляло перевод строки. RED: **6 failed**; GREEN: профиль `tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` — **293 passed**; полный набор Python 3.12 — **789 passed**. Внешние API и рабочие данные не использовались. GitHub Actions для нового коммита ещё ожидаются; PR #176 остаётся Draft.
+
 ## Проверять результат callback перед продвижением Playerok cursor — 2026-12-04
 
 `PlayerokMonitor._invoke_event()` теперь подтверждает callback только при точном `True` или `None` (для совместимости callback-функций, которые не возвращают значение). `False`, исключение и неожиданные типы результата блокируют событие; cursor не продвигается. Регрессия воспроизвела fail-open для `0`, `1`, пустой строки, строки и списка: до исправления **5 failed**, после — **6 passed** с существующей проверкой отказа. Все четыре Playerok набора: **282 passed**; полный Python 3.12: **778 passed**. GitHub Actions run [47235893410](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47235893410) для `5e7514b` прошёл tests, Playerok SDK smoke и PowerShell syntax. Все проверки используют fake API; реальные операции и FunPay не затрагивались.

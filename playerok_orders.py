@@ -36,6 +36,7 @@ _PLAYEROK_EVENT_TYPES = {
     "DEAL_HAS_PROBLEM", "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED",
 }
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
+_ID_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _SECRET_RE = re.compile(
     r"\b(?:token|токен|access_token|session|сессия|cookie|куки|jwt)\s*[=:]\s*[^\s&<>]+",
     re.IGNORECASE,
@@ -75,7 +76,13 @@ def _safe_id(value: Any) -> str | None:
         return None
     raw = value
     # Identifiers should never contain URLs, cookie strings or credential fields.
-    if raw != raw.strip() or len(raw) > 128 or _URL_RE.search(raw) or _SECRET_RE.search(raw):
+    if (
+        raw != raw.strip()
+        or len(raw) > 128
+        or _URL_RE.search(raw)
+        or _SECRET_RE.search(raw)
+        or _ID_CONTROL_RE.search(raw)
+    ):
         return None
     return raw if raw and raw.lower() not in {"none", "null"} else None
 
