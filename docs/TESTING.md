@@ -7,6 +7,14 @@ py -3.12 -m pytest -q tests/test_sqlite_trading_store.py tests/test_exact_unit_r
 
 Fake-процессы на `multiprocessing` spawn одновременно резервируют последнюю единицу SKU и один и тот же набор из пяти точных Steam asset ID в одном SQLite-файле. Проверяется один успешный резерв, один отказ из-за недостатка и целостность после повторного открытия. Сетевой SQLite и несколько узлов не проверяются.
 
+## Safety-переходы CAS-снимка заказа
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py
+```
+
+Проверяются переход активного заказа в ручную проверку, неопределённая выдача только из `sending`, запрет назначать `delivery_uncertain` оплаченному заказу и сохранение ревизии при отказе. Используется временная SQLite без площадок и runtime.
+
 ## Проекция конфликтующих статусов Playerok
 
 ```powershell

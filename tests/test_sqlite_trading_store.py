@@ -499,6 +499,29 @@ def test_snapshot_rejects_skipped_nonmonotone_transition_without_revision_change
     assert snapshot.ревизия == 1
 
 
+@pytest.mark.parametrize(
+    ("previous_state", "new_state", "expected"),
+    (
+        (СостояниеЗаказа.ОПЛАЧЕН, СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА, True),
+        (СостояниеЗаказа.ВЫДАЁТСЯ, СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА, True),
+        (СостояниеЗаказа.ОПЛАЧЕН, СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА, False),
+    ),
+)
+def test_snapshot_allows_only_valid_safety_state_transitions(
+    tmp_path, previous_state, new_state, expected,
+):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    current = Заказ("FunPay", "order-safety", "cards", 1, previous_state, "FunPay:order-safety")
+    updated = Заказ("FunPay", "order-safety", "cards", 1, new_state, "FunPay:order-safety")
+
+    assert store.сохранить_снимок_заказа(current, ожидаемая_ревизия=None)
+    assert store.сохранить_снимок_заказа(updated, ожидаемая_ревизия=1) is expected
+    snapshot = store.получить_снимок_заказа("FunPay", "order-safety")
+    assert snapshot is not None
+    assert snapshot.заказ.состояние is (new_state if expected else previous_state)
+    assert snapshot.ревизия == (2 if expected else 1)
+
+
 def _event(source="FunPay", event_id="event-1", kind="paid", key="key-1", order_id="order-1"):
     return ТорговоеСобытие(source, event_id, kind, key, order_id)
 
