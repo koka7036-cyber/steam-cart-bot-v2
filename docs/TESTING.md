@@ -1,4 +1,12 @@
 
+## Парсер Steam Trade URL
+
+```powershell
+py -3.12 -m pytest -q tests/test_funpay_orders.py -k extract_steam_trade_url
+```
+
+Проверяются извлечение одной корректной HTTPS-ссылки и отказ от повторных или пустых `partner`/`token`, другого домена и нескольких ссылок. Проверки офлайн и не отправляют запросы в Steam.
+
 ## Marketplace ID и управляющие символы
 
 ```powershell

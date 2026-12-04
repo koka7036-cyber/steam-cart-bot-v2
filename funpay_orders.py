@@ -298,13 +298,18 @@ def extract_steam_trade_url(text: str) -> str | None:
     for candidate in candidates:
         candidate = candidate.rstrip(".,;:!?)]}\"'")
         parsed = urlparse(candidate)
-        query = parse_qs(parsed.query)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        partners = query.get("partner", [])
+        tokens = query.get("token", [])
         if (
             parsed.scheme == "https"
             and parsed.hostname == "steamcommunity.com"
             and parsed.path.rstrip("/") == "/tradeoffer/new"
-            and query.get("partner", [""])[0].isdigit()
-            and query.get("token", [""])[0]
+            and len(partners) == 1
+            and partners[0].isascii()
+            and partners[0].isdigit()
+            and len(tokens) == 1
+            and tokens[0]
         ):
             normalized.append(candidate)
     unique = list(dict.fromkeys(normalized))
