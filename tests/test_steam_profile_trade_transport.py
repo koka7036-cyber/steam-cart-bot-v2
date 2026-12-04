@@ -48,7 +48,11 @@ def test_adapter_binds_request_cookie_to_exact_selected_profile_once():
         return _Response()
 
     recipient_account_id = str(int(STEAM_B) - 76561197960265728)
-    data = {"sessionid": "a" * 24, "partner": STEAM_B}
+    data = {
+        "sessionid": "a" * 24,
+        "partner": STEAM_B,
+        "trade_offer_create_params": '{"trade_offer_access_token":"fake"}',
+    }
     headers = {"Referer": f"https://steamcommunity.com/tradeoffer/new/?partner={recipient_account_id}&token=fake"}
     result = adapter_type(transport_type(fake_post, _registry())).create_offer_for_account(
         steamid64=STEAM_B,
@@ -109,6 +113,40 @@ def test_transport_rejects_missing_partner_reference_before_post():
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "create_params",
+    [
+        '{"trade_offer_access_token":"different"}',
+        "not-json",
+        "{}",
+        '{"trade_offer_access_token":""}',
+    ],
+)
+def test_transport_rejects_inconsistent_trade_token_before_post(create_params):
+    transport_type, _adapter_type = _types()
+    calls = []
+    transport = transport_type(lambda *args, **kwargs: calls.append((args, kwargs)), _registry())
+    recipient_account_id = str(int(STEAM_B) - 76561197960265728)
+
+    with pytest.raises(ValueError):
+        transport.send_offer_form_for_account(
+            steamid64=STEAM_A,
+            data={
+                "sessionid": "a" * 24,
+                "partner": STEAM_B,
+                "trade_offer_create_params": create_params,
+            },
+            headers={
+                "Referer": (
+                    "https://steamcommunity.com/tradeoffer/new/?partner="
+                    f"{recipient_account_id}&token=fake"
+                )
+            },
+        )
+
+    assert calls == []
+
+
 def test_adapter_refuses_missing_or_invalid_profile_without_fallback_or_post():
     transport_type, adapter_type = _types()
     assert transport_type is not None
@@ -121,8 +159,24 @@ def test_adapter_refuses_missing_or_invalid_profile_without_fallback_or_post():
         return _Response()
 
     adapter = adapter_type(transport_type(fake_post, registry))
-    result = adapter.create_offer_for_account(steamid64=STEAM_B, data={"sessionid": "a" * 24}, headers={})
-    invalid = adapter.create_offer_for_account(steamid64="not-a-steamid", data={"sessionid": "a" * 24}, headers={})
+    recipient_account_id = str(int(STEAM_B) - 76561197960265728)
+    valid_data = {
+        "sessionid": "a" * 24,
+        "partner": STEAM_B,
+        "trade_offer_create_params": '{"trade_offer_access_token":"fake"}',
+    }
+    valid_headers = {
+        "Referer": (
+            "https://steamcommunity.com/tradeoffer/new/?partner="
+            f"{recipient_account_id}&token=fake"
+        )
+    }
+    result = adapter.create_offer_for_account(
+        steamid64=STEAM_B, data=valid_data, headers=valid_headers,
+    )
+    invalid = adapter.create_offer_for_account(
+        steamid64="not-a-steamid", data=valid_data, headers=valid_headers,
+    )
 
     assert result.исход == invalid.исход == "unknown"
     assert calls == []
@@ -156,7 +210,11 @@ def test_transport_timeout_is_sent_once_and_adapter_returns_unknown_without_secr
 
     result = adapter_type(transport_type(fake_post, _registry())).create_offer_for_account(
         steamid64=STEAM_B,
-        data={"sessionid": "b" * 24, "partner": STEAM_B},
+        data={
+            "sessionid": "b" * 24,
+            "partner": STEAM_B,
+            "trade_offer_create_params": '{"trade_offer_access_token":"fake"}',
+        },
         headers={
             "Referer": (
                 "https://steamcommunity.com/tradeoffer/new/?partner="

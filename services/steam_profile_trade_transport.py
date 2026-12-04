@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import re
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -76,15 +77,34 @@ def _проверить_получателя(data: dict[str, Any], headers: dict
     try:
         referer = urlsplit(referers[0])
         query = parse_qs(referer.query, keep_blank_values=True, strict_parsing=False)
+        referer_port = referer.port
     except (TypeError, ValueError):
         raise ValueError("Steam: ссылка запроса не подтверждает получателя") from None
     partners = query.get("partner", [])
+    tokens = query.get("token", [])
+    raw_create_params = data.get("trade_offer_create_params")
+    try:
+        create_params = json.loads(raw_create_params) if isinstance(raw_create_params, str) else None
+    except (TypeError, ValueError):
+        create_params = None
+    access_token = (
+        create_params.get("trade_offer_access_token")
+        if isinstance(create_params, dict)
+        else None
+    )
     if (
         referer.scheme != "https"
         or referer.hostname != "steamcommunity.com"
-        or referer.port is not None
+        or referer_port is not None
+        or referer.username is not None
+        or referer.password is not None
         or referer.path != "/tradeoffer/new/"
         or len(partners) != 1
         or partners[0] != str(account_id)
+        or len(tokens) != 1
+        or not tokens[0]
+        or not isinstance(access_token, str)
+        or not access_token
+        or access_token != tokens[0]
     ):
-        raise ValueError("Steam: получатель в форме не совпадает со ссылкой запроса")
+        raise ValueError("Steam: данные получателя в форме не совпадают со ссылкой запроса")
