@@ -3,8 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from decimal import Decimal, InvalidOperation
+from decimal import Inexact, ROUND_CEILING, Rounded, Decimal, InvalidOperation, localcontext
 
+from decimal_limits import (
+    MAX_ABS_ADJUSTED_EXPONENT,
+    MAX_SIGNIFICANT_DIGITS,
+    is_within_monetary_range,
+)
 from profit_model import РасходыТовара
 
 
@@ -20,7 +25,9 @@ def _decimal(value: Decimal | int | str, field: str) -> Decimal:
         result = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         raise ValueError(f"{field} должен быть числом") from None
-    if not result.is_finite() or result < 0:
+    if not is_within_monetary_range(result):
+        raise ValueError(f"{field} вне поддерживаемого денежного диапазона")
+    if result < 0:
         raise ValueError(f"{field} не может быть отрицательным или нечисловым")
     return result
 
@@ -37,6 +44,13 @@ class ОграниченияЦены:
     аварийная_остановка: bool = False
 
     def __post_init__(self) -> None:
+        try:
+            mode = РежимЦены(self.режим)
+        except (TypeError, ValueError):
+            raise ValueError("неизвестный режим ценообразования") from None
+        object.__setattr__(self, "режим", mode)
+        if not isinstance(self.аварийная_остановка, bool):
+            raise ValueError("аварийная_остановка должна быть логическим значением")
         margin = _decimal(self.минимальная_маржа, "минимальная_маржа")
         if margin >= 1:
             raise ValueError("минимальная_маржа должна быть меньше 1")
@@ -52,7 +66,7 @@ class ОграниченияЦены:
 @dataclass(frozen=True)
 class ПредпросмотрЦены:
     цена: Decimal | None
-    минимальная_рентабельная_цена: Decimal
+    минимальная_рентабельная_цена: Decimal | None
     режим: РежимЦены
     статус: str
     причина: str
@@ -67,9 +81,13 @@ def рассчитать_цену(
     текущая_цена: Decimal | int | str | None = None,
 ) -> ПредпросмотрЦены:
     """Рассчитать цену-предпросмотр; функция не меняет каталог или лоты."""
-    floor = расходы.минимальная_цена_с_маржой(ограничения.минимальная_маржа)
     if ограничения.аварийная_остановка:
-        return ПредпросмотрЦены(None, floor, ограничения.режим, "остановить", "аварийная_остановка", None)
+        return ПредпросмотрЦены(
+            None, None, ограничения.режим, "остановить", "аварийная_остановка", None
+        )
+    floor = расходы.минимальная_цена_с_маржой(ограничения.минимальная_маржа)
+    if ограничения.режим is РежимЦены.АГРЕССИВНЫЙ:
+        return ПредпросмотрЦены(None, floor, ограничения.режим, "остановить", "режим_не_реализован", None)
     base = _decimal(базовая_цена, "базовая_цена")
     market = _decimal(рыночная_цена, "рыночная_цена") if рыночная_цена is not None else None
     if ограничения.режим in (РежимЦены.КОНКУРЕНТНЫЙ, РежимЦены.АГРЕССИВНЫЙ) and market is None:
@@ -88,7 +106,22 @@ def рассчитать_цену(
                 return ПредпросмотрЦены(None, floor, ограничения.режим, "остановить", "невозможно_рассчитать_изменение", None)
             change = Decimal("0")
         else:
-            change = (price - current) / current * Decimal("100")
+            exact_precision = (
+                2 * MAX_ABS_ADJUSTED_EXPONENT + MAX_SIGNIFICANT_DIGITS + 2
+            )
+            with localcontext() as context:
+                context.prec = max(context.prec, exact_precision)
+                context.traps[Inexact] = False
+                context.traps[Rounded] = False
+                absolute_difference = abs(price - current)
+            with localcontext() as context:
+                context.prec = MAX_SIGNIFICANT_DIGITS
+                context.rounding = ROUND_CEILING
+                context.traps[Inexact] = False
+                context.traps[Rounded] = False
+                change = absolute_difference / current * Decimal("100")
+            if price < current:
+                change = -change
         if ограничения.максимальное_изменение_процентов is not None and abs(change) > ограничения.максимальное_изменение_процентов:
             return ПредпросмотрЦены(None, floor, ограничения.режим, "остановить", "слишком_резкое_изменение", change)
     return ПредпросмотрЦены(price, floor, ограничения.режим, "dry_run", "требуется_ручное_подтверждение", change)

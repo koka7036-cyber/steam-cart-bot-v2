@@ -16,6 +16,8 @@ from pathlib import Path
 from heartbeat import записать_heartbeat
 
 from watchdog_model import (
+    ДействиеСторожа,
+    РешениеСторожа,
     актуальные_перезапуски,
     оценить_сторожа,
     прочитать_heartbeat,
@@ -65,6 +67,7 @@ def build_watchdog_status(
     heartbeat_path: str | Path,
     history_path: str | Path,
     *,
+    recovery_marker_path: str | Path | None = None,
     now: float | None = None,
     stale_seconds: float = 120,
     window_seconds: float = 900,
@@ -82,12 +85,38 @@ def build_watchdog_status(
         перезапусков_за_окно=len(recent),
         максимум_перезапусков=max_restarts,
     )
+    recovery_marker_state = "не задан"
+    if recovery_marker_path is not None:
+        try:
+            Path(recovery_marker_path).lstat()
+        except FileNotFoundError:
+            recovery_marker_state = "не обнаружен"
+        except OSError:
+            recovery_marker_state = "не удалось проверить"
+            decision = РешениеСторожа(
+                ДействиеСторожа.ПАУЗА,
+                "не удалось проверить marker восстановления updater",
+            )
+        else:
+            recovery_marker_state = "обнаружен"
+            decision = РешениеСторожа(
+                ДействиеСторожа.ПАУЗА,
+                "требуется ручное восстановление после updater rollback",
+            )
     lines = [
         "🛡 <b>Watchdog</b>",
         f"Решение: <code>{html.escape(decision.действие.value)}</code>",
         f"Причина: {html.escape(decision.причина)}",
         f"Перезапуски за окно: <b>{len(recent)}/{max_restarts}</b>",
+        f"Маркер восстановления updater: <code>{html.escape(recovery_marker_state)}</code>",
     ]
+    if recovery_marker_state == "обнаружен":
+        lines.extend([
+            "⚠️ <b>Автозапуск заблокирован.</b> Сверь установленные файлы с backup в <code>backups/</code> и восстанови целостную версию.",
+            "Удали <code>.bot_update_recovery_required</code> только после ручной проверки целостности.",
+        ])
+    elif recovery_marker_state == "не удалось проверить":
+        lines.append("⚠️ Автозапуск заблокирован, пока состояние recovery marker не удаётся проверить.")
     if heartbeat is None:
         lines.append("Heartbeat: отсутствует")
     else:

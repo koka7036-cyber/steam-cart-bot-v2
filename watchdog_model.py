@@ -4,8 +4,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 import json
+import math
 from pathlib import Path
 import tempfile
+
+MAX_WATCHDOG_STATE_BYTES = 64 * 1024
+_MISSING_STATE = object()
+
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _read_watchdog_json(path: str | Path, label: str):
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(MAX_WATCHDOG_STATE_BYTES + 1)
+    except FileNotFoundError:
+        return _MISSING_STATE
+    except OSError as exc:
+        raise ValueError(f"{label} недоступна или повреждена") from exc
+    if len(raw) > MAX_WATCHDOG_STATE_BYTES:
+        raise ValueError(f"{label} недоступна или повреждена")
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f"{label} недоступна или повреждена") from exc
 
 
 class ДействиеСторожа(StrEnum):
@@ -21,7 +50,7 @@ class СостояниеHeartbeat:
     revision: str
 
     def __post_init__(self) -> None:
-        if self.timestamp < 0 or not isinstance(self.pid, int) or isinstance(self.pid, bool) or self.pid < 1:
+        if not math.isfinite(self.timestamp) or self.timestamp < 0 or not isinstance(self.pid, int) or isinstance(self.pid, bool) or self.pid < 1:
             raise ValueError("некорректное состояние heartbeat")
         if not self.revision.strip():
             raise ValueError("revision heartbeat обязательна")
@@ -35,28 +64,32 @@ class РешениеСторожа:
 
 def прочитать_историю_перезапусков(путь: str | Path) -> tuple[float, ...]:
     """Прочитать timestamps перезапусков; повреждение блокирует автоматику."""
-    try:
-        data = json.loads(Path(путь).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    data = _read_watchdog_json(путь, "история перезапусков")
+    if data is _MISSING_STATE:
         return ()
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("история перезапусков недоступна или повреждена") from exc
     if not isinstance(data, list):
         raise ValueError("история перезапусков имеет неверную структуру")
+    if any(isinstance(item, bool) for item in data):
+        raise ValueError("история перезапусков содержит неверные значения")
     try:
         values = tuple(float(item) for item in data)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("история перезапусков содержит неверные значения") from exc
-    if any(value < 0 for value in values):
-        raise ValueError("история перезапусков содержит отрицательное время")
+    if any(not math.isfinite(value) or value < 0 for value in values):
+        raise ValueError("история перезапусков содержит некорректное время")
     return values
 
 
 def записать_историю_перезапусков(путь: str | Path, timestamps: tuple[float, ...] | list[float]) -> None:
     """Атомарно сохранить историю без выполнения перезапуска."""
-    values = tuple(float(item) for item in timestamps)
-    if any(value < 0 for value in values):
-        raise ValueError("timestamp перезапуска не может быть отрицательным")
+    if any(isinstance(item, bool) for item in timestamps):
+        raise ValueError("timestamp перезапуска должен быть числом")
+    try:
+        values = tuple(float(item) for item in timestamps)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("timestamp перезапуска должен быть конечным числом") from exc
+    if any(not math.isfinite(value) or value < 0 for value in values):
+        raise ValueError("timestamp перезапуска должен быть конечным и неотрицательным")
     target = Path(путь)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
@@ -78,24 +111,29 @@ def записать_историю_перезапусков(путь: str | Pat
 def актуальные_перезапуски(
     timestamps: tuple[float, ...] | list[float], *, сейчас: float, окно_сек: float = 900
 ) -> tuple[float, ...]:
-    if сейчас < 0 or окно_сек <= 0:
+    if not math.isfinite(сейчас) or not math.isfinite(окно_сек) or сейчас < 0 or окно_сек <= 0:
         raise ValueError("некорректное окно истории перезапусков")
-    return tuple(float(item) for item in timestamps if сейчас - float(item) <= окно_сек and float(item) <= сейчас)
+    try:
+        values = tuple(float(item) for item in timestamps)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("история перезапусков содержит неверные значения") from exc
+    if any(not math.isfinite(item) or item < 0 for item in values):
+        raise ValueError("история перезапусков содержит некорректное время")
+    return tuple(item for item in values if сейчас - item <= окно_сек and item <= сейчас)
 
 
 def прочитать_heartbeat(путь: str | Path) -> СостояниеHeartbeat | None:
     """Прочитать heartbeat; повреждённый файл не считается здоровым."""
-    try:
-        data = json.loads(Path(путь).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    data = _read_watchdog_json(путь, "heartbeat")
+    if data is _MISSING_STATE:
         return None
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("heartbeat недоступен или повреждён") from exc
     if not isinstance(data, dict):
         raise ValueError("heartbeat имеет неверную структуру")
     try:
+        if isinstance(data.get("timestamp"), bool):
+            raise ValueError("heartbeat timestamp must be numeric")
         return СостояниеHeartbeat(float(data["timestamp"]), data["pid"], data["revision"])
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError("heartbeat имеет неверные поля") from exc
 
 
@@ -107,7 +145,7 @@ def оценить_сторожа(
     перезапусков_за_окно: int = 0,
     максимум_перезапусков: int = 3,
 ) -> РешениеСторожа:
-    if сейчас < 0 or устаревание_сек <= 0:
+    if not math.isfinite(сейчас) or not math.isfinite(устаревание_сек) or сейчас < 0 or устаревание_сек <= 0:
         raise ValueError("некорректные временные параметры watchdog")
     if перезапусков_за_окно < 0 or максимум_перезапусков < 1:
         raise ValueError("некорректный лимит перезапусков")

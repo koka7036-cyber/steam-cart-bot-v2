@@ -20,18 +20,27 @@ import bot  # noqa: E402
 from product_model import Product  # noqa: E402
 
 
+def _resolve_smoke_admin_id(explicit_value: str) -> int | None:
+    value: object = explicit_value.strip()
+    if not value:
+        state = bot.load_json(bot.DB_FILE, {})
+        value = state.get("admin_id") if isinstance(state, dict) else None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        admin_id = value
+    elif isinstance(value, str) and value.isdecimal():
+        admin_id = int(value)
+    else:
+        return None
+    return admin_id if admin_id > 0 else None
+
+
 def main() -> int:
-    admin_id = os.getenv("CARDBOT_SMOKE_ADMIN_ID", "").strip()
-    if not admin_id:
-        try:
-            admin_id = json.loads((ROOT / "vouchers.json").read_text(encoding="utf-8")).get("admin_id")
-        except (OSError, json.JSONDecodeError):
-            print(json.dumps({"ok": False, "error": "admin_id_unavailable"}, ensure_ascii=False))
-            return 1
-    if not admin_id:
+    admin_id = _resolve_smoke_admin_id(os.getenv("CARDBOT_SMOKE_ADMIN_ID", ""))
+    if admin_id is None:
         print(json.dumps({"ok": False, "error": "admin_id_missing"}, ensure_ascii=False))
         return 1
-    admin_id = int(admin_id) if str(admin_id).isdigit() else admin_id
 
     outputs: list[str] = []
     original_send = bot.bot.send_message
@@ -58,6 +67,7 @@ def main() -> int:
         "stock_status": bot.stock_status_cmd,
         "catalog_audit": bot.catalog_audit_cmd,
         "pricing_preview": bot.pricing_preview_cmd,
+        "pricing_dry_run": bot.pricing_dry_run_cmd,
         "stock_thresholds": bot.stock_thresholds_cmd,
         "replenishment_preview": bot.replenishment_preview_cmd,
         "demand_preview": bot.demand_preview_cmd,
@@ -70,6 +80,7 @@ def main() -> int:
         "supplier_compare": bot.supplier_compare_cmd,
         "plugins": bot.plugins_cmd,
         "ai": bot.ai_consultant_cmd,
+        "faq_preview": bot.faq_preview_cmd,
         "supplier_catalog": bot.supplier_catalog_cmd,
     }
     results: dict[str, bool] = {}

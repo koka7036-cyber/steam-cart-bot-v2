@@ -34,3 +34,26 @@ def test_пополнение_останавливается_при_нехват
 def test_стоимость_и_бюджет_должны_задаваться_вместе():
     with pytest.raises(ValueError):
         рассчитать_пополнение(StockSnapshot(1, minimum_quantity=2, target_quantity=3), 2)
+
+
+@pytest.mark.parametrize(
+    ("unit_cost", "budget"),
+    (
+        ("1e1001", "1"),
+        ("1e-1001", "1"),
+        ("1", "1e1001"),
+        ("1", "12345678901234567890123456789"),
+    ),
+)
+def test_replenishment_rejects_money_inputs_outside_shared_range(unit_cost, budget):
+    stock = StockSnapshot(0, minimum_quantity=1, target_quantity=2)
+
+    with pytest.raises(ValueError, match="денежного диапазона"):
+        рассчитать_пополнение(stock, unit_cost, budget)
+
+
+def test_replenishment_rejects_aggregate_cost_outside_shared_range():
+    stock = StockSnapshot(0, minimum_quantity=1, target_quantity=10)
+
+    with pytest.raises(ValueError, match="стоимость пополнения вне поддерживаемого"):
+        рассчитать_пополнение(stock, "1e1000", "1e1000")

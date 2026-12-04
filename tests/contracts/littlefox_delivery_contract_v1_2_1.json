@@ -1,0 +1,16 @@
+{
+  "source": "https://littlefox-api.ru/api/v1/openapi.json",
+  "version": "1.2.1",
+  "quantity": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 100
+  },
+  "delivery_data": {
+    "type": [
+      "string",
+      "null"
+    ],
+    "opaque": true
+  }
+}

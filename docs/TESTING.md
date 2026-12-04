@@ -1,0 +1,747 @@
+
+## Парсер Steam Trade URL
+
+```powershell
+py -3.12 -m pytest -q tests/test_funpay_orders.py -k extract_steam_trade_url
+```
+
+Проверяются извлечение одной корректной HTTPS-ссылки и отказ от повторных или пустых `partner`/`token`, другого домена и нескольких ссылок. Проверки офлайн и не отправляют запросы в Steam.
+
+## Marketplace ID и управляющие символы
+
+```powershell
+py -3.12 -m pytest -q tests/test_marketplace_order_adapter.py
+```
+
+Проверяются C1 `U+0085` и строковые разделители `U+2028/U+2029` в ID заказа и товара Playerok. Эти значения не должны попадать в общий контракт заказа. Профиль: **27 passed**; полная Python 3.12 регрессия: **2628 passed, 2 skipped**. Сценарии синтетические и не вызывают runtime или внешние API.
+
+## Межпроцессный атомарный резерв SQLite
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py tests/test_exact_unit_reservations.py tests/test_local_shop.py::test_funpay_and_playerok_cannot_reserve_the_same_last_unit_concurrently
+```
+
+Fake-процессы на `multiprocessing` spawn одновременно резервируют последнюю единицу SKU и один и тот же набор из пяти точных Steam asset ID в одном SQLite-файле. Проверяется один успешный резерв, один отказ из-за недостатка и целостность после повторного открытия. Сетевой SQLite и несколько узлов не проверяются.
+
+## Safety-переходы CAS-снимка заказа
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py
+```
+
+Проверяются переход активного заказа в ручную проверку, неопределённая выдача только из `sending`, запрет назначать `delivery_uncertain` оплаченному заказу и сохранение ревизии при отказе. Используется временная SQLite без площадок и runtime.
+
+## Проекция конфликтующих статусов Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_marketplace_order_adapter.py
+```
+
+Проверяются нормализация и fail-closed обработка некорректных/конфликтующих статусов без соединения с Playerok и без изменения ledger. Также проверяется отказ от surrogate U+D800–U+DFFF в ID заказа и товара до проекции.
+
+## Контракт LittleFox `delivery_data`
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_littlefox_contract.py tests/test_supplier_littlefox_decoder.py
+```
+
+Сверяется сохранённая публичная OpenAPI v1.2.1: `quantity` ограничено 1–100, `delivery_data` — непрозрачная строка или `null`, схема разбиения на отдельные единицы отсутствует. Decoder должен сохранять fail-closed ограничение для `quantity > 1`.
+
+## Источник файлов Steam-сессий (изолированный fake)
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_session_file_source.py
+```
+
+Проверяются загрузка только запрошенного SteamID64, отсутствие записи при пропущенном файле, fail-closed JSON/duplicate keys, несовпадающий профиль, очистка устаревшей in-memory сессии и запрет некорректного ID. Используются временные файлы и валидатор fake; реальные cookie, Steam-сессии и сетевые запросы не используются.
+
+## Профильный Steam Trade transport (изолированный fake)
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_session_registry.py
+```
+
+Проверяются привязка cookie к точному профилю, отказ при отсутствии/несовпадении профиля, проверка session ID, однократный запрос и безопасный `unknown` при таймауте. Используются только синтетические cookie и fake HTTP; runtime, живая Steam-сессия и реальные Trade Offers не вызываются.
+
+## Сквозной fake-путь Steam профиля через торговое ядро
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_shop.py::test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once
+```
+
+Проверяются выбор профиля с полным набором из пяти карточек, принадлежность всех зарезервированных asset ID и `steamLoginSecure` одному SteamID64, сохранение созданного fake offer в durable выдаче, ручная сверка до потребления единиц и replay после повтора события без нового POST. Тест использует временную SQLite и fake HTTP; реальные Steam/ASF, площадки и runtime не вызываются.
+## Устранение повторного CI на интеграционной ветке
+
+`py -3.12 -m pytest -q tests/test_workflow_duplicate_ci.py` проверяет, что Python, Windows/PowerShell, Playerok smoke и CodeQL jobs пропускают PR-запуск, когда head PR — сама интеграционная ветка. Push-запуски интеграции и PR-проверки feature-веток сохраняются. Локально: **2 passed**; полная Python 3.12 регрессия — **2406 passed, 2 skipped**. После merge `2a5f378` Python checks и CodeQL прошли на push, а соответствующие jobs открытого PR #132 были `skipped` (Actions `47079284461`, `47079284370`, `47079294702`, `47079294818`).
+
+## Сверка переменной каталога данных FunPay
+
+`py -3.12 -m pytest -q tests/test_updater_deployment_manifest.py -k funpay_connection_guide` проверяет, что инструкция называет runtime-переменную `CARDBOT_DATA_DIR` и не содержит ошибочный вариант `CARD_BOT_DATA_DIR`.
+## Контракт версий GitHub Actions
+
+`tests/test_github_action_runtime_contract.py` читает все workflow и блокирует возврат `actions/checkout@v4`, `actions/setup-python@v5` и `actions/upload-artifact@v4`. Тест проверяет наличие Node.js 24 major-версий checkout v5, setup-python v6 и upload-artifact v6.
+
+## Конфликт повторного deal ID при начальной сверке Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py
+```
+
+Проверяются конфликт повторного `deal_id` при смене статуса, ID товара, названия лота или чата; точный повтор остаётся неполной страницей и не ослабляет проверку уникального количества против `total_count`. Начальная сверка также отклоняет ID сделки, товара и чата с управляющими символами, C1/Unicode-разделителями, непарными surrogate, внешними пробелами, URL/секретным фрагментом, чрезмерной длиной или неподдерживаемым типом до передачи callback; безопасные числовые scalar ID приводятся к строке. Профиль использует только fake-страницы и не вызывает Playerok API или listener.
+
+## Сквозной fake-сценарий для комплекта из пяти единиц
+
+```powershell
+py -3.12 -m pytest -q tests/test_fake_supplier_shop.py tests/test_local_shop.py tests/test_sqlite_trading_store.py
+```
+
+Проверяются ожидание fake-оплаты, durable `paid` событие при пустом складе, восстановление после переоткрытия SQLite, зачисление пяти синтетических единиц через отдельный JSON decoder fake-поставщика и encrypted vault, точный пятиединичный резерв, однократная выдача, replay оплаты, целостность базы и отсутствие plaintext в базе/журнале/audit. LittleFox и его multi-unit формат этим тестом не подтверждаются. Последний прогон: **119 passed**; полная Python 3.12 регрессия — **2372 passed, 2 skipped**. PR #240 объединён в integration; его Actions и post-merge проверки прошли на Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
+
+## Совмещённая регрессия Playerok и fake-магазина
+
+После переноса сценария из зависимого PR #226 на актуальную интеграционную ветку прогнаны совместно Playerok monitor, ledger, inbox, worker, spool, SQLite и fake-магазин: **249 passed**. Полный `py -3.12 -m pytest -q`: **2247 passed, 2 skipped**. Также прошли compileall изменённых Python-модулей и целевой pyflakes; GitHub Actions для объединённого head ожидаются после push. Проверки используют fake API, временный JSON/SQLite и не выполняют внешних операций.
+
+## Точные резервы физических единиц для составного заказа
+
+```powershell
+py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_trading_store.py tests/test_trading_core.py
+```
+
+Проверяются резервы из переменного числа единиц, атомарный отказ при конфликте, идемпотентный повтор, параллельный доступ, миграция v9→v10 и отсутствие складских ID в аудите. Текущий целевой прогон вместе с тестами поставщика: **118 passed**. Steam runtime и внешние передачи не вызываются.
+
+Дополнительно `test_funpay_and_playerok_orders_cannot_reserve_the_same_shared_units` синхронно запускает два независимых SQLite-клиента для FunPay и Playerok. При одной физической единице только один marketplace-заказ получает резерв, второй не сохраняется; победивший заказ остаётся привязан к своей площадке.
+
+# Тестирование Steam Cart Bot
+
+## Opt-in загрузка Supplier Vault
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_vault_runtime.py tests/test_supplier_delivery_vault.py
+```
+
+Проверяются выключенное по умолчанию состояние, отсутствие чтения Credential Manager при выключении, точное значение opt-in, обязательная политика доступа и fail-closed при ошибочной конфигурации. Все ключи синтетические; Windows Credential Manager, Telegram runtime и импорт поставок тестами не запускаются.
+
+## Runtime-реестр и фоновые статусы поставщиков
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_registry_env.py tests/test_supplier_health_monitor.py tests/test_supplier_health_monitor_runtime.py tests/test_supplier_http_env.py tests/test_supplier_http.py tests/test_supplier_catalog_command.py tests/test_supplier_status_command.py tests/test_panel_status_commands.py tests/test_system_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py tests/test_telegram_update_handoff.py
+```
+
+Проверяются JSON-реестр и legacy compatibility, отказ от слишком глубокой/большой конфигурации, редактирование секретов, bounded first-page GET, отказ от redirect, отключённый по умолчанию monitor, отмена ожидания lock при shutdown, применение нового интервала поставщика при изменении конфигурации, startup/shutdown без сетевых вызовов в тестах, выбор поставщика, независимые Telegram/Web статусы, runtime denylist и updater manifest.
+
+## Последнее состояние API поставщика
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_health.py tests/test_supplier_catalog_command.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+```
+
+Тесты проверяют безопасную схему записи, защиту от повреждённого/лишнего содержимого, свежий и устаревший результат, запись итогов read-only запроса, отсутствие сетевого вызова из панели Telegram/Web, включение кода в updater и защиту runtime-файла от Git. Секреты и реальные API не используются.
+
+## Источник ключей Supplier Vault для Windows
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py -k "windows_keyring or windows_credential_manager"
+```
+
+Проверяются fake backend, строгие метаданные версий, несовпадающий ID, запрет перезаписи и отказ при недоступном скрытом вводе. Тесты не обращаются к Windows Credential Manager и не используют реальные ключи. Проверка не доказывает runtime wiring, независимое резервирование или восстановление реальных credentials.
+
+## Read-only рыночная сводка Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_market_preview.py tests/test_market_history.py tests/test_web_dashboard_status.py
+```
+
+Проверяются загрузка сохранённой истории, агрегирование и предел строк, отсутствие seller/offer ID в DTO, отказ сравнивать разные валюты, аутентификация, параметры лимита, allowlist полей, безопасный отказ provider и русский UI. Используются временные файлы и локальный HTTP-сервер; сетевой скан, реальные цены/лоты и рабочие данные не затрагиваются. Последний целевой результат: **65 passed**; полный `py -3.12 -m pytest -q`: **2454 passed, 2 skipped**. Compileall прошёл.
+
+## Предпросмотр ценообразования DRY RUN в Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_pricing_dashboard.py tests/test_pricing_model.py tests/test_market_history.py tests/test_web_dashboard_status.py
+```
+
+Проверяются сценарии комиссий и маржи, безопасный и конкурентный режимы, предел изменения цены, отсутствие либо другая валюта локального market snapshot, границы query-параметров, Bearer auth, allowlist DTO и русский DOM-контракт. Все торговые сведения создаются во временных файлах; источники цен, лоты и постоянные параметры не изменяются. Целевой профиль — **99 passed**; полный `py -3.12 -m pytest -q`: **2474 passed, 2 skipped**. Также проверены замыкание импортов Windows updater-манифеста, compileall, целевой pyflakes и `git diff --check`.
+
+## Сценарий ценообразования DRY RUN в Telegram
+
+```powershell
+py -3.12 -m pytest -q tests/test_pricing_scenario_command.py tests/test_admin_help.py tests/test_pricing_dashboard.py
+```
+
+Проверяются права администратора и приватный чат, русская кнопка и помощь, передача параметров в общий builder, оба режима, пределы чисел, отсутствие записи/аудита/внешних операций, безопасное HTML-форматирование и ограничение длины Telegram-сообщения. Используются только фиктивный каталог и подменённый локальный источник; реальные цены и площадки не затрагиваются.
+
+Целевой набор команды — **11 passed**; совместный Telegram/Web/market/pricing профиль — **113 passed**; полный набор Python 3.12 — **2485 passed, 2 skipped**. `compileall` и `git diff --check` прошли. Целевой pyflakes для новых модулей и тестов чист; `bot.py` имеет два известных предупреждения в ранее существовавших участках.
+
+## Read-only список заказов Web Dashboard
+
+```powershell
+py -3.12 -m pytest -vv tests/test_sqlite_trading_read_model.py tests/test_web_dashboard_status.py
+```
+
+Проверяются ограниченная read-only выборка снимков заказов, сортировка, фильтры, лимиты, обработка отсутствующей/неподдерживаемой БД, Bearer auth, валидация query-параметров и безопасный ответ при ошибке provider. UI-контракт проверяет русскоязычную таблицу и вставку значений через текстовые DOM API. Используются временная SQLite и локальный HTTP-сервер; внешние площадки и runtime не вызываются.
+
+Последний целевой результат: **33 passed**. Полный `py -3.12 -m pytest -q`: **2427 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли.
+
+## Локальный статус резервной копии и отката обновления
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_system_status.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py
+```
+
+Проверяются неизвестное состояние без настройки, поиск последнего `.scbkp` без чтения содержимого и раскрытия имён/путей, маркер ручного восстановления, а также передача безопасных подробностей в Telegram и Web. Используются временные каталоги и файлы; сеть и рабочие данные не затрагиваются.
+
+Профиль статуса и updater: **117 passed**. Полный `py -3.12 -m pytest -q`: **2401 passed, 2 skipped**.
+
+## Восстановление SQLite Plugin SDK из зашифрованной копии
+
+```powershell
+py -3.12 -m pytest -q tests/test_runtime_backup.py::test_plugin_manager_state_survives_encrypted_backup_restore
+```
+
+Проверяется offline round-trip синтетической базы менеджера модулей: сохранение состояния установки, BLOB-пакета, SHA-256-проверки при повторном открытии и аудита. Отдельная регрессия выполняет более 1000 действий и проверяет, что в таблице остаются только 1000 последних записей. База и архив создаются во временной директории; тест не обращается к runtime `C:\CardBot` и не запускает код расширения.
+
+Профиль `py -3.12 -m pytest -q tests/test_runtime_backup.py`: **20 passed**.
+
+## Read-only финансовые сводки по товарам и площадкам
+
+```powershell
+py -3.12 -m pytest -q tests/test_financial_analytics.py tests/test_financial_preview.py tests/test_financial_preview_command.py
+```
+
+Проверяются агрегирование подтверждённых сумм по товару, площадке и поставщику, безопасная обработка подписей, ограниченное число строк и размер Telegram-сообщения, а также существующая административная команда. Проверки используют синтетические записи и не меняют цены, заказы, финансовые данные или внешние площадки.
+
+Последний целевой результат: **32 passed**. Полный `py -3.12 -m pytest -q`: **2395 passed, 2 skipped**.
+
+## Авторизованная ручная сверка неопределённой выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_manual_delivery_reconciliation.py tests/test_sqlite_trading_store.py
+```
+
+Проверяются разрешённый и посторонний оператор, отказ при некорректном ID, неизвестной категории или сбое checker, запись actor ID и фиксированной категории в audit JSON без внешней ссылки, а также сохранение резерва при подтверждённом отказе. Используются только временная SQLite и synthetic данные. Фасад не соединён с Telegram/runtime и не обращается к Steam, ASF или площадкам; категория аудита отмечает вид ручной проверки, но не доказывает её достоверность.
+
+## Ручная сверка неопределённой выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py -k "manual_external_reconciliation"
+py -3.12 -m pytest -q tests/test_exact_unit_reservations.py -k "confirmed_exact_delivery"
+```
+
+Проверяются переход только из `unknown`, exact provider/reference match, идемпотентный повтор, атомарное потребление комплекта из пяти физических карточек, сохранение блокировки после подтверждённого отказа и rollback при рассогласованном складе. Используются synthetic IDs и временная SQLite; Steam/ASF не вызываются.
+
+## Durable внешняя ссылка попытки выдачи
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_store.py -k "external_delivery_reference or v10_delivery_attempt"
+```
+
+Проверяются миграция v10→v11 с сохранением intent, идемпотентная привязка, конфликт замены/дублирования, запрет привязки к завершённой ошибкой выдаче, поиск после перезапуска и сохранение ссылки при `sending → unknown`. Используются синтетические ID и временная SQLite; Steam/ASF и внешние вызовы не запускаются.
+
+## Явная карта Steam unit ID к товару каталога
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_product_mapping.py tests/test_steam_account_routing.py::test_updater_deploys_steam_account_routing_gate
+```
+
+Проверяются пустое состояние при отсутствии файла, точные канонические unit ID, принадлежность product ID каталогу, запрет дублирующихся ключей, ограничение размера, неизменяемость результата и включение модуля в Windows updater. Файл карты не читается из рабочего `C:\CardBot`; используются только временные fixture.
+## Отказ stale экземпляра SQLite
+
+`tests/test_sqlite_trading_store.py::test_stale_store_instance_refuses_transactions_after_schema_version_changes` меняет `user_version` после создания store и проверяет, что прежний экземпляр отказывается от записи без изменения склада. Это покрывает транзакционный guard; тест не заменяет требование остановить старые процессы перед миграцией.
+
+## Устойчивость уведомлений Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_inbox_consumer.py tests/test_playerok_monitor.py
+```
+
+Профиль проверяет Playerok ledger, повторные события, восстановление после перезапуска, сохранение события при отказе Telegram, отдельный durable event spool до callback, восстановление sidecar до запроса профиля Playerok, write-ahead outbox-маркер, восстановление при ошибках enqueue/очистки, защиту маркера от более нового callback и дедупликацию по статусу, listing ID и количеству. Нормализатор callback отклоняет C1 controls, Unicode-разделители U+2028/U+2029 и непарные surrogate U+D800–U+DFFF в `deal_id` и `item_id` до сохранения и UTF-8-хеширования. Начальная синхронизация останавливается на конфликтующем снимке одного `deal_id`, но продолжает обход после его точного повтора без повторного callback; итог уникальных ID всё равно сверяется с `total_count`. Цикл уже использованных pagination cursors (A → B → A) останавливается как `IncompletePagination`, не ожидая лимита страниц. Consumer проверяет, что устаревший claim не может записать CAS snapshot после истечения аренды, а событие затем успешно повторяется новым claim. Spool проверяется на allowlist полей, redaction содержимого, идемпотентность, подтверждение и сохранение при обновлении legacy-ledger; отдельный тест проверяет его зашифрованное резервирование/восстановление. Сквозной сценарий использует временный JSON ledger, временную SQLite и синтетическую сделку; marketplace и выдача не вызываются.
+
+## Привязка ASF-профиля к Steam web-сессии
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_accounts.py tests/test_steam_session_validation.py tests/test_funpay_orders.py tests/test_steam_trade_adapter.py
+```
+
+Проверяются совпадение SteamID выбранного ASF-бота с настроенным `STEAM_ID`, отказ при несовпадении до сессии/POST, выбор привязанного бота для Steam Guard и подтверждения. Только synthetic данные и mocks; реальные Steam/ASF не вызываются. Текущий результат: **372 passed**.
+
+## Account-scoped Steam assets и резерв ядра
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py tests/test_steam_asset_identity.py
+```
+
+Проверяются атомарное точное резервирование выбранных asset ID, одинаковые Steam asset ID разных аккаунтов и отказ преобразования резерва для чужого SteamID64/legacy ID. Тесты работают на временной SQLite и не вызывают Steam/ASF. Текущий результат: **33 passed**.
+## Таймаут fake-адаптера выдачи после durable intent
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_shop.py tests/test_fake_supplier_shop.py
+```
+
+Сценарий проверяет восстановление после исключения адаптера до фиксации результата: перезапуск переводит незавершённую попытку в неопределённое состояние, удерживает товар в ручной проверке и не повторяет внешний вызов. Используются только временная SQLite и fake-адаптер.
+
+## Сравнение и рекомендации поставщиков в DRY RUN
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py
+```
+
+Проверяются расчёт Pareto-вариантов, исключение неизвестного остатка, явное подтверждение `available=null` и отсутствие закупки/оплаты/изменения склада.
+
+## Локальный Web Dashboard и сравнение поставщиков
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py
+```
+
+Профиль проверяет локальную привязку, токен, отсутствие токена в URL, read-only HTTP методы, безопасный статус модулей и поставщиков, generic errors и plain-text вывод сравнения. Используются только тестовые callbacks; реальные каталоги/поставщики не вызываются. Текущий результат: **14 passed**; полный regression Python 3.12: **2 093 passed, 2 skipped**. GitHub Actions для среза с новым endpoint ещё не запускались.
+
+## Read-only сверка legacy-склада с SQLite-копией
+
+```powershell
+py -3.12 -m pytest -q tests/test_legacy_migration_audit.py
+```
+
+Профиль проверяет явный asset→unit mapping, совпадение FunPay order ID и резервов, состояния available/reserved/consumed, отказ при WAL/SHM, пропущенных или конфликтных связях, приватность агрегированного отчёта и неизменность всех источников. Используется только временная SQLite; preflight всегда запрещает импорт.
+
+## Зашифрованный онлайн-снимок SQLite
+
+```powershell
+py -3.12 -m pytest -q tests/test_runtime_backup.py
+```
+
+Профиль проверяет согласованность снимка с активным WAL, проверку и восстановление архива на временной базе, сохранность резерва и свободного остатка, а также запрет CLI без явного подтверждения. Сетевые сервисы и рабочая база не используются.
+
+## Политика чувствительных прав плагинов
+
+```powershell
+py -3.12 -m pytest -q tests/test_plugin_registry.py tests/test_plugin_preview.py
+```
+
+Проверяется отклонение секретов и записывающих полномочий в обычном режиме и при попытке добавить их в allowlist. Исполняемый код плагинов тестами не запускается.
+Отдельно проверяется, что изменение исходного изменяемого множества после создания реестра не расширяет сохранённый allowlist.
+
+## Проверка внешнего keyring для восстановления vault
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py
+```
+
+Тесты проверяют безопасное перечисление отсутствующих версий key ID после backup и ротации, отсутствие расшифрования при нехватке ключа и пустое хранилище. Используются только временная SQLite и synthetic материалы.
+
+## Сравнение поставщиков с явным валютным курсом
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_preview.py
+```
+
+Профиль проверяет пересчёт себестоимости в валюту продажи по указанному оператором курсу, его отображение, влияние на Pareto-доминирование и отказ при отсутствующем/некорректном курсе. Сеть и закупки не используются. Текущий результат: **107 passed**; полный набор Python 3.12: **2 091 passed, 2 skipped**. Для кода `c4bc5a3` GitHub Actions прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
+
+Профиль также включает regression, который передаёт уникальный синтетический код через исключение декодера и проверяет, что код не попадает в безопасную ошибку, `repr`, тестовые логи или SQLite.
+
+## GitHub Security CI — 2026-12-01
+
+Для PR #161 фактически прошли проверки CodeQL / Python и Dependency Review. После слияния в интеграционную ветку коммита `1764fa5` успешны runs `46659610682`, `46659610900`, `46659622724`, `46659622850` и `46659622881`: Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и проверка изменений зависимостей. Это CI-проверки интеграционной ветки; они не означают, что изменения включены в `main` или что расписания уже работают на default branch.
+
+Защита `main` требует PR, эти шесть контекстов (`tests (3.11)`, `tests (3.12)`, `powershell-syntax`, `playerok-sdk-smoke`, `CodeQL / Python`, `Проверить изменения зависимостей`) и актуальную ветку. Одобрение reviewer не требуется (порог 0). На актуальном интеграционном SHA `496ad49` PR #132 все эти проверки прошли; PR остаётся Draft, поэтому его готовность к слиянию не заявляется. Post-merge проверки PR #168 для SHA `496ad49` прошли в runs `46672025767`, `46672048842`, `46672024966`, `46672048868` и `46672048838`.
+
+Повторный локальный прогон только из-за документационной фиксации не требуется. Для соответствующего CI используются workflow `.github/workflows/codeql.yml` и `.github/workflows/dependency-review.yml`.
+
+## Поставщики и каталог
+
+Конкурентное списание последней единицы в локальном поставщике проверяется без сети и реальных закупок:
+
+```powershell
+py -3.12 -m pytest -q tests/test_fake_supplier.py tests/test_fake_supplier_shop.py
+```
+
+Тест расширяет участок между чтением доступного остатка и фиксацией заказа, чтобы проверить отсутствие перепродажи при двух параллельных заявках.
+
+Подтверждённый узкий decoder LittleFox проверяется на точное сохранение строки, привязку к product ID, отклонение quantity > 1 и зашифрованный round trip через vault:
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_littlefox_decoder.py
+```
+
+Профиль decoder/vault/import/purchase/HTTP fake: 71 passed. Полная регрессия Python 3.12 после изменения: 2 016 passed, 2 skipped.
+
+Профиль поставщиков и каталога, включая нормализацию оптовых ступеней LittleFox:
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_model.py tests/test_supplier_http.py tests/test_supplier_preview.py tests/test_supplier_catalog_command.py tests/test_supplier_catalog_menu.py tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_supplier_http_env.py tests/test_fake_supplier.py tests/test_purchase_preview.py tests/test_purchase_preview_text.py tests/test_supplier_status.py tests/test_supplier_status_command.py
+```
+
+Результат 2026-12-01: 264 passed; полный набор Python 3.12: 1 908 passed, 2 skipped. Compileall, pyflakes затронутых Python-файлов и `git diff --check` прошли.
+
+## Локальный запуск
+
+Используйте Python из локального окружения проекта:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q
+.venv312\Scripts\python.exe -m pyflakes $(git ls-files "*.py")
+.venv312\Scripts\python.exe -m compileall -q .
+git diff --check
+```
+
+Строгая сверка Steam offer проверяет независимого получателя, точное число зарезервированных asset ID и уникальность привязки `steam_trade_offer_id` к одной записи заказа:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_offer_service.py tests/test_steam_offer_status.py
+```
+
+Повторный `offer_id` в двух заказах считается неоднозначным и не подтверждает завершение ни одного из них. Идентичные строки `accepted` для одного offer сворачиваются, а конфликт получателя/числа активов между строками блокирует подтверждение.
+
+`tests/test_steam_session_validation.py` проверяет, что session cookie другого Steam-профиля отклоняется до сетевого GET, что новые auth-ответы с несовпадающим Steam ID блокируются до ASF/финализации и что эквивалентные форматы ID одного профиля совпадают. Используются только fake HTTP-ответы:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_session_validation.py tests/test_steam_web_session_finalization.py
+```
+
+HTTP-граница Steam Trade проверяется локальным fake callable: фиксированный endpoint, форма запроса и отсутствие повтора после timeout. Fake не обращается к Steam и не использует настоящую сессию:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_funpay_orders.py
+```
+
+Поток Bot → Steam adapter → HTTP transport и fail-closed обработка тела ответа проверяются fake transport-ом; тест также подтверждает deployment manifest для нового модуля:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_adapter.py tests/test_steam_trade_response.py tests/test_steam_trade_transport.py tests/test_updater_deployment_manifest.py
+```
+
+Проверка 2026-12-02 после добавления adapter: расширенный Steam/FunPay и deployment профиль — **381 passed**; полная регрессия `py -3.12 -m pytest -q` — **2 087 passed, 2 skipped**. `py_compile`, pyflakes новых Steam-модулей, `pwsh -NoLogo -NoProfile -File tests/test_update_bot_integrity.ps1` и `git diff --check` прошли. В тестах используется только fake transport. GitHub Actions PR #199 прошли на Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `46829116860`, `46829116787`, `46829117006`).
+
+Классификатор ответа Trade Offer проверяется без сети на явные отказы, HTTP-конфликты/тайм-ауты, повреждённый JSON, неизвестный формат и корректный offer ID:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_response.py tests/test_steam_trade_transport.py
+```
+
+Для проверки изолированного торгового ядра:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_sqlite_trading_store.py tests/test_local_shop.py
+```
+
+Подтверждённый fake-ответ поставщика и импорт складских единиц проверяются отдельным набором; реальные запросы и закупки не выполняются:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_inventory.py tests/test_sqlite_trading_store.py
+```
+
+Предварительная проверка миграции использует только синтетические JSON-файлы в pytest:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_legacy_migration_audit.py
+```
+
+Контракт и durable-журнал закупки LittleFox проверяются только на поддельных ответах и временной SQLite-базе:
+
+```powershell
+.venv312\Scripts\python.exe -m pytest -q tests/test_supplier_purchase.py tests/test_supplier_purchase_journal.py tests/test_supplier_littlefox_http.py
+```
+
+Тесты проверяют безопасное тело плана, лимиты API, документированные статусы, redaction `delivery_data`, повторный ключ, конфликт параметров, конкурентную регистрацию и восстановление POST/GET после повторного открытия журнала. Fake HTTP-тесты проверяют заголовки/тело, journal-before-POST, timeout/replay, GET rate limit, ошибки с данными заказа, неверный ответ, безопасные ошибки и запрет редиректов. Запускаются только fake функции и временная SQLite; LittleFox не вызывается, реальные закупки не выполняются.
+
+CLI принимает лишь явно заданные `--orders` и `--inventory`. Для ручного запуска используйте временные копии: `python -m scripts.audit_legacy_migration --orders <копия ledger> --inventory <копия inventory cache>`. Код завершения 0 сообщает только о возможности прочитать источники; `готово_к_импорту` остаётся `false`, потому что импорт и подтверждение товарного соответствия отсутствуют. Команда не пишет ни в источники, ни в SQLite. Зарезервированные активы обычно исключены из кэша доступного остатка; именно их повторное присутствие в доступном кэше считается противоречием.
+
+Флаг `--migration-map <json>` выполняет staging-репетицию на синтетических/доверенных копиях. Перед PASS временная SQLite копируется через Backup API в отдельную базу; затем проверяются integrity, внешние ключи, версия схемы и точное совпадение записей заказов, склада, резервов и связей резерва. По умолчанию обе базы удаляются после отчёта. Явный экспорт требует вместе `--staging-output <новый абсолютный .sqlite3>` и `--staging-confirmed`; публикация выполняется atomic no-overwrite hard link только после проверки восстановления. CLI отклоняет совпадение выходного пути с любым источником, а сервис блокирует существующий файл и sidecar, symlink/reparse path, относительный путь и неправильное расширение. Оба режима требуют полных явных карт, не изменяют источники и всегда возвращают `production_ready=false`. Состояния `delivered`/`completed` без явной связи со списанными единицами блокируются. Покрытие — `tests/test_legacy_migration_rehearsal.py`; совместно с preflight CLI: `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py`.
+
+Тесты не обращаются к FunPay, Playerok, Steam, поставщикам или платежным системам. Сценарии используют `tests/fakes/local_shop.py`, временную SQLite-базу и тестовые события. Playerok relay и consumer проверяются fake callback → временный inbox → `SQLiteОчередьЗадач` → ledger/catalog reconciliation, включая `INITIAL_SYNC` открытых сделок, без сетевого SDK и реальных учетных данных; проверки подтверждают запись изолированного CAS snapshot и отсутствие записи operational orders/reservations/deliveries.
+
+Recovery-маршрут Playerok проверяется в `tests/test_playerok_monitor.py`: после read-only GET и локального обновления синтетического ledger callback получает минимальное `DEAL_STATUS_CHANGED`; при отказе callback сохраняется `core_snapshot_sync_pending`, и следующий recovery повторяет relay без внешнего GET. Успешный relay очищает маркер только если platform status, listing ID и количество всё ещё совпадают; отдельный race-тест меняет listing ID во время callback и подтверждает, что outbox остаётся ожидающим до повторной доставки нового снимка. Проверки используют временный JSON ledger, fake аккаунт и callback.
+
+Проверка `/status` фиксирует несуществование runtime-файлов через fake `os.path.isfile`, поэтому результат диагностики не зависит от оставшихся файлов в общем тестовом каталоге. Полная регрессия Python 3.12 после этой изоляции и теста гонки: 2 063 passed, 2 skipped.
+
+Сквозной fake-тест дополнительно проводит recovered terminal-событие через нормализатор, временный SQLite inbox и `PlayerokInboxConsumer`, затем проверяет CAS snapshot состояния `completed`, пустой inbox и отсутствие operational заказа/резерва.
+
+Профиль поставщика проверяет encrypted facade, LittleFox decoder, vault, повторный импорт, отказ открытого SQLite API, восстановление ключей, одноразовую авторизацию выдачи, повреждение ciphertext и отсутствие plaintext в БД/аудите. Импорт использует fake material и временную SQLite; production supplier не вызывается.
+
+Профиль Playerok event relay, read-only consumer и legacy ledger:
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_inbox_consumer.py tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_catalog_command.py
+```
+
+Фоновый Playerok inbox worker проверяется командой `py -3.12 -m pytest -q tests/test_playerok_inbox_worker.py`: тесты используют fake stop event/thread и проверяют продолжение после временной ошибки, остановку без busy loop, валидацию размера пакета/интервала, условный запуск только при конфигурации или существующей БД, единственный daemon-поток, безопасный отказ при ошибке старта и lifecycle shutdown с ограниченным join. Ни SDK, ни runtime-БД, ни внешние торговые API не запускаются.
+
+## Защищённое содержимое поставок
+
+`tests/test_supplier_delivery_vault.py` использует только fake JSON decoder и фиктивные секреты. Проверяются точное число единиц, атомарность, случайные opaque UUID, отсутствие plaintext в SQLite, идемпотентность и конкурентный импорт, отказ при потере ключа/повреждении ciphertext/неавторизованном или неактивном чтении, одноразовое раскрытие при повторных callers, журнал доступа без материала, восстановление после открытия новой SQLite-сессии и backup, ротация ключа с сохранением ID и целостность партии. Реальные HTTP-поставщики, runtime keyring и выдача не вызываются.
+
+`tests/test_legacy_supplier_import_audit.py` проверяет read-only aggregate preflight для зашифрованных и legacy schema v7 поставок, отказ на повреждённом snapshot и CLI-вывод без supplier/order/unit ID, пути или секрета. Запуск: `py -3.12 -m pytest -q tests/test_legacy_supplier_import_audit.py`.
+
+Отдельный сценарий `test_restored_backup_uses_environment_keyring_and_requires_retained_old_key` загружает фиктивный keyring тем же явным env-loader, делает SQLite backup и восстанавливает материал, зашифрованный прошлой версией ключа. Вариант без старого ключа обязан отказать; рабочие данные и системное окружение не меняются.
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py tests/test_supplier_inventory.py tests/test_sqlite_trading_store.py
+```
+
+Playerok dashboard проверяется с синтетическим корректным ledger и failed initial sync: экран должен отобразить заказы без исключения и сообщить, что listener остановлен. Реальные события и SDK не запускаются.
+
+## Сценарии fake-магазина
+
+`tests/test_local_shop.py::test_delivery_transport_crash_is_recovered_without_a_second_attempt` проверяет сбой fake-адаптера после фиксации intent выдачи, но до сохранения результата. После повторного открытия SQLite истёкшие выдача и событие восстанавливаются, заказ остаётся `delivery_uncertain`, единицы заблокированы в `manual_review`, а replay не вызывает адаптер второй раз. Запуск профиля fake-магазина и SQLite: `py -3.12 -m pytest -q tests/test_local_shop.py tests/test_sqlite_trading_store.py`.
+
+Синтетический поставщик и локальный тестовый поток в `tests/fakes/supplier.py` имитируют нормализованный каталог, принятие заказа, GET по ID, точную идемпотентность, отказ API до принятия и потерю ответа после принятия. Поток регистрирует план в отдельном временном SQLite-журнале и восстанавливает его через POST с теми же параметрами либо GET по сохранённому ID. `ЛокальнаяИнтеграцияПоставщика` требует внешний vault и decoder конкретной схемы; после `delivered` она шифрует поставку и добавляет opaque единицы в изолированный общий склад. Сквозные тесты переживают restart и неопределённый исход после commit, не дублируют партию и передают fake-содержимое адаптеру только через активный intent и авторизованный аудитируемый доступ. Отдельная synthetic JSON-array фикстура проходит `processing → delivered` с GET-восстановлением и проверяет quantity=2; она не описывает LittleFox или live API. Профиль:
+
+```powershell
+py -3.12 -m pytest -q tests/test_fake_supplier_shop.py tests/test_supplier_littlefox_decoder.py tests/test_supplier_delivery_vault.py tests/test_sqlite_trading_store.py
+```
+
+На 2026-12-02: 93 passed. Используются только временная SQLite и фиктивные данные; сеть, runtime, финансовые операции и реальные закупки/выдачи не запускаются.
+
+После изменения полный набор Python 3.12: 2 030 passed, 2 skipped; целевые `compileall`, `pyflakes` и `git diff --check` прошли. GitHub Actions предыдущего коммита прошли; актуальный коммит ожидает запуска проверок.
+
+- Повтор оплаченного события не создаёт повторную выдачу.
+- Два конкурентных fake-заказа FunPay и Playerok на последнюю единицу общего SKU дают не более одного резерва/вызова fake-выдачи; второе событие откладывается, а SQLite integrity check остаётся успешным.
+
+Read-only FunPay ping покрыт тестами без обращения к сети: успешный ответ обновляет только состояние в памяти; timeout, HTTP-ошибка или повреждённый ответ сбрасывают отметку свежести предыдущего успешного соединения. Запись настроек и запросы поднятия лотов для `raise_lots=False` запрещены.
+
+- Повтор оплаченного события не создаёт повторную выдачу.
+- Событие `payment_pending` подтверждает только ожидание оплаты: operational-заказ, резерв и выдача не создаются; отдельное согласованное `paid` событие продолжает обработку.
+- Противоречивое `payment_pending` для уже оплаченного состояния отправляется в ручную проверку. Позднее ожидание оплаты после сохранения operational-заказа тоже требует ручной проверки.
+- События `cancelled` и `refunded` освобождают резерв только при совпадении типа события с состоянием снимка заказа; противоречивый снимок требует ручной проверки, не возвращая товар на свободный склад.
+- `paid` не запускает выдачу для противоречивого снимка, даже если резерв уже существует; заранее поставленные в очередь `payment_pending` и `paid` используют собственные снимки по ID события.
+- Потеря срока lease не подтверждается как успешная обработка: fake-магазин возвращает отдельный результат для утерянной аренды.
+- Отмена до резерва не меняет склад; подтверждённая отмена до intent освобождает резерв.
+- Позднее событие оплаты после отмены блокируется.
+- Отмена после intent выдачи не освобождает товар.
+- Недостаток товара не оставляет частичную запись заказа; событие можно безопасно повторить после пополнения тестовой базы.
+- Таймаут опроса площадки не изменяет заказ или склад.
+- Неизвестный результат и перезапуск не приводят к повторному вызову адаптера.
+- Исключение fake-адаптера после начала выдачи: после повторного открытия SQLite прерванная выдача и резерв переходят в ручную проверку, а replay события не запускает адаптер повторно.
+- Потеря ACK после сохранённого успешного результата выдачи: после lease recovery и replay сохранённый intent не вызывает fake-адаптер второй раз.
+- Миграции SQLite v1→v2→v3→v4→v5→v6→v7→v8→v9→v10 сохраняют заказы, резервы, обычный импорт поставок и остатки; v5→v6 делает прежние pending receipts доступными немедленно; v7→v8 создаёт таблицу ciphertext без изменения прежних единиц; v8→v9 добавляет журнал квитанций обычного поступления; v9→v10 добавляет физическое количество единиц в резерве.
+- Durable inbox дедуплицирует точный повтор, отклоняет повтор с изменившимися нормализованными данными и атомарно выдаёт FIFO batch одному consumer.
+- Processing-события возвращаются в очередь после restart только по истёкшему lease. Тестовый clock подтверждает, что действующая аренда переживает recovery, продление меняет deadline, а просроченный token не может ACK/defer/manual-review после reclaim. Недостаток локального товара откладывает событие, а неподдерживаемые/противоречивые события попадают в ручную проверку.
+- `SQLiteОчередьЗадач` сохраняет задачу и расписание повтора после повторного открытия SQLite, дедуплицирует точную повторную постановку, поддерживает claim/ack/defer/manual-review/recovery, экспоненциальный backoff с верхним пределом и отказывает до срока следующей попытки; устаревший fencing token отклоняется. Очередь не исполняет задачу и не хранит произвольный payload.
+- Если сбой произошёл после записи заказа/резерва, но до intent выдачи, повторная обработка восстановленного event использует сохранённый заказ и создаёт только один intent.
+- Если выдача и её результат сохранены, но процесс падает до ACK inbox receipt, восстановленное событие с тем же idempotency key завершает receipt как точный повтор без второго вызова адаптера; несовпадающий снимок или ключ не подтверждается как дубликат.
+- Fake-поставщик в `tests/fakes/local_shop.py` реализует только read-only каталог. Его наличие не импортируется в общий склад; событие оплаты (`paid`) при отсутствии локального резерва остаётся отложенным и не вызывает выдачу. Ошибка/таймаут каталога возвращается как явное состояние ошибки, не как пустой список и не меняет склад.
+- `tests/test_fake_supplier_shop.py::test_paid_fake_payment_resumes_after_restart_and_encrypted_supplier_restock` объединяет fake payment gateway и fake supplier purchase в одном сценарии: событие оплаты ждёт товар в durable очереди, временная SQLite переоткрывается, зашифрованная поставка пополняет склад, доставка выполняется один раз, а replay оплаты не создаёт второй выдачи. Оба SQLite-файла проверяются на отсутствие plaintext. Запустить весь профиль: `py -3.12 -m pytest -q tests/test_local_shop.py tests/test_fake_supplier_shop.py tests/test_sqlite_trading_store.py`.
+
+Тестовый магазин использует `SQLiteОчередьЗадач` поверх того же SQLite торгового ядра. Fake-площадка доставляет заранее заданные события через очередь; fake-выдача возвращает настроенный результат и не выполняет IO. Inbox хранит только source, event ID/type, idempotency key и order ID; он не сохраняет исходный API payload.
+
+Тестовый магазин вызывает тот же SQLite-модуль торгового ядра, что и будущая оркестрация. Fake-площадка доставляет события в durable inbox; fake-выдача возвращает настроенный результат и не выполняет IO; fake-каталог остаётся read-only. `ЛокальныйПлатёжныйШлюз` генерирует только синтетические `payment_pending`, `paid` и `payment_failed`. Отдельный сквозной тест `test_paid_fake_payment_resumes_after_restart_and_encrypted_supplier_restock` соединяет оплату, fake-закупку, encrypted vault, склад, durable очередь и fake-выдачу через restart; импорт выполняется только после подтверждённого fake `delivered`, а replay события не создаёт второй выдачи. Настоящий платёжный шлюз, реальные закупки и runtime не подключены. Inbox хранит только source, event ID/type, idempotency key и order ID; исходный API payload не сохраняется.
+
+## Безопасная проверка восстановления
+
+Восстановление проверяется только на disposable базе. Прерванный `sending` переводится в `unknown`, резерв становится `manual_review`; автоматический повтор запрещён, так как внешний результат мог состояться до сбоя. Перед любой ручной сверкой нужно независимо получить достоверный статус внешней площадки/адаптера.
+
+`tests/test_runtime_backup.py` также проверяет, что `verify` и `restore` отклоняют SQLite с повреждёнными страницами или нарушенными внешними ключами; конечный каталог восстановления при этом не публикуется, а временный staging удаляется. Валидная торговая база проходит зашифрованный round trip и повторную прикладную проверку целостности.
+
+```powershell
+py -3.12 -m pytest -q tests/test_runtime_backup.py
+```
+
+Результат 2026-12-01: 15 passed. Полная регрессия после изменения: 2 008 passed, 2 skipped.
+
+Тесты нескольких consumers подтверждают атомарный claim и fencing lease в SQLite; отдельный тест запускает два процесса через Windows `spawn` и проверяет, что они получают разные события и fencing token. Проверка охватывает несколько процессов на локальном файле и управляемые часы; межузловая синхронизация времени, сетевые файловые системы и VPS deployment отдельно не проверялись. Для recovery delivery intent по-прежнему требуется singleton-процесс после подтверждённой остановки старого worker.
+
+## Ограничения
+
+SQLite торгового ядра изолирован и не подключён к существующим runtime обработчикам или production JSON-ledger. Успешные fake-тесты не подтверждают готовность реальной торговли, внешних API, Steam выдачи, резервного расписания или миграции production данных. Автовыдача остаётся выключенной.
+
+## Слияние веб-панели и поставщиков — 2026-12-01
+
+- Профиль SQLite/supplier: 114 passed.
+- Полный набор `py -3.12 -m pytest -q`: 2 006 passed, 2 skipped.
+- `git diff --check`: прошёл; GitHub Actions PR #146 прошли; post-merge CI ветки поставщиков прошёл (run 46646768839).
+
+## Привязка доверенного decoder — 2026-12-01
+
+- `py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py`: 21 passed.
+- Fake-тесты неверных supplier ID, product ID и schema ID подтверждают, что decoder не вызывается, а склад остаётся пустым.
+- Полная регрессия после изменения: 2 006 passed, 2 skipped; `git diff --check` прошёл.
+- После объединения PR #159 runs `46654861547` (push) и `46654870626` (pull request) завершились успешно: Python 3.11/3.12, PowerShell syntax и Playerok SDK smoke.
+
+## Восстановление vault после ротации ключа — 2026-12-02
+
+- `tests/test_supplier_delivery_vault.py::test_ciphertext_restores_from_sqlite_backup_when_external_key_is_retained` проверяет ротацию с `test-v1` на `test-v2`, резервирование складских ID, SQLite backup, повторное открытие и расшифрование через внешнее keyring с обеими версиями ключа.
+- `tests/test_catalog_audit.py` проверяет повтор атомарной замены после временного `PermissionError` и fail-closed поведение при постоянной ошибке.
+- Фокусные тесты аудита и vault: 35 passed; полная регрессия Python 3.12: 2 031 passed, 2 skipped.
+- Эти сценарии используют временные файлы и фиктивные ключи; production база, ключи и данные не открываются.
+
+
+## Повторная регрессия Steam session guard на интеграционной базе — 2026-12-02
+
+- Steam session validation + Trade adapter: 12 passed.
+- Полный `py -3.12 -m pytest -q`: 2 107 passed, 2 skipped.
+- Compileall, `tests/test_update_bot_integrity.ps1` и `git diff --check` прошли.
+- Pyflakes новых тестов и Steam adapter ошибок не выявил; два сообщения `bot.py` относятся к строкам вне изменения session guard.
+- Использованы только локальные fake/mocks; Steam-сессии и торговые операции не запускались.
+
+
+## Сочетание валютного курса и подтверждённого остатка — 2026-12-02
+
+- Профиль `tests/test_supplier_model.py tests/test_supplier_preview.py`: 112 passed; включает валютную конвертацию, подтверждённый безлимитный остаток и совместный сценарий обоих условий.
+- Полный `py -3.12 -m pytest -q`: 2 118 passed, 2 skipped.
+- Compileall, целевой pyflakes и `git diff --check` прошли.
+- Проверки используют локальные данные; сетевые запросы и закупки не выполнялись.
+
+## Восстановление полностью потерянного callback Playerok
+
+`tests/test_playerok_monitor.py::test_initial_sync_recovers_fully_missed_callback_across_pages_idempotently` воспроизводит потерянный webhook без его предварительной локальной записи: fake API возвращает валидные страницы, сделка `PAID` находится на второй странице, фактический `handle_playerok_event` записывает legacy ledger и durable inbox, consumer сохраняет только read-only core snapshot. Второй полный обход дедуплицируется; тест отдельно проверяет отсутствие резерва и выдачи. Используются временные файлы и mocks, внешние действия не выполняются. На актуальной ветке профиль Playerok/inbox/SQLite: **206 passed**, полный Python 3.12 набор: **2236 passed, 2 skipped**. На commit `cf35db7` GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+## FunPay cold-start terminal status regression
+
+Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py tests/test_funpay_ledger_fail_closed.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, любой ненулевой объект `reservation` блокирует очистку даже при пустом/неверном значении, а сохранённый резерв продолжает блокировать запуск. Отсутствующее поле и явный `null` допускаются только с терминальным статусом.
+# Plugin SDK: lifecycle и read-only каталог
+
+Профиль manager/UI/deployment:
+
+```powershell
+py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+```
+
+Профиль использует временные SQLite-файлы, synthetic package bytes и fake callbacks. Проверяет lifecycle, повторы, зависимости/циклы, fail-closed права и источник, ограничения размера, неизвестную схему, восстановление после повторного открытия, отсутствие содержимого пакета в сводке/аудите, read-only доступ, hash-проверку и отображение в Telegram/Web без изменений состояния. Ни один пакет не запускается; production-файлы и внешние API не используются.
+
+Фактические результаты на интеграционной голове `d2edbec`, Python 3.12: профиль manager/UI/deployment — **141 passed**; полный набор — **2362 passed, 2 skipped**; базовый plugin manager/registry/preview профиль — **41 passed**; `compileall` и `git diff --check` прошли. Целевой pyflakes для `plugin_manager.py`, `plugin_preview.py` и `web_dashboard.py` чистый. Проверка всего `bot.py` показывает два прежних предупреждения вне изменённых строк (`heartbeat.записать_heartbeat`, `expected_assets`). GitHub Actions для головы `aaad6ab` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
+
+## Общая панель Playerok — повторная проверка
+
+Изменение добавляет нормализованное состояние существующего Playerok monitor в общий read-only snapshot Telegram и Web Dashboard. Источник — только состояние в памяти: новые сетевые запросы не выполняются, неизвестное состояние остаётся неизвестным, а сырая ошибка SDK не выводится.
+
+На интеграционной базе `974ca1c` после разрешения пересечения с новыми plugin tests целевой профиль `tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py`: **90 passed**. Полный `py -3.12 -m pytest -q`: **2365 passed, 2 skipped**. `py -3.12 -m compileall -q bot.py system_status.py` и `git diff --check` прошли. GitHub Actions PR #236 на `7b1f34d` и post-merge проверки интеграции `a70d5a9` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Новых сетевых запросов, чтения секретов или торговых операций нет.
+
+## Проверка резервной копии Supplier Vault
+
+Команда проверки закрытого SQLite snapshot schema v11:
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_vault_backup_verify.py tests/test_supplier_delivery_vault.py tests/test_sqlite_trading_store.py
+```
+
+Профиль — **109 passed**; полный `py -3.12 -m pytest -q` — **2371 passed, 2 skipped**. Он проверяет успешный случай, отсутствующую/неверную версию ключа, подмену ciphertext, legacy receipt без шифрования, sidecar и неподдерживаемую схему; исходный snapshot остаётся неизменным. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions PR #238 и post-merge SHA `7405233` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. В тестах только временная SQLite и synthetic secrets.
+
+## Результаты CI после интеграции PR #242
+
+После интеграции PR #242 на SHA `34d17c702498d638f4eb2c502cc04b85193a499f` прошли проверки `47044712437` (push) и `47044719900` (pull request): тесты Python 3.11/3.12, синтаксис PowerShell и проверка Playerok SDK. Анализ CodeQL в запусках `47044712643` и `47044719842`, а также проверка Dependency Review `47044720062` завершились успешно. Workflow выдал предупреждение о переводе некоторых GitHub Actions с Node.js 20 на Node.js 24; оно не повлияло на результат.
+
+## Read-only сводка локального склада ядра
+
+```powershell
+py -3.12 -m pytest -q tests/test_panel_status_commands.py tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_updater_deployment_manifest.py
+```
+
+Проверяются агрегирование счётчиков из существующей схемы v11 без создания экземпляра торгового хранилища и запуска миграций, отсутствие изменений файла и SQLite sidecar, fail-closed для отсутствующей/повреждённой базы, generic ошибка без пути, передача только агрегатов в Web API, включение нового модуля в updater manifest и сохранение неизвестного статуса производственного склада. Целевой результат: **112 passed**; полная Python 3.12 регрессия: **2386 passed, 2 skipped**. PR #246 и post-merge проверки на integration commit `871f6d3` прошли. Используются только временная SQLite и synthetic данные; runtime и внешние API не вызываются.
+## Сквозная маршрутизация комплекта Steam в fake-магазине
+
+```powershell
+py -3.12 -m pytest -q tests/test_local_shop.py tests/test_steam_account_routing.py tests/test_steam_inventory_reservation_adapter.py tests/test_exact_unit_reservations.py
+```
+
+Проверяется полный путь fake-заказа через SQLite, выбор аккаунта по свежему owner-scoped снимку и явной карте товара, точный резерв пяти карточек одного профиля и идемпотентный replay после перезапуска. Дополнительно между созданием fake Trade Offer (`unknown`) и административной сверкой открывается новая SQLite, резерв загружается повторно и восстанавливаются исходный профиль и asset ID; число fake POST остаётся равным одному. В тесте один аккаунт имеет лишь три карточки, второй — полный набор. Актуальный целевой профиль: **80 passed**; полная Python 3.12 регрессия: **2541 passed, 2 skipped**. PR #248 слит в integration commit `18f3bf7e2bd854ce7ce3f6e9531b1068287028ce`; post-merge Python checks `47053736632`, CodeQL `47053736598`, PR Python checks `47053746361`, PR CodeQL `47053746304` и Dependency Review `47053746296` прошли. Steam/ASF/runtime и внешние площадки не вызываются.
+
+## Пакетная ротация защищённых поставок
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py tests/test_supplier_inventory.py tests/test_fake_supplier_shop.py tests/test_supplier_vault_backup_verify.py
+```
+
+Проверяются предварительная проверка AEAD/HMAC всех партий до первой записи, отказ при legacy незашифрованной поставке, сохранение unit ID, повторный вызов без лишних изменений и продолжение после искусственного сбоя записи. Целевой результат: **49 passed**; полный Python 3.12 набор: **2391 passed, 2 skipped**. Используются синтетические ключи/коды и временная SQLite; runtime и внешние операции не вызываются.
+# LittleFox: устойчивый `Retry-After`
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_purchase_journal.py tests/test_supplier_littlefox_http.py
+```
+
+Проверяются миграции журнала v1/v2 → v3, сохранение ограничений `Retry-After` после переоткрытия SQLite, блокировка повторной операции и других заказов с тем же хэшированным scope API-ключа, чтение/обработка ответа 429, а также обычное состояние журнала. Полный профиль поставщиков: **324 passed**. Полный набор Python 3.12: **2409 passed, 2 skipped**. `compileall` и `git diff --check` прошли. Только fake HTTP и временные базы; реальные сетевые вызовы и закупки не выполнялись.
+## Read-only каталог Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py
+```
+
+Проверяются русская таблица, авторизация `GET /api/catalog`, ограничение размера и параметров, публичный allowlist полей, отсутствие вызова источника при невалидном запросе и fail-closed ответ при повреждённой записи каталога. На момент добавления функциональности профиль прошёл: **30 passed**; полный Python 3.12 набор — **2433 passed, 2 skipped**. Endpoint читает существующий локальный каталог; изменения товаров и внешние операции не выполняются.
+## Read-only финансовая панель Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_financial_preview.py tests/test_financial_analytics.py tests/test_web_dashboard_status.py
+```
+
+Проверяются авторизация, агрегирование только явно подтверждённых записей, отсутствие raw ID, единая валюта, fail-closed для смешанных валют/неполных сумм, ограничение групп и русская таблица. Финансовые записи, цены и заказы не меняются.
+## Зашифрованная резервная копия keyring поставщика
+
+`py -3.12 -m pytest -q tests/test_supplier_keyring_backup.py tests/test_manage_supplier_keyring_backup.py tests/test_supplier_delivery_vault.py` проверяет шифрование/расшифрование, некорректный архив, неверную фразу, CLI и восстановление через fake Credential Manager. Тесты не читают и не записывают реальный Windows Credential Manager.
+## Сверка содержимого восстановленной SQLite при migration rehearsal
+
+`py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py` включает сценарий: после создания backup изолированный источник меняется, restored SQLite остаётся структурно целой, но имеет другое число складских единиц. `_проверить_восстановление` должен вернуть отказ по полной сверке строк. Работа идёт только на временных базах.
+## Восстановление Steam-профиля по сохранённому резерву
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py
+```
+
+Проверяются чтение резерва из повторно открытой SQLite, восстановление только исходного SteamID64 и точных asset ID, а также отказ для legacy/malformed unit ID, смешанных профилей и отсутствующей подтверждённой сессии. Профиль адаптера — **15 passed**; совместно с маршрутизацией Steam и local shop — **64 passed**; полная Python 3.12 регрессия — **2541 passed, 2 skipped**. Используются временная SQLite и fake session validator; реальные Steam/ASF и runtime не вызываются.
+## Статус API поставщиков с учётом конфигурации
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_health.py tests/test_supplier_catalog_command.py tests/test_system_status.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+```
+
+Профиль проверяет схему локального наблюдения, безопасную привязку к текущей конфигурации через SHA-256 отпечаток, сброс достоверности после смены поставщика/домена, безопасное чтение прежней схемы v1 без подтверждения её актуальности и отсутствие сетевого запроса в статус-панели. Последний профиль после поддержки совместимости: **190 passed**. Реальные API не вызываются.
+
+## Сбои обработки Playerok inbox
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py tests/test_playerok_inbox_worker.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_monitor.py
+```
+
+Проверяются безопасная фиксация типа исключения при отложенной сверке, отсутствие текста ошибки/ID заказа в логе и повторная успешная обработка события. Профиль на изменении: **152 passed**; используются временная SQLite и synthetic данные. Runtime и live Playerok не запускаются.
+
+## Источник Supplier Vault из Azure Key Vault
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_azure_key_vault.py tests/test_supplier_vault_runtime.py
+```
+
+Проверяются явный выбор Azure источника, HTTPS hostname validation до создания credential, чтение только заявленных исторических/активной версии без `list`, Managed Identity client ID, закрытие SDK client/credential, отказ при недостающем или некорректном ключе и redaction ошибок. SDK surface smoke пропускается, если необязательные Azure пакеты не установлены. Все сетевые вызовы заменены fake client; live Azure, bot и supplier vault runtime не запускаются.
+
+Для PR #314 GitHub Actions run [47286403324](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403324) подтвердил тесты Python 3.11/3.12, PowerShell и Playerok SDK smoke; CodeQL [47286403322](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403322) и Dependency Review [47286403339](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403339) прошли до слияния. На точном integration SHA `9fb53d62ab65e7237440e08d10345738d5259a82` post-merge Python checks [47286897226](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897226) и CodeQL [47286897174](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897174) прошли. Dependency Review workflow запускается только на PR; post-merge Dependency Review не настроен. Эти CI результаты не доказывают подключение к реальному Azure или восстановление production keyring.
+
+## Строгие ID в начальной сверке Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py tests/test_playerok_inbox_worker.py
+```
+
+Профиль проверяет отказ до публикации `INITIAL_SYNC` при некорректных ID сделки, товара или чата, безопасную нормализацию числового ID и связанный inbox worker. На обновлённом integration base результат — **165 passed**. Используются fake SDK и синтетические данные; сеть, бот, Steam/ASF, рабочий ledger и выдача не запускаются.
+
+## Конфликтующие повторные описания Steam-инвентаря
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory.py
+```
+
+Проверяются два соседних ответа с одинаковым ключом `classid_instanceid`: при разных описаниях пагинатор отказывает без выдачи частичного результата; одинаковые описания дедуплицируются. Целевой профиль: **35 passed**. Связанный профиль:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inventory.py tests/test_steam_inventory_reservation_adapter.py tests/test_steam_profile_trade_transport.py tests/test_steam_session_registry.py tests/test_steam_trade_adapter.py
+```
+
+Результат связанного профиля: **78 passed**. Используются только fake страницы; Steam API, реальные сессии, рабочий кэш, Trade Offers и выдача не затрагиваются.
+## Профильный Steam POST: проверка согласованности получателя
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_trade_transport.py tests/test_local_shop.py
+```
+
+Транспорт должен отклонять форму до вызова HTTP callable, если SteamID64 поля `partner` не соответствует единственному `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
+
+После правок профильные тесты дали **60 passed**; полный `py -3.12 -m pytest -q` — **2688 passed, 3 skipped** за 140,67 с.
+
+GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) завершились успешно.
+## Steam: токен формы и Referer
+
+Фокусные fake-тесты проверяют блокировку до HTTP-вызова для отсутствующего, повреждённого и несовпадающего `trade_offer_access_token`. Проверка использует синтетические значения и не отправляет реальные Steam Trade Offers.
+
+Результат после изменения: **64 passed** для профильного transport/adapter/fake shop; полный `py -3.12 -m pytest -q` — **2692 passed, 3 skipped** за 136,03 с.
+Профильный транспорт также передаёт `allow_redirects=False`; проверка выполняется точным сравнением аргументов fake callable. После изменения полный `py -3.12 -m pytest -q`: **2692 passed, 3 skipped** за 136,15 с.
+
+## Runtime Steam POST без HTTP-перенаправлений
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_steam_trade_response.py tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py
+```
+
+Профиль проверяет, что runtime transport передаёт `allow_redirects=False`, а ответы 301/302/303/307/308 остаются `unknown`, даже если тело содержит `tradeofferid`. Результат — **41 passed**; полный Python 3.12 набор — **2697 passed, 3 skipped**. Используются только fake callable и синтетические данные; реальные Steam-запросы, бот, ASF и Trade Offers не запускаются.

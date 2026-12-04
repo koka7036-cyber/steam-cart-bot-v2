@@ -115,3 +115,53 @@ def summarize_sales(vouchers, stock_sets, cache_updated_at, now=None):
         "critical_stock_threshold": CRITICAL_STOCK_THRESHOLD,
         "stale_cache_seconds": STALE_CACHE_SECONDS,
     }
+
+
+def format_sales_summary(summary, *, stock_known, cache_updated_at):
+    """Render a sales summary without reading files or runtime state."""
+    lines = ["📈 **ПРОДАЖИ И СОСТОЯНИЕ СКЛАДА**"]
+    if stock_known:
+        lines.append(f"📦 Доступно полных сетов: **{summary['stock_sets']}**")
+    else:
+        lines.append("📦 Доступный остаток неизвестен: проверь или обнови кэш склада.")
+    if cache_updated_at:
+        lines.append(
+            f"🕒 Кэш обновлён: {time.strftime('%d.%m.%Y %H:%M', time.localtime(float(cache_updated_at)))}"
+        )
+    else:
+        lines.append("🕒 Время обновления кэша неизвестно.")
+
+    if summary["cache_stale"]:
+        if summary["cache_age_seconds"] is None:
+            lines.append("⚠️ **Кэш не имеет времени обновления. Обнови склад перед выдачей.**")
+        else:
+            age_hours = summary["cache_age_seconds"] / 3600
+            lines.append(f"⚠️ **Кэш старше 6 часов ({age_hours:.1f} ч). Обнови склад перед выдачей.**")
+    else:
+        age_minutes = int(summary["cache_age_seconds"] // 60)
+        lines.append(f"✅ Возраст кэша: {age_minutes} мин.")
+
+    if stock_known and summary["stock_state"] == "critical":
+        lines.append("🚨 **Критический остаток:** меньше 5 полных сетов.")
+    elif stock_known and summary["stock_state"] == "low":
+        lines.append("⚠️ **Низкий остаток:** меньше 10 полных сетов.")
+
+    titles = {"funpay": "🟢 FunPay", "playerok": "🔵 Playerok"}
+    for platform in ("funpay", "playerok"):
+        stats = summary["by_platform"][platform]
+        lines.extend([
+            "",
+            f"**{titles[platform]}**",
+            f"• Всего создано кодов: **{stats['generated_codes']}** (сегодня: **{stats['generated_today']}**)",
+            f"• Неиспользованные коды: **{stats['unused_codes']}** — по 1 сету: **{stats['unused_1_set']}**, по 5 сетов: **{stats['unused_5_sets']}**",
+            f"• Отправлено предложений Steam: **{stats['offers_sent']}**; сетов в предложениях: **{stats['sets_sent']}**",
+            f"• Сегодня по новым временным отметкам: **{stats['offers_sent_today']}** предложений / **{stats['sets_sent_today']}** сетов",
+        ])
+
+    lines.extend([
+        "",
+        "ℹ️ «Отправлено предложений» означает, что Steam вернул ID предложения; это не подтверждает, что покупатель его принял.",
+        "📊 Доход и прибыль не рассчитываются: цены, комиссии и возвраты пока не записываются.",
+        "🗓 Дневная статистика точна только для кодов с временными отметками этой версии; старые коды остаются в общих итогах.",
+    ])
+    return "\n".join(lines)

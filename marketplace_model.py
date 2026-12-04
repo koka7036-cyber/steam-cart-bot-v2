@@ -66,7 +66,7 @@ class ПлощадкаТолькоЧтение:
         except Exception as exc:
             return РезультатПлощадки(
                 СостояниеПлощадки.ОШИБКА,
-                ошибка=f"{type(exc).__name__}: {exc}",
+                ошибка=type(exc).__name__,
             )
 
 

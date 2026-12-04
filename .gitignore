@@ -61,6 +61,8 @@ cover/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
+trading_core.sqlite3*
+plugin_manager.sqlite3*
 
 # Flask stuff:
 instance/
@@ -229,8 +231,26 @@ inventory_cache.json
 steam_session.json
 funpay_config.json
 funpay_orders.json
+funpay_orders.json.backup_*.json
 funpay_pending_inputs.json
+funpay_cardinal_inbox/
+funpay_lot_mapping.json
 playerok_orders.json
+playerok_orders.pending-events.json
+steam_inventory_cooldown.json
+watchdog_restarts.json
+steam_account_selection.json
+products.json
+catalog_audit.jsonl
+stock_thresholds.json
+stock_alert_state.json
+financial_records.json
+market_history.json
+plugins.json
+supplier_candidates.json
+purchase_candidates.json
+supplier_health.json
+supplier_health/
 bot_errors.log
 autostart_task.log
 auto_update.log
@@ -238,6 +258,8 @@ auto_update_commit.txt
 requirements.installed.txt
 .github_token.dpapi
 .bot_update_commit.txt
+.bot_update_expected_sha.txt
+.bot_update_recovery_required
 update_bot.log
 launcher_start.log
 # Local runtime, account sessions, and operator-provided materials
@@ -251,6 +273,7 @@ asset_release_transactions.json
 .steam-cart-bot.lock
 bot_heartbeat.json
 backups/
+*.scbkp
 ASF-win-x64*/
 для кодекса/
 .codex-attachments/

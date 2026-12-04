@@ -12,22 +12,72 @@ $Branch = 'main'
 $Root = [IO.Path]::GetFullPath($PSScriptRoot)
 $Log = Join-Path $Root 'update_bot.log'
 $Marker = Join-Path $Root '.bot_update_commit.txt'
+$RecoveryMarker = Join-Path $Root '.bot_update_recovery_required'
 $Heartbeat = Join-Path $Root 'bot_heartbeat.json'
+$suppressRestart = $false
+$UpdaterMutex = $null
+$UpdaterMutexOwned = $false
+$DeploymentMutex = $null
+$DeploymentMutexOwned = $false
 $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
-$DeploymentFiles = @(
-            'bot.py', 'funpay_orders.py', 'order_parser.py', 'playerok_monitor.py',
-            'playerok_orders.py', 'runtime_paths.py', 'sales_analytics.py', 'steam_inventory.py',
+$ApplicationFiles = @(
+    'admin_help.py', 'ai_consultant.py', 'automation_pause.py', 'automation_status.py',
+    'bot.py', 'catalog_audit.py', 'catalog_wizard.py', 'decimal_limits.py', 'demand_model.py', 'demand_preview.py',
+    'financial_analytics.py', 'financial_preview.py', 'funpay_orders.py', 'funpay_risk.py',
+    'integrations/__init__.py', 'integrations/funpay_cardinal/__init__.py',
+    'integrations/funpay_cardinal/steam_cart_bridge.py',
+    'heartbeat.py', 'inventory_stock_adapter.py', 'log_redaction.py', 'low_stock_alerts.py', 'market_history.py',
+    'market_model.py', 'market_preview.py', 'notifications.py', 'order_parser.py', 'pricing_dashboard.py',
+    'playerok_monitor.py', 'playerok_orders.py', 'plugin_manager.py', 'plugin_preview.py', 'plugin_registry.py',
+    'product_catalog.py', 'product_faq.py', 'product_model.py', 'profit_model.py', 'pricing_model.py', 'purchase_preview.py',
+    'purchase_preview_text.py', 'replenishment_model.py', 'replenishment_preview.py',
+    'risk_control.py', 'runtime_backup.py', 'runtime/__init__.py', 'runtime/health_service.py',
+    'runtime/process_guards.py',
+    'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
+    'services/__init__.py', 'services/funpay_order_service.py', 'services/funpay_service.py',
+    'services/marketplace_order_adapter.py', 'services/trading_core.py',
+    'services/playerok_event_adapter.py', 'services/sqlite_trading_store.py',
+    'services/sqlite_trading_read_model.py',
+    'services/supplier_azure_key_vault.py',
+    'services/sqlite_task_queue.py', 'services/playerok_inbox_consumer.py',
+    'services/playerok_inbox_worker.py',
+    'services/steam_account_inventory.py', 'services/steam_asset_identity.py',
+    'services/steam_session_registry.py', 'services/steam_account_service.py',
+    'services/steam_session_file_source.py',
+    'services/steam_account_routing.py',
+    'services/steam_product_mapping.py',
+    'services/steam_offer_service.py', 'services/steam_service.py',
+    'services/steam_trade_transport.py', 'services/steam_profile_trade_transport.py',
+    'services/steam_trade_adapter.py',
+    'services/steam_trade_response.py',
+    'services/steam_account_inventory_projection.py',
+    'steam_accounts.py', 'steam_asf.py', 'steam_inventory.py', 'stock_model.py',
+    'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py',
+    'supplier_littlefox_http.py', 'supplier_model.py',
+    'supplier_purchase.py', 'supplier_purchase_journal.py',
+    'supplier_health.py', 'supplier_preview.py', 'services/supplier_health_monitor.py',
+    'system_status.py', 'local_system_status.py',
+    'telegram_handler_checks.py', 'web_dashboard.py',
+    'watchdog_model.py', 'watchdog_runner.py', 'watchdog_status.py'
+)
+
+$DeploymentFiles = @($ApplicationFiles + @(
+            'docs/RUNTIME_BACKUP_RESTORE.md',
             'run_bot.ps1', 'start.bat', 'update_bot.ps1',
             'requirements.txt', 'requirements-playerok.txt',
             'configure_playerok.bat', 'configure_playerok.ps1',
             'install_autostart.ps1', 'setup_windows.ps1',
+            'requirements-runtime-lock.txt',
             'toggle_autostart_task.ps1', 'repair_updater.bat'
-)
+))
 
-$RequiredDeploymentFiles = @(
-    'bot.py', 'start.bat', 'run_bot.ps1', 'update_bot.ps1', 'steam_inventory.py'
-)
+# Azure lock requirements-supplier-azure-lock.txt не входит в стандартный Windows runtime.
+$RequiredDeploymentFiles = @($ApplicationFiles + @(
+    'docs/RUNTIME_BACKUP_RESTORE.md',
+    'requirements-runtime-lock.txt',
+    'start.bat', 'run_bot.ps1', 'update_bot.ps1'
+))
 
 
 function Write-UpdateLog([string]$Message) {
@@ -36,17 +86,128 @@ function Write-UpdateLog([string]$Message) {
     Write-Host $line
 }
 
+function Restore-CardBotFiles(
+    [string]$InstallRoot,
+    [string]$BackupRoot,
+    [string[]]$Paths,
+    [hashtable]$PreExisting
+) {
+    $failedPaths = @()
+    foreach ($relative in $Paths) {
+        try {
+            $target = Join-Path $InstallRoot $relative
+            $backupTarget = Join-Path $BackupRoot $relative
+            if ($PreExisting[$relative]) {
+                if (-not (Test-Path -LiteralPath $backupTarget -PathType Leaf)) {
+                    throw 'Required backup file is missing.'
+                }
+                Copy-Item -LiteralPath $backupTarget -Destination $target -Force
+            } elseif (Test-Path -LiteralPath $target -PathType Leaf) {
+                Remove-Item -LiteralPath $target -Force
+            }
+        } catch {
+            $failedPaths += $relative
+        }
+    }
+    return $failedPaths
+}
+
+function Backup-CardBotFiles(
+    [string]$InstallRoot,
+    [string]$BackupRoot,
+    [string[]]$Paths
+) {
+    $preExisting = @{}
+    foreach ($relative in $Paths) {
+        $target = Join-Path $InstallRoot $relative
+        $preExisting[$relative] = Test-Path -LiteralPath $target -PathType Leaf
+        if ($preExisting[$relative]) {
+            $backupTarget = Join-Path $BackupRoot $relative
+            $backupParent = Split-Path -Parent $backupTarget
+            New-Item -ItemType Directory -Path $backupParent -Force | Out-Null
+            Copy-Item -LiteralPath $target -Destination $backupTarget -Force
+            $sourceHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            $backupHash = (Get-FileHash -LiteralPath $backupTarget -Algorithm SHA256).Hash
+            if ($sourceHash -ne $backupHash) {
+                throw ('Backup verification failed for ' + $relative)
+            }
+        }
+    }
+    return $preExisting
+}
+
+function Write-CardBotRevisionMarker([string]$Path, [string]$Revision) {
+    $parent = Split-Path -Parent $Path
+    $temporary = Join-Path $parent ('.bot_update_commit.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    $replacementBackup = $temporary + '.bak'
+    try {
+        [IO.File]::WriteAllText($temporary, $Revision + [Environment]::NewLine, [Text.Encoding]::ASCII)
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($temporary, $Path, $replacementBackup)
+        } else {
+            [IO.File]::Move($temporary, $Path)
+        }
+    } finally {
+        foreach ($temporaryPath in @($temporary, $replacementBackup)) {
+            if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
+                Remove-Item -LiteralPath $temporaryPath -Force
+            }
+        }
+    }
+}
+
+function Enter-CardBotDeploymentMutex {
+    $mutex = New-Object System.Threading.Mutex($false, 'Local\CardBotDeploymentGuard')
+    $owned = $false
+    try {
+        try {
+            $owned = $mutex.WaitOne(0)
+        } catch [System.Threading.AbandonedMutexException] {
+            $owned = $true
+        }
+        if (-not $owned) {
+            throw 'Bot is starting or running; update stopped before backup or file replacement.'
+        }
+        return $mutex
+    } catch {
+        if (-not $owned) { $mutex.Dispose() }
+        throw
+    }
+}
+
+function Exit-CardBotDeploymentMutex {
+    if ($script:DeploymentMutex -and $script:DeploymentMutexOwned) {
+        try {
+            $script:DeploymentMutex.ReleaseMutex()
+        } finally {
+            $script:DeploymentMutexOwned = $false
+            $script:DeploymentMutex.Dispose()
+            $script:DeploymentMutex = $null
+        }
+    }
+}
+
 function Get-BotProcesses {
-    $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.Name -match '^python(w)?\.exe$' -and $_.CommandLine -and $_.CommandLine -match 'bot\.py'
+    try {
+        $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        throw 'Could not safely enumerate Windows processes; updater is blocked.'
+    }
+    $pythonProcesses = @($allProcesses | Where-Object { $_.Name -match '^python(w)?\.exe$' })
+    $processes = @($pythonProcesses | Where-Object {
+        $_.CommandLine -and $_.CommandLine -match 'bot\.py'
     })
-    # CIM command lines can be unavailable without elevation. A fresh heartbeat
-    # is an independent, fail-safe identity of the running bot process.
+    # If Windows hides a Python command line, it is not safe to assume that
+    # the process is unrelated to the bot; block updates until it is identified.
+    $processes += @($pythonProcesses | Where-Object { -not $_.CommandLine })
+    # CIM command lines can be unavailable without elevation. The heartbeat PID
+    # can still identify the bot when Windows exposes that Python process.
     if (Test-Path -LiteralPath $Heartbeat -PathType Leaf) {
         try {
             $heartbeat = Get-Content -LiteralPath $Heartbeat -Raw -ErrorAction Stop | ConvertFrom-Json
             $heartbeatPid = [int]$heartbeat.pid
-            if ($heartbeatPid -gt 0 -and (Get-Process -Id $heartbeatPid -ErrorAction SilentlyContinue)) {
+            $heartbeatProcess = Get-Process -Id $heartbeatPid -ErrorAction SilentlyContinue
+            if ($heartbeatPid -gt 0 -and $heartbeatProcess -and $heartbeatProcess.ProcessName -match '^pythonw?$') {
                 if (-not @($processes | Where-Object { [int]$_.ProcessId -eq $heartbeatPid })) {
                     $processes += [pscustomobject]@{ ProcessId = $heartbeatPid; Name = 'heartbeat-bot.exe'; CommandLine = 'heartbeat identity' }
                 }
@@ -57,6 +218,30 @@ function Get-BotProcesses {
         }
     }
     return @($processes)
+}
+
+function Assert-CardBotWorkingTreeSafe(
+    [string]$Path,
+    [switch]$Force,
+    [switch]$CheckOnly
+) {
+    if ($Force -or $CheckOnly -or -not (Test-Path -LiteralPath (Join-Path $Path '.git'))) {
+        return
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        throw 'Git is unavailable; the local working tree cannot be checked safely.'
+    }
+    try {
+        $changes = @(git -C $Path status --porcelain --untracked-files=all 2>$null)
+    } catch {
+        throw 'Could not inspect the local Git working tree safely.'
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not inspect the local Git working tree safely.'
+    }
+    if (@($changes | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
+        throw 'Local working tree has uncommitted changes; update stopped before deployment. Preserve or review them before updating.'
+    }
 }
 
 function Get-CardBotGitBlobShaFromBytes {
@@ -227,6 +412,24 @@ namespace CardBot {
 }
 
 try {
+    $UpdaterMutex = New-Object System.Threading.Mutex($false, 'Local\SteamCartBotV2Updater')
+    try {
+        $UpdaterMutexOwned = $UpdaterMutex.WaitOne(0)
+    } catch [System.Threading.AbandonedMutexException] {
+        # The prior updater exited unexpectedly. Ownership is granted; continue
+        # only after taking over its abandoned serialization lock.
+        $UpdaterMutexOwned = $true
+    }
+    if (-not $UpdaterMutexOwned) {
+        $suppressRestart = $true
+        throw 'Another updater instance is already running. No deployment was started.'
+    }
+
+    if (Test-Path -LiteralPath $RecoveryMarker) {
+        $suppressRestart = $true
+        throw 'A previous update left a recovery marker. Automatic deployment is blocked.'
+    }
+    Assert-CardBotWorkingTreeSafe -Path $Root -Force:$Force -CheckOnly:$CheckOnly
     Write-UpdateLog ('Checking GitHub repository {0}, branch {1}' -f $Repo, $Branch)
 
     $githubToken = ''
@@ -393,22 +596,22 @@ try {
             }
         }
 
+        # The Python runtime owns this same mutex. Acquiring it here closes the
+        # process-check/startup race before backup or file replacement begins.
+        $DeploymentMutex = Enter-CardBotDeploymentMutex
+        $DeploymentMutexOwned = $true
         New-Item -ItemType Directory -Path $Backup -Force | Out-Null
-        $preExisting = @{}
-        foreach ($relative in $available) {
-            $target = Join-Path $Root $relative
-            $preExisting[$relative] = Test-Path -LiteralPath $target -PathType Leaf
-            if ($preExisting[$relative]) {
-                $backupTarget = Join-Path $Backup $relative
-                $backupParent = Split-Path -Parent $backupTarget
-                New-Item -ItemType Directory -Path $backupParent -Force | Out-Null
-                Copy-Item -LiteralPath $target -Destination $backupTarget -Force
-            }
-        }
+        $preExisting = Backup-CardBotFiles -InstallRoot $Root -BackupRoot $Backup -Paths $available
+        New-Item -ItemType File -LiteralPath $RecoveryMarker -ErrorAction Stop | Out-Null
 
         try {
             foreach ($relative in $available) {
-                Copy-Item -LiteralPath (Join-Path $source.FullName $relative) -Destination (Join-Path $Root $relative) -Force
+                $target = Join-Path $Root $relative
+                $targetParent = Split-Path -Parent $target
+                if (-not (Test-Path -LiteralPath $targetParent -PathType Container)) {
+                    New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+                }
+                Copy-Item -LiteralPath (Join-Path $source.FullName $relative) -Destination $target -Force
             }
 
             $installedIntegrity = Test-CardBotTreeIntegrity -Root $Root -Paths $available -RequiredPaths $RequiredDeploymentFiles -RemoteTree $remoteTree
@@ -416,25 +619,36 @@ try {
                 throw ('Installed files failed GitHub integrity verification: ' + $installedIntegrity.Reason)
             }
 
-            [IO.File]::WriteAllText($Marker, $remoteSha + [Environment]::NewLine, [Text.Encoding]::ASCII)
+            Write-CardBotRevisionMarker -Path $Marker -Revision $remoteSha
         } catch {
-            Write-UpdateLog ('Copy failed; rolling back from ' + $Backup)
-            foreach ($relative in $available) {
-                $target = Join-Path $Root $relative
-                $backupTarget = Join-Path $Backup $relative
-                if ($preExisting[$relative] -and (Test-Path -LiteralPath $backupTarget -PathType Leaf)) {
-                    Copy-Item -LiteralPath $backupTarget -Destination $target -Force
-                } elseif (-not $preExisting[$relative] -and (Test-Path -LiteralPath $target -PathType Leaf)) {
-                    Remove-Item -LiteralPath $target -Force
-                }
+            $updateFailure = $_
+            $rollbackErrors = @(Restore-CardBotFiles -InstallRoot $Root -BackupRoot $Backup -Paths $available -PreExisting $preExisting)
+            if ($rollbackErrors.Count -gt 0) {
+                $suppressRestart = $true
+                throw ('Rollback incomplete; automatic restart suppressed. Failed paths: ' + ($rollbackErrors -join ', '))
             }
-            throw
+            try {
+                Remove-Item -LiteralPath $RecoveryMarker -Force -ErrorAction Stop
+            } catch {
+                $suppressRestart = $true
+                throw 'Rollback completed but the recovery marker could not be cleared; automatic restart suppressed.'
+            }
+            throw $updateFailure
+        }
+
+        try {
+            Remove-Item -LiteralPath $RecoveryMarker -Force -ErrorAction Stop
+        } catch {
+            $suppressRestart = $true
+            throw 'Update verified but the recovery marker could not be cleared; automatic restart suppressed.'
         }
 
         Write-UpdateLog ('Update installed: ' + $remoteSha)
         Write-UpdateLog ('Backup saved: ' + $Backup)
         Write-Output ('UPDATED:' + $remoteSha)
 
+        # Release before the launcher starts a new Python runtime.
+        Exit-CardBotDeploymentMutex
         if ($Restart) {
             $startFile = Join-Path $Root 'start.bat'
             $previousNonInteractive = $env:CARD_BOT_NONINTERACTIVE
@@ -455,7 +669,9 @@ try {
 } catch {
     Write-UpdateLog ('UPDATE FAILED: ' + $_.Exception.Message)
     Write-Output ('ERROR:' + $_.Exception.Message)
-    if ($Restart) {
+    # Do not make failure recovery wait behind the updater's own lock.
+    Exit-CardBotDeploymentMutex
+    if ($Restart -and -not $suppressRestart) {
         $startFile = Join-Path $Root 'start.bat'
         if (Test-Path -LiteralPath $startFile -PathType Leaf) {
             $deadline = (Get-Date).AddSeconds(45)
@@ -475,4 +691,16 @@ try {
         }
     }
     exit 1
+} finally {
+    Exit-CardBotDeploymentMutex
+    if ($UpdaterMutex) {
+        if ($UpdaterMutexOwned) {
+            try {
+                $UpdaterMutex.ReleaseMutex()
+            } catch {
+                Write-UpdateLog ('Updater mutex release failed: ' + $_.Exception.GetType().Name)
+            }
+        }
+        $UpdaterMutex.Dispose()
+    }
 }

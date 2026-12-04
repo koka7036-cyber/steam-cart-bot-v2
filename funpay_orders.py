@@ -10,31 +10,107 @@ import copy
 import hashlib
 import html
 import logging
+import math
 import re
 import time
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlparse
+from services.steam_offer_service import normalize_steam_account_id
 
 
 OPEN_STATUSES = {"awaiting_input", "input_received", "reserved", "review", "retry_required", "sending", "delivery_uncertain", "refund_review"}
 
+def reservation_assets_are_unique(ledger) -> bool:
+    """Check durable FunPay reservations against one another and sold tombstones."""
+    if not isinstance(ledger, dict):
+        return False
+    wrapped = isinstance(ledger.get("orders"), dict)
+    orders = ledger["orders"] if wrapped else ledger
+    ledger_consumed = ledger.get("consumed_asset_ids", []) if wrapped else []
+    if not isinstance(orders, dict) or not isinstance(ledger_consumed, (list, tuple)):
+        return False
+    tombstones = set()
+    tombstone_sources = [ledger_consumed]
+    for record in orders.values():
+        if not isinstance(record, dict):
+            return False
+        if "consumed_asset_ids" in record:
+            tombstone_sources.append(record["consumed_asset_ids"])
+    for values in tombstone_sources:
+        if (
+            not isinstance(values, (list, tuple))
+            or any(not str(value).isascii() or not str(value).isdigit() for value in values)
+            or len({str(value) for value in values}) != len(values)
+        ):
+            return False
+        tombstones.update(str(value) for value in values)
+
+    allocated = set(tombstones)
+    for record in orders.values():
+        reservation = record.get("reservation")
+        if reservation is None:
+            continue
+        if not isinstance(reservation, dict):
+            return False
+        asset_ids = reservation.get("asset_ids")
+        if (
+            not isinstance(asset_ids, list)
+            or not asset_ids
+            or any(not str(value).isascii() or not str(value).isdigit() for value in asset_ids)
+            or len({str(value) for value in asset_ids}) != len(asset_ids)
+        ):
+            return False
+        normalized = {str(value) for value in asset_ids}
+        if normalized & allocated:
+            return False
+        allocated.update(normalized)
+    return True
+
+
 def count_reserved_sets(orders) -> int:
     """Count active FunPay reservations in the same unit as available stock: sets."""
     if isinstance(orders, dict) and isinstance(orders.get("orders"), dict):
+        consumed_asset_ids = orders.get("consumed_asset_ids", [])
         orders = orders["orders"]
+    else:
+        consumed_asset_ids = []
     if not isinstance(orders, dict):
         return 0
 
+    if (
+        not isinstance(consumed_asset_ids, (list, tuple))
+        or any(not str(asset_id).isascii() or not str(asset_id).isdigit() for asset_id in consumed_asset_ids)
+        or len({str(asset_id) for asset_id in consumed_asset_ids}) != len(consumed_asset_ids)
+    ):
+        raise ValueError("Invalid consumed FunPay assets; stock summary is blocked.")
+    reserved_asset_ids = set()
+    consumed_asset_ids = {str(asset_id) for asset_id in consumed_asset_ids}
+
     reserved_sets = 0
     for record in orders.values():
-        if not isinstance(record, dict) or record.get("status") == "cancelled":
+        if not isinstance(record, dict):
             continue
         reservation = record.get("reservation")
-        if not isinstance(reservation, dict):
+        if reservation is None:
             continue
+        if not isinstance(reservation, dict):
+            raise ValueError("Invalid FunPay reservation; stock summary is blocked.")
+        asset_ids = reservation.get("asset_ids")
+        if (
+            not isinstance(asset_ids, list)
+            or not asset_ids
+            or any(not str(asset_id).isascii() or not str(asset_id).isdigit() for asset_id in asset_ids)
+            or len({str(asset_id) for asset_id in asset_ids}) != len(asset_ids)
+        ):
+            raise ValueError("Invalid FunPay reservation assets; stock summary is blocked.")
+        normalized_ids = {str(asset_id) for asset_id in asset_ids}
+        if normalized_ids & (reserved_asset_ids | consumed_asset_ids):
+            raise ValueError("Duplicate FunPay asset allocation; stock summary is blocked.")
+        reserved_asset_ids.update(normalized_ids)
         sets_total = record.get("sets_total")
-        if isinstance(sets_total, int) and not isinstance(sets_total, bool) and sets_total >= 0:
-            reserved_sets += sets_total
+        if isinstance(sets_total, bool) or not isinstance(sets_total, int) or sets_total < 1:
+            raise ValueError("Invalid FunPay reservation quantity; stock summary is blocked.")
+        reserved_sets += sets_total
     return reserved_sets
 
 
@@ -55,8 +131,9 @@ def count_sold_sets(orders) -> int:
         if not isinstance(record, dict) or record.get("status") != "completed":
             continue
         sets_total = record.get("sets_total")
-        if isinstance(sets_total, int) and not isinstance(sets_total, bool) and sets_total >= 0:
-            sold_sets += sets_total
+        if isinstance(sets_total, bool) or not isinstance(sets_total, int) or sets_total < 1:
+            raise ValueError("Invalid completed FunPay quantity; stock summary is blocked.")
+        sold_sets += sets_total
     return sold_sets
 
 
@@ -102,7 +179,7 @@ def restore_reserved_assets(cache: dict, reservation: dict) -> dict | None:
     normalized_ids = []
     for asset_id in asset_ids:
         value = str(asset_id)
-        if not value.isdigit() or value in normalized_ids:
+        if not value.isascii() or not value.isdigit() or value in normalized_ids:
             return None
         normalized_ids.append(value)
 
@@ -118,13 +195,33 @@ def restore_reserved_assets(cache: dict, reservation: dict) -> dict | None:
             return None
         if not isinstance(card, str) or not card.strip():
             return None
-        if not asset_id.isdigit() or asset_id in location_ids:
+        if not asset_id.isascii() or not asset_id.isdigit() or asset_id in location_ids:
             return None
         location_ids.append(asset_id)
         normalized_locations.append({"game": game, "card": card, "asset_id": asset_id})
 
     if set(normalized_ids) != set(location_ids):
         return None
+
+    existing_locations = {}
+    for game_name, cards in games.items():
+        if not isinstance(cards, dict):
+            return None
+        for card_name, card_assets in cards.items():
+            if not isinstance(card_assets, list):
+                return None
+            for value in card_assets:
+                asset_id = str(value)
+                if not asset_id.isascii() or not asset_id.isdigit():
+                    return None
+                if asset_id in normalized_ids:
+                    existing_locations.setdefault(asset_id, []).append((game_name, card_name))
+
+    for item in normalized_locations:
+        found_locations = existing_locations.get(item["asset_id"], [])
+        expected_location = [(item["game"], item["card"])]
+        if found_locations and found_locations != expected_location:
+            return None
 
     restored = copy.deepcopy(cache)
     restored_games = restored["games"]
@@ -151,6 +248,41 @@ def restore_reserved_assets(cache: dict, reservation: dict) -> dict | None:
     return restored
 
 
+def consume_reserved_assets(cache: dict, reservation: dict) -> dict | None:
+    """Remove a sold reservation from a possibly stale cache without mutation."""
+    if not isinstance(cache, dict) or not isinstance(reservation, dict):
+        return None
+    games = cache.get("games")
+    asset_ids = reservation.get("asset_ids")
+    if not isinstance(games, dict) or not isinstance(asset_ids, list) or not asset_ids:
+        return None
+    consumed_ids = [str(value) for value in asset_ids]
+    if (
+        any(not value.isascii() or not value.isdigit() for value in consumed_ids)
+        or len(set(consumed_ids)) != len(consumed_ids)
+    ):
+        return None
+
+    for cards in games.values():
+        if not isinstance(cards, dict):
+            return None
+        if any(not isinstance(values, list) for values in cards.values()):
+            return None
+
+    consumed = copy.deepcopy(cache)
+    consumed_games = consumed["games"]
+    consumed_set = set(consumed_ids)
+    for cards in consumed_games.values():
+        for card_name, values in cards.items():
+            cards[card_name] = [value for value in values if str(value) not in consumed_set]
+    consumed["total_cards"] = sum(
+        len(values)
+        for cards in consumed_games.values()
+        for values in cards.values()
+    )
+    return consumed
+
+
 STEAM_TRADE_URL_RE = re.compile(
     r"https?://steamcommunity\.com/tradeoffer/new/\?[^\s<>\"'\\]+",
     re.IGNORECASE,
@@ -166,13 +298,18 @@ def extract_steam_trade_url(text: str) -> str | None:
     for candidate in candidates:
         candidate = candidate.rstrip(".,;:!?)]}\"'")
         parsed = urlparse(candidate)
-        query = parse_qs(parsed.query)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        partners = query.get("partner", [])
+        tokens = query.get("token", [])
         if (
             parsed.scheme == "https"
             and parsed.hostname == "steamcommunity.com"
             and parsed.path.rstrip("/") == "/tradeoffer/new"
-            and query.get("partner", [""])[0].isdigit()
-            and query.get("token", [""])[0]
+            and len(partners) == 1
+            and partners[0].isascii()
+            and partners[0].isdigit()
+            and len(tokens) == 1
+            and tokens[0]
         ):
             normalized.append(candidate)
     unique = list(dict.fromkeys(normalized))
@@ -511,15 +648,19 @@ def download_text_attachment(session, attachment_url: str,
                             max_bytes: int = _MAX_TEXT_ATTACHMENT_BYTES) -> str:
     """Download one small, trusted FunPay text attachment and decode it safely.
 
-    Redirects outside FunPay, HTML/login pages, oversized files and binary data
-    are rejected before a trade URL can be extracted from the content.
+    Redirect responses, HTML/login pages, oversized files and binary data are
+    rejected before a trade URL can be extracted from the content.
     """
     if not _is_trusted_funpay_url(attachment_url):
         raise ValueError("Ссылка на вложение находится вне домена FunPay.")
 
-    response = session.get(attachment_url, timeout=10, stream=True)
+    response = session.get(
+        attachment_url, timeout=10, stream=True, allow_redirects=False
+    )
     try:
         response.raise_for_status()
+        if 300 <= getattr(response, "status_code", 0) < 400:
+            raise ValueError("FunPay перенаправил скачивание; переходы по редиректу запрещены.")
         final_url = getattr(response, "url", attachment_url) or attachment_url
         if not _is_trusted_funpay_url(final_url):
             raise ValueError("FunPay перенаправил скачивание на недоверенный домен.")
@@ -644,36 +785,216 @@ def decode_text_attachment(data: bytes, max_bytes: int = _MAX_TEXT_ATTACHMENT_BY
     raise ValueError("Не удалось прочитать файл как обычный текст UTF-8/UTF-16/Windows-1251.") from last_error
 
 
+def collect_consumed_asset_ids(orders: dict, ledger_asset_ids=()) -> list[str] | None:
+    """Merge and validate durable sold-asset tombstones before ledger archival."""
+    if not isinstance(orders, dict) or not isinstance(ledger_asset_ids, (list, tuple)):
+        return None
+    merged = []
+    sources = [ledger_asset_ids]
+    for record in orders.values():
+        if not isinstance(record, dict):
+            return None
+        if "consumed_asset_ids" in record:
+            sources.append(record["consumed_asset_ids"])
+    for values in sources:
+        if (
+            not isinstance(values, (list, tuple))
+            or any(not str(value).isascii() or not str(value).isdigit() for value in values)
+            or len({str(value) for value in values}) != len(values)
+        ):
+            return None
+        for value in values:
+            normalized = str(value)
+            if normalized not in merged:
+                merged.append(normalized)
+    return sorted(merged)
+
+
+def collect_consumed_asset_ids_by_steamid(orders: dict, ledger_by_owner=None) -> dict[str, list[str]] | None:
+    """Merge sold-asset tombstones by validated Steam account ownership."""
+    from services.steam_offer_service import STEAM_ID64_BASE, normalize_steam_account_id
+
+    if not isinstance(orders, dict) or (ledger_by_owner is not None and not isinstance(ledger_by_owner, dict)):
+        return None
+    merged: dict[str, set[str]] = {}
+
+    def add(owner_value, values):
+        try:
+            owner = normalize_steam_account_id(owner_value)
+        except (TypeError, ValueError):
+            return False
+        if not owner or not isinstance(values, (list, tuple)) or not values:
+            return False
+        normalized = [str(value) for value in values]
+        if (
+            any(not value.isascii() or not value.isdigit() for value in normalized)
+            or len(set(normalized)) != len(normalized)
+        ):
+            return False
+        canonical_owner = str(STEAM_ID64_BASE + int(owner))
+        merged.setdefault(canonical_owner, set()).update(normalized)
+        return True
+
+    for owner, values in (ledger_by_owner or {}).items():
+        if not add(owner, values):
+            return None
+    for record in orders.values():
+        if not isinstance(record, dict):
+            return None
+        values = record.get("consumed_asset_ids", [])
+        if not isinstance(values, (list, tuple)):
+            return None
+        if values and not add(record.get("consumed_steamid64"), values):
+            return None
+    return {owner: sorted(values) for owner, values in sorted(merged.items())}
+
+
 def filter_reserved_assets(cache_data: dict, orders: dict | None = None,
-                          vouchers: dict | None = None) -> dict:
+                          vouchers: dict | None = None, consumed_asset_ids=()) -> dict:
     """Return a stock cache with assets belonging to pending/uncertain offers removed."""
     if not isinstance(cache_data, dict):
         return {}
-    orders = orders if isinstance(orders, dict) else {}
-    vouchers = vouchers if isinstance(vouchers, dict) else {}
 
-    reserved_ids = set()
+    def cache_with_no_available_assets():
+        filtered = dict(cache_data)
+        games = cache_data.get("games", {})
+        filtered["games"] = {
+            game_name: {card_name: [] for card_name in cards}
+            for game_name, cards in games.items()
+            if isinstance(cards, dict)
+        } if isinstance(games, dict) else {}
+        filtered["total_cards"] = 0
+        return filtered
+
+    if orders is not None and not isinstance(orders, (dict, list, tuple)):
+        return cache_with_no_available_assets()
+    if vouchers is not None and not isinstance(vouchers, dict):
+        return cache_with_no_available_assets()
+    if isinstance(orders, (list, tuple)):
+        orders = {str(index): record for index, record in enumerate(orders)}
+    orders = orders or {}
+    vouchers = vouchers or {}
+
+    games = cache_data.get("games")
+    if not isinstance(games, dict):
+        return cache_with_no_available_assets()
+    seen_cache_asset_ids = set()
+    for cards in games.values():
+        if not isinstance(cards, dict):
+            return cache_with_no_available_assets()
+        for asset_ids in cards.values():
+            if not isinstance(asset_ids, list):
+                return cache_with_no_available_assets()
+            for asset_id in asset_ids:
+                normalized_id = str(asset_id)
+                if (
+                    not normalized_id.isascii()
+                    or not normalized_id.isdigit()
+                    or normalized_id in seen_cache_asset_ids
+                ):
+                    return cache_with_no_available_assets()
+                seen_cache_asset_ids.add(normalized_id)
+
+    if (
+        not isinstance(consumed_asset_ids, (list, tuple))
+        or any(not str(asset_id).isascii() or not str(asset_id).isdigit() for asset_id in consumed_asset_ids)
+        or len({str(asset_id) for asset_id in consumed_asset_ids}) != len(consumed_asset_ids)
+    ):
+        return cache_with_no_available_assets()
+    reserved_ids = {str(asset_id) for asset_id in consumed_asset_ids}
+    known_order_states = {
+        "new", "awaiting_input", "input_received", "reserved", "review",
+        "retry_required", "sending", "delivery_uncertain", "offer_sent",
+        "offer_pending_confirmation", "completion_review", "refund_review",
+        "completed", "delivered", "cancelled", "refunded", "refunded_cancelled",
+    }
+    reservation_required_states = {
+        "reserved", "sending", "delivery_uncertain", "offer_sent",
+        "offer_pending_confirmation", "completion_review", "refund_review",
+    }
     for record in orders.values():
-        if not isinstance(record, dict) or record.get("status") == "cancelled":
-            continue
+        if not isinstance(record, dict):
+            return cache_with_no_available_assets()
+        status = record.get("status")
+        if not isinstance(status, str) or status not in known_order_states:
+            return cache_with_no_available_assets()
+        if "consumed_asset_ids" in record:
+            consumed_ids = record.get("consumed_asset_ids")
+            if (
+                not isinstance(consumed_ids, list)
+                or any(not str(asset_id).isascii() or not str(asset_id).isdigit() for asset_id in consumed_ids)
+                or len({str(asset_id) for asset_id in consumed_ids}) != len(consumed_ids)
+            ):
+                return cache_with_no_available_assets()
+            reserved_ids.update(str(asset_id) for asset_id in consumed_ids)
         reservation = record.get("reservation")
-        if isinstance(reservation, dict):
-            reserved_ids.update(
-                str(asset_id) for asset_id in reservation.get("asset_ids", [])
-                if str(asset_id)
+        if reservation is None:
+            recipient_review_without_reservation = (
+                status == "review"
+                and record.get("manual_review_reason") in {"wrong_recipient", "recipient_unverified"}
             )
+            if status in reservation_required_states or recipient_review_without_reservation:
+                return cache_with_no_available_assets()
+            continue
+        if not isinstance(reservation, dict):
+            return cache_with_no_available_assets()
+        asset_ids = reservation.get("asset_ids")
+        if (
+            not isinstance(asset_ids, list)
+            or not asset_ids
+            or any(not str(asset_id).isascii() or not str(asset_id).isdigit() for asset_id in asset_ids)
+            or len({str(asset_id) for asset_id in asset_ids}) != len(asset_ids)
+        ):
+            return cache_with_no_available_assets()
+        normalized_ids = {str(asset_id) for asset_id in asset_ids}
+        if normalized_ids & reserved_ids:
+            return cache_with_no_available_assets()
+        reserved_ids.update(normalized_ids)
 
-    reserved_voucher_states = {"sending", "uncertain", "sent", "created_unconfirmed"}
+    reserved_voucher_states = {
+        "sending", "uncertain", "recipient_unverified", "sent", "created_unconfirmed"
+    }
+    known_voucher_states = reserved_voucher_states | {"failed"}
     for voucher in vouchers.values():
         if not isinstance(voucher, dict):
-            continue
-        if voucher.get("delivery_state") in reserved_voucher_states or (
-            voucher.get("used") and voucher.get("trade_offer_id")
+            return cache_with_no_available_assets()
+        state = voucher.get("delivery_state")
+        if state is not None and state != "" and (
+            not isinstance(state, str) or state not in known_voucher_states
         ):
-            reserved_ids.update(
-                str(asset_id) for asset_id in voucher.get("reserved_asset_ids", [])
-                if str(asset_id)
-            )
+            return cache_with_no_available_assets()
+        used = voucher.get("used", False)
+        if not isinstance(used, bool):
+            return cache_with_no_available_assets()
+        has_offer_id = "trade_offer_id" in voucher
+        offer_id = voucher.get("trade_offer_id")
+        if has_offer_id and (
+            isinstance(offer_id, bool)
+            or not isinstance(offer_id, (str, int))
+            or not str(offer_id).strip()
+        ):
+            return cache_with_no_available_assets()
+        has_reservation = "reserved_asset_ids" in voucher
+        should_reserve = (
+            state in reserved_voucher_states
+            or used
+            or has_offer_id
+            or has_reservation
+        )
+        if not should_reserve:
+            continue
+        asset_ids = voucher.get("reserved_asset_ids")
+        if (
+            not isinstance(asset_ids, list)
+            or not asset_ids
+            or any(not str(asset_id).isascii() or not str(asset_id).isdigit() for asset_id in asset_ids)
+            or len({str(asset_id) for asset_id in asset_ids}) != len(asset_ids)
+        ):
+            return cache_with_no_available_assets()
+        normalized_ids = {str(asset_id) for asset_id in asset_ids}
+        if normalized_ids & reserved_ids:
+            return cache_with_no_available_assets()
+        reserved_ids.update(normalized_ids)
 
     filtered = dict(cache_data)
     filtered_games = {}
@@ -703,6 +1024,10 @@ def voucher_redemption_block_reason(voucher: dict) -> str | None:
     if not isinstance(voucher, dict):
         return "Запись кода повреждена; автоматическая выдача небезопасна."
     state = str(voucher.get("delivery_state") or "").lower()
+    if state == "recipient_unverified":
+        return (
+            "Получатель Steam не подтверждён независимо. Выдача заблокирована; резерв требует ручной проверки."
+        )
     if voucher.get("trade_offer_id") or state in {
         "sending", "uncertain", "sent", "created_unconfirmed"
     }:
@@ -740,7 +1065,10 @@ def funpay_cold_start_blockers(orders: dict) -> list[tuple[str, str]]:
             blockers.append((str(key), "invalid_record"))
             continue
         status = str(record.get("status", "unknown"))
-        if status not in {"completed", "cancelled", "refunded"} or record.get("reservation"):
+        has_reservation = "reservation" in record
+        if status not in {
+            "completed", "delivered", "cancelled", "refunded", "refunded_cancelled",
+        } or (has_reservation and record["reservation"] is not None):
             blockers.append((str(key), status))
     return blockers
 
@@ -751,10 +1079,18 @@ def inventory_cache_freshness_error(cache_data: dict, now: float | None = None,
     if not isinstance(cache_data, dict):
         return "Кэш склада повреждён. Обнови кэш склада перед выдачей."
     updated_at = cache_data.get("updated_at")
-    if not isinstance(updated_at, (int, float)) or isinstance(updated_at, bool) or updated_at <= 0:
+    if not isinstance(updated_at, (int, float)) or isinstance(updated_at, bool):
         return "У кэша склада нет достоверного времени обновления. Нажми «🔄 Обновить кэш склада»."
-    current_time = time.time() if now is None else float(now)
-    age = current_time - float(updated_at)
+    try:
+        updated_at_value = float(updated_at)
+        current_time = float(time.time() if now is None else now)
+    except (OverflowError, TypeError, ValueError):
+        return "У кэша склада нет достоверного времени обновления. Нажми «🔄 Обновить кэш склада»."
+    if not math.isfinite(updated_at_value) or updated_at_value <= 0:
+        return "У кэша склада нет достоверного времени обновления. Нажми «🔄 Обновить кэш склада»."
+    if not math.isfinite(current_time):
+        return "Текущее время не подтверждено; обнови кэш склада перед выдачей."
+    age = current_time - updated_at_value
     if age < -300:
         return "Время кэша склада выглядит некорректным. Обнови кэш склада перед выдачей."
     if age > max_age_seconds:
@@ -834,21 +1170,71 @@ def message_signature(sender_name: str, preview: str) -> str:
     return hashlib.sha256(source).hexdigest()
 
 def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
-                     sets_per_item: int, quantity: int) -> tuple[dict, bool]:
+                     sets_per_item: int, quantity: int | None) -> tuple[dict, bool]:
     """Create exactly one record for a payment notification.
 
     Returns ``(record, created)``. A repeated FunPay notification reuses the
     existing record and can never create a second inventory reservation.
     """
+    if isinstance(sets_per_item, bool) or not isinstance(sets_per_item, int) or sets_per_item not in {1, 5}:
+        raise ValueError("Unsupported FunPay set size.")
+    if quantity is not None and (
+        isinstance(quantity, bool)
+        or not isinstance(quantity, int)
+        or not 1 <= quantity <= 999_999_999
+    ):
+        raise ValueError("Unsupported FunPay order quantity.")
+    unsupported_quantity = quantity is None or quantity > 100
+    expected_sets_total = sets_per_item * quantity if quantity is not None else None
+
+    order_number = extract_order_number(text)
     key = payment_key(node_id, text)
     existing = orders.get(key)
     if isinstance(existing, dict):
+        stored_sets_total = existing.get("sets_total")
+        stored_quantity = existing.get("quantity")
+        quantity_matches = (
+            stored_quantity is None and stored_sets_total is None
+            if quantity is None
+            else (
+                isinstance(stored_quantity, int)
+                and not isinstance(stored_quantity, bool)
+                and stored_quantity == quantity
+                and isinstance(stored_sets_total, int)
+                and not isinstance(stored_sets_total, bool)
+                and stored_sets_total == expected_sets_total
+            )
+        )
+        if (
+            isinstance(existing.get("sets_per_item"), bool)
+            or not isinstance(existing.get("sets_per_item"), int)
+            or existing.get("sets_per_item") != sets_per_item
+            or not quantity_matches
+        ):
+            existing["payment_terms_mismatch"] = True
+            if (
+                existing.get("status") in {
+                    "awaiting_input", "input_received", "reserved", "review", "retry_required"
+                }
+                and not existing.get("steam_trade_offer_id")
+            ):
+                existing["status"] = "review"
+                if not existing.get("manual_review_reason"):
+                    existing["manual_review_reason"] = "payment_terms_mismatch"
+            note = "Условия повторного уведомления FunPay расходятся с записью заказа; требуется ручная сверка."
+            notes = existing.setdefault("notes", [])
+            if isinstance(notes, list) and note not in notes:
+                notes.append(note)
+            existing["updated_at"] = int(time.time())
+            return existing, False
         # The order number is the stable FunPay identity. If FunPay exposes the
         # same still-unfulfilled payment under a new chat node, follow that
         # authenticated system event so the buyer's subsequent trade URL can match.
         if (
             existing.get("status") in {"awaiting_input", "input_received", "reserved", "review", "retry_required"}
             and not existing.get("steam_trade_offer_id")
+            and not existing.get("manual_review_reason")
+            and not existing.get("payment_terms_mismatch")
             and str(existing.get("node_id")) != str(node_id)
         ):
             existing["node_id"] = str(node_id)
@@ -859,13 +1245,13 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
     now = int(time.time())
     record = {
         "key": key,
-        "funpay_order_number": extract_order_number(text),
+        "funpay_order_number": order_number,
         "node_id": str(node_id),
         "buyer": buyer,
         "sets_per_item": int(sets_per_item),
-        "quantity": int(quantity),
-        "sets_total": int(sets_per_item) * int(quantity),
-        "status": "awaiting_input",
+        "quantity": quantity,
+        "sets_total": expected_sets_total,
+        "status": "awaiting_input" if order_number and not unsupported_quantity else "review",
         "reservation": None,
         "input_kind": None,
         "input_received_at": None,
@@ -873,6 +1259,16 @@ def register_payment(orders: dict, *, node_id: str, buyer: str, text: str,
         "created_at": now,
         "notes": [],
     }
+    if not order_number:
+        record["manual_review_reason"] = "missing_order_number"
+        record["notes"].append(
+            "Системное событие оплаты не содержит стабильный номер заказа FunPay; выдача и резервирование заблокированы."
+        )
+    elif unsupported_quantity:
+        record["manual_review_reason"] = "unsupported_quantity"
+        record["notes"].append(
+            "Количество товара не поддерживается автоматической выдачей; резерв не создавался, требуется ручная сверка."
+        )
     orders[key] = record
     return record, True
 
@@ -945,15 +1341,23 @@ def summarize_funpay_chat_diagnostics(timeline: dict, orders: dict, node_id: str
     input_summary = {
         "message_id": None,
         "has_trade_url": False,
+        "trade_partner_id": None,
         "has_text_attachment": False,
     }
     if isinstance(latest_buyer, dict):
         fragment = str(latest_buyer.get("html") or "")
         text = str(latest_buyer.get("text") or "")
+        trade_url = extract_steam_trade_url(text) or extract_steam_trade_url(fragment)
+        partner_values = (
+            parse_qs(urlparse(trade_url).query).get("partner", [])
+            if trade_url else []
+        )
         input_summary = {
             "message_id": latest_buyer.get("id"),
-            "has_trade_url": bool(
-                extract_steam_trade_url(text) or extract_steam_trade_url(fragment)
+            "has_trade_url": bool(trade_url),
+            "trade_partner_id": (
+                normalize_steam_account_id(partner_values[0])
+                if partner_values else None
             ),
             "has_text_attachment": bool(
                 extract_text_attachment_href(

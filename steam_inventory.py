@@ -10,6 +10,10 @@ class SteamInventoryPaginationError(RuntimeError):
 class SteamInventoryRateLimitError(RuntimeError):
     """Raised when Steam asks the client to slow down."""
 
+    def __init__(self, message: str, *, retry_after_seconds: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
 
 def collect_inventory_pages(
     fetch_page: Callable[[str | None], dict[str, Any]],
@@ -83,7 +87,13 @@ def collect_inventory_pages(
                 raise SteamInventoryPaginationError(
                     "В описании предмета Steam отсутствуют classid/instanceid."
                 )
-            descriptions[f"{class_id}_{instance_id}"] = description
+            description_key = f"{class_id}_{instance_id}"
+            previous_description = descriptions.get(description_key)
+            if previous_description is not None and previous_description != description:
+                raise SteamInventoryPaginationError(
+                    "Steam вернул разные описания для одного classid/instanceid; кэш не обновлён."
+                )
+            descriptions[description_key] = description
 
         has_more = page.get("more_items") in (1, True, "1")
         if not has_more:

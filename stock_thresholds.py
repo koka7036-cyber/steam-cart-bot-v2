@@ -12,6 +12,17 @@ from pathlib import Path
 import tempfile
 from typing import Any, Mapping
 
+_STOCK_THRESHOLD_CONFIG_MAX_BYTES = 1024 * 1024
+
+
+def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
 
 @dataclass(frozen=True)
 class StockThresholds:
@@ -60,6 +71,8 @@ def stock_thresholds_from_config(
     """
     if not isinstance(product_id, str) or not product_id.strip():
         raise ValueError("product_id must be a non-empty string")
+    if product_id != product_id.strip():
+        raise ValueError("product_id must not have surrounding whitespace")
 
     products = config.get("products", {})
     if not isinstance(products, Mapping):
@@ -93,10 +106,20 @@ def stock_thresholds_from_config(
 def load_stock_threshold_config(path: str | Path) -> Mapping[str, Any]:
     """Load explicit threshold config; missing/corrupt data fails closed."""
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        with Path(path).open("rb") as stream:
+            contents = stream.read(_STOCK_THRESHOLD_CONFIG_MAX_BYTES + 1)
     except FileNotFoundError:
         return {"products": {}}
-    except (OSError, json.JSONDecodeError) as exc:
+    except OSError as exc:
+        raise ValueError("stock threshold config is unavailable or corrupted") from exc
+    if len(contents) > _STOCK_THRESHOLD_CONFIG_MAX_BYTES:
+        raise ValueError("stock threshold config exceeds the supported size")
+    try:
+        raw = json.loads(
+            contents.decode("utf-8"),
+            object_pairs_hook=_json_object_without_duplicate_keys,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError("stock threshold config is unavailable or corrupted") from exc
     if not isinstance(raw, Mapping):
         raise ValueError("stock threshold config must be a mapping")
@@ -115,6 +138,8 @@ def set_stock_thresholds(
         raise ValueError("stock threshold config must be a mapping")
     if not isinstance(product_id, str) or not product_id.strip():
         raise ValueError("product_id must be a non-empty string")
+    if product_id != product_id.strip():
+        raise ValueError("product_id must not have surrounding whitespace")
     thresholds = StockThresholds(minimum_quantity, target_quantity, maximum_quantity)
     products = config.get("products", {})
     if not isinstance(products, Mapping):
@@ -135,6 +160,8 @@ def remove_stock_thresholds(config: Mapping[str, Any], product_id: str) -> dict[
         raise ValueError("stock threshold config must be a mapping")
     if not isinstance(product_id, str) or not product_id.strip():
         raise ValueError("product_id must be a non-empty string")
+    if product_id != product_id.strip():
+        raise ValueError("product_id must not have surrounding whitespace")
     products = config.get("products", {})
     if not isinstance(products, Mapping):
         raise ValueError("config.products must be a mapping")
@@ -155,13 +182,18 @@ def save_stock_threshold_config(path: str | Path, config: Mapping[str, Any]) -> 
         raise ValueError("config.products must be a mapping")
     for product_id in products:
         stock_thresholds_from_config(config, product_id)
+    try:
+        contents = json.dumps(dict(config), ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+    except (TypeError, ValueError) as exc:
+        raise ValueError("stock threshold config is not serializable") from exc
+    if len(contents) > _STOCK_THRESHOLD_CONFIG_MAX_BYTES:
+        raise ValueError("stock threshold config exceeds the supported size")
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(dict(config), stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, target)

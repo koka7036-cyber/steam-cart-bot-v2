@@ -9,6 +9,34 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from risk_control import КонтекстРиска, РежимРиска, РезультатРиска, РешениеРиска, оценить_риск
+from services.steam_offer_service import classify_recipient_match, normalize_steam_account_id
+
+
+def получатель_подтверждён_для_предпросмотра(заказ: dict, partner_id: object) -> bool:
+    """Require an independent admin attestation and a matching latest trade URL partner."""
+    if not isinstance(заказ, dict) or заказ.get("payment_terms_mismatch"):
+        return False
+    if заказ.get("manual_review_reason"):
+        return False
+    evidence = заказ.get("expected_recipient_verification")
+    if not isinstance(evidence, dict) or evidence.get("source") != "admin_independent_attestation":
+        return False
+    verified_by = evidence.get("verified_by")
+    verified_at = evidence.get("verified_at")
+    if (
+        isinstance(verified_by, bool) or not isinstance(verified_by, int) or verified_by <= 0
+        or isinstance(verified_at, bool) or not isinstance(verified_at, int) or verified_at <= 0
+    ):
+        return False
+    expected_id = normalize_steam_account_id(заказ.get("expected_steam_partner_id"))
+    actual_id = normalize_steam_account_id(partner_id)
+    attested_id = normalize_steam_account_id(evidence.get("expected_partner_id"))
+    return bool(
+        expected_id
+        and expected_id == attested_id
+        and actual_id
+        and classify_recipient_match(expected_id, actual_id) == "same_profile"
+    )
 
 
 @dataclass(frozen=True)

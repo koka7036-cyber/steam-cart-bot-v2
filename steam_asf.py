@@ -4,8 +4,10 @@ ASF остаётся отдельным внешним компонентом. �
 от бизнес-логики бота и не выполняет реальные торговые операции сам по себе.
 """
 
+import ipaddress
 import os
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
@@ -15,10 +17,37 @@ import requests
 ТАЙМАУТ_IPC_ASF = 15
 
 
+def _адрес_ipc_asf_безопасен(адрес: str) -> bool:
+    if not isinstance(адрес, str) or any(ord(char) < 32 for char in адрес):
+        return False
+    try:
+        parsed = urlsplit(адрес)
+        hostname = parsed.hostname
+        if (
+            not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+        ):
+            return False
+        if parsed.scheme.lower() == "https":
+            return True
+        if parsed.scheme.lower() != "http":
+            return False
+        hostname = hostname.rstrip(".").lower()
+        if hostname == "localhost":
+            return True
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
 def выполнить_команду_asf(команда: str) -> tuple[bool, str]:
     """Отправить команду ASF через локальный IPC и вернуть нормализованный результат."""
     if not isinstance(команда, str) or not команда.strip():
         return False, "Команда ASF не задана."
+    if not _адрес_ipc_asf_безопасен(АДРЕС_IPC_ASF):
+        return False, "Удалённый ASF IPC требует HTTPS."
 
     заголовки: dict[str, str] = {}
     if ПАРОЛЬ_IPC_ASF:
@@ -60,21 +89,30 @@ def проверить_доступность_asf() -> tuple[bool, str]:
 
 def получить_статус_бота_asf(имя_бота: str) -> tuple[bool, str]:
     """Read-only status for one ASF bot; reject command-injection characters."""
-    имя = str(имя_бота or "").strip()
-    if not имя or any(char.isspace() or char in "\r\n;|&<>" for char in имя):
+    имя = _нормализовать_имя_бота_asf(имя_бота)
+    if имя is None:
         return False, "Некорректное имя бота ASF."
     return выполнить_команду_asf(f"status {имя}")
 
 
+def _нормализовать_имя_бота_asf(имя_бота: str) -> str | None:
+    имя = str(имя_бота or "").strip()
+    if not имя or any(char.isspace() or char in "\r\n;|&<>" for char in имя):
+        return None
+    return имя
+
+
 def получить_код_2фа_asf(имя_бота: str) -> tuple[bool, str]:
     """Получить текущий код Steam Guard через ASF."""
-    if not имя_бота.strip():
-        return False, "Не задано имя бота ASF."
-    return выполнить_команду_asf(f"2fa {имя_бота.strip()}")
+    имя = _нормализовать_имя_бота_asf(имя_бота)
+    if имя is None:
+        return False, "Некорректное имя бота ASF."
+    return выполнить_команду_asf(f"2fa {имя}")
 
 
 def подтвердить_2фа_asf(имя_бота: str) -> tuple[bool, str]:
     """Подтвердить ожидающее Steam Guard действие через ASF."""
-    if not имя_бота.strip():
-        return False, "Не задано имя бота ASF."
-    return выполнить_команду_asf(f"2faok {имя_бота.strip()}")
+    имя = _нормализовать_имя_бота_asf(имя_бота)
+    if имя is None:
+        return False, "Некорректное имя бота ASF."
+    return выполнить_команду_asf(f"2faok {имя}")

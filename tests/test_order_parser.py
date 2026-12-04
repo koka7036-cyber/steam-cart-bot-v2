@@ -34,10 +34,19 @@ def test_only_explicit_payment_confirmation_is_accepted():
     assert is_paid_order_notification("Buyer Alex paid for order")
     assert not is_paid_order_notification("Покупатель Иван создал заказ")
     assert not is_paid_order_notification("Оплата не прошла")
+    assert not is_paid_order_notification("Переведите товар покупателю: 5 сетов Steam")
 
 
-def test_quantity_is_capped_to_supported_limit():
-    assert detect_order_sets_and_quantity("SET1 quantity: 999") == (1, 100)
+def test_quantity_over_supported_limit_is_preserved_for_manual_review():
+    assert detect_order_sets_and_quantity("SET1 quantity: 999") == (1, 999)
+    assert detect_order_sets_and_quantity("SET5 quantity: 1000") == (5, 1000)
+
+
+def test_zero_or_unbounded_quantity_is_not_guessed_as_one():
+    assert detect_order_sets_and_quantity("SET1 quantity: 0") == (1, None)
+    assert detect_order_sets_and_quantity("SET1 quantity: 1000000000") == (1, None)
+    assert detect_order_sets_and_quantity("SET1 quantity: 1,000") == (1, None)
+    assert detect_order_sets_and_quantity("SET1 quantity: 1 000") == (1, None)
 
 
 def test_funpay_completion_requires_authenticated_order_confirmation():

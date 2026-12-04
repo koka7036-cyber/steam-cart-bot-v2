@@ -20,7 +20,7 @@ def _message(admin_id=42):
 
 def test_remove_reports_save_failure_without_losing_catalog(monkeypatch, tmp_path):
     products_file = tmp_path / "products.json"
-    save_catalog(products_file, [Product("p1", "cards", "Card set", "local", "s1", Decimal("5"), Decimal("9"), "RUB", 1, "manual", "low")])
+    save_catalog(products_file, [Product("p1", "cards", "Card set", "local", "s1", Decimal("5"), Decimal("9"), "RUB", 0, "manual", "low")])
     monkeypatch.setattr(bot, "PRODUCTS_FILE", str(products_file))
     monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default)
     outputs = []
@@ -38,3 +38,19 @@ def test_remove_is_admin_only(monkeypatch, tmp_path):
     monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))
     bot.catalog_remove_cmd(_message(admin_id=99))
     assert outputs == []
+
+
+def test_remove_refuses_product_with_available_quantity(monkeypatch, tmp_path):
+    products_file = tmp_path / "products.json"
+    product = Product("p1", "cards", "Card set", "local", "s1", Decimal("5"), Decimal("9"), "RUB", 2, "manual", "low")
+    save_catalog(products_file, [product])
+    monkeypatch.setattr(bot, "PRODUCTS_FILE", str(products_file))
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default)
+    monkeypatch.setattr(bot, "save_catalog", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("catalog must not be written")))
+    outputs = []
+    monkeypatch.setattr(bot.bot, "send_message", lambda _chat_id, text, *args, **kwargs: outputs.append(str(text)))
+
+    bot.catalog_remove_cmd(_message())
+
+    assert load_catalog(products_file) == (product,)
+    assert outputs and "количество в 0" in outputs[-1]

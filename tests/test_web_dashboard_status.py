@@ -1,0 +1,1126 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+from decimal import Decimal
+
+import pytest
+
+from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
+from product_model import Product
+from services.sqlite_trading_read_model import СводкаСкладаЯдра
+from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
+from web_dashboard import (
+    _допустимое_десятичное_значение,
+    создать_сервер,
+    запустить_если_включена,
+)
+
+
+ТОКЕН = "8f44ec25b90c42d88dc0f9aa2a6d7f01"
+
+
+@pytest.mark.parametrize("value", ["0", "12", "0.25", "9" * 64])
+def test_pricing_decimal_validator_accepts_bounded_ascii_decimal(value):
+    assert _допустимое_десятичное_значение(value) is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", ".1", "1.", "1.2.3", "-1", "1e3", "١", "9" * 65, "9" * 63 + "x"],
+)
+def test_pricing_decimal_validator_rejects_non_decimal_and_unbounded_values(value):
+    assert _допустимое_десятичное_значение(value) is False
+
+
+@pytest.fixture
+def web_server():
+    snapshot = собрать_снимок([
+        КомпонентСостояния("FunPay", Состояние.ОК),
+        КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО),
+        КомпонентСостояния("поставщик", Состояние.ОШИБКА, ошибка="секретная внутренняя причина"),
+        КомпонентСостояния("Резервная копия", Состояние.ПРЕДУПРЕЖДЕНИЕ,
+                           подробности="Последний файл: 2026-12-03 00:00 UTC; содержимое не проверено."),
+    ], очередь=2, ошибки=1, доступные_сеты=4, записи_заказов_funpay=7,
+        сводка_склада_ядра=СводкаСкладаЯдра(доступно=3, зарезервировано=2, использовано=1, ручная_проверка=0))
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_status_endpoint_requires_bearer_token(web_server):
+    for authorization in (None, "Bearer invalid-token-value-that-is-not-correct"):
+        headers = {} if authorization is None else {"Authorization": authorization}
+        request = urllib.request.Request(f"{web_server}/api/status", headers=headers)
+
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+
+        assert error.value.code == 401
+        assert "секретная внутренняя причина" not in error.value.read().decode("utf-8")
+
+
+def test_status_endpoint_rejects_token_in_url_and_untrusted_host(web_server):
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(f"{web_server}/api/status?token={ТОКЕН}", timeout=2)
+    assert error.value.code == 401
+
+    request = urllib.request.Request(web_server, headers={"Host": "example.invalid:8765"})
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+    assert error.value.code == 421
+
+    actual_port = int(web_server.rsplit(":", 1)[1])
+    request = urllib.request.Request(web_server, headers={"Host": f"localhost:{actual_port + 1}"})
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+    assert error.value.code == 421
+
+
+def test_status_endpoint_returns_shared_snapshot_without_error_details(web_server):
+    request = urllib.request.Request(
+        f"{web_server}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+
+    with urllib.request.urlopen(request, timeout=2) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+        headers = response.headers
+
+    assert payload["состояние"] == "ошибка"
+    assert payload["очередь"] == 2
+    assert payload["доступные_сеты"] == 4
+    assert payload["записи_заказов_funpay"] == 7
+    assert payload["сводка_склада_ядра"] == {
+        "доступно": 3,
+        "зарезервировано": 2,
+        "использовано": 1,
+        "ручная_проверка": 0,
+    }
+    assert [item["имя"] for item in payload["компоненты"]] == [
+        "FunPay", "склад", "поставщик", "Резервная копия",
+    ]
+    backup_component = payload["компоненты"][-1]
+    assert backup_component["подробности"].endswith("содержимое не проверено.")
+    assert "секретная внутренняя причина" not in json.dumps(payload, ensure_ascii=False)
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Access-Control-Allow-Origin"] is None
+
+
+def test_status_endpoint_serializes_supplier_api_observation():
+    snapshot = собрать_снимок([
+        КомпонентСостояния(
+            "API поставщиков",
+            Состояние.ПРЕДУПРЕЖДЕНИЕ,
+            задержка_мс=71,
+            подробности="Последнее наблюдение устарело; новых запросов не было.",
+        ),
+    ])
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["компоненты"] == [{
+        "имя": "API поставщиков",
+        "состояние": "предупреждение",
+        "задержка_мс": 71,
+        "подробности": "Последнее наблюдение устарело; новых запросов не было.",
+    }]
+
+
+def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
+    with urllib.request.urlopen(web_server, timeout=2) as response:
+        page = response.read().decode("utf-8")
+
+    with urllib.request.urlopen(f"{web_server}/app.js", timeout=2) as response:
+        script = response.read().decode("utf-8")
+
+    assert "Состояние магазина" in page
+    assert 'src="/app.js"' in page
+    assert "https://" not in page
+    assert "fetch('/api/status'" in script
+    assert "textContent" in script
+    assert "не подтверждено" in script
+    assert "Доступные полные Steam-сеты" in page
+    assert "Локальный склад торгового ядра" in page
+    assert "сводка_склада_ядра" in script
+    assert "component.подробности" in script
+    assert "details.textContent" in script
+    assert "Записи в журнале заказов FunPay" in page
+    assert "Подключаемые модули" in page
+    assert "Установленные модули" in page
+    assert "установленные_модули" in script
+    assert "код не запускается" in script
+    assert "Сравнение цен и наличия в режиме DRY RUN" in page
+    assert "fetch('/api/suppliers/compare'" in script
+    assert "comparison.textContent = data.текст" in script
+    assert "Снимки заказов торгового ядра" in page
+    assert 'id="фильтр-площадки-заказов"' in page
+    assert 'id="фильтр-состояния-заказов"' in page
+    assert "fetch(`/api/orders?${params}`" in script
+    assert "ordersBody.replaceChildren()" in script
+    assert "cell.textContent = value" in script
+    assert "Ожидает оплаты" in script
+    assert "Результат выдачи не подтверждён" in script
+    assert "Каталог товаров" in page
+    assert 'id="строки-каталога"' in page
+    assert "fetch(`/api/catalog?${params}`" in script
+    assert "catalogBody.replaceChildren()" in script
+    assert "catalogCell.textContent = value" in script
+    assert "Кол-во в каталоге" in page
+    assert "Финансы" in page
+    assert 'id="загрузить-финансы"' in page
+    assert "fetch('/api/finance'" in script
+    assert "financeCell.textContent = value" in script
+    assert "Рыночные снимки" in page
+    assert 'id="показать-рынок"' in page
+    assert "fetch(`/api/market?${params}`" in script
+    assert "Только сохранённые локальные снимки" in page
+    assert "item.textContent = `${plugin.название}" in script
+    assert "Предпросмотр цены — DRY RUN" in page
+    assert 'id="рассчитать-цену"' in page
+    assert 'id="предел-изменения"' in page
+    assert "fetch(`/api/pricing-preview?${params}`" in script
+    assert "max_change: maxChange" in script
+    assert "pricingCell.textContent = value" in script
+    assert "innerHTML" not in script
+
+
+def test_dashboard_api_shows_read_only_plugin_catalog():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    manifests = ({
+        "название": "catalog",
+        "версия": "1.0.0",
+        "автор_источник": "test",
+        "контрольная_сумма": "a" * 64,
+        "совместимая_версия_проекта": ">=2.0",
+        "права": ["catalog.read"],
+    },)
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_манифестов=lambda: manifests,
+        поставщик_установленных_модулей=lambda: {
+            "доступность": "доступна",
+            "модули": ({"название": "catalog", "версия": "1.0.0", "включён": True,
+                        "код_исполняется": False, "целостность": "проверена"},),
+            "скрыто": 0,
+        },
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["модули"]["доступность"] == "доступна"
+    assert payload["модули"]["манифесты"][0]["название"] == "catalog"
+    assert payload["модули"]["манифесты"][0]["статус"] == "только манифест"
+    assert payload["установленные_модули"]["модули"][0]["включён"] is True
+    assert payload["установленные_модули"]["модули"][0]["код_исполняется"] is False
+
+
+def test_supplier_comparison_endpoint_is_authenticated_and_returns_plain_text():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_сравнения=lambda: "📦 <b>Сравнение</b>\nПоставщик: &lt;fake&gt;",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/suppliers/compare"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["текст"] == "📦 Сравнение\nПоставщик: <fake>"
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_market_endpoint_is_authenticated_bounded_and_exposes_only_saved_summaries():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    market = {
+        "лимит": 7,
+        "обрезано": False,
+        "товары": [{
+            "товар_id": "steam-set",
+            "название": "Набор карточек",
+            "цена_продажи": "999.00",
+            "валюта_продажи": "RUB",
+            "статус": "есть_снимок",
+            "минимальная_цена": "777.00",
+            "валюта_рынка": "RUB",
+            "предложений": 2,
+            "доступно": 4,
+            "позиция_цены": "выше минимума рынка",
+            "направление": "вверх",
+            "снимок_utc": "2026-12-03T00:00:00Z",
+        }],
+    }
+    calls = []
+
+    def market_provider(limit):
+        calls.append(limit)
+        return market
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_рынка=market_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/market?limit=7"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == market
+    assert calls == [7]
+    encoded = json.dumps(payload, ensure_ascii=False)
+    assert "seller_id" not in encoded
+    assert "offer_id" not in encoded
+    assert "живой" not in encoded.lower()
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])
+def test_market_endpoint_rejects_invalid_query_without_calling_provider(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_рынка=lambda *_args: calls.append(True) or {},
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/market?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_market_endpoint_fails_closed_on_unexpected_provider_fields():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_рынка=lambda _limit: {
+            "лимит": 1,
+            "обрезано": False,
+            "товары": [],
+            "сырой_продавец": "private-seller-id",
+        },
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/market",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "private-seller-id" not in body
+    assert "временно недоступны" in body
+
+
+def test_pricing_preview_endpoint_is_authenticated_and_returns_only_safe_dry_run_dto():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    preview = {
+        "лимит": 1,
+        "обрезано": False,
+        "режим": "safe",
+        "целевая_маржа": "0.2",
+        "комиссия_продажи": "0.1",
+        "комиссия_поставщика": "2",
+        "лимит_изменения_процентов": "100",
+        "товары": [{
+            "товар_id": "steam-set",
+            "название": "Набор карточек",
+            "валюта": "RUB",
+            "цена_сейчас": "60",
+            "себестоимость_сценария": "52",
+            "минимальная_цена": "74.28571428571428571428571429",
+            "минимум_рынка": None,
+            "валюта_рынка": None,
+            "предложенная_цена": "74.28571428571428571428571429",
+            "прибыль_после_комиссии": "14.85714285714285714285714286",
+            "изменение_процентов": "23.80952380952380952380952382",
+            "статус": "dry_run",
+            "причина": "Расчёт выполнен; изменение требует ручной проверки.",
+            "снимок_utc": None,
+        }],
+    }
+    calls = []
+
+    def provider(limit, mode, margin, sale_fee, supplier_fee, max_change):
+        calls.append((limit, mode, margin, sale_fee, supplier_fee, max_change))
+        return preview
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_предпросмотра_цен=provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/pricing-preview?mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=2&max_change=100&limit=1"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == preview
+    assert calls == [(1, "safe", Decimal("0.2"), Decimal("0.1"), Decimal("2"), Decimal("100"))]
+    assert "seller_id" not in json.dumps(payload)
+    assert "offer_id" not in json.dumps(payload)
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", [
+    "mode=aggressive&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=1&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.8&sale_fee=0.2&supplier_fee=0&max_change=100",
+    "mode=safe&margin=-0.1&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=1e1001&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=101",
+    "mode=safe&margin=0.2&sale_fee=0.1",
+    "mode=safe&margin=0.2&margin=0.3&sale_fee=0.1&supplier_fee=0&max_change=100",
+    "mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=100&unknown=x",
+])
+def test_pricing_preview_endpoint_rejects_invalid_scenario_without_calling_provider(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_предпросмотра_цен=lambda *_args: calls.append(True) or {},
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/pricing-preview?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_pricing_preview_endpoint_fails_closed_on_extra_provider_fields():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_предпросмотра_цен=lambda *_args: {
+            "сырой_ключ": "private-value",
+        },
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/pricing-preview?mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=0&max_change=100",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "private-value" not in body
+    assert "временно недоступен" in body
+
+
+def test_supplier_comparison_is_unavailable_without_provider_and_hides_provider_errors(web_server):
+    request = urllib.request.Request(
+        f"{web_server}/api/suppliers/compare",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+    assert error.value.code == 503
+    assert "Сравнение поставщиков временно недоступно" in error.value.read().decode("utf-8")
+
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+
+    def broken_provider():
+        raise RuntimeError("SUPPLIER_PRIVATE_SECRET")
+
+    server = создать_сервер(
+        lambda: snapshot, ТОКЕН, порт=0, поставщик_сравнения=broken_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "SUPPLIER_PRIVATE_SECRET" not in body
+
+
+def test_orders_endpoint_requires_auth_and_returns_bounded_core_read_model():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+
+    def orders_provider(limit, platform, state):
+        calls.append((limit, platform, state))
+        return (ЗаписьСнимкаЗаказа("Playerok", "deal-1", "steam-set", 2, "paid", 3),)
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_заказов=orders_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/orders?limit=8&platform=Playerok&state=paid"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "лимит": 8,
+        "заказы": [{
+            "площадка": "Playerok", "заказ_id": "deal-1", "товар_id": "steam-set",
+            "количество": 2, "состояние": "paid", "ревизия": 3,
+        }],
+    }
+    assert calls == [(8, "Playerok", "paid")]
+    assert "idempotency" not in json.dumps(payload).lower()
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", [
+    "limit=0", "limit=101", "limit=3&limit=4", "platform=Playerok&platform=FunPay",
+    "state=unknown", "extra=value", "limit=+1",
+])
+def test_orders_endpoint_rejects_ambiguous_or_invalid_filters_without_provider_call(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_заказов=lambda *args: calls.append(args) or (),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/orders?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_orders_endpoint_hides_unavailable_provider_errors(web_server):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+
+    def broken_provider(*_args):
+        raise RuntimeError("DATABASE_PATH=private")
+
+    server = создать_сервер(
+        lambda: snapshot, ТОКЕН, порт=0, поставщик_заказов=broken_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/orders",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "список заказов временно недоступен" in body.lower()
+    assert "DATABASE_PATH" not in body
+
+
+def test_catalog_endpoint_is_authenticated_bounded_and_exposes_only_public_product_fields():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    products = (
+        Product(
+            product_id="steam-set",
+            category="Steam",
+            name="Набор карточек",
+            source="private-supplier",
+            source_product_id="supplier-item-secret-id",
+            purchase_price=Decimal("777.77"),
+            sale_price=Decimal("999.00"),
+            currency="RUB",
+            quantity=4,
+            delivery_method="steam_trade",
+            risk_level="high",
+            funpay_lot_id="123456",
+            funpay_sets_per_item=1,
+            playerok_item_id="private-listing-id",
+            playerok_sets_per_item=1,
+        ),
+    )
+    calls = []
+
+    def catalog_provider():
+        calls.append(True)
+        return products
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_каталога=catalog_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/catalog?limit=7"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "лимит": 7,
+        "обрезано": False,
+        "товары": [{
+            "товар_id": "steam-set",
+            "категория": "Steam",
+            "название": "Набор карточек",
+            "цена_продажи": "999.00",
+            "валюта": "RUB",
+            "количество_каталога": 4,
+            "способ_выдачи": "steam_trade",
+        }],
+    }
+    assert calls == [True]
+    assert "777.77" not in json.dumps(payload)
+    assert "private-supplier" not in json.dumps(payload)
+    assert "supplier-item-secret-id" not in json.dumps(payload)
+    assert "123456" not in json.dumps(payload)
+    assert "private-listing-id" not in json.dumps(payload)
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])
+def test_catalog_endpoint_rejects_invalid_query_without_calling_provider(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_каталога=lambda *_args: calls.append(True) or (),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/catalog?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_catalog_endpoint_rejects_malformed_entries_even_beyond_requested_limit():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    product = Product(
+        product_id="valid",
+        category="Steam",
+        name="Товар",
+        source="supplier",
+        source_product_id="source-id",
+        purchase_price=Decimal("1.00"),
+        sale_price=Decimal("2.00"),
+        currency="RUB",
+        quantity=1,
+        delivery_method="key",
+        risk_level="low",
+    )
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_каталога=lambda: (product, object()),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/catalog?limit=1",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert body == "Каталог товаров временно недоступен"
+
+
+def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_records():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    records = (
+        {
+            "confirmed": True, "revenue": "100", "cost": "60", "commission": "10",
+            "currency": "RUB", "supplier": "Поставщик", "product": "Товар A",
+            "platform": "FunPay", "order_id": "private-order-id",
+        },
+        {
+            "confirmed": True, "revenue": "200", "cost": "100", "commission": "20",
+            "currency": "RUB", "supplier": "Поставщик", "product": "Товар A",
+            "platform": "FunPay", "transaction_id": "private-transaction-id",
+        },
+    )
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: records,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/finance"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "статус": "готово",
+        "заказов": 2,
+        "валюта": "RUB",
+        "выручка": "300",
+        "себестоимость": "160",
+        "комиссии": "30",
+        "прибыль": "110",
+        "маржа_процентов": "36.67",
+        "средний_чек": "150",
+        "группы": {
+            "товары": [{"название": "Товар A", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+            "площадки": [{"название": "FunPay", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+            "поставщики": [{"название": "Поставщик", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+        },
+        "группы_обрезаны": False,
+        "причина": None,
+    }
+    serialized = json.dumps(payload)
+    assert "private-order-id" not in serialized
+    assert "private-transaction-id" not in serialized
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [{"confirmed": True, "revenue": "100", "cost": "60", "commission": "10"}],
+        [
+            {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10", "currency": "RUB"},
+            {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10", "currency": "USD"},
+        ],
+        [{"confirmed": True, "revenue": "100", "cost": "60", "commission": "10", "currency": "RUB"},
+         {"confirmed": True, "revenue": "100"}],
+    ],
+)
+def test_finance_endpoint_hides_totals_when_currency_or_financial_values_are_ambiguous(records):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: records,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/finance",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["статус"] == "нужна_проверка"
+    assert payload["валюта"] is None
+    assert payload["выручка"] is None
+    assert payload["прибыль"] is None
+    assert payload["группы"] == {"товары": [], "площадки": [], "поставщики": []}
+    assert payload["причина"]
+
+
+def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: calls.append(True) or (),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/finance?unexpected=1",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+
+    def broken_manifest_provider():
+        raise ValueError("secret=must-not-be-shown")
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_манифестов=broken_manifest_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["состояние"] == "ок"
+    assert payload["модули"] == {
+        "доступность": "неизвестна",
+        "манифесты": [],
+        "скрыто": 0,
+    }
+    assert "must-not-be-shown" not in json.dumps(payload)
+
+
+def test_dashboard_keeps_status_when_installed_plugin_provider_fails():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_установленных_модулей=lambda: (_ for _ in ()).throw(
+            RuntimeError("PACKAGE_BYTES_SECRET")
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["состояние"] == "ок"
+    assert payload["установленные_модули"] == {
+        "доступность": "неизвестна", "модули": [], "скрыто": 0,
+    }
+    assert "PACKAGE_BYTES_SECRET" not in json.dumps(payload)
+
+
+def test_dashboard_rejects_mutating_http_methods(web_server):
+    request = urllib.request.Request(
+        f"{web_server}/api/status",
+        data=b"{}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+
+    assert error.value.code == 405
+    assert error.value.headers["Allow"] == "GET"
+
+
+def test_dashboard_configuration_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("DASHBOARD_ENABLED", raising=False)
+    monkeypatch.delenv("DASHBOARD_TOKEN", raising=False)
+
+    assert запустить_если_включена(lambda: собрать_снимок([])) is None
+
+
+def test_dashboard_enabled_configuration_requires_long_token_and_loopback(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_ENABLED", "1")
+    monkeypatch.setenv("DASHBOARD_TOKEN", "короткий")
+
+    with pytest.raises(ValueError, match="32"):
+        запустить_если_включена(lambda: собрать_снимок([]))
+
+    with pytest.raises(ValueError, match="127.0.0.1"):
+        создать_сервер(lambda: собрать_снимок([]), ТОКЕН, адрес="0.0.0.0")
+
+    with pytest.raises(ValueError, match="ASCII"):
+        создать_сервер(lambda: собрать_снимок([]), "я" * 32)
+
+
+def test_dashboard_returns_generic_unavailable_when_snapshot_provider_fails():
+    def provider():
+        raise RuntimeError("внутренний токен=не-должен-попасть-в-ответ")
+
+    server = создать_сервер(provider, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        response_body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "Состояние временно недоступно" in response_body
+    assert "внутренний токен" not in response_body
+
+
+def test_status_endpoint_serializes_unmeasured_counters_as_null():
+    snapshot = собрать_снимок(
+        [КомпонентСостояния("склад", Состояние.НЕИЗВЕСТНО)],
+    )
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["очередь"] is None
+    assert payload["ошибки"] is None
+
+
+def test_status_endpoint_serializes_measured_playerok_queue_breakdown():
+    queue = СводкаОчереди(готово=2, отложено=1, обрабатывается=3, ручная_проверка=4, завершено=5)
+    snapshot = собрать_снимок(
+        [КомпонентСостояния("Playerok", Состояние.ОК)],
+        сводка_очереди=queue,
+    )
+    server = создать_сервер(lambda: snapshot, ТОКЕН, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["очередь"] == 10
+    assert payload["сводка_очереди"] == {
+        "готово": 2,
+        "отложено": 1,
+        "обрабатывается": 3,
+        "ручная_проверка": 4,
+        "завершено": 5,
+    }

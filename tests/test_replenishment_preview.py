@@ -35,6 +35,52 @@ def test_preview_does_not_invent_missing_thresholds():
     assert "Нет товаров" in text
 
 
+def test_preview_discloses_configured_products_beyond_display_limit():
+    products = [
+        Product(f"p{index}", "cards", f"Card {index}", "local", "source", Decimal("10"), Decimal("20"), "RUB", 2, "trade", "low")
+        for index in range(31)
+    ]
+    config = {
+        "products": {
+            "p30": {"minimum_quantity": 5, "target_quantity": 10, "maximum_quantity": 20}
+        }
+    }
+
+    text = build_replenishment_preview(products, config)
+
+    assert "Нет товаров с полными" not in text
+    assert "Ещё 1 товаров с порогами не показаны" in text
+    assert "лимит предпросмотра: 30" in text
+
+
 def test_preview_rejects_invalid_limit():
     with pytest.raises(ValueError):
         build_replenishment_preview([], {"products": {}}, limit=0)
+
+
+def test_preview_fails_closed_when_product_names_exceed_message_limit():
+    oversized = Product("cards", "cards", "x" * 4000, "local", "source", 10, 20, "RUB", 2, "trade", "low")
+    text = build_replenishment_preview(
+        [oversized],
+        {"products": {"cards": {"minimum_quantity": 5, "target_quantity": 10, "maximum_quantity": 20}}},
+    )
+    assert len(text) <= 3500
+    assert "слишком велик" in text
+
+
+def test_preview_redacts_registered_secret_from_product_name_and_id():
+    from log_redaction import register_secret
+
+    secret = "synthetic-stock-preview-secret"
+    register_secret("test_replenishment_preview", secret)
+    try:
+        item = Product(secret, "cards", secret, "local", "source", 10, 20, "RUB", 2, "trade", "low")
+        text = build_replenishment_preview(
+            [item],
+            {"products": {secret: {"minimum_quantity": 5, "target_quantity": 10, "maximum_quantity": 20}}},
+        )
+    finally:
+        register_secret("test_replenishment_preview", "")
+
+    assert secret not in text
+    assert text.count("[REDACTED]") >= 2

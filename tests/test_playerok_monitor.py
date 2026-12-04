@@ -1,14 +1,21 @@
 """No-network contract tests for the optional Playerok adapter."""
 import asyncio
+import ast
+import html
 import random
 import sys
 import threading
 import types
+from pathlib import Path
 import pytest
 
 import playerok_monitor
 from playerok_monitor import PlayerokMonitor
-from playerok_orders import load_orders, save_orders, upsert_deal
+from playerok_orders import load_orders, save_orders, upsert_deal, mark_trade_url_received
+from product_model import Product
+from services.playerok_event_adapter import нормализовать_playerok_событие
+from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
 class StopAfterListenerStart(Exception):
@@ -71,13 +78,14 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
             assert after_cursor is None
             deal = types.SimpleNamespace(
                 id="open-deal-1",
+                direction="OUT",
                 status="PAID",
                 item=types.SimpleNamespace(id="one", name="One-set lot https://steamcommunity.com/tradeoffer/new/?partner=1&token=do-not-persist"),
                 chat=types.SimpleNamespace(id="chat-1"),
             )
             page_info = types.SimpleNamespace(has_next_page=False, end_cursor=None)
-            deals = [types.SimpleNamespace(id="d", status="PENDING"), deal] if rejected_fields else [deal]
-            return types.SimpleNamespace(deals=deals, page_info=page_info)
+            deals = [types.SimpleNamespace(id="d", direction="OUT", status="PENDING"), deal] if rejected_fields else [deal]
+            return types.SimpleNamespace(deals=deals, total_count=len(deals), page_info=page_info)
 
     class FakePlayerokListener:
         def __init__(self, account):
@@ -137,23 +145,32 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert state["listener"] is not None
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
-    assert len(state["events"]) == 3
-    event = state["events"][0]
+    assert len(state["events"]) == 4
+    recovery_event = state["events"][0]
+    assert recovery_event == {
+        "event_type": "DEAL_STATUS_CHANGED",
+        "deal_id": "d",
+        "status": "confirmed",
+        "item_id": "one",
+        "sets": 1,
+        "is_recovery_sync": True,
+    }
+    event = state["events"][1]
     assert event["is_initial_sync"] is True
     assert event["deal_id"] == "open-deal-1"
     assert event["sets"] == 1
     assert "tradeoffer/new" not in event["item_name"]
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
-    assert [event["has_trade_url"] for event in state["events"][1:]] == [False, True]
+    assert [event["has_trade_url"] for event in state["events"][2:]] == [False, True]
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
 
 
 @pytest.mark.parametrize("page, expected", [
     (types.SimpleNamespace(deals=None, page_info=types.SimpleNamespace(has_next_page=False)), "IncompleteDealPage"),
-    (types.SimpleNamespace(deals=[], page_info=None), "IncompleteDealPage"),
-    (types.SimpleNamespace(deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=None)), "IncompletePagination"),
+    (types.SimpleNamespace(deals=[], total_count=0, page_info=None), "IncompleteDealPage"),
+    (types.SimpleNamespace(deals=[], total_count=1, page_info=types.SimpleNamespace(has_next_page=True, end_cursor=None)), "IncompletePagination"),
 ])
 def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
@@ -168,7 +185,107 @@ def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, expected)
 
 
-def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
+@pytest.mark.parametrize("deal_id", [
+    pytest.param("deal\x00spoof", id="nul"),
+    pytest.param("deal\x85spoof", id="c1-control"),
+    pytest.param("deal\u2028spoof", id="unicode-line-separator"),
+    pytest.param("deal\u2029spoof", id="unicode-paragraph-separator"),
+    pytest.param("deal\ud800spoof", id="unpaired-surrogate"),
+    pytest.param(" deal ", id="surrounding-whitespace"),
+    pytest.param("https://example.test/deal", id="url-as-id"),
+    pytest.param("token=private-value", id="secret-as-id"),
+    pytest.param("x" * 129, id="overlong-id"),
+    pytest.param(True, id="boolean-id"),
+    pytest.param({"unexpected": "object"}, id="non-scalar-id"),
+])
+def test_initial_sync_rejects_malformed_deal_identity_before_callback(monkeypatch, deal_id):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    delivered = []
+
+    class Account:
+        async def get_deals(self, **_kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(
+                    id=deal_id, direction="OUT", status="PAID",
+                )],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=delivered.append)
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "IncompleteDealPage")
+    assert delivered == []
+
+
+def test_initial_sync_normalizes_safe_numeric_deal_identity(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    delivered = []
+
+    class Account:
+        async def get_deals(self, **_kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=123, direction="OUT", status="PAID")],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=delivered.append)
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (1, None)
+    assert delivered[0]["deal_id"] == "123"
+
+
+@pytest.mark.parametrize(("field", "invalid_id"), [
+    pytest.param("item", "listing\x00spoof", id="item-nul"),
+    pytest.param("item", "listing\u2028spoof", id="item-line-separator"),
+    pytest.param("item", "listing\ud800spoof", id="item-surrogate"),
+    pytest.param("chat", "chat\x85spoof", id="chat-c1-control"),
+    pytest.param("chat", "https://example.test/chat", id="chat-url"),
+    pytest.param("chat", " chat ", id="chat-whitespace"),
+])
+def test_initial_sync_rejects_malformed_item_and_chat_id_before_callback(
+    monkeypatch, field, invalid_id,
+):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    delivered = []
+    item = types.SimpleNamespace(id="listing-1")
+    chat = types.SimpleNamespace(id="chat-1")
+    if field == "item":
+        item.id = invalid_id
+    else:
+        chat.id = invalid_id
+
+    class Account:
+        async def get_deals(self, **_kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(
+                    id="deal-1", direction="OUT", status="PAID",
+                    item=item, chat=chat,
+                )],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=delivered.append)
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "IncompleteDealPage")
+    assert delivered == []
+
+
+@pytest.mark.parametrize("fields", [
+    {"id": "wrong-direction", "direction": "IN", "status": "PAID"},
+    {"id": "unknown-status", "direction": "OUT", "status": "FUTURE_STATUS"},
+    {"id": "missing-direction", "status": "PAID"},
+    {"id": "missing-status", "direction": "OUT"},
+])
+def test_sync_fails_closed_on_deals_outside_requested_filter(monkeypatch, fields):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
@@ -176,12 +293,308 @@ def test_sync_reports_when_five_page_limit_is_reached(monkeypatch):
 
     class Account:
         async def get_deals(self, **kwargs):
-            cursor = int(kwargs["after_cursor"] or 0) + 1
             return types.SimpleNamespace(
-                deals=[], page_info=types.SimpleNamespace(has_next_page=True, end_cursor=str(cursor))
+                deals=[types.SimpleNamespace(**fields)],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False),
             )
 
-    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "SyncPageLimitReached")
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "UnexpectedDealInSync")
+
+
+def test_sync_requests_and_accepts_all_known_seller_statuses(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    expected = {
+        "PAID": "paid",
+        "PENDING": "pending",
+        "SENT": "sent",
+        "CONFIRMED": "confirmed",
+        "CONFIRMED_AUTOMATICALLY": "confirmed",
+        "ROLLED_BACK": "rolled_back",
+    }
+    calls = []
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            calls.append(kwargs)
+            return types.SimpleNamespace(
+                deals=[
+                    types.SimpleNamespace(id=status, direction="OUT", status=status)
+                    for status in expected
+                ],
+                total_count=len(expected),
+                page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (len(expected), None)
+    assert len(calls) == 1
+    assert calls[0]["statuses"] is None
+    assert calls[0]["direction"] == "OUT"
+    assert {event["deal_id"]: event["status"] for event in events} == expected
+
+
+def test_sync_continues_beyond_five_pages(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursors.append(kwargs["after_cursor"])
+            page_number = int(kwargs["after_cursor"] or 0) + 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(
+                    id=f"deal-{page_number}", direction="OUT", status="PAID",
+                )],
+                total_count=7,
+                page_info=types.SimpleNamespace(
+                    has_next_page=page_number < 7,
+                    end_cursor=str(page_number) if page_number < 7 else None,
+                )
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (7, None)
+    assert cursors == [None, "1", "2", "3", "4", "5", "6"]
+
+
+def test_sync_rejects_total_count_change_between_pages(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=(
+                    [types.SimpleNamespace(id="first", direction="OUT", status="PAID")]
+                    if kwargs["after_cursor"] is None else []
+                ),
+                total_count=10 if kwargs["after_cursor"] is None else 11,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        1, "InconsistentDealCount",
+    )
+
+
+def test_sync_rejects_final_total_count_mismatch(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        0, "IncompleteDealCount",
+    )
+
+
+def test_sync_requires_sdk_total_count_field(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        0, "IncompleteDealCount",
+    )
+
+
+def test_sync_reports_missing_deal_after_duplicate_pages(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="same", direction="OUT", status="PAID")],
+                total_count=2,
+                page_info=types.SimpleNamespace(
+                    has_next_page=kwargs["after_cursor"] is None,
+                    end_cursor="next" if kwargs["after_cursor"] is None else None,
+                ),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        1, "IncompleteDealCount",
+    )
+
+
+def test_sync_deduplicates_identical_deal_snapshots_and_continues(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            if kwargs["after_cursor"] is None:
+                deals = [types.SimpleNamespace(id="same", direction="OUT", status="PAID")]
+                next_cursor = "second"
+                has_next = True
+            else:
+                deals = [
+                    types.SimpleNamespace(id="same", direction="OUT", status="PAID"),
+                    types.SimpleNamespace(id="new", direction="OUT", status="PAID"),
+                ]
+                next_cursor = None
+                has_next = False
+            return types.SimpleNamespace(
+                deals=deals,
+                total_count=2,
+                page_info=types.SimpleNamespace(
+                    has_next_page=has_next,
+                    end_cursor=next_cursor,
+                ),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (2, None)
+    assert [event["deal_id"] for event in events] == ["same", "new"]
+
+
+@pytest.mark.parametrize("changed_field", ["status", "item_id", "item_name", "chat_id"])
+def test_sync_reports_conflicting_snapshot_for_duplicate_deal_across_pages(monkeypatch, changed_field):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            second_page = kwargs["after_cursor"] is not None
+            deal_fields = {
+                "status": "PAID",
+                "item_id": "one",
+                "item_name": "Сет",
+                "chat_id": "chat-1",
+            }
+            if second_page:
+                deal_fields[changed_field] = {
+                    "status": "SENT",
+                    "item_id": "five",
+                    "item_name": "Другой лот",
+                    "chat_id": "chat-2",
+                }[changed_field]
+            deal = types.SimpleNamespace(
+                id="same", direction="OUT", status=deal_fields["status"],
+                item=types.SimpleNamespace(
+                    id=deal_fields["item_id"], name=deal_fields["item_name"],
+                ),
+                chat=types.SimpleNamespace(id=deal_fields["chat_id"]),
+            )
+            return types.SimpleNamespace(
+                deals=[deal], total_count=2,
+                page_info=types.SimpleNamespace(
+                    has_next_page=kwargs["after_cursor"] is None,
+                    end_cursor="next" if kwargs["after_cursor"] is None else None,
+                ),
+            )
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="one", five_set_item_id="five",
+        on_event=events.append,
+    )
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (
+        1, "ConflictingDuplicateDeal",
+    )
+    assert len(events) == 1
+    assert events[0]["deal_id"] == "same"
+    assert events[0]["item_id"] == "one"
+
+
+def test_sync_rejects_more_unique_deals_than_total_count(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[
+                    types.SimpleNamespace(id=deal_id, direction="OUT", status="PAID")
+                    for deal_id in ("one", "two")
+                ],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        1, "IncompleteDealCount",
+    )
+
+
+def test_sync_rejects_empty_page_that_claims_more_results(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
+        0, "IncompleteDealPage",
+    )
+
+
+def test_sync_rejects_cursor_cycle_before_page_limit(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursors.append(kwargs["after_cursor"])
+            next_cursor = {None: "cursor-a", "cursor-a": "cursor-b", "cursor-b": "cursor-a"}[kwargs["after_cursor"]]
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(
+                    id=f"deal-{len(cursors)}", direction="OUT", status="PAID",
+                )], total_count=3,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor=next_cursor)
+            )
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (3, "IncompletePagination")
+    assert cursors == [None, "cursor-a", "cursor-b"]
+
+
+def test_sync_times_out_when_playerok_read_request_stalls(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    monkeypatch.setattr(playerok_monitor, "_PLAYEROK_READ_TIMEOUT_SECONDS", 0.001)
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            await asyncio.sleep(1)
+
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, "TimeoutError")
 
 
 @pytest.mark.parametrize("message, expected", [
@@ -208,7 +621,11 @@ def test_sync_reports_missing_deal_id_after_publishing_valid_deals(monkeypatch):
     class Account:
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id=None), types.SimpleNamespace(id="valid", status="PAID")],
+                deals=[
+                    types.SimpleNamespace(id=None, direction="OUT", status="PAID"),
+                    types.SimpleNamespace(id="valid", direction="OUT", status="PAID"),
+                ],
+                total_count=2,
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
@@ -230,7 +647,6 @@ def test_live_event_persistence_failure_stops_listener(monkeypatch):
 
     monitor = PlayerokMonitor(token="test", on_event=lambda _event: False)
     async def invoke():
-        publish = None
         # Exercise the same fail-closed callback contract directly.
         result = await asyncio.to_thread(monitor._on_event, {"deal_id": "d"})
         if result is False:
@@ -248,12 +664,102 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
     class Account:
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id="d", status="PAID")],
+                deals=[types.SimpleNamespace(id="d", direction="OUT", status="PAID")],
+                total_count=1,
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
     monitor = PlayerokMonitor(token="test", on_event=lambda event: False)
     assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
+
+
+def test_initial_sync_preserves_event_before_failed_callback(monkeypatch, tmp_path):
+    from playerok_orders import event_spool_path_for_ledger, list_pending_events
+
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="spooled-deal", direction="OUT", status="PAID", item=types.SimpleNamespace(id="one", name="One-set lot"), chat=types.SimpleNamespace(id="chat-1"))],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    def failed_callback(_event):
+        raise OSError("private storage path must not be logged")
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="one", on_event=failed_callback,
+        recovery_ledger=(path, lock),
+    )
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "OSError")
+    spool_path = event_spool_path_for_ledger(path)
+    pending = list_pending_events(spool_path)
+    assert len(pending) == 1
+    assert pending[0][1]["deal_id"] == "spooled-deal"
+
+    replayed = []
+    restarted = PlayerokMonitor(token="test", on_event=replayed.append, recovery_ledger=(path, lock))
+    assert asyncio.run(restarted._replay_pending_events()) is None
+    assert replayed == [pending[0][1]]
+    assert list_pending_events(spool_path) == []
+
+
+def test_startup_replays_local_event_before_playerok_profile_request(monkeypatch, tmp_path):
+    from playerok_orders import event_spool_path_for_ledger, queue_pending_event
+
+    class StopAfterProfile(Exception):
+        pass
+
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    event = {
+        "event_type": "ITEM_PAID",
+        "deal_id": "spooled-before-profile",
+        "status": "paid",
+        "item_id": "one",
+        "item_name": "One-set lot",
+        "chat_id": "chat-1",
+        "sets": 1,
+        "has_trade_url": False,
+        "seen_at": 123,
+    }
+    queue_pending_event(event, event_spool_path_for_ledger(path))
+    replayed = []
+
+    class AccountClient:
+        def __init__(self, *, token, user_agent):
+            assert token == "test-token"
+
+        @property
+        def me(self):
+            async def load_profile():
+                assert replayed == [event]
+                raise StopAfterProfile()
+            return load_profile()
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = AccountClient
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = object
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+
+    monitor = PlayerokMonitor(
+        token="test-token", on_event=replayed.append, recovery_ledger=(path, lock),
+    )
+    with pytest.raises(StopAfterProfile):
+        asyncio.run(monitor._run())
 
 
 @pytest.fixture
@@ -303,6 +809,212 @@ def test_recovery_applies_valid_snapshot_once(recovery_ledger, initial, status, 
     assert load_orders(path) == {"orders": {"d": record}}
     assert path.stat().st_mtime_ns == file_version.st_mtime_ns
     assert calls == (["d", "d"] if expected == "sent" else ["d"])
+
+
+def test_recovery_retries_terminal_snapshot_relay_after_callback_failure(recovery_ledger):
+    _, path, lock, seed = recovery_ledger
+    seed("PAID")
+    delivered = []
+
+    def reject_once(event):
+        delivered.append(event)
+        return False
+
+    monitor = PlayerokMonitor(
+        token="test", recovery_ledger=(path, lock), on_event=reject_once,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryEventProcessingFailed"
+    record = load_orders(path)["orders"]["d"]
+    assert record["platform_status"] == "confirmed"
+    assert record["core_snapshot_sync_pending"] is True
+    assert delivered == [{
+        "event_type": "DEAL_STATUS_CHANGED",
+        "deal_id": "d",
+        "status": "confirmed",
+        "item_id": "one",
+        "sets": 1,
+        "is_recovery_sync": True,
+    }]
+
+    accepted = []
+    retry_monitor = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=lambda event: accepted.append(event) or True,
+    )
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Закреплённое событие уже содержит статус для повторной отправки")
+
+    assert asyncio.run(retry_monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
+    assert accepted == delivered
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_callback_outbox_recovery_replays_into_core_and_monitor_clears_marker(tmp_path):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    callback = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    relay_fails_once = {"value": True}
+
+    def enqueue(event):
+        if relay_fails_once["value"]:
+            relay_fails_once["value"] = False
+            return False
+        normalized = нормализовать_playerok_событие(event)
+        if normalized is None:
+            return True
+        store.принять_событие(normalized)
+        return True
+
+    def process(limit):
+        consumer = PlayerokInboxConsumer(
+            store,
+            загрузить_ledger=lambda: load_orders(path, migrate=False),
+            загрузить_каталог=lambda: (product,),
+        )
+        return consumer.обработать(limit)
+
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": path,
+        "playerok_orders_lock": lock,
+        "load_playerok_orders": load_orders,
+        "save_playerok_orders": save_orders,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": enqueue,
+        "_process_playerok_core_inbox": process,
+        "нормализовать_playerok_событие": нормализовать_playerok_событие,
+        "mark_trade_url_received": mark_trade_url_received,
+        "logging": playerok_monitor.logging,
+        "html": html,
+        "bot": types.SimpleNamespace(send_message=lambda *_args, **_kwargs: None),
+    }
+    exec(compile(ast.Module(body=[callback], type_ignores=[]), "bot.py", "exec"), namespace)
+    handle = namespace["handle_playerok_event"]
+    event = {
+        "event_type": "ITEM_PAID", "deal_id": "deal-replay", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
+    }
+
+    assert handle(event) is False
+    assert load_orders(path)["orders"]["deal-replay"]["core_snapshot_sync_pending"] is True
+
+    monitor = PlayerokMonitor(token="test", recovery_ledger=(path, lock), on_event=handle)
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Закреплённый outbox должен восстановиться без marketplace GET")
+
+    assert asyncio.run(monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
+    record = load_orders(path)["orders"]["deal-replay"]
+    assert record["core_snapshot_sync_pending"] is False
+    assert store.получить_снимок_заказа("Playerok", "deal-replay") is not None
+    assert store.забрать_события(10, источник="Playerok") == ()
+
+
+def test_recovered_terminal_event_reaches_readonly_core_snapshot_without_reservation(tmp_path):
+    path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    with lock:
+        ledger = {"orders": {}}
+        upsert_deal(ledger["orders"], deal_id="d", status="PAID", item_id="one", sets=1)
+        save_orders(ledger, path)
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="one", playerok_sets_per_item=1,
+    )
+
+    def relay(event):
+        normalized = нормализовать_playerok_событие(event)
+        if normalized is None:
+            return False
+        store.принять_событие(normalized)
+        consumer = PlayerokInboxConsumer(
+            store,
+            загрузить_ledger=lambda: load_orders(path, migrate=False),
+            загрузить_каталог=lambda: (product,),
+        )
+        return consumer.обработать(1).завершено == 1
+
+    monitor = PlayerokMonitor(
+        token="test", recovery_ledger=(path, lock), on_event=relay,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) is None
+    snapshot = store.получить_снимок_заказа("Playerok", "d")
+    assert snapshot is not None
+    assert snapshot.заказ.состояние.value == "completed"
+    assert store.получить_заказ("Playerok", "d") is None
+    assert store.получить_резерв_заказа("Playerok", "d") is None
+    assert store.забрать_события(10, источник="Playerok") == ()
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+def test_recovery_keeps_outbox_pending_when_ledger_changes_during_relay(recovery_ledger):
+    _, path, lock, seed = recovery_ledger
+    seed("PAID")
+    events = []
+
+    def update_mapping_during_callback(event):
+        events.append(event)
+        if len(events) == 1:
+            with lock:
+                ledger = load_orders(path, migrate=False)
+                ledger["orders"]["d"]["item_id"] = "operator-corrected-listing"
+                save_orders(ledger, path)
+        return True
+
+    monitor = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=update_mapping_during_callback,
+    )
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryRecordChanged"
+    record = load_orders(path)["orders"]["d"]
+    assert record["platform_status"] == "confirmed"
+    assert record["item_id"] == "operator-corrected-listing"
+    assert record["core_snapshot_sync_pending"] is True
+
+    retry = PlayerokMonitor(
+        token="test",
+        recovery_ledger=(path, lock),
+        on_event=lambda event: events.append(event) or True,
+    )
+
+    class NoMarketplaceRead:
+        async def get_deal(self, _deal_id):
+            raise AssertionError("Повторный relay должен использовать outbox без сетевого GET")
+
+    assert asyncio.run(retry._recover_known_deals(NoMarketplaceRead(), set())) is None
+    assert events[-1]["item_id"] == "operator-corrected-listing"
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
 
 
 @pytest.mark.parametrize(("initial", "status"), [
@@ -401,3 +1113,119 @@ def test_recovery_gives_later_candidate_a_chance_on_another_startup(monkeypatch,
         orders = load_orders(path)["orders"]
         assert orders["d10"]["platform_status"] == expected
         assert all(orders[f"d{index:02}"]["platform_status"] == "paid" for index in range(10))
+
+
+def test_initial_sync_recovers_fully_missed_callback_across_pages_idempotently(monkeypatch, tmp_path):
+    """Повторная read-only сверка находит сделку без callback и не создаёт резерв."""
+    import logging
+
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", CONFIRMED="CONFIRMED")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    ledger_path = tmp_path / "playerok_orders.json"
+    lock = threading.RLock()
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    product = Product(
+        "cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
+        "manual", "low", playerok_item_id="listing-1", playerok_sets_per_item=1,
+    )
+    enqueue_results = []
+
+    def enqueue(event):
+        normalized = нормализовать_playerok_событие(event)
+        if normalized is None:
+            return True
+        added = store.принять_событие(normalized)
+        enqueue_results.append(added)
+        return True
+
+    def process(limit):
+        consumer = PlayerokInboxConsumer(
+            store,
+            загрузить_ledger=lambda: load_orders(ledger_path, migrate=False),
+            загрузить_каталог=lambda: (product,),
+        )
+        return consumer.обработать(limit)
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    callback = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    namespace = {
+        "load_json": lambda *_: {"admin_id": None},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": ledger_path,
+        "playerok_orders_lock": lock,
+        "load_playerok_orders": lambda path, migrate=True: load_orders(path, migrate=migrate),
+        "save_playerok_orders": save_orders,
+        "upsert_deal": upsert_deal,
+        "_enqueue_playerok_core_event": enqueue,
+        "_process_playerok_core_inbox": process,
+        "нормализовать_playerok_событие": нормализовать_playerok_событие,
+        "mark_trade_url_received": mark_trade_url_received,
+        "logging": logging,
+        "html": html,
+        "bot": types.SimpleNamespace(send_message=lambda *_args, **_kwargs: None),
+    }
+    exec(compile(ast.Module(body=[callback], type_ignores=[]), "bot.py", "exec"), namespace)
+    observed_events = []
+
+    def on_event(event):
+        observed_events.append(dict(event))
+        return namespace["handle_playerok_event"](event)
+
+    first_page = types.SimpleNamespace(
+        id="already-known", direction="OUT", status="CONFIRMED",
+        item=types.SimpleNamespace(id="listing-1", name="Набор"),
+        chat=types.SimpleNamespace(id="chat-1"),
+    )
+    missed_webhook = types.SimpleNamespace(
+        id="webhook-was-lost", direction="OUT", status="PAID",
+        item=types.SimpleNamespace(id="listing-1", name="Набор"),
+        chat=types.SimpleNamespace(id="chat-2"),
+    )
+
+    class Account:
+        async def get_deals(self, *, count, statuses, direction, after_cursor):
+            assert count == 24
+            assert statuses is None
+            assert direction == "OUT"
+            if after_cursor is None:
+                return types.SimpleNamespace(
+                    deals=[first_page], total_count=2,
+                    page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next"),
+                )
+            assert after_cursor == "next"
+            return types.SimpleNamespace(
+                deals=[missed_webhook], total_count=2,
+                page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
+            )
+
+    monitor = PlayerokMonitor(
+        token="test", one_set_item_id="listing-1", on_event=on_event,
+        recovery_ledger=(ledger_path, lock),
+    )
+
+    # До сверки callback для заказа с пропущенным webhook не поступал.
+    assert observed_events == []
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (2, None)
+    assert [event["deal_id"] for event in observed_events] == ["already-known", "webhook-was-lost"]
+    assert observed_events[1]["event_type"] == "INITIAL_SYNC"
+    assert load_orders(ledger_path, migrate=False)["orders"]["webhook-was-lost"]["platform_status"] == "paid"
+    recovered = store.получить_снимок_заказа("Playerok", "webhook-was-lost")
+    assert recovered is not None
+    assert recovered.заказ.состояние.value == "paid"
+    assert store.получить_резерв_заказа("Playerok", "webhook-was-lost") is None
+    assert store.получить_выдачу_заказа("Playerok", "webhook-was-lost") is None
+
+    # Следующий полный обход допустим; повторные события не создают новую работу.
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (2, None)
+    assert len(observed_events) == 4
+    assert enqueue_results == [True, True, False, False]
+    assert store.получить_снимок_заказа("Playerok", "webhook-was-lost").ревизия == recovered.ревизия
+    assert store.забрать_события(10, источник="Playerok") == ()
+    assert store.получить_резерв_заказа("Playerok", "webhook-was-lost") is None
+    assert store.получить_выдачу_заказа("Playerok", "webhook-was-lost") is None

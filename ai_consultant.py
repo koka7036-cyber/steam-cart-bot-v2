@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from market_model import СнимокРынка
 from system_status import СнимокСостояния, Состояние
@@ -31,6 +31,7 @@ def проанализировать(
     рынок: СнимокРынка | None = None,
     *,
     собственная_цена: Decimal | None = None,
+    собственная_валюта: str | None = None,
 ) -> ОтветКонсультанта:
     """Сформировать рекомендации строго из переданных фактов.
 
@@ -52,8 +53,23 @@ def проанализировать(
         minimum = рынок.минимальная_цена
         recommendations.append(Рекомендация("рынок", f"Найдено предложений: {рынок.количество_предложений}; минимальная цена: {minimum}.", 10))
         if собственная_цена is not None and minimum is not None:
-            own = Decimal(str(собственная_цена))
-            if own > minimum:
+            try:
+                own = Decimal(str(собственная_цена))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("собственная цена должна быть конечным неотрицательным числом") from None
+            if not own.is_finite() or own < 0:
+                raise ValueError("собственная цена должна быть конечным неотрицательным числом")
+            market_currency = рынок.предложения[0].валюта
+            own_currency = собственная_валюта.strip().upper() if isinstance(собственная_валюта, str) else ""
+            if not own_currency or own_currency != market_currency:
+                recommendations.append(
+                    Рекомендация(
+                        "цена",
+                        "Недостаточно данных для сравнения: валюта собственной цены не подтверждена или отличается от рынка.",
+                        20,
+                    )
+                )
+            elif own > minimum:
                 recommendations.append(Рекомендация("цена", "Собственная цена выше минимальной рыночной; проверить конкурентоспособность.", 20))
             elif own < minimum:
                 recommendations.append(Рекомендация("цена", "Собственная цена ниже минимальной рыночной; проверить маржу.", 20))
