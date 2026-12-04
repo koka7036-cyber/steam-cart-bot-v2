@@ -1,6 +1,6 @@
 ## 2026-12-04 — отклонять непарные surrogate в callback ID Playerok
 
-Нормализатор Playerok callback отклоняет кодовые точки U+D800–U+DFFF в `deal_id` и `item_id` до UTF-8-кодирования и сохранения события. RED: **2 failed** с `UnicodeEncodeError`; профиль `tests/test_playerok_event_adapter.py` — **13 passed**; полная Python 3.12 регрессия — **2637 passed, 2 skipped**. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub CI ожидается после публикации PR. Площадки, бот, Steam/ASF, рабочий ledger и выдача не запускались; `main` не менялась. Откат — убрать проверку диапазона surrogate и новые тесты.
+Нормализатор Playerok callback отклоняет кодовые точки U+D800–U+DFFF в `deal_id` и `item_id` до UTF-8-кодирования и сохранения события. RED: **2 failed** с `UnicodeEncodeError`; профиль `tests/test_playerok_event_adapter.py` — **13 passed**; полная Python 3.12 регрессия — **2637 passed, 2 skipped**. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions для PR #312: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47278306306` **success**; CodeQL — `47278306351` **success**; Dependency Review — `47278306331` **success**. Площадки, бот, Steam/ASF, рабочий ledger и выдача не запускались; `main` не менялась. Откат — убрать проверку диапазона surrogate и новые тесты.
 
 ## 2026-12-04 — отклонять Unicode-разделители в callback ID Playerok
 

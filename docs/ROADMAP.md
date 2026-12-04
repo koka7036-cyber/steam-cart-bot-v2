@@ -5,7 +5,7 @@
 - [x] Отвергать U+D800–U+DFFF в `deal_id` и `item_id` до UTF-8-кодирования и записи callback.
 - [x] RED: **2 failed** с `UnicodeEncodeError`; профиль — **13 passed**; полная Python 3.12 регрессия — **2637 passed, 2 skipped**.
 - [x] `compileall`, целевой `pyflakes` и `git diff --check` прошли.
-- [ ] GitHub CI для тематического PR ещё не запускался.
+- [x] PR #312: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47278306306` прошёл; CodeQL `47278306351` и Dependency Review `47278306331` прошли.
 
 ## 2026-12-04 — закрыть callback Playerok от Unicode-разделителей ID
 
