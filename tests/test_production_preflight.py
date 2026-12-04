@@ -53,7 +53,9 @@ def _ready_runtime(runtime: Path):
     (runtime / "steam_session.json").write_text(
         json.dumps({"steamLoginSecure": "private-cookie"}), encoding="utf-8"
     )
-    (runtime / "playerok_orders.json").write_text("{}", encoding="utf-8")
+    (runtime / "playerok_orders.json").write_text(
+        json.dumps({"orders": {}}), encoding="utf-8"
+    )
     (runtime / "bot_errors.log").write_text("", encoding="utf-8")
 
 

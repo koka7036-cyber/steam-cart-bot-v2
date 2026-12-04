@@ -26,6 +26,7 @@ from funpay_orders import (
     _validate_funpay_order_ledger,
     reserved_asset_owners,
 )
+from playerok_orders import _sanitize_ledger
 from shared_storage_lock import InterProcessFileLock
 from shared_storage_lock import SharedDataLockError
 from steam_accounts import account_cache_name, is_account_cache_name
@@ -45,8 +46,8 @@ _FILE_ROLES = {
     "asset_release_transactions.json": "write-ahead журнал",
     "asset_release_recovery_audit.json": "аудит ручного восстановления",
     "funpay_orders.json": "FunPay ledger, lifecycle и аудит сверки",
-    "playerok_orders.json": "Playerok ledger, очередь событий и уведомлений",
     ".funpay_orders.json.initialized": "маркер инициализации FunPay ledger",
+    "playerok_orders.json": "журнал заказов, событий и уведомлений Playerok",
     "vouchers.json": "резервы voucher-кодов",
     ".vouchers.json.initialized": "маркер инициализации voucher-резервов",
     "inventory_cache.json": "кэш Steam-активов",
@@ -510,6 +511,28 @@ def diagnose_data_directory(data_dir: str | os.PathLike[str], *, lock) -> dict:
                             )
                         )
 
+        playerok_raw = parsed.get("playerok_orders.json")
+        if playerok_raw is not None:
+            try:
+                _sanitize_ledger(playerok_raw)
+            except (TypeError, ValueError) as exc:
+                findings.append(
+                    _risk(
+                        "CRITICAL",
+                        "playerok_orders.json",
+                        f"Журнал Playerok не прошёл проверку структуры: {type(exc).__name__}.",
+                        "Сохранить оригинал; восстановить только из проверенной копии.",
+                    )
+                )
+        elif (root / "playerok_orders.json").exists():
+            findings.append(
+                _risk(
+                    "CRITICAL",
+                    "playerok_orders.json",
+                    "Журнал Playerok не декодируется как JSON.",
+                    "Сохранить оригинал; восстановить только из проверенной копии.",
+                )
+            )
         voucher_raw = parsed.get("vouchers.json")
         vouchers = None
         if voucher_raw is not None:
@@ -838,7 +861,7 @@ def verify_backup(backup_dir: str | os.PathLike[str]) -> dict:
         }
     try:
         manifest = _read_json(manifest_path)
-    except (FileNotFoundError, OfflineRecoveryError) as exc:
+    except (FileNotFoundError, OfflineRecoveryError):
         return {
             "valid": False,
             "backup_directory": str(root),
@@ -1032,6 +1055,132 @@ def _assess_backup_consistency(
     }
 
 
+def restore_backup_to_new_directory(
+    backup_dir: str | os.PathLike[str],
+    destination: str | os.PathLike[str],
+) -> dict[str, Any]:
+    """Restore a verified, consistent snapshot into a new isolated directory.
+
+    Existing destinations are never modified. The destination is intentionally
+    not made production-ready: callers must review order history and platform
+    state before using a restored copy as runtime data.
+    """
+    source = Path(backup_dir).expanduser().resolve()
+    requested_destination = Path(destination).expanduser()
+    if requested_destination.is_symlink() or requested_destination.exists():
+        raise OfflineRecoveryError(
+            "Каталог восстановления уже существует; перезапись запрещена."
+        )
+    target = requested_destination.resolve()
+    if not target.parent.is_dir():
+        raise OfflineRecoveryError(
+            "Родительский каталог восстановления должен уже существовать."
+        )
+    if (
+        target == source
+        or target in source.parents
+        or source in target.parents
+    ):
+        raise OfflineRecoveryError(
+            "Каталог восстановления должен быть отдельным от backup."
+        )
+
+    verification = verify_backup(source)
+    if not verification.get("valid"):
+        raise OfflineRecoveryError(
+            "Восстановление отклонено: backup не прошёл проверку manifest и SHA-256."
+        )
+    assessment = verification.get("recovery_assessment", {})
+    if assessment.get("status") != "internally_consistent":
+        raise OfflineRecoveryError(
+            "Восстановление отклонено: backup не прошёл проверку внутренней согласованности."
+        )
+
+    manifest_path = source / "manifest.json"
+    manifest_bytes = manifest_path.read_bytes()
+    if _sha256(manifest_bytes) != verification.get("manifest_sha256"):
+        raise OfflineRecoveryError(
+            "Manifest backup изменился после проверки; восстановление остановлено."
+        )
+    try:
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise OfflineRecoveryError("Manifest backup повреждён.") from exc
+
+    # mkdir is exclusive: a path created concurrently cannot be overwritten.
+    target.mkdir(exist_ok=False)
+    restored_names: set[str] = set()
+    for entry in manifest["files"]:
+        if not entry["present"]:
+            continue
+        name = entry["file"]
+        source_file = source / name
+        target_file = target / name
+        if source_file.is_symlink() or not source_file.is_file():
+            raise OfflineRecoveryError(
+                f"Backup-файл изменился после проверки: {name}. Частичная копия сохранена."
+            )
+        try:
+            payload = source_file.read_bytes()
+        except OSError as exc:
+            raise OfflineRecoveryError(
+                f"Backup-файл нельзя прочитать: {name}. Частичная копия сохранена."
+            ) from exc
+        if len(payload) != entry["size_bytes"] or _sha256(payload) != entry["sha256"]:
+            raise OfflineRecoveryError(
+                f"Контрольная сумма изменилась во время восстановления: {name}. "
+                "Частичная копия сохранена."
+            )
+        with target_file.open("xb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        restored_names.add(name)
+
+    if {path.name for path in target.iterdir()} != restored_names:
+        raise OfflineRecoveryError(
+            "Состав восстановленной копии не совпал с manifest; копия сохранена для диагностики."
+        )
+    for entry in manifest["files"]:
+        if not entry["present"]:
+            continue
+        payload = (target / entry["file"]).read_bytes()
+        if len(payload) != entry["size_bytes"] or _sha256(payload) != entry["sha256"]:
+            raise OfflineRecoveryError(
+                f"Восстановленный файл не прошёл повторную проверку: {entry['file']}. "
+                "Копия сохранена для диагностики."
+            )
+
+    lock_key = hashlib.sha256(str(target).encode("utf-8")).hexdigest()
+    diagnosis_lock = InterProcessFileLock(
+        Path(tempfile.gettempdir())
+        / "SteamCartBotOfflineRecovery"
+        / f"restore-diagnosis-{lock_key}.lock",
+        timeout=15,
+    )
+    diagnosis = diagnose_data_directory(target, lock=diagnosis_lock)
+    blocking_findings = [
+        finding for finding in diagnosis["findings"]
+        if finding.get("risk") in {"CRITICAL", "HIGH"}
+    ]
+    if diagnosis["wal"].get("status") != "completed" or blocking_findings:
+        raise OfflineRecoveryError(
+            "Восстановленная копия не прошла итоговую диагностику; "
+            "она оставлена в указанном каталоге для ручной проверки."
+        )
+    return {
+        "restored": True,
+        "restored_directory": str(target),
+        "files_restored": len(restored_names),
+        "backup_manifest_sha256": verification["manifest_sha256"],
+        "recovery_assessment": assessment,
+        "notice": (
+            "Создана изолированная копия. Это не доказывает, что backup самый новый; "
+            "перед запуском требуется сверка истории заказов и состояния площадок."
+        ),
+    }
+
+
 def _lock_path() -> Path:
     local_app_data = os.environ.get("LOCALAPPDATA")
     base = Path(local_app_data) if local_app_data else Path(tempfile.gettempdir())
@@ -1062,6 +1211,10 @@ def _parser() -> argparse.ArgumentParser:
 
     verify = subparsers.add_parser("verify")
     verify.add_argument("--backup-dir", required=True, type=Path)
+
+    restore = subparsers.add_parser("restore")
+    restore.add_argument("--backup-dir", required=True, type=Path)
+    restore.add_argument("--destination", required=True, type=Path)
     return parser
 
 
@@ -1080,6 +1233,13 @@ def main(argv: list[str] | None = None) -> int:
                     == "internally_consistent"
                 )
                 return 0 if result["valid"] and recovery_ok else 2
+            if args.mode == "restore":
+                result = restore_backup_to_new_directory(
+                    args.backup_dir,
+                    args.destination,
+                )
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0
 
             data_dir = args.data_dir.expanduser().resolve()
             if not data_dir.is_dir():

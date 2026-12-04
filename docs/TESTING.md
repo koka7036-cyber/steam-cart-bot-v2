@@ -1,5 +1,13 @@
 # Проверки и фактические результаты
 
+## Изолированное восстановление backup — 2026-12-04
+
+Добавлены synthetic-only проверки восстановления согласованного snapshot в новую папку через API и CLI, отказа при существующем назначении и отказа при неполном backup. Восстановление сверяет исходные и записанные SHA-256, запускает read-only диагностику и не копирует manifest в рабочую папку. Профиль `tests/test_offline_recovery.py` — **26 passed**; полный набор Python 3.12 — **796 passed**. Pyflakes, compileall и `git diff --check` прошли. Ни один рабочий каталог или внешний сервис не использовался.
+
+## Backup и диагностика Playerok — 2026-12-04
+
+`offline_recovery.py` проверяет файл `playerok_orders.json`, если он существует. Новый backup включает байты журнала и SHA-256; старые manifest v1 без этой записи совместимы. Добавлены проверки hash mismatch, legacy manifest и повреждённой схемы без раскрытия содержимого. Профиль offline recovery: **22 passed**; полный набор Python 3.12: **792 passed**. Preflight тестовая пустая запись приведена к схеме `{"orders":{}}`. Плановое резервное копирование и restore пока отдельно не реализованы.
+
 ## Локальные команды
 
 Python-тесты запускаются из корня репозитория. Базовые зависимости перечислены в `requirements.txt`, тестовые — в `requirements-dev.txt`, необязательный SDK Playerok — в `requirements-playerok.txt`.
@@ -30,11 +38,28 @@ git diff --check
 
 GitHub Actions workflow `Python checks` дополнительно проверяет синтаксис deployment PowerShell, локальные PowerShell regression-тесты и контракты установленного Playerok SDK. Эти проверки не являются тестом доступности production API.
 
+Защита Playerok ID от переводов строк проверяется синтетическими CR/LF, табуляцией, C0/C1 и Unicode-разделителями U+2028/U+2029. После изменения валидатора профиль `tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` прошёл (**293 passed**), полный набор Python 3.12 — **789 passed**. GitHub Actions run [47262721601](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47262721601) на commit `46a296c` прошёл tests, Playerok SDK smoke и PowerShell syntax. Реальные API не вызываются.
+
+SDK smoke устанавливает только закреплённый optional `PyPlayerokAPI==1.1.5` и проверяет сигнатуру `get_deals`, размер страницы по умолчанию и модель `ItemDealList.total_count`/alias `totalCount`. Сетевые запросы и авторизация в этом smoke не выполняются.
+
+Пагинация Playerok проверяется fake-аккаунтом: после лимита пяти страниц следующий проход продолжает с сохранённого в памяти курсора; полный обход возвращается к началу; отказ durable callback, исключение и неожиданный результат callback не продвигают курсор. Callback восстановления durable очереди также должен вернуть только точный `True` или совместимый `None`; иначе статус фиксирует ошибку восстановления. Это не подтверждает стабильность курсоров на стороне удалённого API и не сохраняет курсор через перезапуск процесса.
+
+Проверка 2026-12-04: тесты `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **282 passed**; полный `py -3.12 -m pytest -q` — **778 passed**. Пять новых вариантов (`0`, `1`, `""`, непустая строка и список) воспроизводили прежнее подтверждение события без доказательства сохранения; после исправления все закрыты. GitHub Actions run [47235893410](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47235893410) для кода `5e7514b` прошёл regression tests, Playerok SDK smoke и PowerShell syntax.
+
+Проверка 2026-12-04: пять невалидных результатов callback recovery воспроизводили отсутствие ошибки; после правки `tests/test_playerok_monitor.py -k invalid_durable_queue_recovery_result` — **5 passed**. Все четыре Playerok-файла — **287 passed**, полный `py -3.12 -m pytest -q` — **783 passed**; `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions нового кода ожидаются после push.
+
+Проверка 2026-12-02: SDK smoke на временной установке точной версии — PASS; целевой профиль Playerok/preflight — **284 passed**. На кодовом commit `416b94a` GitHub Actions run [46826103730](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46826103730): tests, PowerShell syntax и Playerok SDK smoke — PASS.
+
 ## Последние проверенные результаты
+
+После синхронизации автоматического backup с актуальной Playerok-веткой профиль `tests/test_scheduled_backup.py tests/test_offline_recovery.py tests/test_steam_account_cache.py` — **45 passed**; полный `py -3.12 -m pytest -q` — **802 passed**. Проверены manifest v2, совместимость v1, исключение синтетических cookies/Golden Key, автоматический worker и isolated restore. Реальные runtime-файлы не использовались.
 
 Профиль автоматического резервирования: `py -3.12 -m pytest -q tests/test_scheduled_backup.py tests/test_offline_recovery.py tests/test_steam_account_cache.py` — **38 passed**. Набор на синтетических временных каталогах проверяет Playerok ledger в manifest, checksum snapshot, немедленный запуск, повтор после ошибки, безопасную остановку и сохранение прежних резервных копий. Отдельная проверка также подтвердила чтение manifest версии 1.
 
 После интеграции планировщика в `bot.py` и deployment manifest: полный `py -3.12 -m pytest -q` — **777 passed**; `py -3.12 -m compileall -q bot.py scheduled_backup.py offline_recovery.py` и `git diff --check` прошли. Синтаксис `update_bot.ps1` проверен локальным PowerShell parser. GitHub Actions для коммита `4167d8b946fe979b6b67a3ebdb76505ff612e756` прошёл: [run 46775518256](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46775518256).
+На изменении fail-closed начальной сверки Playerok (`7894aee`): профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **277 passed**, полный набор — **773 passed** на Python 3.12. Проверены fake-сценарии: сбой до запуска listener, успешная повторная попытка, сверка сразу после подписки и обработка ошибок событий. GitHub Actions run [47138961911](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47138961911) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
+
+На изменении Playerok pagination hardening (`5d28cdd`): целевой профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_production_preflight.py` — **285 passed**; полный локальный набор Python 3.12 — **772 passed**. GitHub Actions run [46844485119](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46844485119) прошёл regression, PowerShell syntax и Playerok SDK smoke.
 
 На кодовом коммите `1744bf217da98a42d1b0ecbe7156491f3ec720c3` целевые Playerok/preflight-тесты на Python 3.12 прошли: **284 passed**. Исторический полный локальный прогон выявил шесть ошибок fixture; GitHub Actions run [46760087222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/46760087222) завершился для старого SHA результатом **763 passed, 6 failed, 2 skipped**.
 

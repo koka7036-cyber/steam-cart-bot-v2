@@ -74,6 +74,18 @@ def test_item_mapping_requires_explicit_unique_listing_ids():
     assert map_item_to_sets("same", "same", "same") is None
 
 
+@pytest.mark.parametrize("control", ["\n", "\r", "\t", "\x00", "\u2028", "\u2029"])
+def test_pending_playerok_event_rejects_control_chars_in_deal_id(control):
+    from playerok_orders import _normalize_pending_event
+
+    with pytest.raises(ValueError, match="deal ID"):
+        _normalize_pending_event({
+            "event_type": "ITEM_PAID",
+            "deal_id": f"deal{control}forged-status",
+            "status": "PAID",
+        })
+
+
 def test_stopped_monitor_reports_only_valid_mapping_ids(monkeypatch):
     from playerok_orders import _safe_id
 

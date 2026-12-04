@@ -158,16 +158,16 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch):
     assert state["listener"] is not None
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
-    assert len(state["events"]) == 3
-    event = state["events"][2]
+    assert len(state["events"]) == 4
+    event = state["events"][0]
     assert event["is_initial_sync"] is True
     assert event["deal_id"] == "open-deal-1"
     assert event["sets"] == 1
     assert "tradeoffer/new" not in event["item_name"]
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
-    assert [event["has_trade_url"] for event in state["events"][:2]] == [False, True]
-    assert state["events"][1]["message_id"] == "message-1"
+    assert [event["has_trade_url"] for event in state["events"][1:3]] == [False, True]
+    assert state["events"][2]["message_id"] == "message-1"
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
     assert monitor.status()["last_event_error"] == "SenderUnavailable"
@@ -255,6 +255,34 @@ def test_page_limit_keeps_all_published_deals_and_reports_incomplete(monkeypatch
     assert monitor.status()["last_sync_error"] == "SyncPageLimitReached"
 
 
+def test_sync_resumes_after_page_limit_and_restarts_from_head_after_full_pass(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursor = kwargs["after_cursor"]
+            cursors.append(cursor)
+            page_number = int(cursor or 0) + 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=f"deal-{page_number}", status="PAID")],
+                page_info=types.SimpleNamespace(
+                    has_next_page=page_number < 7,
+                    end_cursor=str(page_number) if page_number < 7 else None,
+                ),
+            )
+
+    monitor = PlayerokMonitor(token="synthetic")
+    account = Account()
+    assert asyncio.run(monitor._sync_open_deals(account)) == (5, "SyncPageLimitReached")
+    assert asyncio.run(monitor._sync_open_deals(account)) == (2, None)
+    assert asyncio.run(monitor._sync_open_deals(account)) == (5, "SyncPageLimitReached")
+    assert cursors == [None, "1", "2", "3", "4", "5", "6", None, "1", "2", "3", "4"]
+
+
 @pytest.mark.parametrize("message, expected", [
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", True),
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&amp;token=synthetic", True),
@@ -336,15 +364,52 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
 
+    cursors = []
+
     class Account:
         async def get_deals(self, **kwargs):
+            cursors.append(kwargs["after_cursor"])
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id="d", status="PAID")],
-                page_info=types.SimpleNamespace(has_next_page=False),
+                deals=[types.SimpleNamespace(id=f"d-{kwargs['after_cursor'] or 'start'}", status="PAID")],
+                page_info=types.SimpleNamespace(
+                    has_next_page=kwargs["after_cursor"] is None,
+                    end_cursor="next-page" if kwargs["after_cursor"] is None else None,
+                ),
             )
 
-    monitor = PlayerokMonitor(token="test", on_event=lambda event: False)
-    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
+    callback_results = [False, True, True]
+    monitor = PlayerokMonitor(token="test", on_event=lambda event: callback_results.pop(0))
+    account = Account()
+    assert asyncio.run(monitor._sync_open_deals(account)) == (0, "EventProcessingFailed")
+    assert asyncio.run(monitor._sync_open_deals(account)) == (2, None)
+    assert cursors == [None, None, "next-page"]
+
+
+@pytest.mark.parametrize("invalid_result", [0, 1, "", "saved", []])
+def test_sync_does_not_ack_event_when_callback_returns_invalid_result(monkeypatch, invalid_result):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        calls = 0
+
+        async def get_deals(self, **kwargs):
+            self.calls += 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="deal-1", status="PAID")],
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next-page"),
+            )
+
+    account = Account()
+    monitor = PlayerokMonitor(token="test", on_event=lambda _event: invalid_result)
+
+    assert asyncio.run(monitor._sync_open_deals(account)) == (
+        0, "InvalidEventProcessingResult",
+    )
+    assert account.calls == 1
+    assert monitor._sync_cursor is None
 
 
 @pytest.mark.parametrize("failure", [False, OSError("synthetic private detail")])
@@ -413,7 +478,58 @@ def test_deal_problem_flag_and_events_take_precedence(event_type, status, has_pr
     assert _deal_status(deal, event_type) == expected
 
 
-def test_listener_starts_before_sync_and_periodic_sync_reports_recovery(monkeypatch):
+def test_initial_sync_error_prevents_listener_start(monkeypatch):
+    monkeypatch.setenv("CARD_BOT_MODE", "production")
+    monkeypatch.setattr("playerok_monitor.require_production_operation", lambda *_: None)
+    starts = []
+
+    class Account:
+        def __init__(self, **kwargs):
+            pass
+
+        @property
+        def me(self):
+            async def profile():
+                return types.SimpleNamespace(username="seller", id="seller")
+            return profile()
+
+    class Listener:
+        def __init__(self, account):
+            class Router:
+                def __getattr__(self, name):
+                    if not name.startswith("on_"):
+                        raise AttributeError(name)
+                    return lambda: lambda callback: callback
+
+            self._router = Router()
+
+        async def start(self):
+            starts.append(True)
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = Account
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+
+    monitor = PlayerokMonitor(token="synthetic")
+
+    async def failed_sync(*args, **kwargs):
+        return 0, "OSError"
+
+    monkeypatch.setattr(monitor, "_sync_open_deals", failed_sync)
+    with pytest.raises(RuntimeError, match="initial reconciliation"):
+        asyncio.run(monitor._run())
+
+    assert starts == []
+    assert monitor.status()["last_sync_error"] == "OSError"
+
+
+def test_initial_sync_failure_blocks_listener_then_successful_retry_starts(monkeypatch):
     monkeypatch.setenv("CARD_BOT_MODE", "production")
     calls = []
     statuses = []
@@ -478,15 +594,21 @@ def test_listener_starts_before_sync_and_periodic_sync_reports_recovery(monkeypa
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr("playerok_monitor.asyncio.sleep", sleep)
     monitor = PlayerokMonitor(token="test", on_event=events.append, on_status=statuses.append)
+
+    with pytest.raises(RuntimeError, match="initial reconciliation"):
+        asyncio.run(monitor._run())
+    assert calls == ["sync"]
+    assert monitor.status()["last_sync_error"] == "OSError"
+    assert events == []
+
     with pytest.raises(StopAfterListenerStart):
         asyncio.run(monitor._run())
 
-    assert calls == ["start", "sync", "sync"]
-    assert events[0]["is_initial_sync"] is False
+    assert calls == ["sync", "sync", "start", "sync", "sync"]
+    assert events[0]["is_initial_sync"] is True
     assert monitor.status()["last_sync_error"] is None
     assert monitor.status()["last_sync_count"] == 1
-    assert any(state["last_sync_error"] == "OSError" for state in statuses)
-    assert statuses[-1]["last_sync_error"] is None
+    assert statuses[-1]["state"] == "listening"
 
 
 def test_stopped_listener_is_not_reported_listening_after_initial_sync(monkeypatch):
@@ -707,6 +829,21 @@ def test_sync_polls_durable_queues_even_when_no_open_deals_exist(monkeypatch):
     asyncio.run(monitor._update_sync(Account(), is_initial_sync=False))
 
     assert calls == ["poll"]
+
+
+@pytest.mark.parametrize("invalid_result", [0, 1, "", "recovered", []])
+def test_sync_reports_invalid_durable_queue_recovery_result(monkeypatch, invalid_result):
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], page_info=types.SimpleNamespace(has_next_page=False)
+            )
+
+    monitor = PlayerokMonitor(token="test", on_sync=lambda: invalid_result)
+
+    asyncio.run(monitor._update_sync(Account(), is_initial_sync=True))
+
+    assert monitor.status()["last_event_error"] == "InvalidPendingQueueRecoveryResult"
 
 
 @pytest.mark.parametrize("name", ["_forward_task", "_dispatch_task", "_websocket", "_deal_watcher"])
@@ -1141,6 +1278,11 @@ def test_incomplete_stream_event_is_reported(monkeypatch, event_type, event, exp
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
 
     monitor = PlayerokMonitor(token="test", on_event=events.append)
+
+    async def successful_sync(*args, **kwargs):
+        return 0, None
+
+    monkeypatch.setattr(monitor, "_sync_open_deals", successful_sync)
     with pytest.raises(StopAfterListenerStart):
         asyncio.run(monitor._run())
     assert monitor.status()["last_event_error"] == expected

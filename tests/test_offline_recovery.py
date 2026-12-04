@@ -2,12 +2,12 @@ import hashlib
 import io
 import json
 import multiprocessing
-import os
 import uuid
 from contextlib import redirect_stdout
 from pathlib import Path
 
 import offline_recovery
+import pytest
 from asset_release_transactions import AssetReleaseTransactionJournal
 
 
@@ -35,6 +35,23 @@ def _sample_runtime(data_dir: Path):
     _write_json(data_dir / "playerok_orders.json", {"orders": {}})
 
 
+def _consistent_backup_source(data_dir: Path, lock):
+    _sample_runtime(data_dir)
+    _write_json(data_dir / "playerok_orders.json", {"orders": {}})
+    journal = AssetReleaseTransactionJournal(
+        data_dir,
+        allowed_targets={
+            "funpay_orders.json",
+            "inventory_cache.json",
+            "vouchers.json",
+        },
+        lock=lock,
+    )
+    vouchers = json.loads((data_dir / "vouchers.json").read_text(encoding="utf-8"))
+    journal.commit(uuid.uuid4().hex, {"vouchers.json": vouchers})
+    return offline_recovery.create_backup(
+        data_dir, data_dir.parent / "verified-backup", lock=lock
+    )
 def _create_backup_worker(data_dir, destination, barrier, results):
     barrier.wait()
     output = io.StringIO()
@@ -336,6 +353,142 @@ def test_verify_remains_compatible_with_legacy_manifest_without_playerok(tmp_pat
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
     assert offline_recovery.verify_backup(backup_dir)["valid"]
+def test_backup_includes_playerok_ledger_and_checks_its_hash(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    playerok_bytes = b'{"orders": {}}\n'
+    (data_dir / "playerok_orders.json").write_bytes(playerok_bytes)
+    lock = offline_recovery.InterProcessFileLock(
+        tmp_path / "runtime.lock", timeout=3
+    )
+    backup_dir = tmp_path / "backup"
+
+    offline_recovery.create_backup(data_dir, backup_dir, lock=lock)
+    manifest = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8"))
+    playerok_entry = next(
+        entry for entry in manifest["files"]
+        if entry["file"] == "playerok_orders.json"
+    )
+
+    assert (backup_dir / "playerok_orders.json").read_bytes() == playerok_bytes
+    assert playerok_entry["sha256"] == hashlib.sha256(playerok_bytes).hexdigest()
+    (backup_dir / "playerok_orders.json").write_bytes(b'{"orders": {"tampered": {}}}\n')
+    result = offline_recovery.verify_backup(backup_dir)
+    assert not result["valid"]
+    assert any("playerok_orders.json" in issue and "SHA-256" in issue for issue in result["issues"])
+
+
+def test_diagnose_flags_invalid_playerok_ledger_without_exposing_contents(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    _write_json(
+        data_dir / "playerok_orders.json",
+        {"orders": {
+            "secret-id": {
+                "deal_id": "secret-id",
+                "platform_status": "not-a-real-status",
+                "fulfillment_status": "unknown",
+            }
+        }},
+    )
+    lock = offline_recovery.InterProcessFileLock(
+        tmp_path / "runtime.lock", timeout=3
+    )
+
+    report = offline_recovery.diagnose_data_directory(data_dir, lock=lock)
+    finding = next(
+        item for item in report["findings"]
+        if item["file"] == "playerok_orders.json"
+    )
+
+    assert finding["risk"] == "CRITICAL"
+    assert "secret-id" not in json.dumps(report, ensure_ascii=False)
+
+
+def test_restore_verified_backup_to_new_directory_without_changing_backup(tmp_path):
+    source = tmp_path / "runtime"
+    source_lock = offline_recovery.InterProcessFileLock(
+        tmp_path / "runtime.lock", timeout=3
+    )
+    _consistent_backup_source(source, source_lock)
+    backup_dir = tmp_path / "verified-backup"
+    original_backup = {
+        path.name: path.read_bytes() for path in backup_dir.iterdir()
+    }
+    destination = tmp_path / "isolated-restore"
+
+    result = offline_recovery.restore_backup_to_new_directory(
+        backup_dir, destination
+    )
+
+    assert result["restored"] is True
+    assert result["recovery_assessment"]["status"] == "internally_consistent"
+    assert not (destination / "manifest.json").exists()
+    assert (destination / "playerok_orders.json").read_bytes() == (
+        backup_dir / "playerok_orders.json"
+    ).read_bytes()
+    assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == original_backup
+
+
+def test_restore_refuses_existing_destination_without_overwriting(tmp_path):
+    source = tmp_path / "runtime"
+    source_lock = offline_recovery.InterProcessFileLock(
+        tmp_path / "runtime.lock", timeout=3
+    )
+    _consistent_backup_source(source, source_lock)
+    destination = tmp_path / "existing-runtime"
+    destination.mkdir()
+    keep = destination / "keep.txt"
+    keep.write_text("existing data", encoding="utf-8")
+
+    with pytest.raises(offline_recovery.OfflineRecoveryError):
+        offline_recovery.restore_backup_to_new_directory(
+            tmp_path / "verified-backup", destination
+        )
+
+    assert keep.read_text(encoding="utf-8") == "existing data"
+
+
+def test_restore_refuses_incomplete_backup_before_creating_destination(tmp_path):
+    data_dir = tmp_path / "runtime"
+    _sample_runtime(data_dir)
+    backup_dir = tmp_path / "incomplete-backup"
+    offline_recovery.create_backup(
+        data_dir,
+        backup_dir,
+        lock=offline_recovery.InterProcessFileLock(tmp_path / "source.lock", timeout=3),
+    )
+    destination = tmp_path / "isolated-restore"
+
+    with pytest.raises(offline_recovery.OfflineRecoveryError):
+        offline_recovery.restore_backup_to_new_directory(backup_dir, destination)
+
+    assert not destination.exists()
+
+
+def test_restore_cli_creates_isolated_copy_and_reports_success(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "runtime"
+    _consistent_backup_source(
+        source,
+        offline_recovery.InterProcessFileLock(tmp_path / "runtime.lock", timeout=3),
+    )
+    destination = tmp_path / "isolated-restore"
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+
+    exit_code = offline_recovery.main(
+        [
+            "restore",
+            "--backup-dir",
+            str(tmp_path / "verified-backup"),
+            "--destination",
+            str(destination),
+        ]
+    )
+
+    result = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert result["restored"] is True
+    assert (destination / "playerok_orders.json").is_file()
 
 
 def test_verify_rejects_missing_files_and_checksum_mismatch(tmp_path):
