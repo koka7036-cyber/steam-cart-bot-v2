@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Bootstrap администратора перед подключением Playerok — 2026-12-04
+
+Добавлены синтетические регрессии: до настройки администратора клиент Playerok не создаётся; после первого успешного приватного bootstrap вызывается запуск монитора; повторный `/start` существующего администратора не создаёт повторный запуск. Команда `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **302 passed**. Полный `py -3.12 -m pytest -q` — **801 passed**. Compileall, pyflakes двух изменённых тестовых файлов и `git diff --check` прошли. Использованы fake/stub объекты; сеть, runtime-бот, внешние операции, Steam/ASF и рабочие данные не затрагивались. GitHub Actions для нового коммита ещё не запускались.
+
 ## Поздний конфликт сделки после финального статуса — 2026-12-04
 
 Синтетические проверки подтвердили: после `confirmed`/`rolled_back` статус площадки остаётся неизменным, поздний `problem` переводит исполнение в `manual_review`, durable уведомление администратору ставится ровно один раз, replay не дублирует его. Playerok профиль (`monitor`, `orders`, `notifications`, `inbox`) — **297 passed**; полный набор `py -3.12 -m pytest -q` — **800 passed**. Compileall и целевой pyflakes `playerok_orders.py`/`tests/test_playerok_orders.py` прошли. Полный pyflakes `bot.py` сообщает 6 прежних предупреждений в импортах/строках 944, 5686, 5782 и 5811; изменённая функция чистая. `git diff --check` прошёл. GitHub Actions run [47300368625](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47300368625) прошёл tests, PowerShell syntax и Playerok SDK smoke.

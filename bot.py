@@ -4135,6 +4135,12 @@ def stop_playerok_monitor():
 
 def start_playerok_monitor():
     global playerok_monitor
+    database = load_json(DB_FILE, {})
+    admin_id = database.get("admin_id") if isinstance(database, dict) else None
+    if not isinstance(admin_id, int) or isinstance(admin_id, bool) or admin_id <= 0:
+        playerok_monitor = None
+        logging.info("Монитор Playerok ожидает настройки администратора; аккаунт площадки не запускался.")
+        return
     playerok_monitor = PlayerokMonitor(
         token=os.getenv("PLAYEROK_TOKEN", ""),
         user_agent=os.getenv("PLAYEROK_USER_AGENT", ""),
@@ -4252,6 +4258,7 @@ def build_admin_start_text():
 
 @bot.message_handler(commands=["start"])
 def start_cmd(message):
+    admin_initialized = False
     with delivery_lock:
         db = load_voucher_database()
         if db.get("admin_id") is None:
@@ -4272,6 +4279,10 @@ def start_cmd(message):
             ):
                 db["admin_id"] = configured_admin_id
                 save_json(DB_FILE, db)
+                admin_initialized = True
+
+    if admin_initialized:
+        start_playerok_monitor()
 
     is_admin = (
         isinstance(db.get("admin_id"), int)

@@ -120,6 +120,7 @@ def test_corrupt_ledger_blocks_playerok_listener_before_start(tmp_path, monkeypa
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=True),
@@ -149,6 +150,7 @@ def test_missing_ledger_does_not_block_playerok_listener_start(tmp_path, monkeyp
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=True),
@@ -159,6 +161,31 @@ def test_missing_ledger_does_not_block_playerok_listener_start(tmp_path, monkeyp
     namespace["start_playerok_monitor"]()
     namespace["playerok_monitor"].start.assert_called_once()
     namespace["playerok_monitor"]._set_status.assert_not_called()
+
+
+def test_playerok_listener_waits_until_admin_is_initialized(monkeypatch):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(node for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "start_playerok_monitor")
+    monkeypatch.setenv("PLAYEROK_TOKEN", "synthetic")
+
+    class Monitor:
+        def __init__(self, **kwargs):
+            raise AssertionError("Playerok monitor must not be constructed before admin setup")
+
+    namespace = {
+        "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": None}), "DB_FILE": "vouchers.json",
+        "queue_playerok_event": Mock(), "drain_playerok_pending_events": Mock(),
+        "handle_playerok_monitor_status": Mock(),
+        "logging": Mock(),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["start_playerok_monitor"]()
+
+    namespace["logging"].info.assert_called_once()
+    assert namespace["playerok_monitor"] is None
 
 
 def test_playerok_monitor_runs_durable_queue_drain_after_periodic_sync(tmp_path, monkeypatch):
@@ -178,6 +205,7 @@ def test_playerok_monitor_runs_durable_queue_drain_after_periodic_sync(tmp_path,
     drain = Mock(return_value=True)
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(), "drain_playerok_pending_events": drain,
         "playerok_orders_lock": threading.RLock(), "load_playerok_orders": load_orders,
@@ -212,6 +240,7 @@ def test_pending_event_recovery_failure_blocks_playerok_listener(tmp_path, monke
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=False),
@@ -246,6 +275,7 @@ def test_notification_recovery_failure_does_not_block_playerok_listener(tmp_path
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=False),
