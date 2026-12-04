@@ -79,6 +79,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Opt-in загрузка Supplier Vault
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_vault_runtime.py tests/test_supplier_delivery_vault.py
+```
+
+Проверяются выключенное по умолчанию состояние, отсутствие чтения Credential Manager при выключении, точное значение opt-in, обязательная политика доступа и fail-closed при ошибочной конфигурации. Все ключи синтетические; Windows Credential Manager, Telegram runtime и импорт поставок тестами не запускаются.
+
 ## Runtime-реестр и фоновые статусы поставщиков
 
 ```powershell

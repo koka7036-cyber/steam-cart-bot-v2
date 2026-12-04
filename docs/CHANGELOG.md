@@ -1,3 +1,7 @@
+## 2026-12-04 — безопасно загружать Supplier Vault только по opt-in
+
+Добавлена фабрика runtime keyring: unset/`0` не читают Credential Manager; включение возможно только точным `STEAM_CART_SUPPLIER_VAULT_ENABLED=1`, с обязательной SQLite store и явной политикой доступа. Ошибки keyring закрывают путь. Фабрика пока не подключена к Telegram-боту и импорту; реальный runtime не менялся. Тесты vault/runtime: **55 passed**; compile, целевой pyflakes и diff-check прошли.
+
 ## 2026-12-04 — уточнить статус защищённого импорта поставок
 
 Убрано противоречие в `docs/SUPPLIER_SDK.md`: актуальная SQLite schema — v11; facade принимает цифровой материал только через vault и привязанный decoder, а открытый импорт caller-provided `unit_id` запрещён. Изолированный путь соответствует критериям Issue #150; runtime-подключение намеренно отсутствует, multi-unit формат LittleFox без подтверждённого контракта отклоняется. Полный кодовый CI на `6540600` прошёл (Python checks `47246319613`, CodeQL `47246319577`, Dependency Review `47246327490`); документационная правка проверена `git diff --check`, тесты повторно не запускались.
