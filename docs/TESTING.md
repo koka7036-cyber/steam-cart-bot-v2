@@ -721,3 +721,5 @@ py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_ste
 Транспорт должен отклонять форму до вызова HTTP callable, если SteamID64 поля `partner` не соответствует единственному `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
 
 После правок профильные тесты дали **60 passed**; полный `py -3.12 -m pytest -q` — **2688 passed, 3 skipped** за 140,67 с.
+
+GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) завершились успешно.
