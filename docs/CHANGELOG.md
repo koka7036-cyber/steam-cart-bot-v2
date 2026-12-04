@@ -6,7 +6,7 @@
 
 - Монитор считает подтверждением сохранения только `True` или совместимое `None`; `False`, исключение или неожиданный тип закрывают обработку и не продвигают курсор.
 - Регрессия на `0`, `1`, пустую строку, строку и список сначала воспроизвела ошибку: **5 failed**. После исправления профиль monitor callback — **6 passed**; четыре Playerok-файла — **282 passed**; полный набор Python 3.12 — **778 passed**.
-- Реальные Playerok/Steam операции, FunPay и рабочие данные не затрагивались. GitHub Actions для нового изменения ожидаются после push; откат — вернуть `_invoke_event()` к прежней проверке только `is False` и удалить новую регрессию.
+- GitHub Actions run [47235893410](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47235893410) для commit `5e7514b` прошёл regression tests, Playerok SDK smoke и PowerShell syntax. Реальные Playerok/Steam операции, FunPay и рабочие данные не затрагивались. Откат — вернуть `_invoke_event()` к прежней проверке только `is False` и удалить новую регрессию.
 
 ## 2026-12-03 — блокировать Playerok listener при ошибке первичной сверки
 

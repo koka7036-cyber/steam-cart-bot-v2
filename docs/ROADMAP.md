@@ -6,7 +6,7 @@
 
 - [x] Считать callback события успешным только при точном `True` или `None`; неожиданные результаты, `False` и исключения не подтверждают событие и не продвигают пагинацию.
 - [x] RED: пять вариантов неожиданного результата воспроизвели fail-open; GREEN: профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **282 passed**, полный набор Python 3.12 — **778 passed**.
-- [ ] Проверить GitHub Actions после публикации текущего изменения; PR #176 остаётся Draft, merge не выполнять.
+- [x] GitHub Actions run [47235893410](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47235893410) на commit `5e7514b` прошёл regression tests, Playerok SDK smoke и PowerShell syntax. PR #176 остаётся Draft; merge не выполнялся.
 
 | Приоритет | Этап | Статус | Следующий проверяемый результат |
 |---|---|---|---|
