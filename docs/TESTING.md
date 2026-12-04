@@ -698,3 +698,17 @@ py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_a
 ```
 
 Профиль проверяет отказ до публикации `INITIAL_SYNC` при некорректных ID сделки, товара или чата, безопасную нормализацию числового ID и связанный inbox worker. На обновлённом integration base результат — **165 passed**. Используются fake SDK и синтетические данные; сеть, бот, Steam/ASF, рабочий ledger и выдача не запускаются.
+
+## Конфликтующие повторные описания Steam-инвентаря
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory.py
+```
+
+Проверяются два соседних ответа с одинаковым ключом `classid_instanceid`: при разных описаниях пагинатор отказывает без выдачи частичного результата; одинаковые описания дедуплицируются. Целевой профиль: **35 passed**. Связанный профиль:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inventory.py tests/test_steam_inventory_reservation_adapter.py tests/test_steam_profile_trade_transport.py tests/test_steam_session_registry.py tests/test_steam_trade_adapter.py
+```
+
+Результат связанного профиля: **78 passed**. Используются только fake страницы; Steam API, реальные сессии, рабочий кэш, Trade Offers и выдача не затрагиваются.
