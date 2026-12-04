@@ -1202,11 +1202,12 @@ def test_problem_escalation_notifies_admin_once(initial_status, expected_status,
     ledger = {"orders": {}}
     upsert_deal(ledger["orders"], deal_id="d", status=initial_status, sets=1)
     bot = SimpleNamespace(send_message=Mock())
+    save = Mock()
     namespace = {
         "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
         "PLAYEROK_ORDERS_FILE": "unused", "playerok_orders_lock": threading.RLock(),
         "load_playerok_orders": lambda *_: ledger, "upsert_deal": upsert_deal,
-        "save_playerok_orders": Mock(), "logging": Mock(), "html": html, "bot": bot,
+        "save_playerok_orders": save, "logging": Mock(), "html": html, "bot": bot,
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     event = {"deal_id": "d", "status": "PROBLEM", "sets": 1}
@@ -1218,6 +1219,8 @@ def test_problem_escalation_notifies_admin_once(initial_status, expected_status,
     assert len(ledger["pending_notifications"]) == 1
     assert ledger["pending_notifications"][0]["notification_id"]
     assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
+    assert save.call_count == 1
+    bot.send_message.assert_not_called()
 
 
 @pytest.mark.parametrize("sequence,expected", [
