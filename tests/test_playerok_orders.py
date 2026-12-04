@@ -1645,6 +1645,40 @@ def test_playerok_dashboard_lists_ambiguous_notifications_as_read_only_manual_re
     assert "автоматический повтор запрещён" in text
 
 
+def test_playerok_dashboard_does_not_cut_html_escape_entity_midway():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    raw_text = ("a" * 277) + "<unsafe>"
+    ledger = {
+        "orders": {},
+        "pending_notifications": [{
+            "notification_id": "a" * 64, "chat_id": "42", "text": raw_text,
+            "attempts": 0, "retry_after": 0, "delivery_state": "manual_review",
+        }],
+    }
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {
+            "state": "listening", "one_set_mapping_ready": True,
+            "five_set_mapping_ready": True, "mappings_distinct": True,
+        },
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+
+    assert "&lt;" not in text
+    assert "&l" not in text
+    assert "&lt;unsafe&gt;" not in text
+
+
 def test_playerok_dashboard_prioritizes_interrupted_sending_over_older_reviews():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     module = ast.parse(source)

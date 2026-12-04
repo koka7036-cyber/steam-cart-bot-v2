@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Не обрывать экранирование в панели Playerok — 2026-12-04
+
+Регрессия с 277 обычными символами и следующим `<` воспроизводила незакрытую HTML-сущность `&lt` на границе лимита 280 символов; после исправления незавершённая сущность отсекается целиком. Playerok monitor/orders/notifications/inbox/bootstrap — **310 passed**, полный `py -3.12 -m pytest -q` — **809 passed**. Compileall, целевой pyflakes и `git diff --check` прошли; Telegram API не вызывается.
+
 ## Приоритет прерванной отправки в панели Playerok — 2026-12-04
 
 Новая регрессия создала шесть старых `manual_review` и одну `sending`, проверив, что незавершённая отправка оказывается в пределах первых пяти и явно помечается. Профиль monitor/orders/notifications/inbox/bootstrap — **309 passed**, полный `py -3.12 -m pytest -q` — **808 passed**. Compileall, целевой pyflakes и `git diff --check` прошли; проверки синтетические и не подключают внешние сервисы. GitHub Actions run [47329151902](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47329151902) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.

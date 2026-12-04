@@ -3900,7 +3900,14 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
         lines.extend(["", "<b>Уведомления с неясным исходом</b>"])
         for notification in notifications_for_review[:5]:
             notification_id = str(notification.get("notification_id") or "")
-            preview = html.escape(str(notification.get("text") or ""))[:280]
+            preview = html.escape(str(notification.get("text") or ""))
+            if len(preview) > 280:
+                preview = preview[:280]
+                # HTML escaping expands characters such as '<' into entities.
+                # Keep the Telegram HTML well-formed when the preview hits a limit.
+                entity_start = preview.rfind("&")
+                if entity_start > preview.rfind(";"):
+                    preview = preview[:entity_start]
             state_label = "отправка прервана" if notification.get("delivery_state") == "sending" else "исход не подтверждён"
             lines.append(
                 f"• <code>{html.escape(notification_id[:12])}</code> — {state_label}; "
