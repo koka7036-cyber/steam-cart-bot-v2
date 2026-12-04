@@ -3913,6 +3913,7 @@ def handle_playerok_event(event):
     created = False
     changed = False
     status_changed = False
+    review_started = False
     conflict_deal_id = None
     notification_added = False
     try:
@@ -3922,6 +3923,7 @@ def handle_playerok_event(event):
             if deal_id:
                 previous = orders.get(str(deal_id))
                 previous_status = previous.get("platform_status") if isinstance(previous, dict) else None
+                previous_fulfillment = previous.get("fulfillment_status") if isinstance(previous, dict) else None
                 previous_conflicts = {
                     key for key, value in orders.items()
                     if isinstance(value, dict) and value.get("mapping_conflict")
@@ -3937,6 +3939,11 @@ def handle_playerok_event(event):
                     event_type=event_type,
                 )
                 status_changed = not created and record.get("platform_status") != previous_status
+                review_started = (
+                    not created
+                    and record.get("fulfillment_status") in {"needs_review", "manual_review", "problem"}
+                    and previous_fulfillment not in {"needs_review", "manual_review", "problem"}
+                )
                 if record.get("mapping_conflict") and record["deal_id"] not in previous_conflicts:
                     conflict_deal_id = record["deal_id"]
             if event.get("has_trade_url") and event.get("chat_id"):
@@ -3973,6 +3980,11 @@ def handle_playerok_event(event):
                     )
                     notification_added = notification_added or added
 
+                if review_started and not conflict_deal_id:
+                    queue_notification(
+                        "review_escalation",
+                        f"⚠️ <b>Требуется ручная проверка сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nОбнаружено противоречивое или требующее проверки состояние. Автовыдача выключена.",
+                    )
                 if conflict_deal_id:
                     queue_notification(
                         "mapping_conflict",
@@ -3987,7 +3999,10 @@ def handle_playerok_event(event):
                         "new_deal",
                         f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
                     )
-                elif status_changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+                elif (
+                    status_changed and not review_started and record
+                    and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
+                ):
                     review = " Требуется ручная проверка." if record.get("platform_status") == "problem_resolved" else ""
                     queue_notification(
                         "status_update",

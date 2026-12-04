@@ -536,6 +536,23 @@ def test_first_problem_resolved_event_is_manual_review():
     assert record["fulfillment_status"] == "manual_review"
 
 
+@pytest.mark.parametrize("terminal_status,initial_fulfillment", [
+    ("CONFIRMED", "confirmed"),
+    ("ROLLED_BACK", "rolled_back"),
+])
+def test_problem_observed_after_terminal_status_requires_manual_review(terminal_status, initial_fulfillment):
+    orders = {}
+    record, _, _ = upsert_deal(orders, deal_id="d", status=terminal_status, sets=1)
+    assert record["platform_status"] == terminal_status.lower()
+    assert record["fulfillment_status"] == initial_fulfillment
+
+    record, _, changed = upsert_deal(orders, deal_id="d", status="PROBLEM", sets=1)
+
+    assert changed is True
+    assert record["platform_status"] == terminal_status.lower()
+    assert record["fulfillment_status"] == "manual_review"
+
+
 def test_conflicting_open_deal_prevents_matching_another_deal_in_same_chat():
     orders = {}
     upsert_deal(orders, deal_id="d1", status="PAID", item_id="one", chat_id="c", sets=1)
@@ -1078,7 +1095,6 @@ def test_normal_order_progression_survives_reload(tmp_path):
     ("SENT", "PAID"),
     ("CONFIRMED", "PAID"),
     ("CONFIRMED", "PENDING"),
-    ("CONFIRMED", "PROBLEM"),
     ("CONFIRMED", "SENT"),
     ("CONFIRMED", "ROLLED_BACK"),
     ("ROLLED_BACK", "CONFIRMED"),
@@ -1173,6 +1189,37 @@ def test_problem_resolved_notifies_admin_once():
     assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
 
 
+@pytest.mark.parametrize("initial_status,expected_status,expected_fulfillment", [
+    ("CONFIRMED", "confirmed", "manual_review"),
+    ("PAID", "problem", "problem"),
+])
+def test_problem_escalation_notifies_admin_once(initial_status, expected_status, expected_fulfillment):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    upsert_deal(ledger["orders"], deal_id="d", status=initial_status, sets=1)
+    bot = SimpleNamespace(send_message=Mock())
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused", "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger, "upsert_deal": upsert_deal,
+        "save_playerok_orders": Mock(), "logging": Mock(), "html": html, "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    event = {"deal_id": "d", "status": "PROBLEM", "sets": 1}
+    namespace["handle_playerok_event"](event)
+    namespace["handle_playerok_event"](event)
+
+    assert ledger["orders"]["d"]["platform_status"] == expected_status
+    assert ledger["orders"]["d"]["fulfillment_status"] == expected_fulfillment
+    assert len(ledger["pending_notifications"]) == 1
+    assert ledger["pending_notifications"][0]["notification_id"]
+    assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
+
+
 @pytest.mark.parametrize("sequence,expected", [
     (["PAID", "PENDING", "SENT", "PAID"], ("sent", "sent")),
     (["PAID", "CONFIRMED", "PENDING"], ("confirmed", "confirmed")),
@@ -1217,7 +1264,12 @@ def test_platform_transition_matrix_and_duplicate_after_reload(tmp_path, current
             ledger["orders"], deal_id="d", status=event, item_id="i", chat_id="c", sets=1
         )
         assert not created and record["platform_status"] == result
-        assert changed is (current != result)
+        assert changed is (
+            current != result
+            or (current in {"confirmed", "rolled_back"} and event == "problem")
+        )
+        if current in {"confirmed", "rolled_back"} and event == "problem":
+            assert record["fulfillment_status"] == "manual_review"
         save_orders(ledger, target)
         ledger = load_orders(target)
         _, created, changed = upsert_deal(

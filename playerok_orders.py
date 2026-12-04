@@ -243,6 +243,14 @@ def upsert_deal(
 
     current_status = normalize_platform_status(record.get("platform_status"))
     terminal = current_status in FINAL_PLATFORM_STATUSES
+    if (
+        terminal
+        and normalized_status == "problem"
+        and record.get("fulfillment_status") not in {"needs_review", "manual_review"}
+    ):
+        # Не откатываем подтверждённый платформой статус, но конфликт требует ручной проверки.
+        record["fulfillment_status"] = "manual_review"
+        changed = True
     if normalized_status != "unknown" and normalized_status != current_status:
         # Do not let late/replayed events move a completed deal backward.
         should_update = (

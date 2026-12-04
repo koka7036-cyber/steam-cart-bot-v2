@@ -1,5 +1,9 @@
 # Текущее состояние проекта
 
+## Поздний конфликт Playerok после финального статуса — 2026-12-04
+
+Если после сохранённого `confirmed`/`rolled_back` новая read-only сверка сообщает `problem`, платформа остаётся в исходном финальном состоянии, а внутреннее выполнение переводится в `manual_review`. Переход атомарно сохраняет одно идемпотентное уведомление администратору; повторы его не дублируют. RED воспроизвёл отсутствие ручной проверки и уведомления. Проверки: профиль monitor/orders/notifications/inbox — **297 passed**, полный набор Python 3.12 — **800 passed**; `git diff --check` прошёл. Compileall и целевой pyflakes прошли; pyflakes полного `bot.py` выявил 6 прежних предупреждений на строках 944, 5686, 5782 и 5811, вне изменённого участка. GitHub Actions нового кода ожидаются после push. Реальные площадки, бот, Steam/ASF, рабочие данные и выдача не запускались. Откат — revert логики и тестов. PR #176 остаётся Draft; `main` не менялась.
+
 ## Playerok: конфликт `CONFIRMED` и активной проблемы — 2026-12-04
 
 При наблюдении `status=CONFIRMED` вместе с `has_problem=true` адаптер теперь публикует только безопасный `problem`, чтобы не представить противоречивую сделку подтверждённой. RED воспроизвёл прежнее ложное `confirmed`; GREEN: четыре набора Playerok monitor/orders/notifications/inbox — **294 passed**, полный набор Python 3.12 — **797 passed**, `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions run [47298709258](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47298709258) прошёл regression tests, PowerShell syntax и Playerok SDK smoke. Операции выполнялись только на синтетических данных; бот, Playerok, Steam/ASF, рабочие данные и выдача не запускались. Откат — revert логики и теста. PR #176 остаётся Draft; `main` не изменялась.
