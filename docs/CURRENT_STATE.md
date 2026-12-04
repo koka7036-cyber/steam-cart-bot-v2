@@ -1418,6 +1418,19 @@ PR #268 объединён в integration squash-коммит `de8899a`; про�
 ## Steam: отклонять конфликтующие описания инвентаря — 2026-12-04
 
 В `collect_inventory_pages()` поздняя страница больше не может молча заменить описание, уже полученное для того же `classid_instanceid`. Если повторное описание отличается, загрузка всего снимка останавливается с `SteamInventoryPaginationError`; одинаковые повторы разрешены. Это защищает классификацию карточек и последующее обновление кэша от противоречивых страниц. Профиль `tests/test_steam_inventory.py` — **35 passed**, связанный Steam профиль — **78 passed**. PR #37 объединён только в integration коммитом `9d62c22eaed065b85303100915df2c9c4e97afc6`; post-merge Python checks [47312397222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397222), CodeQL [47312397210](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397210) и Dependency Review [47312409363](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312409363) прошли. Тесты используют синтетические страницы; Steam API, реальные сессии, runtime cache, Trade Offers и выдача не запускались; `main` не менялась.
+## 2026-12-04 — сверять получателя Steam до POST
+
+В профильном fake-only транспорте до HTTP-вызова сопоставляются SteamID64 в форме и account ID единственного Referer. Общий extractor Trade URL также отклоняет повторные и пустые `partner`/`token`: иначе runtime мог взять первое значение, сохранив неоднозначный исходный Referer. Четыре из пяти новых параметризованных вариантов воспроизводились до исправления; порт `:443` и раньше не проходил регулярное выражение. Целевой профиль извлечения URL — **10 passed**, полный `py -3.12 -m pytest -q` — **2702 passed, 3 skipped**; `git diff --check` прошёл. Внешние Steam/FunPay/Playerok операции не запускались; автоматическая выдача не включалась. Проверка согласованности формы не доказывает личность покупателя.
+## 2026-12-04 — сверять токен Steam с Referer до POST
+
+Профильный Steam транспорт сопоставляет получателя формы и Referer, а также токен `trade_offer_create_params` и query-токен Referer. Повреждённые или несовпадающие значения останавливаются до HTTP callable; `SteamTradeAdapter` возвращает безопасный `unknown` без повтора. Тест отсутствующего профиля исправлен: теперь его форма валидна, поэтому он проверяет именно отказ при отсутствии сессии. Профиль — **64 passed**, полный набор — **2692 passed, 3 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. Реальный Steam, бот, ASF и выдача не запускались; профильный runtime не подключён.
+## 2026-12-04 — запретить перенаправления профильного Steam POST
+
+Профильный transport явно запрещает HTTP redirects, чтобы запрос к Steam не порождал скрытый дополнительный вызов. Тест проверяет параметр на fake callable; профиль — **64 passed**, полный набор — **2692 passed, 3 skipped**. compileall, целевой pyflakes и `git diff --check` прошли. Live Steam, бот, ASF и выдача не запускались.
+
+## 2026-12-04 — защита runtime Steam POST от перенаправлений
+
+Общий runtime `SteamTradeTransport` теперь тоже запрещает HTTP redirects. Ответы 3xx fail-closed классифицируются как `unknown`, даже при наличии `tradeofferid`; автоматического повтора нет. Связанный профиль — **41 passed**, полный Python 3.12 набор — **2697 passed, 3 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. Проверялись только fake HTTP вызовы; Steam, бот, ASF и реальные передачи не запускались. Неизвестный исторический исход уже созданного Trade Offer это изменение не разрешает.
 
 ## 2026-12-04 — повторно сверить журналы ASF V7 с установленными плагинами
 

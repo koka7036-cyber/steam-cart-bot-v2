@@ -260,7 +260,7 @@ def test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once
                 steamid64=route.steamid64,
                 data={
                     "sessionid": session_id,
-                    "partner": "76561198000000123",
+                    "partner": "76561197960265851",
                     "json_tradeoffer": json.dumps(trade_offer),
                     "trade_offer_create_params": json.dumps({"trade_offer_access_token": "FAKE-TOKEN"}),
                 },

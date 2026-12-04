@@ -365,6 +365,20 @@ def test_extract_steam_trade_url_rejects_missing_token():
     assert extract_steam_trade_url("https://steamcommunity.com/tradeoffer/new/?partner=123") is None
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&partner=456&token=abc",
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&partner=&token=abc",
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=abc&token=def",
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=abc&token=",
+        "https://steamcommunity.com:443/tradeoffer/new/?partner=123&token=abc",
+    ],
+)
+def test_extract_steam_trade_url_rejects_ambiguous_recipient_parameters(url):
+    assert extract_steam_trade_url(url) is None
+
+
 def test_extract_steam_trade_url_rejects_ambiguous_multiple_links():
     a = "https://steamcommunity.com/tradeoffer/new/?partner=123&token=abc"
     b = "https://steamcommunity.com/tradeoffer/new/?partner=456&token=def"

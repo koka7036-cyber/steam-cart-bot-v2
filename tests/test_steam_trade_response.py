@@ -17,6 +17,11 @@ def _классификатор():
     ("status", "body", "parse_error", "expected"),
     [
         (429, {"tradeofferid": "123"}, False, ("unknown", None)),
+        (301, {"tradeofferid": "123"}, False, ("unknown", None)),
+        (302, {"tradeofferid": "123"}, False, ("unknown", None)),
+        (303, {"tradeofferid": "123"}, False, ("unknown", None)),
+        (307, {"tradeofferid": "123"}, False, ("unknown", None)),
+        (308, {"tradeofferid": "123"}, False, ("unknown", None)),
         (408, None, False, ("unknown", None)),
         (409, None, False, ("unknown", None)),
         (503, None, False, ("unknown", None)),
