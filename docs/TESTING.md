@@ -2,7 +2,7 @@
 
 ## Поздний конфликт сделки после финального статуса — 2026-12-04
 
-Синтетические проверки подтвердили: после `confirmed`/`rolled_back` статус площадки остаётся неизменным, поздний `problem` переводит исполнение в `manual_review`, durable уведомление администратору ставится ровно один раз, replay не дублирует его. Playerok профиль (`monitor`, `orders`, `notifications`, `inbox`) — **297 passed**; полный набор `py -3.12 -m pytest -q` — **800 passed**. Compileall и целевой pyflakes `playerok_orders.py`/`tests/test_playerok_orders.py` прошли. Полный pyflakes `bot.py` сообщает 6 прежних предупреждений в импортах/строках 944, 5686, 5782 и 5811; изменённая функция чистая. `git diff --check` прошёл.
+Синтетические проверки подтвердили: после `confirmed`/`rolled_back` статус площадки остаётся неизменным, поздний `problem` переводит исполнение в `manual_review`, durable уведомление администратору ставится ровно один раз, replay не дублирует его. Playerok профиль (`monitor`, `orders`, `notifications`, `inbox`) — **297 passed**; полный набор `py -3.12 -m pytest -q` — **800 passed**. Compileall и целевой pyflakes `playerok_orders.py`/`tests/test_playerok_orders.py` прошли. Полный pyflakes `bot.py` сообщает 6 прежних предупреждений в импортах/строках 944, 5686, 5782 и 5811; изменённая функция чистая. `git diff --check` прошёл. GitHub Actions run [47300368625](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47300368625) прошёл tests, PowerShell syntax и Playerok SDK smoke.
 
 ## Противоречивый статус Playerok — 2026-12-04
 
