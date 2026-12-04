@@ -27,7 +27,7 @@ class SupplierHealthMonitor:
         self._persist = persist
         self._logger = logger or logging.getLogger(__name__)
         self._monotonic = monotonic
-        self._next_checks: dict[str, float] = {}
+        self._next_checks: dict[str, tuple[int, float]] = {}
 
     def run(self, stop_event: threading.Event) -> None:
         while not stop_event.is_set():
@@ -60,13 +60,18 @@ class SupplierHealthMonitor:
                 except (TypeError, ValueError, AttributeError):
                     self._logger.warning("Фоновый монитор пропустил неверную конфигурацию поставщика.")
                     continue
-                due = self._next_checks.get(fingerprint, now)
+                scheduled = self._next_checks.get(fingerprint)
+                due = (
+                    scheduled[1]
+                    if scheduled is not None and scheduled[0] == interval
+                    else now
+                )
                 if due > now:
                     next_wait = min(next_wait, due - now)
                     continue
 
                 started = self._monotonic()
-                self._next_checks[fingerprint] = started + interval
+                self._next_checks[fingerprint] = (interval, started + interval)
                 success = False
                 try:
                     probe_result = self._probe(provider, stop_event)

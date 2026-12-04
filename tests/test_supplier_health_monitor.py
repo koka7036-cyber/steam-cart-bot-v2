@@ -93,3 +93,43 @@ def test_monitor_does_not_persist_a_probe_cancelled_during_shutdown():
     monitor.run(stop)
 
     assert persisted == []
+
+
+def test_monitor_applies_updated_interval_for_same_provider_immediately():
+    settings = [
+        HTTPНастройкиПоставщика(
+            "api", "https://api.example.test/catalog", monitor_interval_seconds=900
+        )
+    ]
+    checked = []
+    now = [1_000.0]
+
+    class TwoCycleStop:
+        def __init__(self):
+            self.stopped = False
+            self.waits = 0
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, seconds):
+            self.waits += 1
+            if self.waits == 1:
+                now[0] += seconds
+                settings[0] = HTTPНастройкиПоставщика(
+                    "api", "https://api.example.test/catalog", monitor_interval_seconds=1800
+                )
+                return False
+            self.stopped = True
+            return True
+
+    monitor = SupplierHealthMonitor(
+        get_providers=lambda: tuple(settings),
+        probe=lambda provider, _stop: checked.append(provider.monitor_interval_seconds) or True,
+        persist=lambda *_args: None,
+        monotonic=lambda: now[0],
+    )
+
+    monitor.run(TwoCycleStop())
+
+    assert checked == [900, 1800]
