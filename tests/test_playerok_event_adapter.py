@@ -1,4 +1,6 @@
 """Контракт нормализации Playerok callbacks для durable inbox."""
+import pytest
+
 from services.playerok_event_adapter import нормализовать_playerok_событие
 
 
@@ -74,3 +76,12 @@ def test_playerok_chat_only_and_unknown_callbacks_are_not_order_events():
     assert нормализовать_playerok_событие({
         "deal_id": "deal-17", "event_type": "FUTURE_EVENT", "status": "paid",
     }) is None
+
+
+@pytest.mark.parametrize("field", ["deal_id", "item_id"])
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_playerok_callback_rejects_unicode_control_separators_in_ids(field, separator):
+    callback = {"deal_id": "deal-17", "event_type": "ITEM_PAID", "status": "paid"}
+    callback[field] = f"id{separator}spoof"
+
+    assert нормализовать_playerok_событие(callback) is None

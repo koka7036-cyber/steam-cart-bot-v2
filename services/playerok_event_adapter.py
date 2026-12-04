@@ -31,7 +31,12 @@ def нормализовать_playerok_событие(event: Any) -> Торго
         or not deal_id.strip()
         or deal_id != deal_id.strip()
         or len(deal_id) > 128
-        or any(ord(char) < 32 or ord(char) == 127 for char in deal_id)
+        or any(
+            ord(char) < 32
+            or 0x7F <= ord(char) <= 0x9F
+            or char in "\u2028\u2029"
+            for char in deal_id
+        )
         or not isinstance(event_type, str)
         or event_type not in _ТИПЫ_СОБЫТИЙ
         or not isinstance(status, str)
@@ -48,7 +53,12 @@ def нормализовать_playerok_событие(event: Any) -> Торго
             or len(item_id) > 128
             or "http://" in item_id.lower()
             or "https://" in item_id.lower()
-            or any(ord(char) < 32 or ord(char) == 127 for char in item_id)
+            or any(
+                ord(char) < 32
+                or 0x7F <= ord(char) <= 0x9F
+                or char in "\u2028\u2029"
+                for char in item_id
+            )
         ):
             return None
     sets = event.get("sets")

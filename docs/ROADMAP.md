@@ -1,5 +1,12 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-04 — закрыть callback Playerok от Unicode-разделителей ID
+
+- [x] Отклонять C1 controls и U+2028/U+2029 в `deal_id` и `item_id` до помещения события в inbox.
+- [x] Регрессия: **6 failed** до исправления; профиль callback adapter — **11 passed**; полная Python 3.12 — **2635 passed, 2 skipped**.
+- [x] `compileall`, целевой `pyflakes` и `git diff --check` прошли; live Playerok и runtime не запускались.
+- [x] PR #311: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47275948252` прошёл; CodeQL `47275948298` и Dependency Review `47275948283` прошли.
+
 ## 2026-12-04 — продолжать пагинацию после идентичного снимка
 
 - [x] Сравнить повторный `deal_id` с полным нормализованным снимком и пропустить только точный повтор.
@@ -7,6 +14,7 @@
 - [x] Сохранить отказ `ConflictingDuplicateDeal` для отличающихся снимков; тестировать полное восстановление обхода fake-страницами.
 - [x] Playerok monitor — **67 passed**; полная Python 3.12 регрессия — **2629 passed, 2 skipped**.
 - [x] PR #310: GitHub Actions Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47273774306` прошёл; CodeQL `47273774229` и Dependency Review `47273774290` прошли.
+- [x] PR #310 объединён только в integration (`5941d4f`); post-merge Python checks `47274696631` и CodeQL `47274696652` прошли.
 
 ## 2026-12-04 — применять новое расписание API поставщика
 
