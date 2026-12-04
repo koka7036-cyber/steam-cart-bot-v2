@@ -323,7 +323,7 @@ def test_sync_requires_sdk_total_count_field(monkeypatch):
     )
 
 
-def test_sync_rejects_duplicate_deal_across_pages(monkeypatch):
+def test_sync_reports_missing_deal_after_duplicate_pages(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
@@ -340,8 +340,42 @@ def test_sync_rejects_duplicate_deal_across_pages(monkeypatch):
             )
 
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (
-        1, "IncompleteDealPage",
+        1, "IncompleteDealCount",
     )
+
+
+def test_sync_deduplicates_identical_deal_snapshots_and_continues(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    events = []
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            if kwargs["after_cursor"] is None:
+                deals = [types.SimpleNamespace(id="same", direction="OUT", status="PAID")]
+                next_cursor = "second"
+                has_next = True
+            else:
+                deals = [
+                    types.SimpleNamespace(id="same", direction="OUT", status="PAID"),
+                    types.SimpleNamespace(id="new", direction="OUT", status="PAID"),
+                ]
+                next_cursor = None
+                has_next = False
+            return types.SimpleNamespace(
+                deals=deals,
+                total_count=2,
+                page_info=types.SimpleNamespace(
+                    has_next_page=has_next,
+                    end_cursor=next_cursor,
+                ),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (2, None)
+    assert [event["deal_id"] for event in events] == ["same", "new"]
 
 
 @pytest.mark.parametrize("changed_field", ["status", "item_id", "item_name", "chat_id"])
