@@ -77,7 +77,13 @@ _HTML = """<!doctype html>
   <title>Состояние магазина</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10141c; color: #eef2f8; }
-    body { max-width: 860px; margin: 3rem auto; padding: 0 1rem; }
+    body { max-width: 1440px; margin: 0 auto; padding: 0 1rem; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 2rem; }
+    body > h1, body > p, body > form, body > #сообщение, body > #сводка { grid-column: 2; }
+    body > h1 { margin-top: 2rem; }
+    nav { position: sticky; top: 1rem; align-self: start; grid-column: 1; grid-row: 1 / span 6; margin-top: 2rem; }
+    nav a { display: block; color: #cbd6e8; text-decoration: none; padding: .6rem .75rem; border-radius: 7px; }
+    nav a:hover, nav a:focus-visible { background: #263247; color: #fff; }
+    h2 { scroll-margin-top: 1rem; }
     h1 { margin-bottom: .3rem; }
     p { color: #aeb8c8; }
     form, .card { background: #1a2230; border: 1px solid #303b4d; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
@@ -93,10 +99,20 @@ _HTML = """<!doctype html>
     select { padding: .65rem; margin: .35rem; border-radius: 7px; background: #10141c; color: inherit; border: 1px solid #526078; }
     .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
     #сообщение { min-height: 1.5rem; }
-    @media (max-width: 520px) { body { margin-top: 1rem; } form button { margin: .6rem 0 0; } li { display: block; } }
+    @media (max-width: 760px) { body { display: block; margin-top: 1rem; } body > h1 { margin-top: 1rem; } nav { position: static; margin: 0 0 1rem; display: flex; overflow-x: auto; } nav a { white-space: nowrap; } form button { margin: .6rem 0 0; } li { display: block; } }
   </style>
 </head>
 <body>
+  <nav aria-label="Основная навигация" hidden>
+    <a href="#раздел-состояние">Главная</a>
+    <a href="#раздел-заказы">Заказы</a>
+    <a href="#раздел-каталог">Каталог и склад</a>
+    <a href="#раздел-рынок">Рынок</a>
+    <a href="#раздел-цены">Цены</a>
+    <a href="#раздел-финансы">Финансы</a>
+    <a href="#раздел-поставщики">Поставщики</a>
+    <a href="#раздел-модули">Модули</a>
+  </nav>
   <h1>Состояние магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <form id="форма">
@@ -106,7 +122,7 @@ _HTML = """<!doctype html>
   </form>
   <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
-    <h2>Компоненты</h2>
+    <h2 id="раздел-состояние">Компоненты</h2>
     <div class="card">
       <p>Общий статус: <strong id="общий-статус"></strong></p>
       <p>Задач в очереди: <strong id="очередь"></strong>; ошибок: <strong id="ошибки"></strong></p>
@@ -117,7 +133,7 @@ _HTML = """<!doctype html>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
     </div>
-    <h2>Снимки заказов торгового ядра</h2>
+    <h2 id="раздел-заказы">Снимки заказов торгового ядра</h2>
     <div class="card">
       <p>Только чтение: показываются нормализованные снимки, без резервирования и выдачи.</p>
       <label for="фильтр-площадки-заказов">Площадка</label>
@@ -147,7 +163,7 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
-    <h2>Каталог товаров</h2>
+    <h2 id="раздел-каталог">Каталог товаров</h2>
     <div class="card">
       <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
       <button id="показать-каталог" type="button">Загрузить каталог</button>
@@ -159,7 +175,7 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
-    <h2>Рыночные снимки</h2>
+    <h2 id="раздел-рынок">Рыночные снимки</h2>
     <div class="card">
       <p>Только сохранённые локальные снимки: они могут устареть. Текущий сетевой скан не выполняется; цены и лоты не изменяются.</p>
       <button id="показать-рынок" type="button">Загрузить снимки рынка</button>
@@ -171,7 +187,7 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
-    <h2>Предпросмотр цены — DRY RUN</h2>
+    <h2 id="раздел-цены">Предпросмотр цены — DRY RUN</h2>
     <div class="card">
       <p>Сценарные параметры действуют только для этого запроса и не сохраняются. Комиссия поставщика — сумма на единицу; маржа и комиссия продажи — доли от цены. В конкурентном режиме используются только сохранённые снимки, которые могут устареть. Расчёт ничего не публикует.</p>
       <label for="режим-цены">Режим расчёта</label>
@@ -193,7 +209,7 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
-    <h2>Финансы</h2>
+    <h2 id="раздел-финансы">Финансы</h2>
     <div class="card">
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
       <button id="загрузить-финансы" type="button">Загрузить отчёт</button>
@@ -211,13 +227,13 @@ _HTML = """<!doctype html>
       <h3>По поставщикам</h3>
       <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
     </div>
-    <h2>Установленные модули</h2>
+    <h2 id="раздел-модули">Установленные модули</h2>
     <div class="card">
       <p>Только чтение; включённое состояние не запускает код.</p>
       <p id="статус-установленных-модулей">Список не загружен.</p>
       <ul id="установленные-модули"></ul>
     </div>
-    <h2>Поставщики</h2>
+    <h2 id="раздел-поставщики">Поставщики</h2>
     <div class="card">
       <p>Сравнение цен и наличия в режиме DRY RUN. Закупки и импорт не выполняются.</p>
       <button id="показать-сравнение" type="button">Показать сравнение</button>
@@ -238,6 +254,7 @@ const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
 const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
+const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
 const ordersButton = document.querySelector('#показать-заказы');
@@ -627,9 +644,11 @@ form.addEventListener('submit', async (event) => {
       }
     }
     summary.hidden = false;
+    navigation.hidden = false;
     message.textContent = 'Состояние получено.';
   } catch {
     summary.hidden = true;
+    navigation.hidden = true;
     message.textContent = 'Не удалось подключиться к локальной панели.';
   }
 });
