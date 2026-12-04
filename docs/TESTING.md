@@ -79,6 +79,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Runtime-реестр и фоновые статусы поставщиков
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_registry_env.py tests/test_supplier_health_monitor.py tests/test_supplier_health_monitor_runtime.py tests/test_supplier_http_env.py tests/test_supplier_http.py tests/test_supplier_catalog_command.py tests/test_supplier_status_command.py tests/test_panel_status_commands.py tests/test_system_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py tests/test_telegram_update_handoff.py
+```
+
+Проверяются JSON-реестр и legacy compatibility, отказ от слишком глубокой/большой конфигурации, редактирование секретов, bounded first-page GET, отказ от redirect, отключённый по умолчанию monitor, отмена ожидания lock при shutdown, startup/shutdown без сетевых вызовов в тестах, выбор поставщика, независимые Telegram/Web статусы, runtime denylist и updater manifest.
+
 ## Последнее состояние API поставщика
 
 ```powershell

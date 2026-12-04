@@ -50,6 +50,46 @@ def test_http_supplier_normalizes_read_only_catalog():
     assert calls[0][1]["headers"]["Authorization"] == "Bearer secret"
 
 
+def test_supplier_health_probe_reads_only_one_bounded_catalog_page():
+    calls = []
+    response = Response({"products": []})
+    settings = HTTPНастройкиПоставщика(
+        "api", "https://example.invalid/catalog", monitor_interval_seconds=900
+    )
+    adapter = HTTPПоставщикТолькоЧтение(
+        settings,
+        get=lambda url, **kwargs: calls.append((url, kwargs)) or response,
+    )
+
+    assert adapter.проверить_доступность() is True
+    assert len(calls) == 1
+    assert calls[0][1]["allow_redirects"] is False
+    assert calls[0][1]["stream"] is True
+    assert response.closed
+
+
+def test_supplier_health_probe_does_not_follow_redirects():
+    response = Response({"products": []}, status_code=302)
+    adapter = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid/catalog"),
+        get=lambda *_args, **_kwargs: response,
+    )
+
+    assert adapter.проверить_доступность() is False
+    assert response.closed
+
+
+def test_supplier_health_probe_rejects_oversized_first_page():
+    response = Response({}, chunks=[b"x" * (128 * 1024 + 1)])
+    adapter = HTTPПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("api", "https://example.invalid/catalog"),
+        get=lambda *_args, **_kwargs: response,
+    )
+
+    assert adapter.проверить_доступность() is False
+    assert response.closed
+
+
 def test_littlefox_catalog_maps_confirmed_read_only_schema_and_auth():
     calls = []
     payload = {"ok": True, "data": {"items": [

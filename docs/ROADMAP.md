@@ -15,7 +15,11 @@
 - [x] Не показывать успешным результат другой конфигурации поставщика; смена имени, домена или пути endpoint требует явной проверки каталога. Query-параметры и credentials не входят в отпечаток.
 - [x] Старый формат health-файла v1 принимать как устаревший, но не как здоровое наблюдение; требовать новую явную проверку.
 - [x] Целевой профиль на обновлённом коде: **184 passed**; GitHub Actions head `ec105df`: **2579 passed** на Python 3.11 и 3.12, CodeQL, PowerShell, Playerok SDK smoke и Dependency Review прошли.
-- [ ] Подключить список поставщиков к runtime; текущая конфигурация всё ещё одна. Фоновый мониторинг и live API доступность нескольких поставщиков не реализованы и не подтверждены.
+- [x] Подключить `SUPPLIER_PROVIDERS_JSON` (до 32, строгая валидация, secret redaction, legacy single-provider compatibility), безопасный список `/suppliers` и явный выбор `/supplier_catalog НОМЕР`; разделить health-файлы по непрозрачному отпечатку.
+- [x] Добавить выключенный по умолчанию monitor с opt-in интервалом 900–86400 секунд, первым bounded HTTPS GET, запретом redirect, общим lock с ручными запросами и lifecycle stop.
+- [x] Целевой профиль runtime/HTTP/статуса/updater — **245 passed**; полный `py -3.12 -m pytest -q` — **2605 passed, 2 skipped**.
+- [x] `py_compile` и `git diff --check` прошли; pyflakes чист для новых файлов, в `bot.py` остаются прежние предупреждения для `heartbeat.записать_heartbeat` и `expected_assets`.
+- [ ] Проверка реальных API нескольких поставщиков, production credentials и закупочных путей не выполнялась; она остаётся отдельным безопасным эксплуатационным gate.
 
 ## 2026-12-04 — усилить migration restore regression
 

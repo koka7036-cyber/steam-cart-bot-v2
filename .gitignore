@@ -250,6 +250,7 @@ plugins.json
 supplier_candidates.json
 purchase_candidates.json
 supplier_health.json
+supplier_health/
 bot_errors.log
 autostart_task.log
 auto_update.log

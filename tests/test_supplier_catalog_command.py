@@ -46,6 +46,52 @@ def test_supplier_catalog_unconfigured_is_explicit_and_network_free(monkeypatch)
     assert outputs and "не настроен" in outputs[-1]
 
 
+def test_supplier_catalog_can_explicitly_select_a_provider_by_number(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    providers = (
+        SimpleNamespace(имя="first"),
+        SimpleNamespace(имя="second"),
+    )
+    calls = []
+    item = ТоварПоставщика("second", "p2", "Card 2", "10", "RUB", 1)
+    monkeypatch.setattr(bot, "_configured_supplier_settings", lambda: providers)
+    monkeypatch.setattr(
+        bot,
+        "_request_supplier_catalog",
+        lambda settings: calls.append(settings) or SimpleNamespace(
+            состояние=СостояниеКаталога.УСПЕХ, товары=(item,),
+        ),
+    )
+
+    bot.supplier_catalog_cmd(_message())
+    _message_for_second = _message()
+    _message_for_second.text = "/supplier_catalog 2"
+    bot.supplier_catalog_cmd(_message_for_second)
+
+    assert calls == [providers[0], providers[1]]
+    assert outputs and "Card 2" in outputs[-1]
+
+
+def test_supplier_catalog_invalid_provider_number_does_not_make_request(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(
+        bot,
+        "_configured_supplier_settings",
+        lambda: (SimpleNamespace(имя="first"), SimpleNamespace(имя="second")),
+    )
+    monkeypatch.setattr(
+        bot,
+        "_request_supplier_catalog",
+        lambda _settings: (_ for _ in ()).throw(AssertionError("invalid selection must not request")),
+    )
+    message = _message()
+    message.text = "/supplier_catalog 3"
+
+    bot.supplier_catalog_cmd(message)
+
+    assert outputs and "Такого номера" in outputs[-1]
+
+
 def test_supplier_catalog_reports_supplier_error_without_import(monkeypatch):
     outputs = _prepare(monkeypatch)
     settings = SimpleNamespace(имя="api")

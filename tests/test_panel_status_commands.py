@@ -266,6 +266,47 @@ def test_status_command_shows_last_supplier_api_observation_without_network(monk
     assert "панель не выполняет запросы" in outputs[-1]
 
 
+def test_status_snapshot_shows_independent_health_for_multiple_suppliers(monkeypatch, tmp_path):
+    import json
+
+    from supplier_health import записать_результат_поставщика
+    from supplier_http import HTTPНастройкиПоставщика
+
+    outputs = _prepare(monkeypatch)
+    providers = (
+        HTTPНастройкиПоставщика("one", "https://one.example.test/catalog"),
+        HTTPНастройкиПоставщика("two", "https://two.example.test/catalog"),
+    )
+    health_dir = tmp_path / "supplier_health"
+    записать_результат_поставщика(health_dir, providers[0], успех=True, длительность_мс=11)
+    monkeypatch.setenv(
+        "SUPPLIER_PROVIDERS_JSON",
+        json.dumps([
+            {"name": item.имя, "catalog_url": item.url_каталога}
+            for item in providers
+        ]),
+    )
+    monkeypatch.setattr(bot, "SUPPLIER_HEALTH_DIR", str(health_dir))
+    monkeypatch.setattr(bot, "UPDATE_RECOVERY_MARKER", str(tmp_path / "missing-marker"))
+    monkeypatch.setattr(bot.os.path, "isfile", lambda _path: False)
+    monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else {})
+    monkeypatch.setattr(bot, "_steam_session_cookie_is_valid", lambda _cookie: False)
+    monkeypatch.setattr(bot, "_funpay_connection_is_fresh", lambda: False)
+    monkeypatch.setattr(bot, "_get_playerok_monitor_status", lambda: {"state": "stopped"})
+    monkeypatch.setattr(bot, "get_installed_revision", lambda: None)
+    monkeypatch.setattr(bot, "_collect_verified_dashboard_counts", lambda: (None, None))
+    monkeypatch.setattr(
+        bot,
+        "HTTPПоставщикТолькоЧтение",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("status must not contact supplier")),
+    )
+
+    bot.status_cmd(_message("/status"))
+
+    assert outputs and "API поставщика 1: <code>ок</code>" in outputs[-1]
+    assert "API поставщика 2: <code>неизвестно</code>" in outputs[-1]
+
+
 def test_store_status_does_not_reuse_health_after_supplier_configuration_changes(monkeypatch, tmp_path):
     import time
 
