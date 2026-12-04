@@ -1,4 +1,12 @@
 
+## Marketplace ID и управляющие символы
+
+```powershell
+py -3.12 -m pytest -q tests/test_marketplace_order_adapter.py
+```
+
+Проверяются C1 `U+0085` и строковые разделители `U+2028/U+2029` в ID заказа и товара Playerok. Эти значения не должны попадать в общий контракт заказа. Профиль: **27 passed**; полная Python 3.12 регрессия: **2628 passed, 2 skipped**. Сценарии синтетические и не вызывают runtime или внешние API.
+
 ## Межпроцессный атомарный резерв SQLite
 
 ```powershell
