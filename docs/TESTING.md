@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Приоритет прерванной отправки в панели Playerok — 2026-12-04
+
+Новая регрессия создала шесть старых `manual_review` и одну `sending`, проверив, что незавершённая отправка оказывается в пределах первых пяти и явно помечается. Профиль monitor/orders/notifications/inbox/bootstrap — **309 passed**, полный `py -3.12 -m pytest -q` — **808 passed**. Compileall, целевой pyflakes и `git diff --check` прошли; проверки синтетические и не подключают внешние сервисы.
+
 ## Read-only панель ручной сверки Playerok — 2026-12-04
 
 Три новые регрессии проверяют список `manual_review`, безопасное HTML-экранирование, запрет доступа не-администратору и кнопку панели. Профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **308 passed**; полный `py -3.12 -m pytest -q` — **807 passed**. `compileall`, целевой pyflakes и `git diff --check` пройдены после реализации. Проверки синтетические; Telegram, площадки, бот, Steam/ASF и рабочие данные не запускались. CI ожидается после push.

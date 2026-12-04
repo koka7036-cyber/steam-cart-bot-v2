@@ -1645,6 +1645,45 @@ def test_playerok_dashboard_lists_ambiguous_notifications_as_read_only_manual_re
     assert "автоматический повтор запрещён" in text
 
 
+def test_playerok_dashboard_prioritizes_interrupted_sending_over_older_reviews():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    ledger = {
+        "orders": {},
+        "pending_notifications": [
+            {
+                "notification_id": f"{index + 1:064x}", "chat_id": "42",
+                "text": f"Старая сверка {index}", "delivery_state": "manual_review",
+            }
+            for index in range(6)
+        ] + [{
+            "notification_id": "f" * 64, "chat_id": "42",
+            "text": "Последняя попытка, прерванная во время отправки", "delivery_state": "sending",
+        }],
+    }
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {
+            "state": "listening", "one_set_mapping_ready": True,
+            "five_set_mapping_ready": True, "mappings_distinct": True,
+        },
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+
+    assert "Последняя попытка, прерванная во время отправки" in text
+    assert "Показаны 5 из 7 записей." in text
+    assert "отправка прервана" in text
+
+
 def test_playerok_manual_review_dashboard_callback_is_admin_only():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     module = ast.parse(source)

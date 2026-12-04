@@ -3816,6 +3816,11 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
         item for item in pending_notifications
         if item.get("delivery_state") in {"sending", "manual_review"}
     ]
+    # A sending record is the newest unresolved boundary; put it before older
+    # manual-review entries so a long outbox cannot hide it below the UI limit.
+    notifications_for_review.sort(
+        key=lambda item: item.get("delivery_state") != "sending"
+    )
     state_labels = {
         "not_configured": "Не настроен",
         "stopped": "Остановлен",
@@ -3896,8 +3901,9 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
         for notification in notifications_for_review[:5]:
             notification_id = str(notification.get("notification_id") or "")
             preview = html.escape(str(notification.get("text") or ""))[:280]
+            state_label = "отправка прервана" if notification.get("delivery_state") == "sending" else "исход не подтверждён"
             lines.append(
-                f"• <code>{html.escape(notification_id[:12])}</code> — исход не подтверждён; "
+                f"• <code>{html.escape(notification_id[:12])}</code> — {state_label}; "
                 f"автоматический повтор запрещён. Текст: {preview}"
             )
         if not notifications_for_review:
