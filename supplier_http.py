@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Callable, Protocol
 import json
@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from log_redaction import redact_text
+from log_redaction import redact_text, register_secret
 from supplier_model import (
     РезультатКаталога,
     СостояниеКаталога,
@@ -26,9 +26,16 @@ from supplier_model import (
 _MAX_CATALOG_RESPONSE_BYTES = 2 * 1024 * 1024
 _MAX_CATALOG_ITEMS = 10_000
 _CATALOG_CHUNK_BYTES = 64 * 1024
+_MAX_HEALTH_RESPONSE_BYTES = 128 * 1024
+_MAX_PROVIDER_REGISTRY_CHARS = 16 * 1024
 
 
-def _read_catalog_payload(response: Any, *, deadline: float) -> object:
+def _read_catalog_payload(
+    response: Any,
+    *,
+    deadline: float,
+    max_bytes: int = _MAX_CATALOG_RESPONSE_BYTES,
+) -> object:
     headers = getattr(response, "headers", {})
     content_length = headers.get("Content-Length") or headers.get("content-length")
     if content_length is not None:
@@ -36,7 +43,7 @@ def _read_catalog_payload(response: Any, *, deadline: float) -> object:
             declared_size = int(content_length)
         except (TypeError, ValueError):
             declared_size = None
-        if declared_size is not None and declared_size > _MAX_CATALOG_RESPONSE_BYTES:
+        if declared_size is not None and declared_size > max_bytes:
             raise ValueError("supplier catalog response exceeds size limit")
 
     body = bytearray()
@@ -47,7 +54,7 @@ def _read_catalog_payload(response: Any, *, deadline: float) -> object:
             continue
         if not isinstance(chunk, (bytes, bytearray)):
             raise ValueError("supplier catalog response is not binary")
-        if len(body) + len(chunk) > _MAX_CATALOG_RESPONSE_BYTES:
+        if len(body) + len(chunk) > max_bytes:
             raise ValueError("supplier catalog response exceeds size limit")
         body.extend(chunk)
     if time.monotonic() >= deadline:
@@ -68,8 +75,10 @@ def _read_catalog_payload(response: Any, *, deadline: float) -> object:
 class HTTPНастройкиПоставщика:
     имя: str
     url_каталога: str
-    токен: str = ""
+    токен: str = field(default="", repr=False)
     таймаут_сек: float = 10.0
+    monitor_interval_seconds: int | None = None
+    adapter_type: str = "default"
 
     def __post_init__(self) -> None:
         if not self.имя.strip() or not self.url_каталога.strip():
@@ -87,6 +96,15 @@ class HTTPНастройкиПоставщика:
             raise ValueError("URL каталога не должен содержать встроенные credentials")
         if not (0 < self.таймаут_сек <= 60):
             raise ValueError("таймаут должен быть в диапазоне 0..60 секунд")
+        interval = self.monitor_interval_seconds
+        if interval is not None and (
+            isinstance(interval, bool)
+            or not isinstance(interval, int)
+            or not 900 <= interval <= 86_400
+        ):
+            raise ValueError("интервал фоновой проверки должен быть от 900 до 86400 секунд")
+        if self.adapter_type not in {"default", "littlefox"}:
+            raise ValueError("тип адаптера поставщика не поддерживается")
 
 
 def _normalize_item(source: str, raw: dict[str, Any]) -> ТоварПоставщика:
@@ -350,6 +368,50 @@ class HTTPПоставщикТолькоЧтение:
         self._get = get or requests.get
         self._adapter = adapter or DefaultSupplierAdapter()
 
+    def проверить_доступность(self) -> bool:
+        """Проверить только первую HTTPS-страницу каталога, не сохраняя товары."""
+        response = None
+        try:
+            deadline = time.monotonic() + min(self.настройки.таймаут_сек, 5.0)
+            headers = self._adapter.build_headers(self.настройки)
+            urls = self._adapter.catalog_page_urls(self.настройки)
+            if not isinstance(headers, dict) or not urls or len(urls) > 1000:
+                return False
+            url = urls[0]
+            response = self._get(
+                url,
+                headers=headers,
+                timeout=(min(self.настройки.таймаут_сек, 3.0), 0.5),
+                allow_redirects=False,
+                stream=True,
+            )
+            if time.monotonic() >= deadline:
+                return False
+            response.raise_for_status()
+            if 300 <= response.status_code < 400:
+                return False
+            payload = _read_catalog_payload(
+                response,
+                deadline=deadline,
+                max_bytes=_MAX_HEALTH_RESPONSE_BYTES,
+            )
+            rows = self._adapter.extract_rows(payload)
+            if not isinstance(rows, list) or len(rows) > _MAX_CATALOG_ITEMS:
+                return False
+            if hasattr(self._adapter, "validate_page"):
+                self._adapter.expected_total(payload)
+                self._adapter.expected_pages(payload)
+                self._adapter.validate_page(payload, url)
+            return True
+        except Exception:
+            return False
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception:
+                    pass
+
     def каталог_результат(self) -> РезультатКаталога:
         deadline = time.monotonic() + self.настройки.таймаут_сек
         responses = []
@@ -444,6 +506,83 @@ def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTT
         raise ValueError("для поставщика нужны NAME и CATALOG_URL")
     timeout = float(os.getenv(f"{prefix}TIMEOUT", "10"))
     return HTTPНастройкиПоставщика(name, url, os.getenv(f"{prefix}TOKEN", ""), timeout)
+
+
+def настройки_поставщиков_из_окружения() -> tuple[HTTPНастройкиПоставщика, ...]:
+    """Загрузить JSON-реестр из окружения с совместимостью legacy env-настроек."""
+    registry = os.getenv("SUPPLIER_PROVIDERS_JSON")
+    legacy_present = any(
+        os.getenv(f"SUPPLIER_{name}", "").strip()
+        for name in ("NAME", "CATALOG_URL", "TOKEN", "TIMEOUT")
+    )
+    if registry is None or not registry.strip():
+        legacy = настройки_из_окружения()
+        return (legacy,) if legacy is not None else ()
+    if len(registry) > _MAX_PROVIDER_REGISTRY_CHARS:
+        raise ValueError("размер JSON-реестра поставщиков превышает допустимый предел")
+    if legacy_present:
+        raise ValueError("нельзя одновременно задавать JSON-реестр и одиночную конфигурацию поставщика")
+
+    def reject_duplicate_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("JSON-реестр поставщиков содержит повторяющиеся поля")
+            result[key] = value
+        return result
+
+    try:
+        raw_entries = json.loads(registry, object_pairs_hook=reject_duplicate_keys)
+    except (TypeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("JSON-реестр поставщиков повреждён") from exc
+    if not isinstance(raw_entries, list) or not 1 <= len(raw_entries) <= 32:
+        raise ValueError("JSON-реестр должен содержать от 1 до 32 поставщиков")
+
+    allowed_fields = {
+        "name", "catalog_url", "token", "timeout_seconds", "monitor_interval_seconds", "adapter",
+    }
+    settings = []
+    for item in raw_entries:
+        if not isinstance(item, dict) or set(item) - allowed_fields:
+            raise ValueError("запись JSON-реестра поставщиков имеет неверный формат")
+        name, url = item.get("name"), item.get("catalog_url")
+        token = item.get("token", "")
+        timeout = item.get("timeout_seconds", 10.0)
+        interval = item.get("monitor_interval_seconds")
+        adapter_type = item.get("adapter", "default")
+        if (
+            not isinstance(name, str)
+            or not isinstance(url, str)
+            or not isinstance(token, str)
+            or len(name) > 100
+            or len(url) > 2048
+            or len(token) > 4096
+            or any(char in token for char in "\r\n")
+            or isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not isinstance(adapter_type, str)
+        ):
+            raise ValueError("поля JSON-реестра поставщиков имеют неверный тип")
+        if timeout <= 0 or timeout > 60:
+            raise ValueError("таймаут поставщика должен быть в диапазоне 0..60 секунд")
+        provider = HTTPНастройкиПоставщика(
+            name,
+            url,
+            token,
+            float(timeout),
+            interval,
+            adapter_type,
+        )
+        settings.append(provider)
+
+    from supplier_health import отпечаток_конфигурации_поставщика
+    fingerprints = [отпечаток_конфигурации_поставщика(item) for item in settings]
+    if len(fingerprints) != len(set(fingerprints)):
+        raise ValueError("конфигурации поставщиков не должны дублироваться")
+    for provider in settings:
+        if provider.токен:
+            register_secret("supplier_api_token", provider.токен)
+    return tuple(settings)
 
 
 def безопасное_описание(настройки: HTTPНастройкиПоставщика | None) -> str:

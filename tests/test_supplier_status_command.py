@@ -51,6 +51,30 @@ def test_supplier_status_redacts_token_in_configured_settings(monkeypatch):
     assert "key=private" not in outputs[-1]
 
 
+def test_supplier_status_lists_multiple_configurations_without_exposing_tokens(monkeypatch):
+    import json
+
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setenv(
+        "SUPPLIER_PROVIDERS_JSON",
+        json.dumps([
+            {"name": "one", "catalog_url": "https://one.example.test/catalog", "token": "token-one"},
+            {
+                "name": "two",
+                "catalog_url": "https://two.example.test/catalog",
+                "monitor_interval_seconds": 900,
+            },
+        ]),
+    )
+
+    bot.suppliers_status_cmd(_message())
+
+    assert outputs and "Поставщик 1" in outputs[-1] and "Поставщик 2" in outputs[-1]
+    assert "token-one" not in outputs[-1]
+    assert "Фоновая проверка: выключена" in outputs[-1]
+    assert "каждые 15 мин." in outputs[-1]
+
+
 def test_supplier_status_reports_invalid_configuration_without_network(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "настройки_из_окружения", lambda: (_ for _ in ()).throw(ValueError("private-token")))
