@@ -85,3 +85,11 @@ def test_playerok_callback_rejects_unicode_control_separators_in_ids(field, sepa
     callback[field] = f"id{separator}spoof"
 
     assert нормализовать_playerok_событие(callback) is None
+
+
+@pytest.mark.parametrize("field", ["deal_id", "item_id"])
+def test_playerok_callback_rejects_unpaired_surrogates_in_ids(field):
+    callback = {"deal_id": "deal-17", "event_type": "ITEM_PAID", "status": "paid"}
+    callback[field] = f"id{chr(0xD800)}spoof"
+
+    assert нормализовать_playerok_событие(callback) is None

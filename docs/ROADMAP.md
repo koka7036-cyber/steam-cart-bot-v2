@@ -1,11 +1,19 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-04 — отклонять непарные surrogate из Playerok callback
+
+- [x] Отвергать U+D800–U+DFFF в `deal_id` и `item_id` до UTF-8-кодирования и записи callback.
+- [x] RED: **2 failed** с `UnicodeEncodeError`; профиль — **13 passed**; полная Python 3.12 регрессия — **2637 passed, 2 skipped**.
+- [x] `compileall`, целевой `pyflakes` и `git diff --check` прошли.
+- [x] PR #312: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47278306306` прошёл; CodeQL `47278306351` и Dependency Review `47278306331` прошли.
+
 ## 2026-12-04 — закрыть callback Playerok от Unicode-разделителей ID
 
 - [x] Отклонять C1 controls и U+2028/U+2029 в `deal_id` и `item_id` до помещения события в inbox.
 - [x] Регрессия: **6 failed** до исправления; профиль callback adapter — **11 passed**; полная Python 3.12 — **2635 passed, 2 skipped**.
 - [x] `compileall`, целевой `pyflakes` и `git diff --check` прошли; live Playerok и runtime не запускались.
 - [x] PR #311: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47275948252` прошёл; CodeQL `47275948298` и Dependency Review `47275948283` прошли.
+- [x] PR #311 объединён только в integration (`cb764968`); post-merge Python checks `47276815727` и CodeQL `47276815795` прошли.
 
 ## 2026-12-04 — продолжать пагинацию после идентичного снимка
 
