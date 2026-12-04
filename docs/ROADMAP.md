@@ -7,7 +7,7 @@
 - [x] Целевой профиль `tests/test_supplier_health_monitor.py`: **4 passed**; полный Python 3.12 набор: **2606 passed, 2 skipped**.
 - [x] Только fake настройки/часы; реальные API, бот и ASF не запускались. Изменённые файлы: monitor, его тест и русская документация. Откат — revert исправления расписания.
 - [x] На кодовом SHA `c0f9475` вручную запустить и проверить Actions Python checks (Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke; run `47238647673`) и CodeQL (run `47238679049`); оба успешны. Dependency-файлы не менялись, Dependency Review повторно не запускался.
-- [x] PR #299 squash-слит только в интеграционную ветку `codex/publish-local-changes-2026-11-30` (merge commit `bc32245`); `main` не менялась. На итоговом SHA вручной Python checks run `47240715153` и CodeQL run `47240727426` прошли; повторный push-triggered Python run `47242029668` дублирует те же проверки и завис при завершении, запрос отмены отправлен. Push-triggered CodeQL run `47242029517` прошёл. Вызванный через PR CI пропущен настройкой workflow; Dependency Review прошёл.
+- [x] PR #299 squash-слит только в интеграционную ветку `codex/publish-local-changes-2026-11-30` (merge commit `bc32245`); `main` не менялась. На итоговом SHA вручной Python checks run `47240715153` и CodeQL run `47240727426` прошли; повторный push-triggered Python run `47242029668` дублирует те же проверки и завис при завершении, отменён после прохождения идентичного запуска. Устаревший PR #298 закрыт: его функции уже покрыты текущей интеграционной реализацией. Push-triggered CodeQL run `47242029517` прошёл. Вызванный через PR CI пропущен настройкой workflow; Dependency Review прошёл.
 
 ## 2026-12-04 — устранить CodeQL alert в предпросмотре цен
 
