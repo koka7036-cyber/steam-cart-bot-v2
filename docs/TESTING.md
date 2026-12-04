@@ -680,3 +680,11 @@ py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py tests/test_playerok_
 ```
 
 Проверяются безопасная фиксация типа исключения при отложенной сверке, отсутствие текста ошибки/ID заказа в логе и повторная успешная обработка события. Профиль на изменении: **152 passed**; используются временная SQLite и synthetic данные. Runtime и live Playerok не запускаются.
+
+## Источник Supplier Vault из Azure Key Vault
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_azure_key_vault.py tests/test_supplier_vault_runtime.py
+```
+
+Проверяются явный выбор Azure источника, HTTPS hostname validation до создания credential, чтение только заявленных исторических/активной версии без `list`, Managed Identity client ID, закрытие SDK client/credential, отказ при недостающем или некорректном ключе и redaction ошибок. SDK surface smoke пропускается, если необязательные Azure пакеты не установлены. Все сетевые вызовы заменены fake client; live Azure, bot и supplier vault runtime не запускаются.

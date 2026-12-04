@@ -6,6 +6,7 @@ import os
 from collections.abc import Mapping
 
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.supplier_azure_key_vault import настройка_keyring_из_azure_key_vault
 from services.supplier_delivery_vault import (
     ЗашифрованноеХранилищеВыдачи,
     ОшибкаКонфигурацииКлючей,
@@ -14,6 +15,7 @@ from services.supplier_delivery_vault import (
 
 
 _ПЕРЕМЕННАЯ_ВКЛЮЧЕНИЯ = "STEAM_CART_SUPPLIER_VAULT_ENABLED"
+_ПЕРЕМЕННАЯ_ИСТОЧНИКА = "STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE"
 
 
 def создать_runtime_vault(
@@ -24,9 +26,10 @@ def создать_runtime_vault(
 ) -> ЗашифрованноеХранилищеВыдачи | None:
     """Создать vault только при точном opt-in `..._ENABLED=1`.
 
-    По умолчанию не читает keyring и не создаёт/изменяет хранилище. Включённый
-    путь использует только Windows Credential Manager; отсутствие либо
-    некорректность любой версии ключа приводит к безопасному отказу.
+    По умолчанию не читает keyring и не создаёт/изменяет хранилище. Источник
+    по умолчанию — Windows Credential Manager; Azure Key Vault включается
+    только отдельным селектором и использует Managed Identity. Отсутствие
+    любой версии ключа приводит к безопасному отказу.
     """
     if environment is None:
         environment = os.environ
@@ -49,7 +52,13 @@ def создать_runtime_vault(
             "Для включённого Supplier Vault требуется явная политика доступа"
         )
 
-    keyring = настройка_keyring_из_windows_credential_manager(environment)
+    source = environment.get(_ПЕРЕМЕННАЯ_ИСТОЧНИКА, "windows_credential_manager")
+    if source == "windows_credential_manager":
+        keyring = настройка_keyring_из_windows_credential_manager(environment)
+    elif source == "azure_key_vault":
+        keyring = настройка_keyring_из_azure_key_vault(environment)
+    else:
+        raise ОшибкаКонфигурацииКлючей("Источник ключей Supplier Vault не поддерживается")
     return ЗашифрованноеХранилищеВыдачи(
         хранилище,
         keyring=keyring.ключи,

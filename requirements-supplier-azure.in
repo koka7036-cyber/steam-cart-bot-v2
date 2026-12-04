@@ -1,0 +1,4 @@
+azure-identity==1.27.1
+azure-keyvault-secrets==4.12.0
+# Keep shared request/crypto dependency versions aligned with the Windows runtime lock.
+idna==3.20
