@@ -76,8 +76,8 @@ def _safe_label(value: Any, limit: int = 140) -> str | None:
     return result[:limit] or None
 
 
-def _safe_sync_deal_id(value: Any) -> str | None:
-    """Строго нормализовать ID SDK по тем же границам, что и callback."""
+def _safe_sync_id(value: Any) -> str | None:
+    """Строго нормализовать внешний ID по тем же границам, что и callback."""
     if isinstance(value, bool) or not isinstance(value, (str, int)) or not value:
         return None
     deal_id = str(value)
@@ -446,7 +446,7 @@ class PlayerokMonitor:
                     return scanned, "InconsistentDealCount"
                 missing_id = False
                 for deal in deals:
-                    deal_id = _safe_sync_deal_id(_get(deal, "id"))
+                    deal_id = _safe_sync_id(_get(deal, "id"))
                     if deal_id is None:
                         missing_id = True
                         continue
@@ -458,11 +458,21 @@ class PlayerokMonitor:
                         return scanned, "UnexpectedDealInSync"
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
-                    item_id = _get(item, "id")
-                    нормализованный_item_id = str(item_id) if item_id else None
+                    raw_item_id = _get(item, "id")
+                    raw_chat_id = _get(chat, "id")
+                    item_id = _safe_sync_id(raw_item_id) if raw_item_id is not None else None
+                    нормализованный_chat_id = (
+                        _safe_sync_id(raw_chat_id) if raw_chat_id is not None else None
+                    )
+                    if (
+                        raw_item_id is not None and item_id is None
+                    ) or (
+                        raw_chat_id is not None and нормализованный_chat_id is None
+                    ):
+                        missing_id = True
+                        continue
+                    нормализованный_item_id = item_id
                     item_name = _safe_label(_get(item, "name") or _get(item, "title"))
-                    chat_id = _get(chat, "id")
-                    нормализованный_chat_id = str(chat_id) if chat_id else None
                     снимок_сделки = (
                         normalize_platform_status(raw_status),
                         нормализованный_item_id,
