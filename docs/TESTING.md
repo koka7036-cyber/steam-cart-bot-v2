@@ -314,10 +314,10 @@ py -3.12 -m pytest -q tests/test_plugin_registry.py tests/test_plugin_preview.py
 ## Проверка внешнего keyring для восстановления vault
 
 ```powershell
-py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py tests/test_supplier_keyring_backup.py tests/test_supplier_vault_backup_verify.py
 ```
 
-Тесты проверяют безопасное перечисление отсутствующих версий key ID после backup и ротации, отсутствие расшифрования при нехватке ключа и пустое хранилище. Используются только временная SQLite и synthetic материалы.
+Тесты проверяют безопасное перечисление отсутствующих версий key ID после backup и ротации, отсутствие расшифрования при нехватке ключа и пустое хранилище. Сквозной сценарий создаёт партии под исторической и текущей версиями, шифрует внешний keyring в архив, восстанавливает обе версии через fake Credential Manager, загружает восстановленный keyring и проверяет восстановленную копию SQLite по AEAD/HMAC и `integrity_check`. Отдельные регрессии блокируют отсутствующую историческую версию, неверный ключ и повреждённый ciphertext. Используются только временная SQLite, fake backend и синтетические материалы; системный Credential Manager, реальные ключи и production база не читаются.
 
 ## Сравнение поставщиков с явным валютным курсом
 

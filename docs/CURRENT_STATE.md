@@ -1399,3 +1399,6 @@ PR #268 объединён в integration squash-коммит `de8899a`; про�
 ## 2026-12-04 — безопасно диагностировать сбой сверки Playerok inbox
 
 Предупреждение consumer содержит только тип исключения, без его текста и ID заказа; сбой откладывает событие для повторной обработки. Профиль Playerok: 152 passed; полный Python 3.12 набор: 2578 passed, 2 skipped. PR #296 squash-слит в integration (b469fb7); Python checks 47245192471, CodeQL 47245192428 и Dependency Review 47245199701 прошли. Live Playerok и торговые операции не запускались; main не менялась.
+## Supplier Vault — проверка восстановления, 2026-12-04
+
+Сквозной fake-тест архивирует внешний keyring с двумя версиями, восстанавливает обе версии через fake Credential Manager, загружает их штатным loader и проверяет отдельную копию SQLite с ciphertext под старым и новым ключами. Профиль keyring/vault — 69 passed; реальный Windows Credential Manager, Azure, поставщик, бот и production-база не использовались. Это подтверждает программный путь, но не реальное deployment-восстановление. Issue #300 остаётся открытой до проверки реального целевого keyring по согласованному runbook и появления подтверждённого multi-unit контракта LittleFox.
