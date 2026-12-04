@@ -1,3 +1,7 @@
+## 2026-12-04 — защитить интеграционную ветку проверками GitHub
+
+Для `codex/publish-local-changes-2026-11-30` включены обязательный PR, актуальность базовой ветки, шесть реально работающих CI проверок, запрет force push/удаления и применение правил к администраторам; обязательные одобрения остаются равны нулю. Настройка подтверждена GitHub API. На merge SHA `9d62c22eaed065b85303100915df2c9c4e97afc6` Python checks, CodeQL и Dependency Review прошли; PR-triggered дубли Python/CodeQL пропущены настройкой CI. `main`, runtime и рабочие данные не менялись.
+
 ## 2026-12-04 — зафиксировать CI Azure Key Vault после интеграции
 
 Проверены результаты PR #314 и точного merge SHA `9fb53d62ab65e7237440e08d10345738d5259a82`: PR Python 3.11/3.12, PowerShell, Playerok SDK smoke и CodeQL прошли; Dependency Review run [47286403339](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403339) прошёл до слияния. На integration SHA Python checks run [47286897226](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897226) и CodeQL run [47286897174](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897174) прошли. Dependency Review workflow настроен только на `pull_request`, поэтому post-merge запуска для него нет. Это документальная правка: Azure, бот, реальные ключи и runtime не запускались.
