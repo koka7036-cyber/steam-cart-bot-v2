@@ -1,0 +1,662 @@
+"""Portable, authenticated, passphrase-encrypted backups of runtime data.
+
+The CLI is deliberately offline/manual. Restore creates a new directory and
+never overwrites an existing runtime directory.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+from datetime import datetime, timezone
+import errno
+from getpass import getpass
+import hashlib
+import json
+import lzma
+import os
+from pathlib import Path, PurePosixPath
+import secrets
+import shutil
+import sqlite3
+import stat
+import tempfile
+import zlib
+from typing import Iterable
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+
+_MAGIC = b"SCBKP\x00\x01"
+_SALT_BYTES = 16
+_NONCE_BYTES = 12
+_KEY_BYTES = 32
+_SCRYPT_N = 2**14
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_MIN_PASSPHRASE_CHARS = 32
+_MAX_PASSPHRASE_BYTES = 4096
+_MAX_BACKUP_BYTES = 128 * 1024 * 1024
+_MAX_FILES = 10_000
+_MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+_MANIFEST_NAME = "__steam_cart_bot_backup_manifest__.json"
+_WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+class RuntimeBackupError(ValueError):
+    """A backup is invalid, unsafe, or cannot be completed."""
+
+
+def _passphrase_bytes(passphrase: str) -> bytes:
+    if not isinstance(passphrase, str) or len(passphrase) < _MIN_PASSPHRASE_CHARS:
+        raise RuntimeBackupError(
+            f"backup passphrase must be at least {_MIN_PASSPHRASE_CHARS} characters"
+        )
+    encoded = passphrase.encode("utf-8")
+    if len(encoded) > _MAX_PASSPHRASE_BYTES:
+        raise RuntimeBackupError("backup passphrase is too long")
+    return encoded
+
+
+def _derive_key(passphrase: str, salt: bytes) -> bytes:
+    return Scrypt(
+        salt=salt,
+        length=_KEY_BYTES,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+    ).derive(_passphrase_bytes(passphrase))
+
+
+def _validated_relative_path(value: object) -> str:
+    if not isinstance(value, str) or not value or "\\" in value or "\x00" in value:
+        raise RuntimeBackupError("backup contains an unsafe path")
+    path = PurePosixPath(value)
+    if path.is_absolute() or not path.parts or path.as_posix() != value:
+        raise RuntimeBackupError("backup contains an unsafe path")
+    for part in path.parts:
+        if (
+            part in {"", ".", ".."}
+            or ":" in part
+            or any(char in part for char in '<>*?\"|')
+            or part.endswith((".", " "))
+            or part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES
+        ):
+            raise RuntimeBackupError("backup contains an unsafe path")
+    if value == _MANIFEST_NAME:
+        raise RuntimeBackupError("runtime data collides with the reserved backup manifest")
+    return value
+
+
+def _source_files(root: Path) -> list[tuple[str, Path]]:
+    if not root.exists() or not root.is_dir() or root.is_symlink():
+        raise RuntimeBackupError("runtime data directory is unavailable")
+    entries: list[tuple[str, Path]] = []
+    seen_casefold: set[str] = set()
+    for current, directory_names, file_names in os.walk(root, followlinks=False):
+        directory = Path(current)
+        for name in directory_names:
+            if (directory / name).is_symlink():
+                raise RuntimeBackupError("runtime data contains a symbolic link")
+        for name in file_names:
+            candidate = directory / name
+            try:
+                info = candidate.lstat()
+            except OSError as exc:
+                raise RuntimeBackupError("runtime data could not be inspected") from exc
+            if not stat.S_ISREG(info.st_mode):
+                raise RuntimeBackupError("runtime data contains a non-regular file")
+            relative = candidate.relative_to(root).as_posix()
+            _validated_relative_path(relative)
+            folded = relative.casefold()
+            if folded in seen_casefold:
+                raise RuntimeBackupError("runtime data contains case-colliding paths")
+            seen_casefold.add(folded)
+            entries.append((relative, candidate))
+            if len(entries) > _MAX_FILES:
+                raise RuntimeBackupError("runtime data has too many files")
+    if not entries:
+        raise RuntimeBackupError("runtime data directory is empty")
+    return sorted(entries, key=lambda item: item[0].casefold())
+
+
+def _read_stable_file(path: Path) -> bytes:
+    try:
+        before = path.stat(follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode) or before.st_size > _MAX_BACKUP_BYTES:
+            raise RuntimeBackupError("runtime file exceeds the backup limit")
+        with path.open("rb") as stream:
+            data = stream.read(_MAX_BACKUP_BYTES + 1)
+        after = path.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise RuntimeBackupError("runtime file could not be read") from exc
+    if (
+        len(data) != before.st_size
+        or before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+        or not stat.S_ISREG(after.st_mode)
+    ):
+        raise RuntimeBackupError("runtime data changed during backup")
+    return data
+
+
+def _build_archive(root: Path) -> tuple[bytes, int, int]:
+    root = root.resolve(strict=True)
+    files = _source_files(root)
+    records: list[dict[str, object]] = []
+    contents: list[tuple[str, bytes]] = []
+    total_size = 0
+    for relative, path in files:
+        data = _read_stable_file(path)
+        total_size += len(data)
+        if total_size > _MAX_BACKUP_BYTES:
+            raise RuntimeBackupError("runtime data exceeds the backup size limit")
+        records.append({
+            "path": relative,
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        })
+        contents.append((relative, data))
+
+    manifest = json.dumps(
+        {
+            "format_version": 1,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "files": records,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    if len(manifest) > _MAX_MANIFEST_BYTES:
+        raise RuntimeBackupError("backup manifest exceeds the supported size")
+
+    from io import BytesIO
+
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED, compresslevel=6) as archive:
+        archive.writestr(_MANIFEST_NAME, manifest)
+        for relative, data in contents:
+            archive.writestr(relative, data)
+    payload = buffer.getvalue()
+    if len(payload) > _MAX_BACKUP_BYTES:
+        raise RuntimeBackupError("compressed backup exceeds the supported size")
+    return payload, len(files), total_size
+
+
+def _output_not_inside(source_dir: Path, output: Path) -> None:
+    try:
+        output.resolve().relative_to(source_dir.resolve())
+    except ValueError:
+        return
+    raise RuntimeBackupError("backup file must be outside the runtime data directory")
+
+
+def create_backup(data_dir: str | Path, output_file: str | Path, passphrase: str) -> dict[str, int]:
+    """Create an authenticated encrypted backup without overwriting a file."""
+    _passphrase_bytes(passphrase)
+    source_input = Path(data_dir).expanduser()
+    output_input = Path(output_file).expanduser()
+    if source_input.is_symlink():
+        raise RuntimeBackupError("runtime data directory is unavailable")
+    if output_input.is_symlink():
+        raise RuntimeBackupError("backup destination already exists")
+    source = source_input.resolve()
+    output = output_input.resolve()
+    _output_not_inside(source, output)
+    if output.exists():
+        raise RuntimeBackupError("backup destination already exists")
+
+    archive, file_count, source_bytes = _build_archive(source)
+    salt = secrets.token_bytes(_SALT_BYTES)
+    nonce = secrets.token_bytes(_NONCE_BYTES)
+    header = _MAGIC + salt + nonce
+    ciphertext = AESGCM(_derive_key(passphrase, salt)).encrypt(nonce, archive, header)
+    encrypted = header + ciphertext
+    if len(encrypted) > _MAX_BACKUP_BYTES:
+        raise RuntimeBackupError("encrypted backup exceeds the supported size")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=".scbkp-", suffix=".tmp", dir=output.parent)
+    temporary = Path(temp_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encrypted)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, output)
+        except FileExistsError as exc:
+            raise RuntimeBackupError("backup destination already exists") from exc
+        except OSError as exc:
+            raise RuntimeBackupError("backup destination could not be created safely") from exc
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+    return {"files": file_count, "source_bytes": source_bytes, "backup_bytes": len(encrypted)}
+
+
+def create_sqlite_backup(
+    database_file: str | Path,
+    output_file: str | Path,
+    passphrase: str,
+) -> dict[str, int]:
+    """Create an encrypted, transactionally consistent snapshot of a live SQLite file."""
+    _passphrase_bytes(passphrase)
+    source_input = Path(database_file).expanduser()
+    output_input = Path(output_file).expanduser()
+    if source_input.is_symlink() or output_input.is_symlink():
+        raise RuntimeBackupError("SQLite backup source or destination is unavailable")
+    if output_input.exists():
+        raise RuntimeBackupError("backup destination already exists")
+    try:
+        source = source_input.resolve(strict=True)
+        source_info = source.stat()
+    except OSError as exc:
+        raise RuntimeBackupError("SQLite backup source is unavailable") from exc
+    output = output_input.resolve()
+    if not source.is_file() or source == output:
+        raise RuntimeBackupError("SQLite backup source or destination is invalid")
+    try:
+        with source.open("rb") as stream:
+            header = stream.read(16)
+    except OSError as exc:
+        raise RuntimeBackupError("SQLite backup source could not be read") from exc
+    if header != b"SQLite format 3\x00":
+        raise RuntimeBackupError("SQLite backup source is not a supported database")
+    if source_info.st_size > _MAX_BACKUP_BYTES:
+        raise RuntimeBackupError("SQLite backup source exceeds the supported size")
+
+    with tempfile.TemporaryDirectory(prefix="scb-sqlite-backup-") as temporary_dir:
+        snapshot_dir = Path(temporary_dir)
+        snapshot_file = snapshot_dir / "trading.sqlite3"
+        try:
+            source_uri = source.as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as source_connection:
+                source_connection.execute("PRAGMA query_only = ON")
+                with closing(sqlite3.connect(snapshot_file, timeout=30)) as snapshot_connection:
+                    source_connection.backup(snapshot_connection, pages=256, sleep=0.1)
+                    # The online backup preserves WAL settings; make the standalone snapshot
+                    # portable so encrypted archive validation can deserialize it in memory.
+                    snapshot_connection.execute("PRAGMA journal_mode = DELETE").fetchone()
+                    integrity = snapshot_connection.execute("PRAGMA integrity_check").fetchall()
+                    foreign_key_error = snapshot_connection.execute(
+                        "PRAGMA foreign_key_check"
+                    ).fetchone()
+                    schema_version = int(
+                        snapshot_connection.execute("PRAGMA user_version").fetchone()[0]
+                    )
+            if integrity != [("ok",)] or foreign_key_error is not None:
+                raise RuntimeBackupError("SQLite snapshot failed integrity checks")
+            if snapshot_file.stat().st_size > _MAX_BACKUP_BYTES:
+                raise RuntimeBackupError("SQLite snapshot exceeds the supported size")
+        except RuntimeBackupError:
+            raise
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise RuntimeBackupError("SQLite backup could not be completed") from exc
+
+        result = create_backup(snapshot_dir, output, passphrase)
+        verified = verify_backup(output, passphrase)
+        if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
+            raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
+        return {**result, "schema_version": schema_version}
+
+
+def _decrypt_backup(backup_file: str | Path, passphrase: str) -> bytes:
+    _passphrase_bytes(passphrase)
+    backup_input = Path(backup_file).expanduser()
+    if backup_input.is_symlink():
+        raise RuntimeBackupError("backup file is unavailable")
+    backup = backup_input.resolve(strict=True)
+    if backup.is_symlink() or not backup.is_file():
+        raise RuntimeBackupError("backup file is unavailable")
+    try:
+        size = backup.stat().st_size
+        if size < len(_MAGIC) + _SALT_BYTES + _NONCE_BYTES + 16 or size > _MAX_BACKUP_BYTES:
+            raise RuntimeBackupError("backup file has an unsupported size")
+        with backup.open("rb") as stream:
+            encrypted = stream.read(_MAX_BACKUP_BYTES + 1)
+        if len(encrypted) > _MAX_BACKUP_BYTES:
+            raise RuntimeBackupError("backup file has an unsupported size")
+    except OSError as exc:
+        raise RuntimeBackupError("backup file could not be read") from exc
+    header_size = len(_MAGIC) + _SALT_BYTES + _NONCE_BYTES
+    header = encrypted[:header_size]
+    if len(header) != header_size or not header.startswith(_MAGIC):
+        raise RuntimeBackupError("backup format is unsupported")
+    salt = encrypted[len(_MAGIC):len(_MAGIC) + _SALT_BYTES]
+    nonce = encrypted[len(_MAGIC) + _SALT_BYTES:header_size]
+    try:
+        return AESGCM(_derive_key(passphrase, salt)).decrypt(nonce, encrypted[header_size:], header)
+    except InvalidTag as exc:
+        raise RuntimeBackupError("backup authentication failed") from exc
+
+
+def _read_bounded(member, max_size: int) -> bytes:
+    data = member.read(max_size + 1)
+    if len(data) > max_size:
+        raise RuntimeBackupError("backup archive exceeds the supported size")
+    return data
+
+
+def _read_archive_member(archive: ZipFile, info, max_size: int) -> bytes:
+    """Normalize malformed or unsupported ZIP member errors for the CLI."""
+    try:
+        with archive.open(info, "r") as member:
+            return _read_bounded(member, max_size)
+    except (
+        BadZipFile,
+        OSError,
+        EOFError,
+        RuntimeError,
+        NotImplementedError,
+        lzma.LZMAError,
+        zlib.error,
+    ) as exc:
+        raise RuntimeBackupError("backup archive content is invalid") from exc
+
+
+def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str, object]]:
+    from io import BytesIO
+
+    try:
+        archive = ZipFile(BytesIO(payload), "r")
+    except (BadZipFile, OSError) as exc:
+        raise RuntimeBackupError("backup archive is invalid") from exc
+    with archive:
+        infos = archive.infolist()
+        if len(infos) < 2 or len(infos) > _MAX_FILES + 1:
+            raise RuntimeBackupError("backup archive has an unsupported file count")
+        names: set[str] = set()
+        folded_names: set[str] = set()
+        info_by_name = {}
+        declared_total = 0
+        for info in infos:
+            name = info.filename
+            folded_name = name.casefold()
+            if name in names or folded_name in folded_names:
+                raise RuntimeBackupError("backup archive contains duplicate paths")
+            names.add(name)
+            folded_names.add(folded_name)
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode) or info.is_dir():
+                raise RuntimeBackupError("backup archive contains an unsafe entry")
+            if name != _MANIFEST_NAME:
+                _validated_relative_path(name)
+                declared_total += info.file_size
+                if info.file_size < 0 or declared_total > _MAX_BACKUP_BYTES:
+                    raise RuntimeBackupError("backup archive exceeds the supported size")
+            elif info.file_size > _MAX_MANIFEST_BYTES:
+                raise RuntimeBackupError("backup manifest exceeds the supported size")
+            info_by_name[name] = info
+        if _MANIFEST_NAME not in info_by_name:
+            raise RuntimeBackupError("backup manifest is missing")
+
+        try:
+            def reject_duplicate_json_keys(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("duplicate JSON object key")
+                    result[key] = value
+                return result
+
+            manifest_raw = _read_archive_member(
+                archive, info_by_name[_MANIFEST_NAME], _MAX_MANIFEST_BYTES
+            )
+            manifest = json.loads(
+                manifest_raw.decode("utf-8"), object_pairs_hook=reject_duplicate_json_keys
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            raise RuntimeBackupError("backup manifest is invalid") from exc
+        format_version = manifest.get("format_version") if isinstance(manifest, dict) else None
+        if (
+            not isinstance(manifest, dict)
+            or not isinstance(format_version, int)
+            or isinstance(format_version, bool)
+            or format_version != 1
+            or not isinstance(manifest.get("files"), list)
+        ):
+            raise RuntimeBackupError("backup manifest is unsupported")
+
+        expected: dict[str, tuple[int, str]] = {}
+        expected_casefold: set[str] = set()
+        for record in manifest["files"]:
+            if not isinstance(record, dict) or set(record) != {"path", "size", "sha256"}:
+                raise RuntimeBackupError("backup manifest entry is invalid")
+            relative = _validated_relative_path(record["path"])
+            size = record["size"]
+            digest = record["sha256"]
+            if (
+                relative in expected
+                or relative.casefold() in expected_casefold
+                or not isinstance(size, int)
+                or isinstance(size, bool)
+                or size < 0
+                or not isinstance(digest, str)
+                or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)
+            ):
+                raise RuntimeBackupError("backup manifest entry is invalid")
+            expected[relative] = (size, digest)
+            expected_casefold.add(relative.casefold())
+
+        if set(expected) != set(info_by_name) - {_MANIFEST_NAME}:
+            raise RuntimeBackupError("backup manifest does not match archive entries")
+        restored: list[tuple[str, bytes]] = []
+        actual_total = 0
+        for relative, (expected_size, expected_digest) in expected.items():
+            if info_by_name[relative].file_size != expected_size:
+                raise RuntimeBackupError("backup file size does not match its manifest")
+            data = _read_archive_member(
+                archive,
+                info_by_name[relative],
+                min(_MAX_BACKUP_BYTES - actual_total, expected_size),
+            )
+            actual_total += len(data)
+            if len(data) != expected_size or hashlib.sha256(data).hexdigest() != expected_digest:
+                raise RuntimeBackupError("backup file integrity check failed")
+            _validate_sqlite_bytes(data)
+            restored.append((relative, data))
+        return restored, manifest
+
+
+def verify_backup(backup_file: str | Path, passphrase: str) -> dict[str, int]:
+    """Authenticate and validate a backup without writing restored data."""
+    payload = _decrypt_backup(backup_file, passphrase)
+    files, _manifest = _archive_members(payload)
+    return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
+
+
+def _rename_directory_no_replace(source: Path, destination: Path) -> None:
+    """Publish a completed restore directory without replacing a raced target."""
+    if os.name == "nt":
+        # Windows os.rename fails if the destination already exists.
+        os.rename(source, destination)
+        return
+
+    import ctypes
+    import ctypes.util
+
+    libc_name = ctypes.util.find_library("c")
+    if not libc_name:
+        raise RuntimeBackupError("safe no-replace directory publication is unavailable")
+    libc = ctypes.CDLL(libc_name, use_errno=True)
+    encoded_source = os.fsencode(source)
+    encoded_destination = os.fsencode(destination)
+    if hasattr(libc, "renameat2"):
+        rename = libc.renameat2
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        result = rename(-100, encoded_source, -100, encoded_destination, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    elif hasattr(libc, "renamex_np"):
+        rename = libc.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        result = rename(encoded_source, encoded_destination, 0x4)  # RENAME_EXCL
+    else:
+        raise RuntimeBackupError("safe no-replace directory publication is unavailable")
+    if result != 0:
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise FileExistsError(error, os.strerror(error), str(destination))
+        raise OSError(error, os.strerror(error), str(destination))
+
+
+def _validate_sqlite_bytes(data: bytes) -> None:
+    """Проверить SQLite-содержимое архива без открытия БД на запись."""
+    if not data.startswith(b"SQLite format 3\x00"):
+        return
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.deserialize(data)
+        connection.execute("PRAGMA query_only = ON")
+        connection.execute("PRAGMA trusted_schema = OFF")
+        rows = connection.execute("PRAGMA integrity_check").fetchmany(2)
+        if rows != [("ok",)]:
+            raise RuntimeBackupError("restored SQLite database failed integrity checks")
+        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise RuntimeBackupError("restored SQLite database failed integrity checks")
+    except RuntimeBackupError:
+        raise
+    except (sqlite3.Error, ValueError) as exc:
+        raise RuntimeBackupError("restored SQLite database failed integrity checks") from exc
+    finally:
+        connection.close()
+
+
+def restore_backup(
+    backup_file: str | Path,
+    destination_dir: str | Path,
+    passphrase: str,
+) -> dict[str, int]:
+    """Restore only into a new destination; never overwrite existing files."""
+    backup_input = Path(backup_file).expanduser()
+    if backup_input.is_symlink():
+        raise RuntimeBackupError("backup file is unavailable")
+    backup = backup_input.resolve(strict=True)
+    destination_input = Path(destination_dir).expanduser()
+    if destination_input.is_symlink():
+        raise RuntimeBackupError("restore destination cannot be a symbolic link")
+    destination = destination_input.resolve()
+    if destination.exists():
+        raise RuntimeBackupError("restore destination already exists")
+    try:
+        backup.relative_to(destination)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeBackupError("backup file cannot be inside the restore destination")
+
+    payload = _decrypt_backup(backup, passphrase)
+    files, _manifest = _archive_members(payload)
+    parent = destination.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=".scbkp-restore-", dir=parent))
+    try:
+        if hasattr(os, "chmod"):
+            try:
+                os.chmod(stage, 0o700)
+            except OSError:
+                pass
+        for relative, data in files:
+            target = stage.joinpath(*PurePosixPath(relative).parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            fd = os.open(target, flags, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+        if destination.exists():
+            raise RuntimeBackupError("restore destination already exists")
+        try:
+            _rename_directory_no_replace(stage, destination)
+        except FileExistsError as exc:
+            raise RuntimeBackupError("restore destination already exists") from exc
+        except OSError as exc:
+            raise RuntimeBackupError("restore destination could not be created safely") from exc
+        stage = None  # type: ignore[assignment]
+    finally:
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
+    return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
+
+
+def _prompt_passphrase(confirm: bool) -> str:
+    first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
+    _passphrase_bytes(first)
+    if confirm:
+        second = getpass("Повторите парольную фразу резервной копии: ")
+        if not secrets.compare_digest(first, second):
+            raise RuntimeBackupError("backup passphrases do not match")
+    return first
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Утилита зашифрованного резервного копирования Steam Cart Bot",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create", help="создать копию остановленного runtime")
+    create.add_argument("--data-dir", required=True, type=Path)
+    create.add_argument("--output", required=True, type=Path)
+    create.add_argument("--offline-confirmed", action="store_true", help="подтвердить остановку бота и watchdog")
+    create_sqlite = commands.add_parser(
+        "create-sqlite", help="создать согласованную зашифрованную копию работающей SQLite-базы",
+    )
+    create_sqlite.add_argument("--database", required=True, type=Path)
+    create_sqlite.add_argument("--output", required=True, type=Path)
+    create_sqlite.add_argument("--online-confirmed", action="store_true", help="подтвердить создание снимка указанной базы")
+    verify = commands.add_parser("verify", help="проверить копию без восстановления")
+    verify.add_argument("--backup", required=True, type=Path)
+    restore = commands.add_parser("restore", help="восстановить в новый каталог")
+    restore.add_argument("--backup", required=True, type=Path)
+    restore.add_argument("--destination", required=True, type=Path)
+    restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "create":
+            if not args.offline_confirmed:
+                raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
+            result = create_backup(args.data_dir, args.output, _prompt_passphrase(confirm=True))
+            print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
+        elif args.command == "create-sqlite":
+            if not args.online_confirmed:
+                raise RuntimeBackupError("для онлайн-снимка SQLite укажите --online-confirmed")
+            result = create_sqlite_backup(
+                args.database, args.output, _prompt_passphrase(confirm=True),
+            )
+            print(
+                "Создана зашифрованная SQLite-копия: "
+                f"версия схемы — {result['schema_version']}, "
+                f"размер — {result['source_bytes']} байт."
+            )
+        elif args.command == "verify":
+            result = verify_backup(args.backup, _prompt_passphrase(confirm=False))
+            print(f"Копия проверена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
+        else:
+            if not args.restore_confirmed:
+                raise RuntimeBackupError("для восстановления укажите --restore-confirmed")
+            result = restore_backup(args.backup, args.destination, _prompt_passphrase(confirm=False))
+            print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")
+        return 0
+    except (RuntimeBackupError, OSError, ValueError) as exc:
+        # Exception text is intentionally omitted: paths and platform details may be sensitive.
+        print(f"Операция резервного копирования не выполнена ({type(exc).__name__}).")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

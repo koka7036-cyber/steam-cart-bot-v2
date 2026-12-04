@@ -10,6 +10,10 @@ class SteamInventoryPaginationError(RuntimeError):
 class SteamInventoryRateLimitError(RuntimeError):
     """Raised when Steam asks the client to slow down."""
 
+    def __init__(self, message: str, *, retry_after_seconds: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
 
 def collect_inventory_pages(
     fetch_page: Callable[[str | None], dict[str, Any]],
@@ -117,3 +121,12 @@ def collect_inventory_pages(
     raise SteamInventoryPaginationError(
         f"Превышен лимит страниц инвентаря Steam ({max_pages}); кэш не обновлён."
     )
+
+
+def parse_retry_after_seconds(value: Any, default: int = 120) -> int:
+    """Parse Steam's Retry-After value and clamp it to a safe cooldown."""
+    try:
+        seconds = int(str(value).strip())
+    except (TypeError, ValueError):
+        seconds = int(default)
+    return max(30, min(3600, seconds))

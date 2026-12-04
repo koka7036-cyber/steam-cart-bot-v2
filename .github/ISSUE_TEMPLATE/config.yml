@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Обсуждение и вопросы"
+    url: "https://github.com/koka7036-cyber/steam-cart-bot-v2/discussions"
+    about: "Для вопросов и обсуждений, которые не являются задачами."

@@ -12,8 +12,13 @@ try {
 
     if ($held) {
         $exitCode = 0
-        $requiredNames = @('TG_TOKEN', 'STEAM_ID', 'STEAM_LOGIN')
-        $missing = @()
+        $recoveryMarker = Join-Path $PSScriptRoot '.bot_update_recovery_required'
+        if (Test-Path -LiteralPath $recoveryMarker) {
+            Write-Host '[ERROR] An update recovery marker is present. Automatic bot startup is blocked; inspect the updater backup and recover manually.' -ForegroundColor Red
+            $exitCode = 24
+        } else {
+            $requiredNames = @('TG_TOKEN', 'STEAM_ID', 'STEAM_LOGIN')
+            $missing = @()
 
         foreach ($name in $requiredNames) {
             $value = [Environment]::GetEnvironmentVariable($name, 'User')
@@ -65,7 +70,7 @@ try {
                         $updateExitCode = $LASTEXITCODE
 
                         if ($updateExitCode -ne 0) {
-                            Write-Host '[WARN] Update failed. The previous installed version will be started again.' -ForegroundColor Yellow
+                            Write-Host '[WARN] Update failed. Checking whether recovery permits automatic startup.' -ForegroundColor Yellow
                         }
                     } else {
                         Write-Host '[WARN] Update request SHA is missing or invalid. The current version will be restarted.' -ForegroundColor Yellow
@@ -75,13 +80,20 @@ try {
                         Remove-Item -LiteralPath $requestFile -Force -ErrorAction SilentlyContinue
                     }
 
-                    $exitCode = 42
-                    Start-Sleep -Seconds 2
+                    $recoveryMarker = Join-Path $PSScriptRoot '.bot_update_recovery_required'
+                    if (Test-Path -LiteralPath $recoveryMarker) {
+                        Write-Host '[ERROR] Update recovery marker is present. Automatic restart is suppressed; inspect the updater backup and recover manually.' -ForegroundColor Red
+                        $exitCode = 24
+                    } else {
+                        $exitCode = 42
+                        Start-Sleep -Seconds 2
+                    }
                 } elseif ($exitCode -eq 42) {
                     Write-Host '[INFO] Telegram requested a normal restart.' -ForegroundColor Cyan
                     Start-Sleep -Seconds 2
                 }
             } while ($exitCode -eq 42)
+        }
         }
     } else {
         Write-Output 'Bot already running; duplicate launch skipped.'

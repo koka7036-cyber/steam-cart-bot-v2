@@ -5,6 +5,7 @@ cookies, and buyer credentials must never be written to this ledger.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -17,10 +18,27 @@ from typing import Any
 
 ACTIVE_INPUT_STATUSES = {"awaiting_trade_url", "manual_review", "needs_review"}
 FINAL_PLATFORM_STATUSES = {"confirmed", "rolled_back"}
-CLOSED_FOR_INPUT_STATUSES = {"confirmed", "rolled_back", "problem", "problem_resolved"}
+CLOSED_FOR_INPUT_STATUSES = {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
+REVIEW_FULFILLMENT_STATUSES = {"manual_review", "needs_review"}
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
 _LOCK = RLock()
+_MAX_PENDING_EVENTS = 500
+_ALLOWED_EVENT_TYPES = {
+    "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT", "DEAL_CONFIRMED",
+    "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK", "DEAL_HAS_PROBLEM",
+    "DEAL_PROBLEM_RESOLVED", "DEAL_STATUS_CHANGED", "INITIAL_SYNC",
+}
+_ALLOWED_EVENT_STATUSES = {
+    "unknown", "paid", "pending", "sent", "confirmed", "rolled_back",
+    "problem", "problem_resolved",
+}
+
+
+def event_spool_path_for_ledger(ledger_path: str | os.PathLike[str]) -> Path:
+    """Keep the event spool beside the ledger but in a downgrade-safe sidecar."""
+    ledger = Path(ledger_path)
+    return ledger.with_name(f"{ledger.stem}.pending-events.json")
 
 
 def _safe_text(value: Any, limit: int = 180) -> str | None:
@@ -42,7 +60,7 @@ def _safe_id(value: Any) -> str | None:
         return None
     raw = str(value).strip()
     # Identifiers should never contain URLs, cookie strings or credential fields.
-    if _URL_RE.search(raw) or _SECRET_RE.search(raw):
+    if len(raw) > 128 or _URL_RE.search(raw) or _SECRET_RE.search(raw):
         return None
     text = _safe_text(raw, 128)
     return text if text and text.lower() not in {"none", "null"} else None
@@ -97,6 +115,8 @@ def _initial_fulfillment(status: str, sets: int | None) -> str:
         return "problem"
     if sets not in {1, 5}:
         return "needs_review"
+    if status == "problem_resolved":
+        return "manual_review"
     if status in {"paid", "pending"}:
         return "awaiting_trade_url"
     if status == "sent":
@@ -128,7 +148,7 @@ def upsert_deal(
     safe_item_id = _safe_id(item_id)
     safe_item_name = _safe_text(item_name)
     safe_chat_id = _safe_id(chat_id)
-    valid_sets = int(sets) if sets in (1, 5) else None
+    valid_sets = sets if isinstance(sets, int) and not isinstance(sets, bool) and sets in (1, 5) else None
     now = int(time.time())
     existing = orders.get(safe_deal_id)
 
@@ -175,9 +195,12 @@ def upsert_deal(
         record["sets"] = valid_sets
         changed = True
     elif previous_sets in {1, 5} and valid_sets in {1, 5} and previous_sets != valid_sets:
-        record["fulfillment_status"] = "needs_review"
-        record["mapping_conflict"] = True
-        changed = True
+        if record.get("fulfillment_status") != "needs_review":
+            record["fulfillment_status"] = "needs_review"
+            changed = True
+        if record.get("mapping_conflict") is not True:
+            record["mapping_conflict"] = True
+            changed = True
 
     current_status = normalize_platform_status(record.get("platform_status"))
     terminal = current_status in FINAL_PLATFORM_STATUSES
@@ -187,6 +210,7 @@ def upsert_deal(
             not terminal
             and (
                 normalized_status in {"confirmed", "rolled_back", "problem", "problem_resolved"}
+                or (current_status == "unknown" and normalized_status in {"paid", "pending"})
                 or (current_status == "pending" and normalized_status == "paid")
                 or (current_status in {"unknown", "pending", "paid"} and normalized_status in {"sent", "confirmed"})
                 or (current_status == "paid" and normalized_status == "pending")
@@ -203,6 +227,8 @@ def upsert_deal(
                 record["fulfillment_status"] = "manual_review"
             elif normalized_status == "sent":
                 record["fulfillment_status"] = "sent"
+            elif normalized_status in {"paid", "pending"} and record.get("fulfillment_status") == "awaiting_payment":
+                record["fulfillment_status"] = "awaiting_trade_url"
             changed = True
 
     if record.get("sets") not in {1, 5} and record.get("fulfillment_status") not in {"confirmed", "rolled_back", "problem"}:
@@ -224,7 +250,7 @@ def upsert_deal(
     return record, False, changed
 
 
-def active_orders_for_chat(orders: dict, chat_id: Any) -> list[dict]:
+def _input_candidates_for_chat(orders: dict, chat_id: Any) -> list[dict]:
     safe_chat_id = _safe_id(chat_id)
     if not safe_chat_id:
         return []
@@ -232,19 +258,27 @@ def active_orders_for_chat(orders: dict, chat_id: Any) -> list[dict]:
         record for record in orders.values()
         if isinstance(record, dict)
         and _safe_id(record.get("chat_id")) == safe_chat_id
-        and not record.get("mapping_conflict")
         and record.get("fulfillment_status") in ACTIVE_INPUT_STATUSES
         and normalize_platform_status(record.get("platform_status")) not in CLOSED_FOR_INPUT_STATUSES
     ]
 
 
+def active_orders_for_chat(orders: dict, chat_id: Any) -> list[dict]:
+    return [
+        record for record in _input_candidates_for_chat(orders, chat_id)
+        if not record.get("mapping_conflict")
+        and normalize_platform_status(record.get("platform_status")) in {"paid", "pending"}
+    ]
+
+
 def mark_trade_url_received(orders: dict, *, chat_id: Any) -> tuple[dict | None, str]:
     """Record only the fact a trade link arrived, never the link itself."""
+    candidates = _input_candidates_for_chat(orders, chat_id)
+    if len(candidates) > 1:
+        return None, "ambiguous"
     matches = active_orders_for_chat(orders, chat_id)
     if not matches:
         return None, "unmatched"
-    if len(matches) != 1:
-        return None, "ambiguous"
     record = matches[0]
     now = int(time.time())
     changed = not bool(record.get("trade_url_received"))
@@ -268,13 +302,13 @@ def summarize_orders(orders: dict) -> dict[str, int]:
         "paid": sum(
             1 for record, status in zip(records, platform_status)
             if status in {"paid", "pending"}
-            and record.get("fulfillment_status") != "needs_review"
+            and record.get("fulfillment_status") not in REVIEW_FULFILLMENT_STATUSES
         ),
         "sent": sum(1 for status in platform_status if status == "sent"),
         "confirmed": sum(1 for status in platform_status if status == "confirmed"),
         "rolled_back": sum(1 for status in platform_status if status == "rolled_back"),
         "problem": sum(1 for status in platform_status if status == "problem"),
-        "needs_review": sum(1 for status in fulfillment if status == "needs_review"),
+        "needs_review": sum(1 for status in fulfillment if status in REVIEW_FULFILLMENT_STATUSES),
         "awaiting_trade_url": sum(1 for status in fulfillment if status == "awaiting_trade_url"),
         "trade_url_received": sum(1 for record in records if record.get("trade_url_received")),
     }
@@ -323,10 +357,100 @@ def _sanitize_record(record: Any, fallback_id: Any = None) -> dict | None:
         "trade_url_received": record.get("trade_url_received") is True,
         "created_at": _safe_timestamp(record.get("created_at")),
         "updated_at": _safe_timestamp(record.get("updated_at")),
+        "core_snapshot_sync_pending": record.get("core_snapshot_sync_pending") is True,
     }
     if record.get("mapping_conflict") is True:
         safe_record["mapping_conflict"] = True
     return safe_record
+
+
+def _sanitize_pending_event(event: Any) -> dict | None:
+    if not isinstance(event, dict) or event.get("event_type") not in _ALLOWED_EVENT_TYPES:
+        return None
+    deal_id = _safe_id(event.get("deal_id"))
+    if not deal_id and event.get("event_type") != "NEW_MESSAGE":
+        return None
+    status = normalize_platform_status(event.get("status"))
+    if status not in _ALLOWED_EVENT_STATUSES:
+        return None
+    sets = event.get("sets")
+    if sets is not None and not (isinstance(sets, int) and not isinstance(sets, bool) and sets in (1, 5)):
+        return None
+    has_trade_url = event.get("has_trade_url")
+    seen_at = event.get("seen_at")
+    if not isinstance(has_trade_url, bool) or not isinstance(seen_at, int) or isinstance(seen_at, bool) or seen_at <= 0:
+        return None
+
+    safe_event = {
+        "event_type": event["event_type"],
+        "deal_id": deal_id,
+        "status": status,
+        "item_id": _safe_id(event.get("item_id")),
+        "item_name": _safe_text(event.get("item_name")),
+        "chat_id": _safe_id(event.get("chat_id")),
+        "sets": sets,
+        "has_trade_url": has_trade_url,
+        "seen_at": seen_at,
+    }
+    for flag in ("is_initial_sync", "is_recovery_sync"):
+        if flag in event:
+            if not isinstance(event[flag], bool):
+                return None
+            safe_event[flag] = event[flag]
+    return safe_event
+
+
+def _pending_event_key(event: dict) -> str:
+    identity = {key: value for key, value in event.items() if key != "seen_at"}
+    encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def queue_pending_event(event: dict, path: str | os.PathLike[str] = "playerok_orders.json") -> str:
+    """Durably queue a redacted Playerok event before applying it to the ledger."""
+    safe_event = _sanitize_pending_event(event)
+    if safe_event is None:
+        raise ValueError("Invalid pending Playerok event")
+    event_id = _pending_event_key(safe_event)
+    with _LOCK:
+        ledger = load_orders(path, migrate=False)
+        pending = ledger.setdefault("pending_events", {})
+        if event_id not in pending and len(pending) >= _MAX_PENDING_EVENTS:
+            raise ValueError("Playerok event spool is full")
+        if event_id not in pending:
+            pending[event_id] = {"queued_at_ns": time.time_ns(), "event": safe_event}
+            save_orders(ledger, path)
+    return event_id
+
+
+def list_pending_events(
+    path: str | os.PathLike[str] = "playerok_orders.json",
+) -> list[tuple[str, dict]]:
+    """Return pending normalized events in durable arrival order."""
+    with _LOCK:
+        pending = load_orders(path, migrate=False).get("pending_events", {})
+    return [
+        (event_id, dict(entry["event"]))
+        for event_id, entry in sorted(pending.items(), key=lambda item: (item[1]["queued_at_ns"], item[0]))
+    ]
+
+
+def acknowledge_pending_event(
+    event_id: str, path: str | os.PathLike[str] = "playerok_orders.json",
+) -> bool:
+    """Remove a queued event only after the normal handler confirms persistence."""
+    if not isinstance(event_id, str) or len(event_id) != 64 or any(char not in "0123456789abcdef" for char in event_id):
+        return False
+    with _LOCK:
+        ledger = load_orders(path, migrate=False)
+        pending = ledger.get("pending_events", {})
+        if event_id not in pending:
+            return False
+        del pending[event_id]
+        if not pending:
+            ledger.pop("pending_events", None)
+        save_orders(ledger, path)
+    return True
 
 
 def _sanitize_ledger(data: Any) -> dict:
@@ -335,12 +459,36 @@ def _sanitize_ledger(data: Any) -> dict:
     safe_orders = {}
     for key, value in data["orders"].items():
         safe_record = _sanitize_record(value, key)
-        if safe_record:
-            safe_orders[safe_record["deal_id"]] = safe_record
-    return {"orders": safe_orders}
+        if not safe_record or _safe_id(key) != safe_record["deal_id"] or safe_record["deal_id"] in safe_orders:
+            raise ValueError("Invalid or duplicate Playerok order record")
+        safe_orders[safe_record["deal_id"]] = safe_record
+    result = {"orders": safe_orders}
+    if "pending_events" in data:
+        pending = data["pending_events"]
+        if not isinstance(pending, dict) or len(pending) > _MAX_PENDING_EVENTS:
+            raise ValueError("Invalid Playerok event spool")
+        safe_pending = {}
+        for event_id, entry in pending.items():
+            if not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{64}", event_id):
+                raise ValueError("Invalid Playerok event ID")
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid Playerok event entry")
+            queued_at_ns = entry.get("queued_at_ns")
+            event = _sanitize_pending_event(entry.get("event"))
+            if (
+                not isinstance(queued_at_ns, int)
+                or isinstance(queued_at_ns, bool)
+                or queued_at_ns <= 0
+                or event is None
+                or _pending_event_key(event) != event_id
+            ):
+                raise ValueError("Invalid Playerok event entry")
+            safe_pending[event_id] = {"queued_at_ns": queued_at_ns, "event": event}
+        result["pending_events"] = safe_pending
+    return result
 
 
-def load_orders(path: str | os.PathLike[str] = "playerok_orders.json") -> dict:
+def load_orders(path: str | os.PathLike[str] = "playerok_orders.json", *, migrate: bool = True) -> dict:
     """Load a local ledger and discard unknown/sensitive fields from old records."""
     target = Path(path)
     if not target.exists():
@@ -349,7 +497,7 @@ def load_orders(path: str | os.PathLike[str] = "playerok_orders.json") -> dict:
         with target.open("r", encoding="utf-8") as handle:
             data = json.load(handle)
         safe_data = _sanitize_ledger(data)
-        if safe_data != data:
+        if migrate and safe_data != data:
             # Migrate existing local records once, removing any unapproved keys
             # rather than merely hiding them from the in-memory representation.
             save_orders(safe_data, target)

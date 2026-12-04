@@ -1,0 +1,490 @@
+from __future__ import annotations
+
+from io import BytesIO
+import json
+import hashlib
+from pathlib import Path
+import sqlite3
+import struct
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+import pytest
+
+import runtime_backup as backup
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.trading_core import Заказ, СостояниеЗаказа
+
+
+PASSPHRASE = "synthetic-test-backup-passphrase-0123456789"
+
+
+def _make_runtime(tmp_path: Path) -> Path:
+    runtime = tmp_path / "runtime"
+    (runtime / "nested").mkdir(parents=True)
+    (runtime / "funpay_config.json").write_text(
+        '{"golden_key":"synthetic-golden-key"}', encoding="utf-8"
+    )
+    (runtime / "nested" / "products.json").write_text(
+        '[{"product_id":"test-product"}]', encoding="utf-8"
+    )
+    return runtime
+
+
+def test_encrypted_backup_round_trip_hides_names_and_contents(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    restored = tmp_path / "restored"
+
+    created = backup.create_backup(runtime, backup_file, PASSPHRASE)
+
+    assert created["files"] == 2
+    ciphertext = backup_file.read_bytes()
+    assert backup._MAGIC in ciphertext[:len(backup._MAGIC)]
+    assert b"funpay_config.json" not in ciphertext
+    assert b"synthetic-golden-key" not in ciphertext
+    assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 2
+
+    result = backup.restore_backup(backup_file, restored, PASSPHRASE)
+
+    assert result["files"] == 2
+    assert (restored / "funpay_config.json").read_bytes() == (runtime / "funpay_config.json").read_bytes()
+    assert (restored / "nested" / "products.json").read_bytes() == (runtime / "nested" / "products.json").read_bytes()
+
+
+def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path):
+    from playerok_orders import (
+        event_spool_path_for_ledger,
+        list_pending_events,
+        queue_pending_event,
+    )
+
+    runtime = tmp_path / "playerok-runtime"
+    runtime.mkdir()
+    ledger_path = runtime / "playerok_orders.json"
+    spool_path = event_spool_path_for_ledger(ledger_path)
+    event = {
+        "event_type": "ITEM_PAID",
+        "deal_id": "recovery-deal",
+        "status": "paid",
+        "item_id": "steam-one-set",
+        "item_name": "One-set lot",
+        "chat_id": "chat-1",
+        "sets": 1,
+        "has_trade_url": False,
+        "seen_at": 123,
+    }
+    queue_pending_event(event, spool_path)
+    backup_file = tmp_path / "playerok-runtime.scbkp"
+    restored_path = tmp_path / "playerok-runtime-restored"
+
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    restored = backup.restore_backup(backup_file, restored_path, PASSPHRASE)
+
+    assert restored["files"] == 1
+    assert list_pending_events(event_spool_path_for_ledger(restored_path / ledger_path.name)) == [
+        (list_pending_events(spool_path)[0][0], event),
+    ]
+
+
+def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
+    runtime = tmp_path / "sqlite-runtime"
+    runtime.mkdir()
+    database_path = runtime / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-set", ["opaque-unit-1", "opaque-unit-2"])
+    receipt_units = ["supplier-unit-1", "supplier-unit-2"]
+    assert store.зачислить_поступление("supplier:purchase-1", "steam-set", receipt_units) is True
+    order = Заказ("FunPay", "order-1", "steam-set", 1, СостояниеЗаказа.ОПЛАЧЕН, "funpay:order-1")
+    reserve = store.создать(order, 1)
+    backup_file = tmp_path / "sqlite-runtime.scbkp"
+    restored_dir = tmp_path / "sqlite-restored"
+
+    created = backup.create_backup(runtime, backup_file, PASSPHRASE)
+    assert created["files"] == 1
+    assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1
+    restored = backup.restore_backup(backup_file, restored_dir, PASSPHRASE)
+
+    assert restored["files"] == 1
+    recovered = SQLiteТорговоеХранилище(restored_dir / "trading.sqlite3")
+    assert recovered.получить(reserve.идентификатор) == reserve
+    assert recovered.свободные_единицы("steam-set") == (
+        "opaque-unit-2", "supplier-unit-1", "supplier-unit-2",
+    )
+    assert recovered.зачислить_поступление(
+        "supplier:purchase-1", "steam-set", receipt_units,
+    ) is False
+    assert recovered.свободные_единицы("steam-set") == (
+        "opaque-unit-2", "supplier-unit-1", "supplier-unit-2",
+    )
+    assert recovered.проверить_целостность().здорово is True
+
+
+def test_plugin_manager_state_survives_encrypted_backup_restore(tmp_path):
+    from hashlib import sha256
+
+    from plugin_manager import МенеджерМодулей
+    from plugin_registry import МанифестМодуля
+
+    runtime = tmp_path / "plugin-runtime"
+    runtime.mkdir()
+    database = runtime / "plugin_manager.sqlite3"
+    package = b"synthetic opaque plugin package"
+    manager = МенеджерМодулей(
+        database,
+        authorize=lambda actor, action, name: True,
+        verify_source=lambda item, content: True,
+    )
+    manifest = МанифестМодуля(
+        название="test-catalog",
+        версия="1.0.0",
+        автор_источник="synthetic-test-source",
+        контрольная_сумма=sha256(package).hexdigest(),
+        совместимая_версия_проекта=">=3.0",
+        лицензия="MIT (synthetic test claim)",
+    )
+    manager.установить(manifest, package, actor_id=7)
+
+    archive = tmp_path / "plugin-runtime.scbkp"
+    restored = tmp_path / "plugin-runtime-restored"
+    backup.create_backup(runtime, archive, PASSPHRASE)
+    backup.verify_backup(archive, PASSPHRASE)
+    backup.restore_backup(archive, restored, PASSPHRASE)
+
+    recovered = МенеджерМодулей(
+        restored / "plugin_manager.sqlite3",
+        authorize=lambda actor, action, name: True,
+        verify_source=lambda item, content: True,
+    )
+    modules = recovered.список()
+    assert modules[0]["название"] == "test-catalog"
+    assert modules[0]["версия"] == "1.0.0"
+    assert recovered._get_package("test-catalog", "1.0.0") == package
+    audit = recovered.аудит()
+    assert audit[0]["action"] == "установка"
+    assert audit[0]["actor_id"] == 7
+
+
+def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp_path):
+    database_path = tmp_path / "active-trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+    anchor = sqlite3.connect(database_path)
+    anchor.execute("BEGIN")
+    anchor.execute("SELECT COUNT(*) FROM inventory_units").fetchone()
+    try:
+        store.добавить_единицы("steam-set", ("online-unit-1", "online-unit-2"))
+        order = Заказ(
+            "FakeMarket", "online-backup-order", "steam-set", 1,
+            СостояниеЗаказа.ОПЛАЧЕН, "online-backup:key",
+        )
+        reserve = store.создать(order, 1)
+        wal_path = database_path.with_name(database_path.name + "-wal")
+        assert wal_path.exists() and wal_path.stat().st_size > 0
+
+        backup_file = tmp_path / "online-trading.scbkp"
+        restored_dir = tmp_path / "online-restored"
+        created = backup.create_sqlite_backup(database_path, backup_file, PASSPHRASE)
+        assert created["files"] == 1
+        assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1
+        backup.restore_backup(backup_file, restored_dir, PASSPHRASE)
+
+        restored = SQLiteТорговоеХранилище(restored_dir / "trading.sqlite3")
+        assert restored.получить(reserve.идентификатор) == reserve
+        assert restored.свободные_единицы("steam-set") == ("online-unit-2",)
+        assert restored.проверить_целостность().здорово is True
+    finally:
+        anchor.close()
+
+
+def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path):
+    runtime = tmp_path / "runtime-with-corrupt-database"
+    runtime.mkdir()
+    (runtime / "trading.sqlite3").write_bytes(b"SQLite format 3\x00" + b"broken-page-data")
+    backup_file = tmp_path / "corrupt-sqlite.scbkp"
+    destination = tmp_path / "restored-runtime"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
+
+
+def test_restore_rejects_sqlite_foreign_key_violation_before_publication(tmp_path):
+    runtime = tmp_path / "runtime-with-broken-relations"
+    runtime.mkdir()
+    database_path = runtime / "trading.sqlite3"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+        connection.execute(
+            "CREATE TABLE child (parent_id INTEGER REFERENCES parent(id))"
+        )
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("INSERT INTO child(parent_id) VALUES (42)")
+    backup_file = tmp_path / "broken-relations.scbkp"
+    destination = tmp_path / "restored-runtime"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
+
+
+def test_wrong_passphrase_and_tampering_fail_before_restore(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    restored = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="authentication failed"):
+        backup.restore_backup(backup_file, restored, "wrong-passphrase-012345678901234")
+    assert not restored.exists()
+
+    damaged = bytearray(backup_file.read_bytes())
+    damaged[-1] ^= 1
+    backup_file.write_bytes(damaged)
+    with pytest.raises(backup.RuntimeBackupError, match="authentication failed"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+
+def test_create_refuses_overwrite_and_backup_inside_source(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    output = tmp_path / "portable.scbkp"
+    output.write_bytes(b"existing")
+    with pytest.raises(backup.RuntimeBackupError, match="already exists"):
+        backup.create_backup(runtime, output, PASSPHRASE)
+    assert output.read_bytes() == b"existing"
+
+    with pytest.raises(backup.RuntimeBackupError, match="outside"):
+        backup.create_backup(runtime, runtime / "portable.scbkp", PASSPHRASE)
+
+
+def test_restore_refuses_existing_destination_without_modification(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    destination = tmp_path / "existing"
+    destination.mkdir()
+    sentinel = destination / "keep.txt"
+    sentinel.write_text("preserve", encoding="utf-8")
+
+    with pytest.raises(backup.RuntimeBackupError, match="already exists"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+    assert sentinel.read_text(encoding="utf-8") == "preserve"
+
+
+def test_restore_does_not_replace_empty_destination_created_during_publication(monkeypatch, tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    destination = tmp_path / "raced-destination"
+    publish = backup._rename_directory_no_replace
+
+    def create_racing_target(source, target):
+        target.mkdir()
+        (target / "keep.txt").write_text("preserve", encoding="utf-8")
+        return publish(source, target)
+
+    monkeypatch.setattr(backup, "_rename_directory_no_replace", create_racing_target)
+    with pytest.raises(backup.RuntimeBackupError, match="destination already exists"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert (destination / "keep.txt").read_text(encoding="utf-8") == "preserve"
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
+
+
+def test_restore_refuses_dangling_destination_symlink(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    target = tmp_path / "outside" / "restore-target"
+    destination_link = tmp_path / "restore-link"
+    try:
+        destination_link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"directory symlinks are unavailable: {type(exc).__name__}")
+
+    with pytest.raises(backup.RuntimeBackupError, match="symbolic link"):
+        backup.restore_backup(backup_file, destination_link, PASSPHRASE)
+
+    assert destination_link.is_symlink()
+    assert not target.exists()
+
+
+def test_restore_refuses_backup_file_symlink(tmp_path):
+    runtime = _make_runtime(tmp_path)
+    backup_file = tmp_path / "portable.scbkp"
+    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    backup_link = tmp_path / "backup-link.scbkp"
+    try:
+        backup_link.symlink_to(backup_file)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"file symlinks are unavailable: {type(exc).__name__}")
+    destination = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="backup file is unavailable"):
+        backup.restore_backup(backup_link, destination, PASSPHRASE)
+
+    assert backup_link.is_symlink()
+    assert not destination.exists()
+
+
+def test_restore_rejects_authenticated_archive_with_unsafe_path(tmp_path):
+    salt = b"s" * backup._SALT_BYTES
+    nonce = b"n" * backup._NONCE_BYTES
+    manifest = json.dumps({
+        "format_version": 1,
+        "created_at": "test",
+        "files": [{"path": "../escape.txt", "size": 1, "sha256": "0" * 64}],
+    }).encode()
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("../escape.txt", b"x")
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, buffer.getvalue(), header
+    )
+    backup_file = tmp_path / "unsafe.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+
+    with pytest.raises(backup.RuntimeBackupError, match="unsafe path"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+    assert not (tmp_path.parent / "escape.txt").exists()
+
+
+def test_verify_rejects_authenticated_manifest_with_duplicate_json_keys(tmp_path):
+    salt = b"d" * backup._SALT_BYTES
+    nonce = b"m" * backup._NONCE_BYTES
+    data = b"state"
+    manifest = (
+        b'{"format_version":1,"format_version":1,"created_at":"test",'
+        b'"files":[{"path":"state.json","size":5,"sha256":"'
+        + hashlib.sha256(data).hexdigest().encode()
+        + b'"}]}'
+    )
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("state.json", data)
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, buffer.getvalue(), header
+    )
+    backup_file = tmp_path / "duplicate-manifest.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+
+    with pytest.raises(backup.RuntimeBackupError, match="manifest is invalid"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+
+def test_restore_rejects_authenticated_archive_with_wrong_file_digest(tmp_path):
+    salt = b"s" * backup._SALT_BYTES
+    nonce = b"n" * backup._NONCE_BYTES
+    data = b"authenticated payload"
+    manifest = json.dumps({
+        "format_version": 1,
+        "created_at": "test",
+        "files": [{
+            "path": "state.json",
+            "size": len(data),
+            "sha256": "0" * 64,
+        }],
+    }).encode()
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("state.json", data)
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, buffer.getvalue(), header
+    )
+    backup_file = tmp_path / "mismatched-digest.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+    destination = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="integrity check failed"):
+        backup.restore_backup(backup_file, destination, PASSPHRASE)
+
+    assert not destination.exists()
+
+
+def test_verify_normalizes_authenticated_archive_crc_failure(tmp_path):
+    salt = b"s" * backup._SALT_BYTES
+    nonce = b"n" * backup._NONCE_BYTES
+    data = b"authenticated payload"
+    manifest = json.dumps({
+        "format_version": 1,
+        "created_at": "test",
+        "files": [{
+            "path": "state.json",
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }],
+    }).encode()
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_STORED) as archive:
+        archive.writestr(backup._MANIFEST_NAME, manifest)
+        archive.writestr("state.json", data)
+
+    payload = bytearray(buffer.getvalue())
+    with ZipFile(BytesIO(payload), "r") as archive:
+        info = archive.getinfo("state.json")
+    name_length, extra_length = struct.unpack_from("<HH", payload, info.header_offset + 26)
+    data_offset = info.header_offset + 30 + name_length + extra_length
+    payload[data_offset] ^= 0x01  # corrupt member bytes while keeping central CRC intact
+
+    header = backup._MAGIC + salt + nonce
+    ciphertext = backup.AESGCM(backup._derive_key(PASSPHRASE, salt)).encrypt(
+        nonce, bytes(payload), header
+    )
+    backup_file = tmp_path / "bad-crc.scbkp"
+    backup_file.write_bytes(header + ciphertext)
+
+    with pytest.raises(backup.RuntimeBackupError, match="archive content is invalid"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+
+
+def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path):
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
+
+    assert backup.main([
+        "create", "--data-dir", str(_make_runtime(tmp_path)),
+        "--output", str(tmp_path / "portable.scbkp"),
+    ]) == 1
+
+
+def test_cli_sqlite_backup_requires_explicit_confirmation_before_prompting(monkeypatch, tmp_path):
+    database_path = tmp_path / "trading.sqlite3"
+    SQLiteТорговоеХранилище(database_path)
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
+
+    assert backup.main([
+        "create-sqlite", "--database", str(database_path),
+        "--output", str(tmp_path / "trading.scbkp"),
+    ]) == 1
+
+
+def test_cli_creates_encrypted_online_sqlite_snapshot_in_russian(monkeypatch, tmp_path, capsys):
+    database_path = tmp_path / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-set", ("online-cli-unit",))
+    backup_file = tmp_path / "trading.scbkp"
+    answers = iter((PASSPHRASE, PASSPHRASE))
+    monkeypatch.setattr(backup, "getpass", lambda *_args: next(answers))
+
+    result = backup.main([
+        "create-sqlite", "--database", str(database_path),
+        "--output", str(backup_file), "--online-confirmed",
+    ])
+
+    assert result == 0
+    assert "Создана зашифрованная SQLite-копия" in capsys.readouterr().out
+    assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1

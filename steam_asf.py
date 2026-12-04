@@ -1,0 +1,118 @@
+"""Безопасный адаптер для взаимодействия Steam Cart Bot с ArchiSteamFarm.
+
+ASF остаётся отдельным внешним компонентом. Этот модуль скрывает IPC-детали
+от бизнес-логики бота и не выполняет реальные торговые операции сам по себе.
+"""
+
+import ipaddress
+import os
+from typing import Any
+from urllib.parse import urlsplit
+
+import requests
+
+
+АДРЕС_IPC_ASF = os.getenv("ASF_IPC_URL", "http://127.0.0.1:1242/Api/Command")
+ПАРОЛЬ_IPC_ASF = os.getenv("ASF_IPC_PASSWORD", "")
+ТАЙМАУТ_IPC_ASF = 15
+
+
+def _адрес_ipc_asf_безопасен(адрес: str) -> bool:
+    if not isinstance(адрес, str) or any(ord(char) < 32 for char in адрес):
+        return False
+    try:
+        parsed = urlsplit(адрес)
+        hostname = parsed.hostname
+        if (
+            not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+        ):
+            return False
+        if parsed.scheme.lower() == "https":
+            return True
+        if parsed.scheme.lower() != "http":
+            return False
+        hostname = hostname.rstrip(".").lower()
+        if hostname == "localhost":
+            return True
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def выполнить_команду_asf(команда: str) -> tuple[bool, str]:
+    """Отправить команду ASF через локальный IPC и вернуть нормализованный результат."""
+    if not isinstance(команда, str) or not команда.strip():
+        return False, "Команда ASF не задана."
+    if not _адрес_ipc_asf_безопасен(АДРЕС_IPC_ASF):
+        return False, "Удалённый ASF IPC требует HTTPS."
+
+    заголовки: dict[str, str] = {}
+    if ПАРОЛЬ_IPC_ASF:
+        заголовки["Authentication"] = ПАРОЛЬ_IPC_ASF
+
+    try:
+        ответ = requests.post(
+            АДРЕС_IPC_ASF,
+            json={"Command": команда.strip()},
+            headers=заголовки or None,
+            timeout=ТАЙМАУТ_IPC_ASF,
+        )
+        ответ.raise_for_status()
+        данные: Any = ответ.json()
+    except requests.RequestException as ошибка:
+        return False, f"ASF IPC недоступен: {type(ошибка).__name__}"
+    except ValueError:
+        return False, "ASF IPC вернул некорректный JSON."
+    except Exception as ошибка:
+        return False, f"Ошибка ASF IPC: {type(ошибка).__name__}"
+
+    if not isinstance(данные, dict):
+        return False, "ASF IPC вернул неожиданный формат ответа."
+
+    успешно = bool(данные.get("Success", False))
+    результат = данные.get("Result", "")
+    if isinstance(результат, (dict, list)):
+        результат = str(результат)
+    else:
+        результат = str(результат or "")
+
+    return успешно, результат
+
+
+def проверить_доступность_asf() -> tuple[bool, str]:
+    """Проверить доступность ASF безопасной командой status."""
+    return выполнить_команду_asf("status")
+
+
+def получить_статус_бота_asf(имя_бота: str) -> tuple[bool, str]:
+    """Read-only status for one ASF bot; reject command-injection characters."""
+    имя = _нормализовать_имя_бота_asf(имя_бота)
+    if имя is None:
+        return False, "Некорректное имя бота ASF."
+    return выполнить_команду_asf(f"status {имя}")
+
+
+def _нормализовать_имя_бота_asf(имя_бота: str) -> str | None:
+    имя = str(имя_бота or "").strip()
+    if not имя or any(char.isspace() or char in "\r\n;|&<>" for char in имя):
+        return None
+    return имя
+
+
+def получить_код_2фа_asf(имя_бота: str) -> tuple[bool, str]:
+    """Получить текущий код Steam Guard через ASF."""
+    имя = _нормализовать_имя_бота_asf(имя_бота)
+    if имя is None:
+        return False, "Некорректное имя бота ASF."
+    return выполнить_команду_asf(f"2fa {имя}")
+
+
+def подтвердить_2фа_asf(имя_бота: str) -> tuple[bool, str]:
+    """Подтвердить ожидающее Steam Guard действие через ASF."""
+    имя = _нормализовать_имя_бота_asf(имя_бота)
+    if имя is None:
+        return False, "Некорректное имя бота ASF."
+    return выполнить_команду_asf(f"2faok {имя}")

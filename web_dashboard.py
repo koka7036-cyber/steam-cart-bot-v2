@@ -1,0 +1,1387 @@
+"""Безопасная локальная read-only панель состояния магазина."""
+from __future__ import annotations
+
+import hmac
+from html.parser import HTMLParser
+import json
+import os
+import threading
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
+
+from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
+from financial_preview import build_financial_dashboard_snapshot
+from decimal_limits import is_within_monetary_range
+from product_model import Product
+from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
+from system_status import СнимокСостояния
+from services.trading_core import СостояниеЗаказа
+
+
+_TOKEN_MIN_LENGTH = 32
+_MAX_SUPPLIER_COMPARISON_CHARS = 3500
+_MAX_ORDERS_PER_RESPONSE = 100
+_MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
+_MARKET_ROW_FIELDS = {
+    "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
+    "минимальная_цена", "валюта_рынка", "предложений", "доступно",
+    "позиция_цены", "направление", "снимок_utc",
+}
+_PRICING_ROW_FIELDS = {
+    "товар_id", "название", "валюта", "цена_сейчас", "себестоимость_сценария",
+    "минимальная_цена", "минимум_рынка", "валюта_рынка", "предложенная_цена",
+    "прибыль_после_комиссии", "изменение_процентов", "статус", "причина", "снимок_utc",
+}
+
+
+def _допустимое_десятичное_значение(value: object) -> bool:
+    """Проверить ограниченное ASCII-десятичное число за линейное время."""
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return False
+    целая_часть, разделитель, дробная_часть = value.partition(".")
+    if not целая_часть.isascii() or not целая_часть.isdecimal():
+        return False
+    return not разделитель or (
+        bool(дробная_часть)
+        and дробная_часть.isascii()
+        and дробная_часть.isdecimal()
+    )
+
+
+class _ТекстовыйРендерер(HTMLParser):
+    """Преобразовать доверенный HTML-предпросмотр в безопасный обычный текст."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _только_текст(value: str) -> str:
+    parser = _ТекстовыйРендерер()
+    parser.feed(value)
+    parser.close()
+    return "".join(parser.parts)
+
+
+_HTML = """<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Состояние магазина</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10141c; color: #eef2f8; }
+    body { max-width: 860px; margin: 3rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .3rem; }
+    p { color: #aeb8c8; }
+    form, .card { background: #1a2230; border: 1px solid #303b4d; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
+    label { display: block; margin-bottom: .4rem; }
+    input { box-sizing: border-box; width: min(100%, 34rem); padding: .7rem; border-radius: 7px; border: 1px solid #526078; background: #10141c; color: inherit; }
+    button { padding: .7rem 1rem; margin-left: .4rem; border: 0; border-radius: 7px; background: #74a7ff; color: #10141c; font-weight: 650; cursor: pointer; }
+    ul { list-style: none; padding: 0; }
+    li { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid #303b4d; }
+    li small { flex-basis: 100%; color: #aeb8c8; }
+    .таблица-прокрутка { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: .65rem; border-bottom: 1px solid #303b4d; white-space: nowrap; }
+    select { padding: .65rem; margin: .35rem; border-radius: 7px; background: #10141c; color: inherit; border: 1px solid #526078; }
+    .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
+    #сообщение { min-height: 1.5rem; }
+    @media (max-width: 520px) { body { margin-top: 1rem; } form button { margin: .6rem 0 0; } li { display: block; } }
+  </style>
+</head>
+<body>
+  <h1>Состояние магазина</h1>
+  <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
+  <form id="форма">
+    <label for="токен">Локальный токен доступа</label>
+    <input id="токен" type="password" autocomplete="current-password" required>
+    <button type="submit">Обновить состояние</button>
+  </form>
+  <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
+  <section id="сводка" hidden>
+    <h2>Компоненты</h2>
+    <div class="card">
+      <p>Общий статус: <strong id="общий-статус"></strong></p>
+      <p>Задач в очереди: <strong id="очередь"></strong>; ошибок: <strong id="ошибки"></strong></p>
+      <p id="сводка-очереди">Сводка очереди Playerok: не подтверждена.</p>
+      <p id="склад-ядра">Локальный склад торгового ядра: не подтверждён.</p>
+      <p>Доступные полные Steam-сеты: <strong id="доступные-сеты">не подтверждено</strong></p>
+      <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
+      <ul id="компоненты"></ul>
+      <p id="обновлено"></p>
+    </div>
+    <h2>Снимки заказов торгового ядра</h2>
+    <div class="card">
+      <p>Только чтение: показываются нормализованные снимки, без резервирования и выдачи.</p>
+      <label for="фильтр-площадки-заказов">Площадка</label>
+      <input id="фильтр-площадки-заказов" type="text" maxlength="256" placeholder="Все площадки">
+      <label for="фильтр-состояния-заказов">Состояние</label>
+      <select id="фильтр-состояния-заказов">
+        <option value="">Все состояния</option>
+        <option value="new">Новый</option>
+        <option value="awaiting_payment">Ожидает оплаты</option>
+        <option value="paid">Оплачен</option>
+        <option value="processing">В обработке</option>
+        <option value="reserved">Зарезервирован</option>
+        <option value="sending">Выдаётся</option>
+        <option value="delivered">Выдан</option>
+        <option value="completed">Завершён</option>
+        <option value="cancelled">Отменён</option>
+        <option value="refunded">Возврат</option>
+        <option value="manual_review">Ручная проверка</option>
+        <option value="delivery_uncertain">Результат выдачи не подтверждён</option>
+      </select>
+      <button id="показать-заказы" type="button">Загрузить снимки</button>
+      <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Ревизия</th></tr></thead>
+          <tbody id="строки-заказов"></tbody>
+        </table>
+      </div>
+    </div>
+    <h2>Каталог товаров</h2>
+    <div class="card">
+      <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
+      <button id="показать-каталог" type="button">Загрузить каталог</button>
+      <p id="статус-каталога" role="status" aria-live="polite">Каталог не загружен.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>ID товара</th><th>Категория</th><th>Название</th><th>Цена продажи</th><th>Кол-во в каталоге</th><th>Способ выдачи</th></tr></thead>
+          <tbody id="строки-каталога"></tbody>
+        </table>
+      </div>
+    </div>
+    <h2>Рыночные снимки</h2>
+    <div class="card">
+      <p>Только сохранённые локальные снимки: они могут устареть. Текущий сетевой скан не выполняется; цены и лоты не изменяются.</p>
+      <button id="показать-рынок" type="button">Загрузить снимки рынка</button>
+      <p id="статус-рынка" role="status" aria-live="polite">Рыночные данные не загружены.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Товар</th><th>Цена продажи</th><th>Минимум рынка</th><th>Предложений</th><th>Доступно</th><th>Позиция</th><th>Тенденция</th><th>Снимок UTC</th></tr></thead>
+          <tbody id="строки-рынка"></tbody>
+        </table>
+      </div>
+    </div>
+    <h2>Предпросмотр цены — DRY RUN</h2>
+    <div class="card">
+      <p>Сценарные параметры действуют только для этого запроса и не сохраняются. Комиссия поставщика — сумма на единицу; маржа и комиссия продажи — доли от цены. В конкурентном режиме используются только сохранённые снимки, которые могут устареть. Расчёт ничего не публикует.</p>
+      <label for="режим-цены">Режим расчёта</label>
+      <select id="режим-цены"><option value="safe">Безопасный</option><option value="competitive">Конкурентный по сохранённому рынку</option></select>
+      <label for="целевая-маржа">Целевая маржа (доля от 0 до 1)</label>
+      <input id="целевая-маржа" type="number" min="0" max="0.999999999" step="any" required>
+      <label for="комиссия-продажи">Комиссия продажи (доля от 0 до 1)</label>
+      <input id="комиссия-продажи" type="number" min="0" max="0.999999999" step="any" required>
+      <label for="комиссия-поставщика">Дополнительная комиссия поставщика (сумма на товар в валюте каталога)</label>
+      <input id="комиссия-поставщика" type="number" min="0" step="any" required>
+      <label for="предел-изменения">Максимальное изменение цены (проценты, от 0 до 100)</label>
+      <input id="предел-изменения" type="number" min="0" max="100" step="any" required>
+      <button id="рассчитать-цену" type="button">Рассчитать сценарий</button>
+      <p id="статус-цен" role="status" aria-live="polite">Ценовой сценарий не рассчитан.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Товар</th><th>Цена сейчас</th><th>Себестоимость сценария</th><th>Минимум с маржой</th><th>Минимум рынка</th><th>Снимок рынка UTC</th><th>Цена DRY RUN</th><th>Прибыль по сценарию</th><th>Изменение</th><th>Статус</th></tr></thead>
+          <tbody id="строки-цен"></tbody>
+        </table>
+      </div>
+    </div>
+    <h2>Финансы</h2>
+    <div class="card">
+      <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
+      <button id="загрузить-финансы" type="button">Загрузить отчёт</button>
+      <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Показатель</th><th>Значение</th></tr></thead>
+          <tbody id="строки-финансов"></tbody>
+        </table>
+      </div>
+      <h3>По товарам</h3>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
+      <h3>По площадкам</h3>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Площадка</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-площадки"></tbody></table></div>
+      <h3>По поставщикам</h3>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
+    </div>
+    <h2>Установленные модули</h2>
+    <div class="card">
+      <p>Только чтение; включённое состояние не запускает код.</p>
+      <p id="статус-установленных-модулей">Список не загружен.</p>
+      <ul id="установленные-модули"></ul>
+    </div>
+    <h2>Поставщики</h2>
+    <div class="card">
+      <p>Сравнение цен и наличия в режиме DRY RUN. Закупки и импорт не выполняются.</p>
+      <button id="показать-сравнение" type="button">Показать сравнение</button>
+      <pre id="сравнение-поставщиков">Сравнение ещё не загружено.</pre>
+    </div>
+    <h2>Подключаемые модули</h2>
+    <div class="card">
+      <p id="статус-модулей">Список модулей не загружен.</p>
+      <ul id="модули"></ul>
+    </div>
+  </section>
+  <script src="/app.js" defer></script>
+</body>
+</html>
+"""
+_JS = """'use strict';
+const form = document.querySelector('#форма');
+const tokenInput = document.querySelector('#токен');
+const message = document.querySelector('#сообщение');
+const summary = document.querySelector('#сводка');
+const comparisonButton = document.querySelector('#показать-сравнение');
+const comparison = document.querySelector('#сравнение-поставщиков');
+const ordersButton = document.querySelector('#показать-заказы');
+const ordersStatus = document.querySelector('#статус-заказов');
+const ordersBody = document.querySelector('#строки-заказов');
+const catalogButton = document.querySelector('#показать-каталог');
+const catalogStatus = document.querySelector('#статус-каталога');
+const catalogBody = document.querySelector('#строки-каталога');
+const marketButton = document.querySelector('#показать-рынок');
+const marketStatus = document.querySelector('#статус-рынка');
+const marketBody = document.querySelector('#строки-рынка');
+const pricingButton = document.querySelector('#рассчитать-цену');
+const pricingStatus = document.querySelector('#статус-цен');
+const pricingBody = document.querySelector('#строки-цен');
+tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
+const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
+const orderStates = {
+  new: 'Новый', awaiting_payment: 'Ожидает оплаты', paid: 'Оплачен',
+  processing: 'В обработке', reserved: 'Зарезервирован', sending: 'Выдаётся',
+  delivered: 'Выдан', completed: 'Завершён', cancelled: 'Отменён',
+  refunded: 'Возврат', manual_review: 'Ручная проверка',
+  delivery_uncertain: 'Результат выдачи не подтверждён'
+};
+
+ordersButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '50' });
+  const platform = document.querySelector('#фильтр-площадки-заказов').value.trim();
+  const state = document.querySelector('#фильтр-состояния-заказов').value;
+  if (platform) params.set('platform', platform);
+  if (state) params.set('state', state);
+  ordersStatus.textContent = 'Загружаю снимки заказов…';
+  try {
+    const response = await fetch(`/api/orders?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      ordersBody.replaceChildren();
+      ordersStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Список заказов временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    ordersBody.replaceChildren();
+    for (const order of data.заказы) {
+      const row = document.createElement('tr');
+      const values = [
+        order.площадка, order.заказ_id, order.товар_id, String(order.количество),
+        orderStates[order.состояние] || 'Неизвестно', String(order.ревизия)
+      ];
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      ordersBody.append(row);
+    }
+    ordersStatus.textContent = data.заказы.length
+      ? `Показано снимков: ${data.заказы.length}.`
+      : 'Заказы по заданным фильтрам не найдены.';
+  } catch {
+    ordersBody.replaceChildren();
+    ordersStatus.textContent = 'Не удалось получить список заказов.';
+  }
+});
+
+catalogButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '50' });
+  catalogStatus.textContent = 'Загружаю каталог…';
+  try {
+    const response = await fetch(`/api/catalog?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      catalogBody.replaceChildren();
+      catalogStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Каталог временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    catalogBody.replaceChildren();
+    for (const product of data.товары) {
+      const row = document.createElement('tr');
+      const values = [
+        product.товар_id, product.категория, product.название,
+        `${product.цена_продажи} ${product.валюта}`,
+        String(product.количество_каталога), product.способ_выдачи
+      ];
+      for (const value of values) {
+        const catalogCell = document.createElement('td');
+        catalogCell.textContent = value;
+        row.append(catalogCell);
+      }
+      catalogBody.append(row);
+    }
+    catalogStatus.textContent = data.обрезано
+      ? `Показаны первые ${data.товары.length} товаров; список ограничен.`
+      : data.товары.length
+        ? `Показано товаров: ${data.товары.length}.`
+        : 'Каталог пока пуст.';
+  } catch {
+    catalogBody.replaceChildren();
+    catalogStatus.textContent = 'Не удалось получить каталог товаров.';
+  }
+});
+
+marketButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '50' });
+  marketStatus.textContent = 'Загружаю сохранённые снимки рынка…';
+  try {
+    const response = await fetch(`/api/market?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      marketBody.replaceChildren();
+      marketStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Сохранённые снимки рынка временно недоступны.';
+      return;
+    }
+    const data = await response.json();
+    marketBody.replaceChildren();
+    for (const product of data.товары) {
+      const row = document.createElement('tr');
+      const values = [
+        `${product.название} (${product.товар_id})`,
+        `${product.цена_продажи} ${product.валюта_продажи}`,
+        product.минимальная_цена === null
+          ? '—'
+          : `${product.минимальная_цена} ${product.валюта_рынка || ''}`.trim(),
+        String(product.предложений), String(product.доступно),
+        product.позиция_цены, product.направление, product.снимок_utc || '—'
+      ];
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      marketBody.append(row);
+    }
+    marketStatus.textContent = data.обрезано
+      ? `Показаны первые ${data.товары.length} товаров; список ограничен. Данные могут устареть.`
+      : data.товары.length
+        ? `Показано товаров: ${data.товары.length}. Данные взяты из локальных снимков.`
+        : 'Каталог пока пуст.';
+  } catch {
+    marketBody.replaceChildren();
+    marketStatus.textContent = 'Не удалось получить сохранённые снимки рынка.';
+  }
+});
+
+pricingButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const margin = document.querySelector('#целевая-маржа').value.trim();
+  const saleFee = document.querySelector('#комиссия-продажи').value.trim();
+  const supplierFee = document.querySelector('#комиссия-поставщика').value.trim();
+  const maxChange = document.querySelector('#предел-изменения').value.trim();
+  pricingBody.replaceChildren();
+  if (!margin || !saleFee || !supplierFee || !maxChange) {
+    pricingStatus.textContent = 'Укажите маржу, комиссии и предел изменения для сценария.';
+    return;
+  }
+  const params = new URLSearchParams({
+    mode: document.querySelector('#режим-цены').value,
+    margin, sale_fee: saleFee, supplier_fee: supplierFee,
+    max_change: maxChange, limit: '50'
+  });
+  pricingStatus.textContent = 'Рассчитываю сценарий цены…';
+  try {
+    const response = await fetch(`/api/pricing-preview?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      pricingStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Предпросмотр цены временно недоступен; проверьте параметры сценария.';
+      return;
+    }
+    const data = await response.json();
+    for (const product of data.товары) {
+      const row = document.createElement('tr');
+      const values = [
+        `${product.название} (${product.товар_id})`,
+        `${product.цена_сейчас} ${product.валюта}`,
+        `${product.себестоимость_сценария} ${product.валюта}`,
+        product.минимальная_цена === null ? '—' : `${product.минимальная_цена} ${product.валюта}`,
+        product.минимум_рынка === null ? '—' : `${product.минимум_рынка} ${product.валюта_рынка || ''}`.trim(),
+        product.снимок_utc || '—',
+        product.предложенная_цена === null ? '—' : `${product.предложенная_цена} ${product.валюта}`,
+        product.прибыль_после_комиссии === null ? '—' : `${product.прибыль_после_комиссии} ${product.валюта}`,
+        product.изменение_процентов === null ? '—' : `${product.изменение_процентов}%`,
+        product.статус === 'dry_run' ? 'DRY RUN — требуется ручное решение' : `Остановлено: ${product.причина}`
+      ];
+      for (const value of values) {
+        const pricingCell = document.createElement('td');
+        pricingCell.textContent = value;
+        row.append(pricingCell);
+      }
+      pricingBody.append(row);
+    }
+    pricingStatus.textContent = data.обрезано
+      ? `Рассчитано ${data.товары.length} товаров; список ограничен. Результаты не сохранены.`
+      : `Сценарий «${data.режим === 'safe' ? 'Безопасный' : 'Конкурентный'}»: ${data.товары.length} товаров. Результаты не сохранены.`;
+  } catch {
+    pricingBody.replaceChildren();
+    pricingStatus.textContent = 'Не удалось рассчитать ценовой сценарий.';
+  }
+});
+
+const financeButton = document.querySelector('#загрузить-финансы');
+const financeStatus = document.querySelector('#статус-финансов');
+const financeSummary = document.querySelector('#строки-финансов');
+const financeGroups = {
+  товары: document.querySelector('#финансы-товары'),
+  площадки: document.querySelector('#финансы-площадки'),
+  поставщики: document.querySelector('#финансы-поставщики')
+};
+const clearFinance = () => {
+  financeSummary.replaceChildren();
+  for (const body of Object.values(financeGroups)) body.replaceChildren();
+};
+financeButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  financeStatus.textContent = 'Загружаю финансовый отчёт…';
+  clearFinance();
+  try {
+    const response = await fetch('/api/finance', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      financeStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Финансовый отчёт временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    if (data.статус === 'пусто') {
+      financeStatus.textContent = 'Нет подтверждённых финансовых записей.';
+      return;
+    }
+    if (data.статус !== 'готово') {
+      financeStatus.textContent = data.причина || 'Расчёт требует проверки.';
+      return;
+    }
+    const summary = [
+      ['Подтверждённых заказов', String(data.заказов)],
+      ['Валюта', data.валюта],
+      ['Выручка', `${data.выручка} ${data.валюта}`],
+      ['Себестоимость', `${data.себестоимость} ${data.валюта}`],
+      ['Комиссии', `${data.комиссии} ${data.валюта}`],
+      ['Прибыль', `${data.прибыль} ${data.валюта}`],
+      ['Маржа', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
+      ['Средний чек', data.средний_чек === null ? '—' : `${data.средний_чек} ${data.валюта}`]
+    ];
+    for (const [label, value] of summary) {
+      const row = document.createElement('tr');
+      const labelCell = document.createElement('th');
+      const financeCell = document.createElement('td');
+      labelCell.scope = 'row';
+      labelCell.textContent = label;
+      financeCell.textContent = value;
+      row.append(labelCell, financeCell);
+      financeSummary.append(row);
+    }
+    for (const [dimension, body] of Object.entries(financeGroups)) {
+      for (const group of data.группы[dimension]) {
+        const row = document.createElement('tr');
+        const values = [group.название, String(group.заказов), `${group.выручка} ${data.валюта}`, `${group.прибыль} ${data.валюта}`];
+        for (const value of values) {
+          const financeCell = document.createElement('td');
+          financeCell.textContent = value;
+          row.append(financeCell);
+        }
+        body.append(row);
+      }
+    }
+    financeStatus.textContent = data.группы_обрезаны
+      ? 'Отчёт загружен; в группах показаны только первые 10 строк.'
+      : 'Отчёт загружен. Цены и финансовые записи не изменялись.';
+  } catch {
+    clearFinance();
+    financeStatus.textContent = 'Не удалось получить финансовый отчёт.';
+  }
+});
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const token = tokenInput.value.trim();
+  sessionStorage.setItem('dashboard-token', token);
+  message.textContent = 'Получаю состояние…';
+  try {
+    const response = await fetch('/api/status', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      message.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Состояние временно недоступно.';
+      summary.hidden = true;
+      return;
+    }
+    const data = await response.json();
+    document.querySelector('#общий-статус').textContent = data.состояние;
+    document.querySelector('#очередь').textContent = renderCount(data.очередь);
+    document.querySelector('#ошибки').textContent = renderCount(data.ошибки);
+    document.querySelector('#доступные-сеты').textContent = renderCount(data.доступные_сеты);
+    document.querySelector('#заказы-funpay').textContent = renderCount(data.записи_заказов_funpay);
+    const queue = data.сводка_очереди;
+    document.querySelector('#сводка-очереди').textContent = queue
+      ? `Очередь Playerok: готово ${queue.готово}, отложено ${queue.отложено}, ` +
+        `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}, ` +
+        `завершено ${queue.завершено}.`
+      : 'Сводка очереди Playerok: не подтверждена.';
+    const coreWarehouse = data.сводка_склада_ядра;
+    document.querySelector('#склад-ядра').textContent = coreWarehouse
+      ? `Локальный склад торгового ядра: свободно ${coreWarehouse.доступно}, резерв ${coreWarehouse.зарезервировано}, ` +
+        `использовано ${coreWarehouse.использовано}, ручная проверка ${coreWarehouse.ручная_проверка}.`
+      : 'Локальный склад торгового ядра: не подтверждён.';
+    document.querySelector('#обновлено').textContent = `Обновлено: ${data.обновлено}`;
+    const list = document.querySelector('#компоненты');
+    list.replaceChildren();
+    for (const component of data.компоненты) {
+      const item = document.createElement('li');
+      const name = document.createElement('span');
+      const state = document.createElement('strong');
+      const details = document.createElement('small');
+      name.textContent = component.имя;
+      state.textContent = component.состояние;
+      state.className = component.состояние;
+      details.textContent = component.подробности || '';
+      item.append(name, state, details);
+      list.append(item);
+    }
+    const pluginList = document.querySelector('#модули');
+    const pluginStatus = document.querySelector('#статус-модулей');
+    pluginList.replaceChildren();
+    if (!data.модули) {
+      pluginStatus.textContent = 'Каталог модулей не подключён.';
+    } else if (data.модули.доступность !== 'доступна') {
+      pluginStatus.textContent = 'Список модулей временно недоступен.';
+    } else if (data.модули.манифесты.length === 0) {
+      pluginStatus.textContent = 'Манифесты модулей не зарегистрированы.';
+    } else {
+      pluginStatus.textContent = 'Только просмотр манифестов; код не запускается.';
+      for (const plugin of data.модули.манифесты) {
+        const item = document.createElement('li');
+        item.textContent = `${plugin.название} ${plugin.версия} — ${plugin.статус}: ${plugin.детали}`;
+        pluginList.append(item);
+      }
+      if (data.модули.скрыто > 0) {
+        const item = document.createElement('li');
+        item.textContent = `Ещё скрыто записей: ${data.модули.скрыто}`;
+        pluginList.append(item);
+      }
+    }
+    const installedList = document.querySelector('#установленные-модули');
+    const installedStatus = document.querySelector('#статус-установленных-модулей');
+    installedList.replaceChildren();
+    const installed = data.установленные_модули;
+    if (!installed || installed.доступность === 'неизвестна') {
+      installedStatus.textContent = 'Состояние установленных модулей недоступно.';
+    } else if (installed.доступность === 'не настроена') {
+      installedStatus.textContent = 'Локальная база менеджера ещё не создана.';
+    } else if (installed.модули.length === 0) {
+      installedStatus.textContent = 'Установленных пакетов нет.';
+    } else {
+      installedStatus.textContent = 'Код расширений не исполняется.';
+      for (const plugin of installed.модули) {
+        const item = document.createElement('li');
+        item.textContent = `${plugin.название} ${plugin.версия} — ${plugin.включён ? 'включён' : 'отключён'}; целостность: ${plugin.целостность}; код не запускается`;
+        installedList.append(item);
+      }
+      if (installed.скрыто > 0) {
+        const item = document.createElement('li');
+        item.textContent = `Ещё скрыто записей: ${installed.скрыто}`;
+        installedList.append(item);
+      }
+    }
+    summary.hidden = false;
+    message.textContent = 'Состояние получено.';
+  } catch {
+    summary.hidden = true;
+    message.textContent = 'Не удалось подключиться к локальной панели.';
+  }
+});
+
+comparisonButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  comparison.textContent = 'Загружаю сравнение…';
+  try {
+    const response = await fetch('/api/suppliers/compare', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      comparison.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Сравнение поставщиков временно недоступно.';
+      return;
+    }
+    const data = await response.json();
+    comparison.textContent = data.текст;
+  } catch {
+    comparison.textContent = 'Не удалось получить сравнение поставщиков.';
+  }
+});
+"""
+
+
+def создать_сервер(
+    поставщик_снимка: Callable[[], СнимокСостояния],
+    токен: str,
+    *,
+    поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
+    поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
+    поставщик_сравнения: Callable[[], str] | None = None,
+    поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
+    поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
+    адрес: str = "127.0.0.1",
+    порт: int = 8765,
+) -> ThreadingHTTPServer:
+    """Создать сервер, доступный только через IPv4 loopback."""
+    if адрес != "127.0.0.1":
+        raise ValueError("Веб-панель разрешено привязать только к 127.0.0.1")
+    if isinstance(порт, bool) or not isinstance(порт, int) or not 0 <= порт <= 65535:
+        raise ValueError("Порт веб-панели должен быть числом от 0 до 65535")
+    if not isinstance(токен, str) or len(токен.strip()) < _TOKEN_MIN_LENGTH:
+        raise ValueError("Токен веб-панели должен содержать не менее 32 символов")
+    if not токен.isascii() or not all(char.isalnum() or char in "-._~" for char in токен):
+        raise ValueError("Токен веб-панели должен состоять из ASCII-букв, цифр и символов -._~")
+    if not callable(поставщик_снимка):
+        raise ValueError("Для веб-панели нужен источник состояния")
+    if поставщик_сравнения is not None and not callable(поставщик_сравнения):
+        raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
+    if поставщик_заказов is not None and not callable(поставщик_заказов):
+        raise ValueError("Источник списка заказов должен быть вызываемым")
+    if поставщик_каталога is not None and not callable(поставщик_каталога):
+        raise ValueError("Источник каталога товаров должен быть вызываемым")
+    if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
+        raise ValueError("Источник финансовых записей должен быть вызываемым")
+    if поставщик_рынка is not None and not callable(поставщик_рынка):
+        raise ValueError("Источник рыночной сводки должен быть вызываемым")
+    if поставщик_предпросмотра_цен is not None and not callable(поставщик_предпросмотра_цен):
+        raise ValueError("Источник предпросмотра цен должен быть вызываемым")
+    if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
+        raise ValueError("Источник установленных модулей должен быть вызываемым")
+
+    class _Сервер(ThreadingHTTPServer):
+        daemon_threads = True
+        block_on_close = False
+
+    class _Обработчик(BaseHTTPRequestHandler):
+        server_version = "SteamCartDashboard"
+        sys_version = ""
+
+        def log_message(self, _format: str, *args: object) -> None:
+            # Не записываем заголовки запросов, адреса и возможные данные авторизации.
+            return
+
+        def _заголовки(self, тип: str) -> None:
+            self.send_header("Content-Type", тип)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; connect-src 'self'; script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+            )
+
+        def _ответ(self, код: int, тело: bytes, тип: str) -> None:
+            self.send_response(код)
+            self._заголовки(тип)
+            self.send_header("Content-Length", str(len(тело)))
+            self.end_headers()
+            self.wfile.write(тело)
+
+        def _локальный_host(self) -> bool:
+            host = self.headers.get("Host", "").strip().lower()
+            allowed = {"localhost", "127.0.0.1"}
+            hostname, separator, supplied_port = host.rpartition(":")
+            return bool(
+                separator
+                and hostname in allowed
+                and supplied_port.isdigit()
+                and supplied_port == str(self.server.server_port)
+            )
+
+        def _авторизован(self) -> bool:
+            header = self.headers.get("Authorization", "")
+            scheme, separator, provided = header.partition(" ")
+            if not (separator and scheme.lower() == "bearer" and provided):
+                return False
+            try:
+                return hmac.compare_digest(токен.encode("ascii"), provided.encode("ascii"))
+            except UnicodeEncodeError:
+                return False
+
+        def do_GET(self) -> None:
+            if not self._локальный_host():
+                self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            path = urlsplit(self.path).path
+            if path == "/":
+                self._ответ(200, _HTML.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if path == "/app.js":
+                self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path == "/api/suppliers/compare":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_сравнения is None:
+                    self._ответ(
+                        503,
+                        "Сравнение поставщиков временно недоступно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    preview = поставщик_сравнения()
+                    if not isinstance(preview, str) or len(preview) > _MAX_SUPPLIER_COMPARISON_CHARS:
+                        raise ValueError("Недопустимый предпросмотр")
+                    payload = {"текст": _только_текст(preview)}
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Сравнение поставщиков временно недоступно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/orders":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_заказов is None:
+                    self._ответ(
+                        503,
+                        "Список заказов временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit", "platform", "state"} or any(
+                        len(values) != 1 for values in params.values()
+                    ):
+                        raise ValueError("Неоднозначные параметры списка заказов")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if (
+                        not raw_limit.isascii()
+                        or not raw_limit.isdigit()
+                        or len(raw_limit) > 3
+                    ):
+                        raise ValueError("Некорректный лимит списка заказов")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= _MAX_ORDERS_PER_RESPONSE:
+                        raise ValueError("Лимит списка заказов вне допустимого диапазона")
+                    platform = params.get("platform", [None])[0]
+                    if platform is not None and (
+                        not platform.strip()
+                        or len(platform) > 256
+                        or any(ord(char) < 32 or ord(char) == 127 for char in platform)
+                    ):
+                        raise ValueError("Фильтр площадки задан некорректно")
+                    state = params.get("state", [None])[0]
+                    if state is not None and state not in {item.value for item in СостояниеЗаказа}:
+                        raise ValueError("Фильтр состояния задан некорректно")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры списка заказов заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    orders = поставщик_заказов(limit, platform, state)
+                    if (
+                        not isinstance(orders, (tuple, list))
+                        or len(orders) > limit
+                        or any(not isinstance(item, ЗаписьСнимкаЗаказа) for item in orders)
+                    ):
+                        raise ValueError("Источник вернул неподтверждённый список заказов")
+                    payload = {
+                        "лимит": limit,
+                        "заказы": [
+                            {
+                                "площадка": item.площадка,
+                                "заказ_id": item.заказ_id,
+                                "товар_id": item.товар_id,
+                                "количество": item.количество,
+                                "состояние": item.состояние,
+                                "ревизия": item.ревизия,
+                            }
+                            for item in orders
+                        ],
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Список заказов временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/catalog":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_каталога is None:
+                    self._ответ(
+                        503,
+                        "Каталог товаров временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры каталога")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит каталога")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= 100:
+                        raise ValueError("Лимит каталога вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры каталога заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    products = поставщик_каталога()
+                    if products is None or not isinstance(products, (tuple, list)):
+                        raise ValueError("Источник вернул неподтверждённый каталог")
+                    if any(not isinstance(item, Product) for item in products):
+                        raise ValueError("Источник вернул неподтверждённый товар")
+                    ordered = sorted(products, key=lambda item: item.product_id)
+                    rows = []
+                    for product in ordered[:limit]:
+                        fields = (
+                            (product.product_id, "ID товара", 256),
+                            (product.category, "Категория", 128),
+                            (product.name, "Название", 256),
+                            (product.currency, "Валюта", 16),
+                            (product.delivery_method, "Способ выдачи", 128),
+                        )
+                        safe_fields = []
+                        for value, label, max_length in fields:
+                            if (
+                                not isinstance(value, str)
+                                or not value.strip()
+                                or len(value) > max_length
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError(f"Поле каталога не подтверждено: {label}")
+                            safe_fields.append(value.strip())
+                        sale_price = product.sale_price
+                        if (
+                            not isinstance(sale_price, Decimal)
+                            or not sale_price.is_finite()
+                            or sale_price < 0
+                            or len(str(sale_price)) > 64
+                        ):
+                            raise ValueError("Цена продажи каталога не подтверждена")
+                        quantity = product.quantity
+                        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
+                            raise ValueError("Количество каталога не подтверждено")
+                        rows.append({
+                            "товар_id": safe_fields[0],
+                            "категория": safe_fields[1],
+                            "название": safe_fields[2],
+                            "валюта": safe_fields[3],
+                            "способ_выдачи": safe_fields[4],
+                            "цена_продажи": format(sale_price, "f"),
+                            "количество_каталога": quantity,
+                        })
+                    payload = {
+                        "лимит": limit,
+                        "обрезано": len(ordered) > limit,
+                        "товары": rows,
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Каталог товаров временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/finance":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_финансовых_записей is None:
+                    self._ответ(
+                        503,
+                        "Финансовый отчёт временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    if urlsplit(self.path).query:
+                        raise ValueError("Параметры финансового отчёта не поддерживаются")
+                except ValueError:
+                    self._ответ(
+                        400,
+                        "Параметры финансового отчёта заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    records = поставщик_финансовых_записей()
+                    if records is None:
+                        raise ValueError("Источник финансовых записей не подтверждён")
+                    payload = build_financial_dashboard_snapshot(records)
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Финансовый отчёт временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/market":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_рынка is None:
+                    self._ответ(
+                        503,
+                        "Сохранённые снимки рынка временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры рыночной сводки")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит рыночной сводки")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= _MAX_MARKET_PRODUCTS_PER_RESPONSE:
+                        raise ValueError("Лимит рыночной сводки вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры рыночной сводки заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    payload = поставщик_рынка(limit)
+                    if (
+                        not isinstance(payload, dict)
+                        or set(payload) != {"лимит", "обрезано", "товары"}
+                        or isinstance(payload["лимит"], bool)
+                        or not isinstance(payload["лимит"], int)
+                        or payload["лимит"] != limit
+                        or not isinstance(payload["обрезано"], bool)
+                        or not isinstance(payload["товары"], (tuple, list))
+                        or len(payload["товары"]) > limit
+                    ):
+                        raise ValueError("Источник вернул неподтверждённую сводку рынка")
+                    rows = []
+                    for row in payload["товары"]:
+                        if not isinstance(row, dict) or set(row) != _MARKET_ROW_FIELDS:
+                            raise ValueError("Источник вернул неподтверждённые поля рынка")
+                        text_limits = {
+                            "товар_id": 128, "название": 200, "валюта_продажи": 12,
+                            "статус": 48, "позиция_цены": 128, "направление": 64,
+                        }
+                        safe_row = {}
+                        for field, max_length in text_limits.items():
+                            value = row[field]
+                            if (
+                                not isinstance(value, str) or not value.strip()
+                                or len(value) > max_length
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Текстовое поле рыночной сводки не подтверждено")
+                            safe_row[field] = value.strip()
+                        if safe_row["статус"] not in {
+                            "нет_сохранённого_снимка", "есть_снимок", "нужна_проверка_истории",
+                        }:
+                            raise ValueError("Статус рыночной сводки не подтверждён")
+                        for field in ("цена_продажи", "минимальная_цена"):
+                            value = row[field]
+                            if value is not None:
+                                if not isinstance(value, str) or len(value) > 64:
+                                    raise ValueError("Цена рыночной сводки не подтверждена")
+                                amount = Decimal(value)
+                                if not amount.is_finite() or amount < 0:
+                                    raise ValueError("Цена рыночной сводки не подтверждена")
+                            safe_row[field] = value
+                        for field in ("валюта_рынка", "снимок_utc"):
+                            value = row[field]
+                            if value is not None and (
+                                not isinstance(value, str) or not value.strip() or len(value) > 32
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Дополнительное поле рыночной сводки не подтверждено")
+                            safe_row[field] = value
+                        if safe_row["снимок_utc"] is not None:
+                            try:
+                                datetime.strptime(safe_row["снимок_utc"], "%Y-%m-%dT%H:%M:%SZ")
+                            except ValueError as exc:
+                                raise ValueError("Время рыночного снимка не подтверждено") from exc
+                        for field in ("предложений", "доступно"):
+                            value = row[field]
+                            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 1_000_000_000:
+                                raise ValueError("Количество рыночной сводки не подтверждено")
+                            safe_row[field] = value
+                        rows.append(safe_row)
+                    safe_payload = {"лимит": limit, "обрезано": payload["обрезано"], "товары": rows}
+                    body = json.dumps(safe_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError("Слишком большой ответ рыночной сводки")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Сохранённые снимки рынка временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/pricing-preview":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_предпросмотра_цен is None:
+                    self._ответ(
+                        503,
+                        "Предпросмотр цены временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    allowed = {"mode", "margin", "sale_fee", "supplier_fee", "max_change", "limit"}
+                    if set(params) - allowed or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры сценария")
+                    if not {"mode", "margin", "sale_fee", "supplier_fee", "max_change"} <= set(params):
+                        raise ValueError("Не заданы все параметры сценария")
+                    mode = params["mode"][0]
+                    if mode not in {"safe", "competitive"}:
+                        raise ValueError("Режим предпросмотра не поддерживается")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит сценария")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= _MAX_MARKET_PRODUCTS_PER_RESPONSE:
+                        raise ValueError("Лимит сценария вне диапазона")
+
+                    scenario = {}
+                    for field in ("margin", "sale_fee", "supplier_fee", "max_change"):
+                        raw_value = params[field][0]
+                        if not _допустимое_десятичное_значение(raw_value):
+                            raise ValueError("Параметр сценария не является допустимым числом")
+                        value = Decimal(raw_value)
+                        if not is_within_monetary_range(value) or value < 0:
+                            raise ValueError("Параметр сценария вне допустимого диапазона")
+                        if field in {"margin", "sale_fee"} and value >= 1:
+                            raise ValueError("Доля сценария должна быть меньше 1")
+                        if field == "max_change" and value > 100:
+                            raise ValueError("Предел изменения не может превышать 100 процентов")
+                        scenario[field] = value
+                    if scenario["margin"] + scenario["sale_fee"] >= 1:
+                        raise ValueError("Маржа вместе с комиссией должна быть меньше 1")
+                except (InvalidOperation, TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры ценового сценария заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    payload = поставщик_предпросмотра_цен(
+                        limit, mode, scenario["margin"], scenario["sale_fee"],
+                        scenario["supplier_fee"], scenario["max_change"],
+                    )
+                    expected_top = {
+                        "лимит", "обрезано", "режим", "целевая_маржа", "комиссия_продажи",
+                        "комиссия_поставщика", "лимит_изменения_процентов", "товары",
+                    }
+                    if (
+                        not isinstance(payload, dict) or set(payload) != expected_top
+                        or isinstance(payload["лимит"], bool) or not isinstance(payload["лимит"], int)
+                        or payload["лимит"] != limit
+                        or not isinstance(payload["обрезано"], bool)
+                        or payload["режим"] != mode
+                        or not isinstance(payload["товары"], (tuple, list))
+                        or len(payload["товары"]) > limit
+                    ):
+                        raise ValueError("Источник вернул неподтверждённый ценовой сценарий")
+                    for field, query_field in (
+                        ("целевая_маржа", "margin"),
+                        ("комиссия_продажи", "sale_fee"),
+                        ("комиссия_поставщика", "supplier_fee"),
+                    ):
+                        raw_value = payload[field]
+                        if not isinstance(raw_value, str) or len(raw_value) > 64:
+                            raise ValueError("Параметры ответа не подтверждены")
+                        if Decimal(raw_value) != scenario[query_field]:
+                            raise ValueError("Параметры ответа расходятся с запросом")
+                    raw_change_limit = payload["лимит_изменения_процентов"]
+                    if (
+                        not isinstance(raw_change_limit, str) or len(raw_change_limit) > 64
+                        or Decimal(raw_change_limit) != scenario["max_change"]
+                    ):
+                        raise ValueError("Предел изменения в ответе не подтверждён")
+
+                    rows = []
+                    text_limits = {"товар_id": 128, "название": 200, "валюта": 12, "статус": 24, "причина": 128}
+                    amount_fields = {
+                        "цена_сейчас": False, "себестоимость_сценария": False,
+                        "минимальная_цена": False, "минимум_рынка": False,
+                        "предложенная_цена": False, "прибыль_после_комиссии": True,
+                        "изменение_процентов": True,
+                    }
+                    for row in payload["товары"]:
+                        if not isinstance(row, dict) or set(row) != _PRICING_ROW_FIELDS:
+                            raise ValueError("Источник вернул неподтверждённые поля ценового сценария")
+                        safe_row = {}
+                        for field, max_length in text_limits.items():
+                            value = row[field]
+                            if (
+                                not isinstance(value, str) or not value.strip() or len(value) > max_length
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Текст ценового сценария не подтверждён")
+                            safe_row[field] = value.strip()
+                        if safe_row["статус"] not in {"dry_run", "остановить"}:
+                            raise ValueError("Статус сценария не подтверждён")
+                        for field, allow_negative in amount_fields.items():
+                            value = row[field]
+                            if value is not None:
+                                if not isinstance(value, str) or len(value) > 64:
+                                    raise ValueError("Денежное значение сценария не подтверждено")
+                                amount = Decimal(value)
+                                if not amount.is_finite() or (not allow_negative and amount < 0):
+                                    raise ValueError("Денежное значение сценария не подтверждено")
+                            safe_row[field] = value
+                        for field in ("валюта_рынка", "снимок_utc"):
+                            value = row[field]
+                            if value is not None and (
+                                not isinstance(value, str) or not value.strip() or len(value) > 32
+                                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                            ):
+                                raise ValueError("Снимок сценария не подтверждён")
+                            safe_row[field] = value
+                        if safe_row["снимок_utc"] is not None:
+                            datetime.strptime(safe_row["снимок_utc"], "%Y-%m-%dT%H:%M:%SZ")
+                        if safe_row["статус"] == "dry_run" and safe_row["предложенная_цена"] is None:
+                            raise ValueError("Цена DRY RUN отсутствует")
+                        rows.append(safe_row)
+                    safe_payload = {
+                        "лимит": limit, "обрезано": payload["обрезано"], "режим": mode,
+                        "целевая_маржа": payload["целевая_маржа"],
+                        "комиссия_продажи": payload["комиссия_продажи"],
+                        "комиссия_поставщика": payload["комиссия_поставщика"],
+                        "лимит_изменения_процентов": raw_change_limit,
+                        "товары": rows,
+                    }
+                    body = json.dumps(safe_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError("Слишком большой ответ сценария")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Предпросмотр цены временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path != "/api/status":
+                self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                return
+            if not self._авторизован():
+                self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            try:
+                snapshot = поставщик_снимка()
+                if not isinstance(snapshot, СнимокСостояния):
+                    raise TypeError("Источник вернул неверный тип состояния")
+                plugin_catalog = None
+                if поставщик_манифестов is not None:
+                    try:
+                        plugin_catalog = build_plugin_catalog(поставщик_манифестов())
+                    except Exception:
+                        plugin_catalog = {
+                            "доступность": "неизвестна",
+                            "манифесты": [],
+                            "скрыто": 0,
+                        }
+                installed_plugins = {"доступность": "не настроена", "модули": [], "скрыто": 0}
+                if поставщик_установленных_модулей is not None:
+                    try:
+                        installed_plugins = build_installed_plugin_catalog(
+                            поставщик_установленных_модулей()
+                        )
+                    except Exception:
+                        installed_plugins = {
+                            "доступность": "неизвестна", "модули": [], "скрыто": 0,
+                        }
+                payload = {
+                    "состояние": snapshot.состояние.value,
+                    "очередь": snapshot.очередь,
+                    "ошибки": snapshot.ошибки,
+                    "доступные_сеты": snapshot.доступные_сеты,
+                    "записи_заказов_funpay": snapshot.записи_заказов_funpay,
+                    "сводка_склада_ядра": (
+                        None
+                        if snapshot.сводка_склада_ядра is None
+                        else {
+                            "доступно": snapshot.сводка_склада_ядра.доступно,
+                            "зарезервировано": snapshot.сводка_склада_ядра.зарезервировано,
+                            "использовано": snapshot.сводка_склада_ядра.использовано,
+                            "ручная_проверка": snapshot.сводка_склада_ядра.ручная_проверка,
+                        }
+                    ),
+                    "сводка_очереди": (
+                        None
+                        if snapshot.сводка_очереди is None
+                        else {
+                            "готово": snapshot.сводка_очереди.готово,
+                            "отложено": snapshot.сводка_очереди.отложено,
+                            "обрабатывается": snapshot.сводка_очереди.обрабатывается,
+                            "ручная_проверка": snapshot.сводка_очереди.ручная_проверка,
+                            "завершено": snapshot.сводка_очереди.завершено,
+                        }
+                    ),
+                    "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "модули": plugin_catalog,
+                    "установленные_модули": installed_plugins,
+                    "компоненты": [
+                        {
+                            "имя": item.имя,
+                            "состояние": item.состояние.value,
+                            "задержка_мс": item.задержка_мс,
+                            "подробности": item.подробности,
+                        }
+                        for item in snapshot.компоненты
+                    ],
+                }
+            except Exception:
+                # Не раскрываем детали исключений, пути и конфигурацию источника.
+                self._ответ(
+                    503,
+                    "Состояние временно недоступно".encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                )
+                return
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self._ответ(200, body, "application/json; charset=utf-8")
+
+        def _метод_запрещён(self) -> None:
+            self.send_response(405)
+            self._заголовки("text/plain; charset=utf-8")
+            self.send_header("Allow", "GET")
+            self.send_header("Connection", "close")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            self.close_connection = True
+
+        do_POST = _метод_запрещён
+        do_PUT = _метод_запрещён
+        do_PATCH = _метод_запрещён
+        do_DELETE = _метод_запрещён
+        do_OPTIONS = _метод_запрещён
+
+    return _Сервер((адрес, порт), _Обработчик)
+
+
+def запустить_если_включена(
+    поставщик_снимка: Callable[[], СнимокСостояния],
+    *,
+    поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
+    поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
+    поставщик_сравнения: Callable[[], str] | None = None,
+    поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
+    поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
+    окружение: dict[str, str] | None = None,
+) -> ThreadingHTTPServer | None:
+    """Подготовить выключенную по умолчанию панель из переменных окружения."""
+    env = os.environ if окружение is None else окружение
+    if env.get("DASHBOARD_ENABLED", "").strip() != "1":
+        return None
+    token = env.get("DASHBOARD_TOKEN", "")
+    raw_port = env.get("DASHBOARD_PORT", "8765").strip()
+    if not raw_port.isascii() or not raw_port.isdigit():
+        raise ValueError("DASHBOARD_PORT должен быть целым числом от 1 до 65535")
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        raise ValueError("DASHBOARD_PORT должен быть целым числом от 1 до 65535")
+    return создать_сервер(
+        поставщик_снимка,
+        token,
+        поставщик_манифестов=поставщик_манифестов,
+        поставщик_установленных_модулей=поставщик_установленных_модулей,
+        поставщик_сравнения=поставщик_сравнения,
+        поставщик_заказов=поставщик_заказов,
+        поставщик_каталога=поставщик_каталога,
+        поставщик_финансовых_записей=поставщик_финансовых_записей,
+        поставщик_рынка=поставщик_рынка,
+        поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
+        адрес="127.0.0.1",
+        порт=port,
+    )
+
+
+def запустить_в_потоке(сервер: ThreadingHTTPServer) -> threading.Thread:
+    """Запустить локальный HTTP-сервер в фоновом daemon-потоке."""
+    поток = threading.Thread(target=сервер.serve_forever, name="dashboard-web", daemon=True)
+    поток.start()
+    return поток

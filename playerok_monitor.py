@@ -7,18 +7,32 @@ create/delete listings, or execute Steam trades.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import os
+import random
 import re
 import threading
 import time
-from typing import Any, Callable
+from _thread import RLock
+from pathlib import Path
+from typing import AbstractSet, Any, Callable
+from urllib.parse import parse_qs, urlparse
 
-from playerok_orders import map_item_to_sets, normalize_platform_status
+from playerok_orders import (
+    acknowledge_pending_event,
+    event_spool_path_for_ledger,
+    list_pending_events,
+    load_orders,
+    map_item_to_sets,
+    normalize_platform_status,
+    queue_pending_event,
+    save_orders,
+)
 
 
 _TRADE_URL_RE = re.compile(
-    r"https?://steamcommunity\.com/tradeoffer/new/\?[^\s<>]+",
+    r"https?://steamcommunity\.com/tradeoffer/new/\?[^\s<>\"'\\]+",
     re.IGNORECASE,
 )
 _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
@@ -30,6 +44,13 @@ _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 )
+_PLAYEROK_READ_TIMEOUT_SECONDS = 20
+_SYNC_PAGE_SIZE = 24
+_SYNC_CURSOR_MAX_LENGTH = 4096
+_SYNC_KNOWN_DEAL_STATUSES = {
+    "PAID", "PENDING", "SENT", "CONFIRMED",
+    "CONFIRMED_AUTOMATICALLY", "ROLLED_BACK",
+}
 
 
 def _get(obj: Any, *names: str) -> Any:
@@ -55,6 +76,49 @@ def _safe_label(value: Any, limit: int = 140) -> str | None:
     return result[:limit] or None
 
 
+def _safe_sync_id(value: Any) -> str | None:
+    """Строго нормализовать внешний ID по тем же границам, что и callback."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or not value:
+        return None
+    deal_id = str(value)
+    if (
+        len(deal_id) > 128
+        or deal_id != deal_id.strip()
+        or deal_id.lower() in {"none", "null"}
+        or _URL_RE.search(deal_id)
+        or _SECRET_RE.search(deal_id)
+        or any(
+            ord(char) < 32
+            or 0x7F <= ord(char) <= 0x9F
+            or char in "\u2028\u2029"
+            or 0xD800 <= ord(char) <= 0xDFFF
+            for char in deal_id
+        )
+    ):
+        return None
+    return deal_id
+
+
+def _has_trade_url(text: str) -> bool:
+    candidates = set()
+    for candidate in _TRADE_URL_RE.findall(html.unescape(text)):
+        candidate = candidate.rstrip(".,;:!?)]}\"'")
+        parsed = urlparse(candidate)
+        query = parse_qs(parsed.query)
+        partners = query.get("partner", [])
+        tokens = query.get("token", [])
+        if (
+            parsed.scheme.lower() == "https"
+            and parsed.hostname == "steamcommunity.com"
+            and parsed.path.rstrip("/") == "/tradeoffer/new"
+            and len(partners) == 1 and partners[0].isascii() and partners[0].isdigit()
+            and len(tokens) == 1 and tokens[0]
+        ):
+            candidates.add(candidate)
+    return len(candidates) == 1
+
+
+
 class PlayerokMonitor:
     """Runs an opt-in, read-only event listener on its own asyncio thread."""
 
@@ -65,8 +129,9 @@ class PlayerokMonitor:
         user_agent: str | None = None,
         one_set_item_id: str | None = None,
         five_set_item_id: str | None = None,
-        on_event: Callable[[dict], None] | None = None,
+        on_event: Callable[[dict], bool | None] | None = None,
         on_status: Callable[[dict], None] | None = None,
+        recovery_ledger: tuple[str | os.PathLike[str], RLock] | None = None,
     ) -> None:
         self._token = (token or "").strip()
         self._user_agent = (user_agent or _DEFAULT_USER_AGENT).strip()
@@ -74,6 +139,7 @@ class PlayerokMonitor:
         self.five_set_item_id = (five_set_item_id or "").strip()
         self._on_event = on_event or (lambda _event: None)
         self._on_status = on_status or (lambda _status: None)
+        self._recovery_ledger = recovery_ledger
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._state = {
@@ -114,6 +180,46 @@ class PlayerokMonitor:
             except Exception:
                 logging.exception("Playerok status callback failed")
 
+    async def _deliver_event(self, event: dict) -> bool:
+        """Persist a redacted event before applying it through the legacy handler."""
+        event_id = None
+        if self._recovery_ledger is not None:
+            path, lock = self._recovery_ledger
+            spool_path = event_spool_path_for_ledger(path)
+            with lock:
+                event_id = queue_pending_event(event, spool_path)
+        result = await asyncio.to_thread(self._on_event, event)
+        if result is False:
+            return False
+        if event_id is not None:
+            path, lock = self._recovery_ledger
+            with lock:
+                # Another identical callback may already have acknowledged it.
+                acknowledge_pending_event(event_id, event_spool_path_for_ledger(path))
+        return True
+
+    async def _replay_pending_events(self) -> str | None:
+        if self._recovery_ledger is None:
+            return None
+        path, lock = self._recovery_ledger
+        spool_path = event_spool_path_for_ledger(path)
+        try:
+            with lock:
+                pending = list_pending_events(spool_path)
+        except Exception as exc:
+            return type(exc).__name__
+        for event_id, event in pending:
+            try:
+                result = await asyncio.to_thread(self._on_event, event)
+                if result is False:
+                    return "PendingEventProcessingFailed"
+                with lock:
+                    if not acknowledge_pending_event(event_id, spool_path):
+                        return "PendingEventAcknowledgementFailed"
+            except Exception as exc:
+                return type(exc).__name__
+        return None
+
     def start(self) -> bool:
         if not self._token:
             self._set_status("not_configured")
@@ -138,66 +244,307 @@ class PlayerokMonitor:
             self._set_status("error", error=type(exc).__name__)
             logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
 
-    async def _sync_open_deals(self, account: Any) -> tuple[int, str | None]:
-        """Reconcile existing paid/pending seller deals without marketplace writes."""
+    async def _recover_known_deals(self, account: Any, blocked_ids: set[str]) -> str | None:
+        if self._recovery_ledger is None:
+            return None
+        ledger_path, lock = self._recovery_ledger
+        path = Path(ledger_path)
         try:
-            from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
+            with lock:
+                snapshots = [
+                    record for record in load_orders(path, migrate=False)["orders"].values()
+                    if record.get("core_snapshot_sync_pending") is True or (
+                        record["platform_status"] in {"paid", "pending"}
+                        and record["fulfillment_status"] in {"awaiting_trade_url", "needs_review", "manual_review"}
+                    ) or (
+                        record["platform_status"] == "sent"
+                        and record["fulfillment_status"] in {"sent", "needs_review", "manual_review"}
+                    )
+                ]
+        except (OSError, ValueError):
+            return "RecoveryLedgerReadFailed"
+
+        get_deal = getattr(account, "get_deal", None)
+        if snapshots and not callable(get_deal):
+            blocked_ids.update(snapshot["deal_id"] for snapshot in snapshots)
+            return "RecoveryLookupUnavailable"
+        issue = "RecoveryDealLimitReached" if len(snapshots) > 10 else None
+        candidates = random.sample(snapshots, 10) if len(snapshots) > 10 else snapshots
+        for snapshot in candidates:
+            deal_id = snapshot["deal_id"]
+            # Only a valid no-op or a successful write permits the list fallback.
+            blocked_ids.add(deal_id)
+            if snapshot.get("core_snapshot_sync_pending") is True:
+                relay_error = self._relay_recovered_snapshot(snapshot, path, lock)
+                if relay_error is not None:
+                    issue = relay_error
+                    continue
+                blocked_ids.discard(deal_id)
+                continue
+            try:
+                with lock:
+                    before_get = path.stat()
+            except OSError:
+                return "RecoveryLedgerReadFailed"
+            # The SDK can raise a plain Exception on transport failure. Keep that
+            # outcome local to the GET and never expose its exception text.
+            (deal,) = await asyncio.gather(
+                asyncio.wait_for(get_deal(deal_id), timeout=3), return_exceptions=True,
+            )
+            if isinstance(deal, asyncio.CancelledError):
+                raise deal
+            if isinstance(deal, Exception):
+                issue = "RecoveryLookupFailed"
+                continue
+            direction = _get(deal, "direction")
+            item_id = _get(_get(deal, "item"), "id")
+            if (
+                _get(deal, "id") != deal_id
+                or getattr(direction, "name", direction) != "OUT"
+                or (snapshot["item_id"] and item_id is not None and item_id != snapshot["item_id"])
+            ):
+                issue = "RecoveryDealNeedsReview"
+                continue
+
+            status = _get(deal, "status")
+            name = getattr(status, "name", status)
+            target = normalize_platform_status(name)
+            logs = _get(deal, "logs")
+            has_problem = _get(deal, "has_problem")
+            if (
+                not isinstance(name, str)
+                or name not in {"PAID", "PENDING", "SENT", "CONFIRMED", "CONFIRMED_AUTOMATICALLY", "ROLLED_BACK"}
+                or (has_problem is not None and has_problem is not False)
+                or (logs is not None and not isinstance(logs, list))
+                or any(
+                    (event := getattr(raw_event, "name", raw_event)) not in (
+                        "PAID", "SENT", "DEAL_CONFIRMED", "DEAL_ROLLED_BACK",
+                    )
+                    or (event == "SENT" and target == "pending")
+                    or (event in ("DEAL_CONFIRMED", "DEAL_ROLLED_BACK") and normalize_platform_status(event) != target)
+                    for raw_event in (_get(log, "event") for log in (logs or []))
+                )
+            ):
+                issue = "RecoveryDealNeedsReview"
+                continue
+
+            previous = snapshot["platform_status"]
+            if previous == "sent" and target in {"paid", "pending"}:
+                issue = "RecoveryDealNeedsReview"
+                continue
+            if target == previous or target in {"paid", "pending"}:
+                blocked_ids.discard(deal_id)
+                continue
+
+            try:
+                with lock:
+                    ledger = load_orders(path, migrate=False)
+                    current = ledger["orders"].get(deal_id)
+                    after_get = path.stat()
+                    if (
+                        current is None or current != snapshot
+                        or not os.path.samestat(before_get, after_get)
+                        or before_get.st_mtime_ns != after_get.st_mtime_ns
+                    ):
+                        issue = "RecoveryRecordChanged"
+                        continue
+                    current["platform_status"] = target
+                    if current["fulfillment_status"] not in {"needs_review", "manual_review"}:
+                        current["fulfillment_status"] = target
+                    current["updated_at"] = int(time.time())
+                    current["core_snapshot_sync_pending"] = True
+                    save_orders(ledger, path)
+                    recovered_snapshot = dict(current)
+            except (OSError, ValueError):
+                return "RecoveryLedgerUpdateFailed"
+            relay_error = self._relay_recovered_snapshot(recovered_snapshot, path, lock)
+            if relay_error is not None:
+                issue = relay_error
+                continue
+            blocked_ids.discard(deal_id)
+        return issue
+
+    def _relay_recovered_snapshot(self, snapshot: dict, path: Path, lock: RLock) -> str | None:
+        """Durably relay a recovered status into the core before clearing its outbox marker."""
+        event = {
+            "event_type": "DEAL_STATUS_CHANGED",
+            "deal_id": snapshot["deal_id"],
+            "status": snapshot["platform_status"],
+            "item_id": snapshot.get("item_id"),
+            "sets": snapshot.get("sets"),
+            "is_recovery_sync": True,
+        }
+        try:
+            if self._on_event(event) is False:
+                return "RecoveryEventProcessingFailed"
+        except Exception:
+            return "RecoveryEventProcessingFailed"
+
+        try:
+            with lock:
+                ledger = load_orders(path, migrate=False)
+                current = ledger["orders"].get(snapshot["deal_id"])
+                if (
+                    not isinstance(current, dict)
+                    or current.get("core_snapshot_sync_pending") is not True
+                    or current.get("platform_status") != snapshot.get("platform_status")
+                    or current.get("item_id") != snapshot.get("item_id")
+                    or current.get("sets") != snapshot.get("sets")
+                ):
+                    return "RecoveryRecordChanged"
+                current["core_snapshot_sync_pending"] = False
+                current["updated_at"] = int(time.time())
+                save_orders(ledger, path)
+        except (OSError, ValueError):
+            return "RecoveryLedgerUpdateFailed"
+        return None
+
+    async def _sync_open_deals(
+        self, account: Any, blocked_ids: AbstractSet[str] = frozenset(),
+    ) -> tuple[int, str | None]:
+        """Reconcile known seller deal statuses without marketplace writes."""
+        try:
+            from PyPlayerokAPI.types.enums import ItemDealDirections
         except ImportError:
             return 0, "DealStatusTypesUnavailable"
 
         seen_ids = set()
+        снимки_сделок = {}
+        seen_cursors = set()
         scanned = 0
         cursor = None
+        expected_total = None
         try:
-            # The SDK limits each page to 24. Cap reconciliation to five pages so
-            # a very old account cannot trigger a large scan during bot startup.
-            for _ in range(5):
-                page = await account.get_deals(
-                    count=24,
-                    statuses=[ItemDealStatuses.PAID, ItemDealStatuses.PENDING],
-                    direction=ItemDealDirections.OUT,
-                    after_cursor=cursor,
+            while True:
+                page = await asyncio.wait_for(
+                    account.get_deals(
+                        count=_SYNC_PAGE_SIZE,
+                        # Include terminal statuses so missed callbacks do not
+                        # leave old deals absent from the local ledger.
+                        statuses=None,
+                        direction=ItemDealDirections.OUT,
+                        after_cursor=cursor,
+                    ),
+                    timeout=_PLAYEROK_READ_TIMEOUT_SECONDS,
                 )
-                deals = _get(page, "deals") or []
+                deals = _get(page, "deals")
+                if not isinstance(deals, list) or len(deals) > _SYNC_PAGE_SIZE:
+                    return scanned, "IncompleteDealPage"
+                page_total = _get(page, "total_count", "totalCount")
+                if (
+                    isinstance(page_total, bool)
+                    or not isinstance(page_total, int)
+                    or page_total < 0
+                ):
+                    return scanned, "IncompleteDealCount"
+                # PyPlayerokAPI 1.1.5 models total_count as a required integer.
+                # Do not claim a complete reconciliation when an SDK/API payload
+                # fails to provide the count used to verify the cursor walk.
+                if expected_total is None:
+                    expected_total = page_total
+                elif expected_total != page_total:
+                    return scanned, "InconsistentDealCount"
+                missing_id = False
                 for deal in deals:
-                    deal_id = _get(deal, "id")
-                    if not deal_id or str(deal_id) in seen_ids:
+                    deal_id = _safe_sync_id(_get(deal, "id"))
+                    if deal_id is None:
+                        missing_id = True
                         continue
-                    seen_ids.add(str(deal_id))
+                    direction = _get(deal, "direction")
+                    direction = getattr(direction, "name", direction)
+                    raw_status = _get(deal, "status")
+                    raw_status = getattr(raw_status, "name", raw_status)
+                    if direction != "OUT" or raw_status not in _SYNC_KNOWN_DEAL_STATUSES:
+                        return scanned, "UnexpectedDealInSync"
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
-                    item_id = _get(item, "id")
+                    raw_item_id = _get(item, "id")
+                    raw_chat_id = _get(chat, "id")
+                    item_id = _safe_sync_id(raw_item_id) if raw_item_id is not None else None
+                    нормализованный_chat_id = (
+                        _safe_sync_id(raw_chat_id) if raw_chat_id is not None else None
+                    )
+                    if (
+                        raw_item_id is not None and item_id is None
+                    ) or (
+                        raw_chat_id is not None and нормализованный_chat_id is None
+                    ):
+                        missing_id = True
+                        continue
+                    нормализованный_item_id = item_id
                     item_name = _safe_label(_get(item, "name") or _get(item, "title"))
-                    chat_id = _get(chat, "id")
+                    снимок_сделки = (
+                        normalize_platform_status(raw_status),
+                        нормализованный_item_id,
+                        item_name,
+                        нормализованный_chat_id,
+                        map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                    )
+                    if deal_id in seen_ids:
+                        if снимки_сделок[deal_id] != снимок_сделки:
+                            return scanned, "ConflictingDuplicateDeal"
+                        continue
+                    seen_ids.add(deal_id)
+                    снимки_сделок[deal_id] = снимок_сделки
+                    if expected_total is not None and len(seen_ids) > expected_total:
+                        return scanned, "IncompleteDealCount"
+                    if deal_id in blocked_ids:
+                        continue
                     payload = {
                         "event_type": "INITIAL_SYNC",
-                        "deal_id": str(deal_id),
-                        "status": normalize_platform_status(_get(deal, "status")),
-                        "item_id": str(item_id) if item_id else None,
+                        "deal_id": deal_id,
+                        "status": снимок_сделки[0],
+                        "item_id": нормализованный_item_id,
                         "item_name": item_name,
-                        "chat_id": str(chat_id) if chat_id else None,
-                        "sets": map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                        "chat_id": нормализованный_chat_id,
+                        "sets": снимок_сделки[4],
                         "has_trade_url": False,
                         "is_initial_sync": True,
                         "seen_at": int(time.time()),
                     }
                     # The callback stores only safe fields and deduplicates by deal ID.
-                    await asyncio.to_thread(self._on_event, payload)
+                    if not await self._deliver_event(payload):
+                        return scanned, "EventProcessingFailed"
                     scanned += 1
 
+                if missing_id:
+                    return scanned, "IncompleteDealPage"
                 page_info = _get(page, "page_info", "pageInfo")
-                if not _get(page_info, "has_next_page", "hasNextPage"):
-                    break
+                has_next = _get(page_info, "has_next_page", "hasNextPage")
+                if not isinstance(has_next, bool):
+                    return scanned, "IncompleteDealPage"
+                if not has_next:
+                    if expected_total is not None and len(seen_ids) != expected_total:
+                        return scanned, "IncompleteDealCount"
+                    return scanned, None
                 next_cursor = _get(page_info, "end_cursor", "endCursor")
-                if not next_cursor or next_cursor == cursor:
-                    break
+                if (
+                    not isinstance(next_cursor, str)
+                    or not next_cursor
+                    or len(next_cursor) > _SYNC_CURSOR_MAX_LENGTH
+                    or next_cursor == cursor
+                    or next_cursor in seen_cursors
+                ):
+                    return scanned, "IncompletePagination"
+                if not deals:
+                    return scanned, "IncompleteDealPage"
+                if expected_total is not None and len(seen_ids) >= expected_total:
+                    return scanned, "IncompleteDealCount"
+                seen_cursors.add(next_cursor)
                 cursor = next_cursor
-            return scanned, None
         except Exception as exc:
-            # Keep streaming events even if the initial reconciliation endpoint fails.
+            # Report incomplete reconciliation; _run() must stop before listener.start().
             return scanned, type(exc).__name__
 
     async def _run(self) -> None:
+        self._set_status("connecting")
+        spool_error = await self._replay_pending_events()
+        if spool_error is not None:
+            with self._lock:
+                self._state["last_sync_error"] = spool_error
+            self._set_status("error", error=spool_error)
+            return
+
         try:
             from PyPlayerokAPI.account import AccountClient
             from PyPlayerokAPI.stream import PlayerokAccountListener
@@ -205,22 +552,34 @@ class PlayerokMonitor:
             self._set_status("missing_dependency", error="OptionalSdkNotInstalled")
             return
 
-        self._set_status("connecting")
         account = AccountClient(token=self._token, user_agent=self._user_agent)
-        profile = await account.me
+        profile = await asyncio.wait_for(
+            account.me,
+            timeout=_PLAYEROK_READ_TIMEOUT_SECONDS,
+        )
         username = _get(profile, "username")
         account_id = _get(profile, "id")
         if not username:
             raise RuntimeError("Playerok account profile unavailable")
 
+        blocked_ids: set[str] = set()
+        recovery_error = await self._recover_known_deals(account, blocked_ids)
         try:
-            sync_count, sync_error = await self._sync_open_deals(account)
+            sync_count, sync_error = await self._sync_open_deals(account, blocked_ids)
         except Exception as exc:
             sync_count, sync_error = 0, type(exc).__name__
+        sync_error_text = ", ".join(filter(None, (recovery_error, sync_error))) or None
         with self._lock:
             self._state["last_sync_at"] = int(time.time())
             self._state["last_sync_count"] = sync_count
-            self._state["last_sync_error"] = sync_error
+            self._state["last_sync_error"] = sync_error_text
+
+        # Do not accept live events while startup reconciliation is incomplete.
+        # The ledger may be missing an existing paid/pending deal, so continuing
+        # would weaken restart safety and could create an unsafe partial view.
+        if sync_error_text is not None:
+            self._set_status("error", error=sync_error_text)
+            return
 
         listener = PlayerokAccountListener(account)
         # SDK 1.1.5 exposes its router as _router (some releases/documentation
@@ -244,7 +603,7 @@ class PlayerokMonitor:
             # Only a boolean leaves this adapter; raw message text and the URL/token
             # are never passed to callbacks or written to logs.
             message_text = _get(message, "text") or ""
-            has_trade_url = bool(_TRADE_URL_RE.search(str(message_text)))
+            has_trade_url = _has_trade_url(str(message_text))
             deal_id = _get(deal, "id")
             if not deal_id and event_type != "NEW_MESSAGE":
                 return
@@ -268,9 +627,13 @@ class PlayerokMonitor:
                 "has_trade_url": has_trade_url,
                 "seen_at": int(time.time()),
             }
+            delivered = await self._deliver_event(payload)
+            if not delivered:
+                # A failed ledger write must stop the listener rather than
+                # acknowledging an event that was not durably recorded.
+                raise RuntimeError("EventProcessingFailed")
             with self._lock:
                 self._state["last_event_at"] = payload["seen_at"]
-            await asyncio.to_thread(self._on_event, payload)
 
         event_routes = (
             ("on_item_paid", "ITEM_PAID"),

@@ -1,0 +1,64 @@
+name: "Обычная задача"
+description: "Небольшое исправление, проверка или улучшение"
+title: "[Задача] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Пиши описание на русском. Технические имена файлов, функций и API сохраняй на английском.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Что нужно сделать
+      description: Кратко и конкретно опиши результат.
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Приоритет
+      options:
+        - Критический
+        - Высокий
+        - Средний
+        - Низкий
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Контекст
+      description: Где проявляется проблема или зачем нужно изменение?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: План выполнения
+      placeholder: |
+        1. Шаг первый
+        2. Шаг второй
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерии завершения
+      description: Как однозначно проверить, что задача готова?
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Проверка
+      description: Какие тесты или проверки нужно выполнить?
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Риски и ограничения
+      description: Укажи возможные побочные эффекты и запрещённые действия.
+    validations:
+      required: false
