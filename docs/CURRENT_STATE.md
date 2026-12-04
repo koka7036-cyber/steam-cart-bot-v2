@@ -1,3 +1,6 @@
+## 2026-12-04 — завершён read-only аудит Playerok #67
+
+На интеграционном SHA `ad58e93b264cb3978f7aea333daf8f915beaffab` завершён аудит мониторинга, INITIAL_SYNC и восстановления Playerok в read-only/mock объёме. Профиль из шести файлов тестов: **182 passed**; `git diff --check` прошёл. GitHub Actions на том же SHA: Python checks, CodeQL и Dependency Review — успешны. Issue #67 закрыт; родительский #62 оставлен открытым. Это не означает полной operational-интеграции Playerok: PR #174 и условия #82 остаются отдельными незавершёнными задачами. Реальная площадка, бот, Steam/ASF, ledger и выдача не запускались.
 ## 2026-12-04 — защита интеграционной ветки
 
 Для `main` и `codex/publish-local-changes-2026-11-30` настроены обязательные PR и актуальная база, шесть CI-проверок (`tests (3.11)`, `tests (3.12)`, `powershell-syntax`, `playerok-sdk-smoke`, `CodeQL / Python`, `Проверить изменения зависимостей`), запрет force push/удаления и применение правил к администраторам; обязательные одобрения не требуются. Настройка integration подтверждена GitHub API, а проверки на merge SHA `9d62c22eaed065b85303100915df2c9c4e97afc6` завершились успешно.
