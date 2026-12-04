@@ -1,5 +1,15 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-04 — read-only источник Azure Key Vault для Supplier Vault
+
+- [x] Добавить явный selector `azure_key_vault` с Managed Identity; Windows остаётся default.
+- [x] Читать только имена секретов для перечисленных ключевых версий через `get_secret`, без list/write и без fallback на локальные credentials.
+- [x] Закрепить Azure SDK отдельно от базовой установки и добавить audit lock в CI/updater.
+- [x] Локально: полный набор Python 3.12 — **2660 passed, 2 skipped**; три lock-файла прошли `pip-audit`; `git diff --check` пройден.
+- [ ] Проверить Python 3.11/3.12 CI, CodeQL, Dependency Review и post-merge CI.
+- [ ] Generic VPS source, реальный Azure restore и производственное подключение остаются отдельными задачами.
+
+
 ## 2026-12-04 — отклонять непарные surrogate в общих marketplace ID
 
 - [x] Закрыть проекцию Playerok-заказа при U+D800–U+DFFF в ID заказа или товара.

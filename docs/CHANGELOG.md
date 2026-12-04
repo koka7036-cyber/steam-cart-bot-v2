@@ -1,3 +1,7 @@
+## 2026-12-04 — read-only ключи Supplier Vault из Azure Key Vault
+
+Добавлен opt-in источник на Azure Managed Identity; текущий Windows Credential Manager остаётся источником по умолчанию. Loader читает только конкретные именованные secrets, проверяет все перечисленные версии ключей и отказывает при отсутствующей версии, некорректном Base64/длине или ошибке Azure. URL ограничен публичным `*.vault.azure.net`; SDK optional и закреплён отдельным lock-файлом. Бот и импорт vault не подключены к фабрике, Azure-запросы и реальные ключи не использовались. Локально: полный набор Python 3.12 — 2660 passed, 2 skipped; `pip-audit` для основного, Windows runtime и Azure lock-файлов — без известных уязвимостей; `git diff --check` пройден. CI, CodeQL, Dependency Review и post-merge проверки ожидают Draft PR. Откат — revert PR/коммита; Azure, бот и runtime не запускались.
+
 ## 2026-12-04 — отклонять непарные surrogate в общих marketplace ID
 
 Общий marketplace-проектор Playerok теперь отклоняет U+D800–U+DFFF в ID заказа и товара до создания общего заказа. Четыре новых синтетических случая до изменения принимались; после — профиль `tests/test_marketplace_order_adapter.py`: **33 passed**, полная Python 3.12 регрессия: **2643 passed, 2 skipped**. Реальные площадки, бот, Steam/ASF, рабочие данные и выдача не запускались. Откат — убрать проверку диапазона surrogate и соответствующие тесты.

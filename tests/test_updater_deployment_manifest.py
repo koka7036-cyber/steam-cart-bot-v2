@@ -243,3 +243,24 @@ def test_funpay_connection_guide_uses_runtime_data_directory_variable():
     assert "CARDBOT_DATA_DIR" in runtime
     assert "CARDBOT_DATA_DIR" in guide
     assert "CARD_BOT_DATA_DIR" not in guide
+
+
+def test_updater_deploys_azure_supplier_source_without_installing_optional_lock():
+    source = (ROOT / "update_bot.ps1").read_text(encoding="utf-8-sig")
+    application = re.search(r"\$ApplicationFiles\s*=\s*@\((.*?)\)", source, re.S)
+    deployment = re.search(
+        r"\$DeploymentFiles\s*=\s*@\(\$ApplicationFiles\s*\+\s*@\((.*?)\)\)",
+        source,
+        re.S,
+    )
+    assert application and deployment
+    assert "services/supplier_azure_key_vault.py" in re.findall(r"'([^']+)'", application.group(1))
+    assert "requirements-supplier-azure-lock.txt" not in re.findall(r"'([^']+)'", deployment.group(1))
+    assert "requirements-supplier-azure-lock.txt" in source
+
+
+def test_ci_audits_locked_optional_azure_supplier_dependencies():
+    workflow = (ROOT / ".github/workflows/python-checks.yml").read_text(encoding="utf-8")
+
+    assert "requirements-supplier-azure-lock.txt" in workflow
+    assert "pip_audit -r requirements-supplier-azure-lock.txt" in workflow

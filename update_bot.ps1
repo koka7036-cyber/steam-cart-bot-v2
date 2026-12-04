@@ -39,6 +39,7 @@ $ApplicationFiles = @(
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/sqlite_trading_store.py',
     'services/sqlite_trading_read_model.py',
+    'services/supplier_azure_key_vault.py',
     'services/sqlite_task_queue.py', 'services/playerok_inbox_consumer.py',
     'services/playerok_inbox_worker.py',
     'services/steam_account_inventory.py', 'services/steam_asset_identity.py',
@@ -71,6 +72,7 @@ $DeploymentFiles = @($ApplicationFiles + @(
             'toggle_autostart_task.ps1', 'repair_updater.bat'
 ))
 
+# Azure lock requirements-supplier-azure-lock.txt не входит в стандартный Windows runtime.
 $RequiredDeploymentFiles = @($ApplicationFiles + @(
     'docs/RUNTIME_BACKUP_RESTORE.md',
     'requirements-runtime-lock.txt',

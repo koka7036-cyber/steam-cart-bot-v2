@@ -34,7 +34,7 @@ _ПЕРЕМЕННАЯ_KEYRING = "STEAM_CART_SUPPLIER_VAULT_KEYRING"
 _ПЕРЕМЕННАЯ_ТЕКУЩЕГО_КЛЮЧА = "STEAM_CART_SUPPLIER_VAULT_CURRENT_KEY_ID"
 _ПЕРЕМЕННАЯ_СПИСКА_КЛЮЧЕЙ = "STEAM_CART_SUPPLIER_VAULT_KEY_IDS"
 _ПРЕФИКС_WINDOWS_CREDENTIAL = "steam-cart-bot-supplier-vault-"
-_МАКС_ВЕРСИЙ_WINDOWS_KEYRING = 256
+_МАКС_ВЕРСИЙ_KEYRING = 256
 _ИДЕНТИФИКАТОР_ПРОЦЕССА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
 
 
@@ -199,7 +199,7 @@ def восстановить_windows_keyring(
         keyring = _создать_keyring(keyring.текущий_ключ_id, encoded_keys)
     except (AttributeError, TypeError, ОшибкаКонфигурацииКлючей):
         raise ОшибкаКонфигурацииКлючей("Архив содержит некорректные версии ключей") from None
-    if len(keyring.ключи) > _МАКС_ВЕРСИЙ_WINDOWS_KEYRING:
+    if len(keyring.ключи) > _МАКС_ВЕРСИЙ_KEYRING:
         raise ОшибкаКонфигурацииКлючей("Архив содержит слишком много версий ключей")
     if backend is None:
         backend = _создать_windows_credential_backend()
@@ -321,6 +321,50 @@ def _создать_windows_credential_backend():
     return backend
 
 
+def прочитать_версии_keyring(
+    environment: Mapping[str, str] | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Проверить список требуемых версий без чтения секретного материала."""
+    if environment is None:
+        environment = os.environ
+    if not isinstance(environment, Mapping):
+        raise ОшибкаКонфигурацииКлючей("Окружение keyring задано некорректно")
+    current_key_id = environment.get(_ПЕРЕМЕННАЯ_ТЕКУЩЕГО_КЛЮЧА)
+    raw_key_ids = environment.get(_ПЕРЕМЕННАЯ_СПИСКА_КЛЮЧЕЙ)
+    if not isinstance(raw_key_ids, str) or not raw_key_ids:
+        raise ОшибкаКонфигурацииКлючей("Не задан список версий keyring")
+    if len(raw_key_ids) > _МАКС_КОНФИГУРАЦИИ_KEYRING:
+        raise ОшибкаКонфигурацииКлючей("Список версий keyring превышает допустимый размер")
+    try:
+        key_ids = json.loads(raw_key_ids)
+    except (ValueError, TypeError, RecursionError):
+        raise ОшибкаКонфигурацииКлючей("Список версий keyring задан некорректно") from None
+    if (
+        not isinstance(current_key_id, str)
+        or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(current_key_id)
+        or not isinstance(key_ids, list)
+        or not key_ids
+        or len(key_ids) > _МАКС_ВЕРСИЙ_KEYRING
+        or any(
+            not isinstance(key_id, str)
+            or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(key_id)
+            for key_id in key_ids
+        )
+        or len(set(key_ids)) != len(key_ids)
+        or current_key_id not in key_ids
+    ):
+        raise ОшибкаКонфигурацииКлючей("Список или активная версия keyring заданы некорректно")
+    return current_key_id, tuple(key_ids)
+
+
+def создать_внешнее_кольцо_ключей(
+    текущий_ключ_id: object,
+    encoded_keys: object,
+) -> ВнешнееКольцоКлючей:
+    """Проверить канонические Base64-значения и создать неизменяемый keyring."""
+    return _создать_keyring(текущий_ключ_id, encoded_keys)
+
+
 def настройка_keyring_из_windows_credential_manager(
     environment: Mapping[str, str] | None = None,
 ) -> ВнешнееКольцоКлючей:
@@ -331,34 +375,7 @@ def настройка_keyring_из_windows_credential_manager(
     """
     if environment is None:
         environment = os.environ
-    if not isinstance(environment, Mapping):
-        raise ОшибкаКонфигурацииКлючей("Окружение keyring задано некорректно")
-    current_key_id = environment.get(_ПЕРЕМЕННАЯ_ТЕКУЩЕГО_КЛЮЧА)
-    raw_key_ids = environment.get(_ПЕРЕМЕННАЯ_СПИСКА_КЛЮЧЕЙ)
-    if not isinstance(raw_key_ids, str) or not raw_key_ids:
-        raise ОшибкаКонфигурацииКлючей("Не задан список версий Windows keyring")
-    if len(raw_key_ids) > _МАКС_КОНФИГУРАЦИИ_KEYRING:
-        raise ОшибкаКонфигурацииКлючей("Список версий Windows keyring превышает допустимый размер")
-    try:
-        key_ids = json.loads(raw_key_ids)
-    except (ValueError, TypeError, RecursionError):
-        raise ОшибкаКонфигурацииКлючей("Список версий Windows keyring задан некорректно") from None
-    if (
-        not isinstance(current_key_id, str)
-        or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(current_key_id)
-        or not isinstance(key_ids, list)
-        or not key_ids
-        or len(key_ids) > _МАКС_ВЕРСИЙ_WINDOWS_KEYRING
-        or any(
-            not isinstance(key_id, str)
-            or not _ИДЕНТИФИКАТОР_ПРОЦЕССА.fullmatch(key_id)
-            for key_id in key_ids
-        )
-        or len(set(key_ids)) != len(key_ids)
-        or current_key_id not in key_ids
-    ):
-        raise ОшибкаКонфигурацииКлючей("Список или активная версия Windows keyring заданы некорректно")
-
+    current_key_id, key_ids = прочитать_версии_keyring(environment)
     backend = _создать_windows_credential_backend()
     encoded_keys: dict[str, str] = {}
     for key_id in key_ids:
@@ -380,7 +397,6 @@ def настройка_keyring_из_windows_credential_manager(
             )
         encoded_keys[key_id] = credential.password
     return _создать_keyring(current_key_id, encoded_keys)
-
 
 class ДекодерПоставки(Protocol):
     """Доверенный декодер одной версии схемы конкретного товара поставщика."""
