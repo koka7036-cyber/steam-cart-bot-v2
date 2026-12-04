@@ -185,6 +185,61 @@ def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, expected)
 
 
+@pytest.mark.parametrize("deal_id", [
+    pytest.param("deal\x00spoof", id="nul"),
+    pytest.param("deal\x85spoof", id="c1-control"),
+    pytest.param("deal\u2028spoof", id="unicode-line-separator"),
+    pytest.param("deal\u2029spoof", id="unicode-paragraph-separator"),
+    pytest.param("deal\ud800spoof", id="unpaired-surrogate"),
+    pytest.param(" deal ", id="surrounding-whitespace"),
+    pytest.param("https://example.test/deal", id="url-as-id"),
+    pytest.param("token=private-value", id="secret-as-id"),
+    pytest.param("x" * 129, id="overlong-id"),
+    pytest.param(True, id="boolean-id"),
+    pytest.param({"unexpected": "object"}, id="non-scalar-id"),
+])
+def test_initial_sync_rejects_malformed_deal_identity_before_callback(monkeypatch, deal_id):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    delivered = []
+
+    class Account:
+        async def get_deals(self, **_kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(
+                    id=deal_id, direction="OUT", status="PAID",
+                )],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=delivered.append)
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "IncompleteDealPage")
+    assert delivered == []
+
+
+def test_initial_sync_normalizes_safe_numeric_deal_identity(monkeypatch):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    delivered = []
+
+    class Account:
+        async def get_deals(self, **_kwargs):
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=123, direction="OUT", status="PAID")],
+                total_count=1,
+                page_info=types.SimpleNamespace(has_next_page=False),
+            )
+
+    monitor = PlayerokMonitor(token="test", on_event=delivered.append)
+
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (1, None)
+    assert delivered[0]["deal_id"] == "123"
+
+
 @pytest.mark.parametrize("fields", [
     {"id": "wrong-direction", "direction": "IN", "status": "PAID"},
     {"id": "unknown-status", "direction": "OUT", "status": "FUTURE_STATUS"},
