@@ -7,6 +7,14 @@ py -3.12 -m pytest -q tests/test_sqlite_trading_store.py tests/test_exact_unit_r
 
 Fake-процессы на `multiprocessing` spawn одновременно резервируют последнюю единицу SKU и один и тот же набор из пяти точных Steam asset ID в одном SQLite-файле. Проверяется один успешный резерв, один отказ из-за недостатка и целостность после повторного открытия. Сетевой SQLite и несколько узлов не проверяются.
 
+## Проекция конфликтующих статусов Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_marketplace_order_adapter.py
+```
+
+Проверяются нормализация и fail-closed обработка некорректных/конфликтующих статусов без соединения с Playerok и без изменения ledger.
+
 ## Контракт LittleFox `delivery_data`
 
 ```powershell
