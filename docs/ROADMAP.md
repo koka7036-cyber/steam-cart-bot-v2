@@ -12,7 +12,7 @@
 
 - [x] Отклонять C0/C1 и Unicode-разделители строк в ID до сохранения события и формирования уведомления.
 - [x] RED: **6 failed**; Playerok профиль — **293 passed**; полный Python 3.12 — **789 passed**.
-- [ ] Проверить GitHub Actions после push; PR #176 оставить Draft, без merge.
+- [x] GitHub Actions run [47262721601](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47262721601) прошёл tests, Playerok SDK smoke и PowerShell syntax; PR #176 остаётся Draft, без merge.
 
 ## 2026-12-04 — строгий результат callback восстановления Playerok
 

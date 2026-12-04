@@ -4,7 +4,7 @@
 
 ## Отклонять управляющие символы в ID Playerok — 2026-12-04
 
-`_safe_id()` теперь отклоняет управляющие символы C0/C1 и Unicode-разделители строк U+2028/U+2029. До исправления шесть вариантов в ID проходили валидацию и сохранялись в pending event, затем могли попасть в многострочные уведомления администратора; HTML-экранирование не удаляло перевод строки. RED: **6 failed**; GREEN: профиль `tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` — **293 passed**; полный набор Python 3.12 — **789 passed**. Внешние API и рабочие данные не использовались. GitHub Actions для нового коммита ещё ожидаются; PR #176 остаётся Draft.
+`_safe_id()` теперь отклоняет управляющие символы C0/C1 и Unicode-разделители строк U+2028/U+2029. До исправления шесть вариантов в ID проходили валидацию и сохранялись в pending event, затем могли попасть в многострочные уведомления администратора; HTML-экранирование не удаляло перевод строки. RED: **6 failed**; GREEN: профиль `tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` — **293 passed**; полный набор Python 3.12 — **789 passed**. `compileall`, pyflakes и `git diff --check` прошли. GitHub Actions run [47262721601](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47262721601) для `46a296c` прошёл tests, Playerok SDK smoke и PowerShell syntax. Внешние API и рабочие данные не использовались; PR #176 остаётся Draft.
 
 ## Проверять результат callback перед продвижением Playerok cursor — 2026-12-04
 

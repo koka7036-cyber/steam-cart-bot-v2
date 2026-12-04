@@ -30,7 +30,7 @@ git diff --check
 
 GitHub Actions workflow `Python checks` дополнительно проверяет синтаксис deployment PowerShell, локальные PowerShell regression-тесты и контракты установленного Playerok SDK. Эти проверки не являются тестом доступности production API.
 
-Защита Playerok ID от переводов строк проверяется синтетическими CR/LF, табуляцией, C0/C1 и Unicode-разделителями U+2028/U+2029. После изменения валидатора профиль `tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` прошёл (**293 passed**), полный набор Python 3.12 — **789 passed**. Реальные API не вызываются.
+Защита Playerok ID от переводов строк проверяется синтетическими CR/LF, табуляцией, C0/C1 и Unicode-разделителями U+2028/U+2029. После изменения валидатора профиль `tests/test_playerok_orders.py tests/test_playerok_monitor.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` прошёл (**293 passed**), полный набор Python 3.12 — **789 passed**. GitHub Actions run [47262721601](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47262721601) на commit `46a296c` прошёл tests, Playerok SDK smoke и PowerShell syntax. Реальные API не вызываются.
 
 SDK smoke устанавливает только закреплённый optional `PyPlayerokAPI==1.1.5` и проверяет сигнатуру `get_deals`, размер страницы по умолчанию и модель `ItemDealList.total_count`/alias `totalCount`. Сетевые запросы и авторизация в этом smoke не выполняются.
 
