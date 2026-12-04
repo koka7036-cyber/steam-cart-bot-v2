@@ -831,6 +831,21 @@ def test_sync_polls_durable_queues_even_when_no_open_deals_exist(monkeypatch):
     assert calls == ["poll"]
 
 
+@pytest.mark.parametrize("invalid_result", [0, 1, "", "recovered", []])
+def test_sync_reports_invalid_durable_queue_recovery_result(monkeypatch, invalid_result):
+    class Account:
+        async def get_deals(self, **kwargs):
+            return types.SimpleNamespace(
+                deals=[], page_info=types.SimpleNamespace(has_next_page=False)
+            )
+
+    monitor = PlayerokMonitor(token="test", on_sync=lambda: invalid_result)
+
+    asyncio.run(monitor._update_sync(Account(), is_initial_sync=True))
+
+    assert monitor.status()["last_event_error"] == "InvalidPendingQueueRecoveryResult"
+
+
 @pytest.mark.parametrize("name", ["_forward_task", "_dispatch_task", "_websocket", "_deal_watcher"])
 def test_stopped_sdk_task_is_detected(name):
     from playerok_monitor import PlayerokListenerStopped, _check_listener_tasks

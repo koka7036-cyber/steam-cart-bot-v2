@@ -518,6 +518,10 @@ class PlayerokMonitor:
                 result = await asyncio.to_thread(self._on_sync)
                 if result is False:
                     self._record_event_error("PendingQueueRecoveryFailed", int(time.time()))
+                elif result is not None and result is not True:
+                    self._record_event_error(
+                        "InvalidPendingQueueRecoveryResult", int(time.time()),
+                    )
             except Exception as exc:
                 self._record_event_error(type(exc).__name__, int(time.time()))
 

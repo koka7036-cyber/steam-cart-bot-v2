@@ -8,6 +8,12 @@
 - [x] RED: пять вариантов неожиданного результата воспроизвели fail-open; GREEN: профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **282 passed**, полный набор Python 3.12 — **778 passed**.
 - [x] GitHub Actions run [47235893410](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47235893410) на commit `5e7514b` прошёл regression tests, Playerok SDK smoke и PowerShell syntax. PR #176 остаётся Draft; merge не выполнялся.
 
+## 2026-12-04 — строгий результат callback восстановления Playerok
+
+- [x] Считать восстановление durable inbox успешным только при `True` или `None`; неожиданные значения не скрывают сбой обработки очереди.
+- [x] Пять неожиданных вариантов воспроизвели дефект до правки; после: **5 passed**, Playerok профиль — **287 passed**, полный набор Python 3.12 — **783 passed**.
+- [ ] Проверить GitHub Actions после push; PR #176 оставить Draft, без merge.
+
 | Приоритет | Этап | Статус | Следующий проверяемый результат |
 |---|---|---|---|
 | P0 | Аудит, сохранность данных, резервирование | Частично готово | Сверить точные схемы и владельцев legacy-файлов; добавить проверяемый снимок/восстановление на изолированной тестовой копии и записать план миграции. Не читать и не изменять секреты в процессе аудита. |
