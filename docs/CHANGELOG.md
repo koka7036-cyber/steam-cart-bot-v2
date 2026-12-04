@@ -822,6 +822,8 @@ Fake-магазин принимает опциональный callback точ�
 
 После ревью включён scheme, authority и путь endpoint в вычисление SHA-256 отпечатка; исходный URL и путь в runtime-файл не записываются, query и credentials остаются вне отпечатка. Добавлен тест, что изменение пути сбрасывает статус до неизвестного, а смена query и credentials сохраняет идентичность endpoint. Целевой профиль `tests/test_supplier_health.py tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_supplier_catalog_command.py tests/test_panel_status_commands.py`: **184 passed**. На head PR #292 `ec105df` GitHub Actions прошли: **2579 тестов** на Python 3.11 и 3.12; CodeQL, PowerShell syntax, Playerok SDK smoke и Dependency Review успешны. Откат — вернуть отпечаток к полям имени/authority и убрать regression. Внешний API и торговые операции не затрагивались.
 
-## 2026-12-04 — добавить безопасный лог сбоя Playerok inbox
 
-Consumer `services/playerok_inbox_consumer.py` продолжает откладывать событие и обрабатывать остальные события пакета при ошибке загрузки/проекции. Добавлено русское предупреждение только с типом исключения; его сообщение и ID сделки не раскрываются. Профиль: **152 passed**; полная регрессия Python 3.12: **2578 passed, 2 skipped**. Проверка повторного вызова подтверждает восстановление отложенного события. PR #296 на integration остаётся Draft. GitHub Actions на `4b6dc7b` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Runtime и `main` не менялись.
+
+## 2026-12-04 — безопасно диагностировать сбой Playerok inbox
+
+Consumer продолжает откладывать событие при сбое загрузки или проекции и обрабатывать остальные события пакета. В журнал попадает только тип исключения; сообщение и ID сделки не раскрываются. Профиль: 152 passed; полная Python 3.12 регрессия: 2578 passed, 2 skipped. PR #296 squash-слит в integration (b469fb7); после слияния Python checks 47245192471, CodeQL 47245192428 и Dependency Review 47245199701 прошли. Live Playerok и реальные сделки не запускались; main не менялась.
