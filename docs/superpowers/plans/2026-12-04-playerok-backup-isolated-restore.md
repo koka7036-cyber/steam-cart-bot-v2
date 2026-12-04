@@ -16,7 +16,7 @@
 
 ## Шаги
 
-- [ ] Написать тесты до реализации и проверить ожидаемый RED.
-- [ ] Реализовать восстановление только в новый каталог, подтверждая manifest, согласованность и SHA-256 до/после копирования.
-- [ ] Запустить целевые тесты, полный набор, pyflakes, compileall и `git diff --check`.
-- [ ] Обновить документацию, проверить diff, сделать commit/push в `playerok-autonomous-development`, обновить Draft PR #176 и Issue #72; проверить CI без merge.
+- [x] Написать тесты до реализации и подтвердить RED: целевые вызовы завершились ожидаемым `AttributeError` отсутствующего restore API.
+- [x] Реализовать восстановление только в новый каталог, подтверждая manifest, согласованность и SHA-256 до/после копирования.
+- [x] Запустить целевые тесты (**26 passed**), полный набор (**796 passed**), pyflakes, compileall и `git diff --check`.
+- [x] Обновить документацию, проверить diff, сделать commit/push в `playerok-autonomous-development`, обновить Draft PR #176 и Issue #72; CI run [47265985590](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47265985590) прошёл все три job. Merge не выполнялся.
