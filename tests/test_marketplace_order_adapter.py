@@ -239,3 +239,14 @@ def test_playerok_unknown_fulfillment_status_fails_closed():
     }, товар_id="p1")
 
     assert result.заказ.состояние == СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
+
+
+def test_playerok_paid_platform_status_conflicting_with_sent_fulfillment_requires_review():
+    result = проецировать_playerok_заказ({
+        "deal_id": "deal-conflict",
+        "sets": 1,
+        "platform_status": "paid",
+        "fulfillment_status": "sent",
+    }, товар_id="p1")
+
+    assert result.заказ.состояние == СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА

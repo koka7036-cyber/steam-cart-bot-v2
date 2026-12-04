@@ -156,6 +156,11 @@ def проецировать_playerok_заказ(record: Any, *, товар_id: 
     platform_status = record.get("platform_status")
     if not isinstance(fulfillment, str) or fulfillment not in _ДОПУСТИМЫЕ_СОСТОЯНИЯ_ВЫДАЧИ_PLAYEROK:
         state = СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
+    elif (
+        fulfillment in {"sent", "confirmed", "rolled_back"}
+        and platform_status != fulfillment
+    ):
+        state = СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
     elif fulfillment in {"needs_review", "manual_review", "problem", "problem_resolved", "rolled_back"}:
         state = (
             СостояниеЗаказа.ВОЗВРАТ
