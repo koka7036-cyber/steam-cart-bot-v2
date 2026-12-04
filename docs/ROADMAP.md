@@ -5,7 +5,7 @@
 - [x] Синтетически воспроизвести разрезанную сущность `&lt` на лимите preview.
 - [x] Перед показом удалять только неполный хвост сущности; не менять исходную очередь и отправку уведомлений.
 - [x] Профиль Playerok — **310 passed**, полный набор — **809 passed**; compileall, целевой pyflakes и `git diff --check` прошли.
-- [ ] GitHub Actions ожидается после push; панель остаётся read-only.
+- [x] GitHub Actions run [47330650696](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47330650696) для `dabdd6d` прошёл tests, PowerShell syntax и Playerok SDK smoke; панель остаётся read-only.
 
 ## 2026-12-04 — не скрывать прерванную отправку в панели Playerok
 
