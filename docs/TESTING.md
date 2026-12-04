@@ -638,3 +638,11 @@ py -3.12 -m pytest -q tests/test_supplier_health.py tests/test_supplier_catalog_
 ```
 
 Профиль проверяет схему локального наблюдения, безопасную привязку к текущей конфигурации через SHA-256 отпечаток, сброс достоверности после смены поставщика/домена, безопасное чтение прежней схемы v1 без подтверждения её актуальности и отсутствие сетевого запроса в статус-панели. Последний профиль после поддержки совместимости: **190 passed**. Реальные API не вызываются.
+
+## Сбои обработки Playerok inbox
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py tests/test_playerok_inbox_worker.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_monitor.py
+```
+
+Проверяются безопасная фиксация типа исключения при отложенной сверке, отсутствие текста ошибки/ID заказа в логе и повторная успешная обработка события. Профиль на изменении: **152 passed**; используются временная SQLite и synthetic данные. Runtime и live Playerok не запускаются.
