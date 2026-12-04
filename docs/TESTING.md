@@ -728,3 +728,4 @@ GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887
 Фокусные fake-тесты проверяют блокировку до HTTP-вызова для отсутствующего, повреждённого и несовпадающего `trade_offer_access_token`. Проверка использует синтетические значения и не отправляет реальные Steam Trade Offers.
 
 Результат после изменения: **64 passed** для профильного transport/adapter/fake shop; полный `py -3.12 -m pytest -q` — **2692 passed, 3 skipped** за 136,03 с.
+Профильный транспорт также передаёт `allow_redirects=False`; проверка выполняется точным сравнением аргументов fake callable. После изменения полный `py -3.12 -m pytest -q`: **2692 passed, 3 skipped** за 136,15 с.

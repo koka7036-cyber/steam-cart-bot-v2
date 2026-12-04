@@ -58,6 +58,7 @@ class SteamProfileTradeTransport:
             cookies={"sessionid": sessionid, "steamLoginSecure": session.cookie},
             headers=headers,
             timeout=20,
+            allow_redirects=False,
         )
 
 

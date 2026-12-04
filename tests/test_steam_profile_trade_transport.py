@@ -68,6 +68,7 @@ def test_adapter_binds_request_cookie_to_exact_selected_profile_once():
             "cookies": {"sessionid": "a" * 24, "steamLoginSecure": COOKIE_B},
             "headers": headers,
             "timeout": 20,
+            "allow_redirects": False,
         },
     )]
 
