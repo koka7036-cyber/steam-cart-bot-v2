@@ -35,6 +35,7 @@ def нормализовать_playerok_событие(event: Any) -> Торго
             ord(char) < 32
             or 0x7F <= ord(char) <= 0x9F
             or char in "\u2028\u2029"
+            or 0xD800 <= ord(char) <= 0xDFFF
             for char in deal_id
         )
         or not isinstance(event_type, str)
@@ -57,6 +58,7 @@ def нормализовать_playerok_событие(event: Any) -> Торго
                 ord(char) < 32
                 or 0x7F <= ord(char) <= 0x9F
                 or char in "\u2028\u2029"
+                or 0xD800 <= ord(char) <= 0xDFFF
                 for char in item_id
             )
         ):
