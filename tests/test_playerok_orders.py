@@ -1607,6 +1607,112 @@ def test_playerok_dashboard_labels_stopping_state_in_russian():
     assert "Остановка слушателя" in namespace["build_playerok_dashboard_text"]()
 
 
+def test_playerok_dashboard_lists_ambiguous_notifications_as_read_only_manual_review():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    ledger = {
+        "orders": {},
+        "pending_notifications": [{
+            "notification_id": "a" * 64,
+            "chat_id": "42",
+            "text": "Сверьте <b>сделку</b> с сообщением в Telegram",
+            "attempts": 0,
+            "retry_after": 0,
+            "delivery_state": "manual_review",
+        }],
+    }
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {
+            "state": "listening", "one_set_mapping_ready": True,
+            "five_set_mapping_ready": True, "mappings_distinct": True,
+        },
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+
+    assert "Уведомления для ручной сверки: <b>1</b>" in text
+    assert "aaaaaaaaaaaa" in text
+    assert "Сверьте &lt;b&gt;сделку&lt;/b&gt; с сообщением в Telegram" in text
+    assert "автоматический повтор запрещён" in text
+
+
+def test_playerok_manual_review_dashboard_callback_is_admin_only():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "playerok_dashboard_callback"
+    )
+    function.decorator_list = []
+    dashboard = Mock(return_value="Синтетическая панель")
+    bot = SimpleNamespace(
+        answer_callback_query=Mock(), edit_message_text=Mock(),
+    )
+    namespace = {
+        "load_json": Mock(return_value={"admin_id": 42}), "DB_FILE": "unused",
+        "build_playerok_dashboard_text": dashboard,
+        "build_playerok_dashboard_markup": Mock(return_value="markup"),
+        "bot": bot, "logging": logging,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    def call(user_id):
+        return SimpleNamespace(
+            id="callback-id", data="podash_notifications",
+                message=SimpleNamespace(chat=SimpleNamespace(id=42), message_id=7),
+            from_user=SimpleNamespace(id=user_id),
+        )
+
+    namespace["playerok_dashboard_callback"](call(99))
+    dashboard.assert_not_called()
+    bot.edit_message_text.assert_not_called()
+
+    namespace["playerok_dashboard_callback"](call(42))
+    dashboard.assert_called_once_with(show_orders=False, show_notifications=True)
+    bot.edit_message_text.assert_called_once()
+    assert bot.answer_callback_query.call_args.args[1] == "Список уведомлений обновлён."
+
+
+def test_playerok_dashboard_keyboard_exposes_manual_review_button():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_markup"
+    )
+    buttons = []
+
+    class InlineMarkup:
+        def __init__(self, **_kwargs):
+            pass
+
+        def add(self, *items):
+            buttons.extend(items)
+
+    namespace = {
+        "types": SimpleNamespace(
+            InlineKeyboardMarkup=InlineMarkup,
+            InlineKeyboardButton=lambda text, callback_data: SimpleNamespace(
+                text=text, callback_data=callback_data,
+            ),
+        ),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["build_playerok_dashboard_markup"]()
+
+    assert any(item.callback_data == "podash_notifications" for item in buttons)
+
+
 def test_bot_shutdown_calls_playerok_stop_with_bounded_timeout():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     module = ast.parse(source)

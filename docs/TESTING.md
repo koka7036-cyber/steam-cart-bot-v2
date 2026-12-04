@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Read-only панель ручной сверки Playerok — 2026-12-04
+
+Три новые регрессии проверяют список `manual_review`, безопасное HTML-экранирование, запрет доступа не-администратору и кнопку панели. Профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **308 passed**; полный `py -3.12 -m pytest -q` — **807 passed**. `compileall`, целевой pyflakes и `git diff --check` пройдены после реализации. Проверки синтетические; Telegram, площадки, бот, Steam/ASF и рабочие данные не запускались. CI ожидается после push.
+
 ## Не повторять неясную отправку Telegram-уведомления Playerok — 2026-12-04
 
 Новые синтетические тесты проверили: timeout после возможного принятия сообщения не вызывает автоматический повтор; сбой записи ACK после успешного send оставляет `sending`, а при восстановлении переводится в `manual_review`; старый outbox без состояния остаётся совместимым; явный отрицательный ответ отправителя продолжает отложенный retry. Профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **305 passed**. Полный `py -3.12 -m pytest -q` — **804 passed**. `compileall`, целевой pyflakes `playerok_inbox.py playerok_orders.py tests/test_playerok_notifications.py` и `git diff --check` прошли. GitHub Actions на head `358bcfc` — tests, PowerShell syntax и Playerok SDK smoke — прошли, run [47326919011](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47326919011). Внешний Telegram, Playerok, FunPay, Steam/ASF, runtime и рабочие данные не вызывались.

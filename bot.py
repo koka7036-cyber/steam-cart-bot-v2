@@ -3797,12 +3797,14 @@ def _get_playerok_monitor_status():
     return playerok_monitor.status()
 
 
-def build_playerok_dashboard_text(show_orders=False):
+def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
     state = _get_playerok_monitor_status()
+    pending_notifications = []
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
             orders = ledger["orders"]
+            pending_notifications = ledger.get("pending_notifications", [])
     except Exception as exc:
         logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
         orders = {}
@@ -3810,6 +3812,10 @@ def build_playerok_dashboard_text(show_orders=False):
     else:
         ledger_error = False
     stats = summarize_orders(orders)
+    notifications_for_review = [
+        item for item in pending_notifications
+        if item.get("delivery_state") in {"sending", "manual_review"}
+    ]
     state_labels = {
         "not_configured": "Не настроен",
         "stopped": "Остановлен",
@@ -3866,6 +3872,7 @@ def build_playerok_dashboard_text(show_orders=False):
         f"Отправлено по статусу площадки: <b>{stats['sent']}</b> | Подтверждено: <b>{stats['confirmed']}</b>",
         f"Проблемы: <b>{stats['problem']}</b> | Возвраты: <b>{stats['rolled_back']}</b>",
         f"Ручная проверка: <b>{stats['needs_review']}</b>",
+        f"Уведомления для ручной сверки: <b>{len(notifications_for_review)}</b>",
         "",
         "🚦 Автовыдача и изменение статусов Playerok: <b>ВЫКЛЮЧЕНЫ</b>",
         "ℹ️ Журнал не сохраняет сами трейд-ссылки или текст сообщений.",
@@ -3884,6 +3891,20 @@ def build_playerok_dashboard_text(show_orders=False):
             lines.append(f"• <code>{deal_id}</code> — {sets if sets in (1, 5) else '?'} сет. — {status}/{fulfillment} — {item_name}")
         if not latest:
             lines.append("Пока сделок нет.")
+    if show_notifications:
+        lines.extend(["", "<b>Уведомления с неясным исходом</b>"])
+        for notification in notifications_for_review[:5]:
+            notification_id = str(notification.get("notification_id") or "")
+            preview = html.escape(str(notification.get("text") or ""))[:280]
+            lines.append(
+                f"• <code>{html.escape(notification_id[:12])}</code> — исход не подтверждён; "
+                f"автоматический повтор запрещён. Текст: {preview}"
+            )
+        if not notifications_for_review:
+            lines.append("Уведомлений для ручной сверки нет.")
+        elif len(notifications_for_review) > 5:
+            lines.append(f"Показаны 5 из {len(notifications_for_review)} записей.")
+        lines.append("Сверьте, появилось ли сообщение в Telegram. Эта панель не отправляет и не подтверждает уведомления.")
     return "\n".join(lines)
 
 
@@ -3892,6 +3913,7 @@ def build_playerok_dashboard_markup():
     markup.add(
         types.InlineKeyboardButton("🔄 Обновить", callback_data="podash_refresh"),
         types.InlineKeyboardButton("📋 Последние сделки", callback_data="podash_orders"),
+        types.InlineKeyboardButton("⚠️ Уведомления для сверки", callback_data="podash_notifications"),
     )
     return markup
 
@@ -5626,7 +5648,7 @@ def funpay_dashboard_callback(call):
     bot.answer_callback_query(call.id, "Сводка обновлена." if call.data == "fpdash_refresh" else "Журнал обновлён.")
 
 
-@bot.callback_query_handler(func=lambda call: call.data in {"podash_refresh", "podash_orders"})
+@bot.callback_query_handler(func=lambda call: call.data in {"podash_refresh", "podash_orders", "podash_notifications"})
 def playerok_dashboard_callback(call):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
@@ -5636,7 +5658,10 @@ def playerok_dashboard_callback(call):
     ):
         bot.answer_callback_query(call.id, "Нет доступа.", show_alert=True)
         return
-    text = build_playerok_dashboard_text(show_orders=(call.data == "podash_orders"))
+    text = build_playerok_dashboard_text(
+        show_orders=(call.data == "podash_orders"),
+        show_notifications=(call.data == "podash_notifications"),
+    )
     try:
         bot.edit_message_text(
             text, call.message.chat.id, call.message.message_id,
@@ -5645,7 +5670,12 @@ def playerok_dashboard_callback(call):
     except Exception as exc:
         if "message is not modified" not in str(exc).lower():
             logging.exception("Не удалось обновить панель Playerok")
-    bot.answer_callback_query(call.id, "Сделки обновлены." if call.data == "podash_refresh" else "Журнал обновлён.")
+    callback_text = {
+        "podash_refresh": "Сводка обновлена.",
+        "podash_orders": "Журнал обновлён.",
+        "podash_notifications": "Список уведомлений обновлён.",
+    }
+    bot.answer_callback_query(call.id, callback_text[call.data])
 
 @bot.message_handler(commands=["fp_status"])
 @bot.message_handler(func=lambda m: m.text == "🟢 Статус FunPay 24/7")
