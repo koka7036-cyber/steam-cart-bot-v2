@@ -4,7 +4,7 @@
 
 - [x] При повторном `classid_instanceid` отклонять различающиеся описания вместо тихой перезаписи; точные повторы на границе страниц сохранять.
 - [x] Проверки Steam pagination — **35 passed**; расширенный профиль Steam inventory/accounts/reservations/session/transport — **78 passed**; `git diff --check` прошёл.
-- [ ] PR #37 обновляется на текущую integration-базу; после push нужно проверить CI и post-merge результат. `main` не менять.
+- [x] PR #37 объединён только в integration коммитом `9d62c22eaed065b85303100915df2c9c4e97afc6`. На точном merge SHA Python checks [47312397222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397222), CodeQL [47312397210](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397210) и Dependency Review [47312409363](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312409363) прошли; повторные PR-triggered Python/CodeQL runs пропущены защитой от дублей. `main` не менялась.
 - [x] Все проверки используют синтетические страницы; Steam API, реальные сессии, кэш, Trade Offers и выдача не запускались.
 
 ## 2026-12-04 — проверка строгих ID в Playerok INITIAL_SYNC после слияния
