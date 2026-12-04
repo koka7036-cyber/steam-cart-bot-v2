@@ -1,0 +1,62 @@
+"""Изолированные синтетические данные для демонстрации Web Dashboard."""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from product_model import Product
+from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
+from services.trading_core import СостояниеЗаказа
+from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
+from web_dashboard import создать_сервер
+
+
+_ДЕМО_ТОКЕН = "demo-token-local-only-do-not-use-in-store-0001"
+
+
+def создать_демо_сервер(*, порт: int = 0):
+    """Создать loopback сервер с фиктивными записями без чтения runtime-файлов."""
+    продукт = Product(
+        product_id="DEMO-CARD-001", category="Steam", name="ДЕМО: набор карточек",
+        source="Демонстрационный поставщик", source_product_id="DEMO-SUP-001",
+        purchase_price=Decimal("70.00"), sale_price=Decimal("100.00"),
+        currency="RUB", quantity=12, delivery_method="Демонстрация",
+        risk_level="низкий", funpay_lot_id="900001", funpay_sets_per_item=1,
+        playerok_item_id="demo-item-001", playerok_sets_per_item=1,
+    )
+    orders = (
+        ЗаписьСнимкаЗаказа("FunPay (демо)", "DEMO-FP-1001", продукт.product_id, 1,
+                            СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ.value, 1),
+        ЗаписьСнимкаЗаказа("Playerok (демо)", "DEMO-PO-2001", продукт.product_id, 1,
+                            СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value, 1),
+    )
+    snapshot = собрать_снимок(
+        [
+            КомпонентСостояния("Демо режим", Состояние.ПРЕДУПРЕЖДЕНИЕ,
+                              подробности="Все данные синтетические; внешние подключения отключены."),
+            КомпонентСостояния("FunPay (демо)", Состояние.ОК, задержка_мс=42),
+            КомпонентСостояния("Playerok (демо)", Состояние.ОК, задержка_мс=58),
+            КомпонентСостояния("Steam / ASF (демо)", Состояние.НЕИЗВЕСТНО,
+                              подробности="Внешняя служба не запускалась."),
+        ],
+        очередь=2,
+        ошибки=0,
+        сводка_очереди=СводкаОчереди(готово=1, отложено=0, обрабатывается=0,
+                                    ручная_проверка=1, завершено=3),
+        доступные_сеты=12,
+        записи_заказов_funpay=1,
+    )
+    финансовые_записи = ({
+        "confirmed": True, "revenue": "100.00", "cost": "70.00",
+        "commission": "5.00", "currency": "RUB", "supplier": "ДЕМО",
+        "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)",
+    },)
+    return создать_сервер(
+        lambda: snapshot,
+        _ДЕМО_ТОКЕН,
+        поставщик_заказов=lambda limit, _platform, _state: orders[:limit],
+        поставщик_каталога=lambda: (продукт,),
+        поставщик_финансовых_записей=lambda: финансовые_записи,
+        поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+        адрес="127.0.0.1",
+        порт=порт,
+    )
