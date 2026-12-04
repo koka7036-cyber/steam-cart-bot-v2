@@ -1,4 +1,12 @@
 
+## Парсер Steam Trade URL
+
+```powershell
+py -3.12 -m pytest -q tests/test_funpay_orders.py -k extract_steam_trade_url
+```
+
+Проверяются извлечение одной корректной HTTPS-ссылки и отказ от повторных или пустых `partner`/`token`, другого домена и нескольких ссылок. Проверки офлайн и не отправляют запросы в Steam.
+
 ## Marketplace ID и управляющие символы
 
 ```powershell
@@ -712,3 +720,28 @@ py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inv
 ```
 
 Результат связанного профиля: **78 passed**. Используются только fake страницы; Steam API, реальные сессии, рабочий кэш, Trade Offers и выдача не затрагиваются.
+## Профильный Steam POST: проверка согласованности получателя
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_trade_transport.py tests/test_local_shop.py
+```
+
+Транспорт должен отклонять форму до вызова HTTP callable, если SteamID64 поля `partner` не соответствует единственному `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
+
+После правок профильные тесты дали **60 passed**; полный `py -3.12 -m pytest -q` — **2688 passed, 3 skipped** за 140,67 с.
+
+GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) завершились успешно.
+## Steam: токен формы и Referer
+
+Фокусные fake-тесты проверяют блокировку до HTTP-вызова для отсутствующего, повреждённого и несовпадающего `trade_offer_access_token`. Проверка использует синтетические значения и не отправляет реальные Steam Trade Offers.
+
+Результат после изменения: **64 passed** для профильного transport/adapter/fake shop; полный `py -3.12 -m pytest -q` — **2692 passed, 3 skipped** за 136,03 с.
+Профильный транспорт также передаёт `allow_redirects=False`; проверка выполняется точным сравнением аргументов fake callable. После изменения полный `py -3.12 -m pytest -q`: **2692 passed, 3 skipped** за 136,15 с.
+
+## Runtime Steam POST без HTTP-перенаправлений
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_steam_trade_response.py tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py
+```
+
+Профиль проверяет, что runtime transport передаёт `allow_redirects=False`, а ответы 301/302/303/307/308 остаются `unknown`, даже если тело содержит `tradeofferid`. Результат — **41 passed**; полный Python 3.12 набор — **2697 passed, 3 skipped**. Используются только fake callable и синтетические данные; реальные Steam-запросы, бот, ASF и Trade Offers не запускаются.
