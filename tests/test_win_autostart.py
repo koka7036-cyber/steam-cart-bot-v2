@@ -304,13 +304,12 @@ def test_start_admin_bootstrap_refuses_invalid_voucher_store_without_save(invali
         load_for_update.assert_not_called()
 
 
-def test_start_prefers_project_local_asf_before_cached_path():
+def test_launcher_never_starts_or_searches_for_asf_automatically():
     launcher = Path(__file__).resolve().parents[1] / "start.bat"
     source = launcher.read_text(encoding="utf-8")
-    local_copy = source.index(r'ASF-win-x64 (1)\ArchiSteamFarm.exe')
-    cached_copy = source.index(r'set /p ASF_EXE=<"%CACHE%"')
-    assert local_copy < cached_copy
-    assert r'if not defined ASF_EXE if exist "%CACHE%"' in source
+    assert 'start "ArchiSteamFarm"' not in source
+    assert "ArchiSteamFarm.exe" not in source
+    assert "CARD_BOT_ASF_DIR" not in source
 
 
 def test_scheduled_task_auto_restart_is_bounded():

@@ -633,14 +633,15 @@ def test_python_entrypoint_recovery_marker_gate_fails_closed(lstat_result, raise
     lstat.assert_called_once_with(".bot_update_recovery_required")
 
 
-def test_batch_launcher_blocks_before_updater_or_asf_when_recovery_is_required():
+def test_batch_launcher_blocks_before_updater_and_never_starts_asf_automatically():
     launcher = read_project_file("start.bat")
     marker_check = launcher.index('if exist "%~dp0.bot_update_recovery_required"')
     marker_exit = launcher.index("exit /b 24", marker_check)
     updater = launcher.index('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0update_bot.ps1"')
-    asf_start = launcher.index('start "ArchiSteamFarm"')
     bot_runner = launcher.index('powershell.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File "%~dp0run_bot.ps1"')
-    assert marker_check < marker_exit < updater < asf_start < bot_runner
+    assert marker_check < marker_exit < updater < bot_runner
+    assert 'start "ArchiSteamFarm"' not in launcher
+    assert "ArchiSteamFarm.exe" not in launcher
 
     autostart = read_project_file("install_autostart.ps1")
     toggle = read_project_file("toggle_autostart_task.ps1")
