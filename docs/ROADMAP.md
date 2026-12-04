@@ -7,7 +7,8 @@
 - [x] RED воспроизвёл сохранение финального статуса без ручной проверки и отсутствие уведомления; тесты проверяют confirmed/rolled_back, уведомление и повтор события.
 - [x] Профиль monitor/orders/notifications/inbox: **297 passed**; полный набор Python 3.12: **800 passed**; `git diff --check` прошёл.
 - [x] Compileall и pyflakes `playerok_orders.py`/теста прошли; `bot.py` компилируется. Pyflakes всего `bot.py` показывает 6 прежних предупреждений в импортах/строках 944, 5686, 5782 и 5811; изменённая функция не отмечена.
-- [ ] Обновлённый Draft PR #176 и GitHub Actions ожидают публикации этого изменения.
+- [x] Коммит `489da73` отправлен в существующий Draft PR #176; GitHub Actions run [47300368625](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47300368625) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
+- [ ] PR #176 пока нельзя безопасно интегрировать: GitHub показывает конфликт с базой `codex/luna-review-2026-11-27`; `git merge-tree` подтвердил конфликты в README, общих документах, сторонних тестах и `update_bot.ps1`. Base не изменялась; конфликты за пределами Playerok не разрешались.
 - [x] Внешние площадки и торговые действия не запускались. Откат — revert логики, regression tests и записей в документации.
 
 ## 2026-12-04 — не отмечать противоречивую сделку Playerok подтверждённой
