@@ -385,6 +385,33 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
     assert cursors == [None, None, "next-page"]
 
 
+@pytest.mark.parametrize("invalid_result", [0, 1, "", "saved", []])
+def test_sync_does_not_ack_event_when_callback_returns_invalid_result(monkeypatch, invalid_result):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        calls = 0
+
+        async def get_deals(self, **kwargs):
+            self.calls += 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id="deal-1", status="PAID")],
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor="next-page"),
+            )
+
+    account = Account()
+    monitor = PlayerokMonitor(token="test", on_event=lambda _event: invalid_result)
+
+    assert asyncio.run(monitor._sync_open_deals(account)) == (
+        0, "InvalidEventProcessingResult",
+    )
+    assert account.calls == 1
+    assert monitor._sync_cursor is None
+
+
 @pytest.mark.parametrize("failure", [False, OSError("synthetic private detail")])
 def test_sync_retry_does_not_hide_callback_failure(monkeypatch, failure):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")

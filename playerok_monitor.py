@@ -388,7 +388,12 @@ class PlayerokMonitor:
 
     def _invoke_event(self, payload: dict) -> str | None:
         try:
-            return "EventProcessingFailed" if self._on_event(payload) is False else None
+            result = self._on_event(payload)
+            if result is False:
+                return "EventProcessingFailed"
+            if result is not None and result is not True:
+                return "InvalidEventProcessingResult"
+            return None
         except BaseException as exc:
             return type(exc).__name__
 
