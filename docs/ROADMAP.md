@@ -6,7 +6,7 @@
 - [x] Явный отказ отправителя продолжает использовать bounded retry; transport exception и прерванная отправка остаются в `manual_review`.
 - [x] Сохранять совместимость старых outbox-записей без поля состояния. RED подтверждён для ACK failure и неопределённого timeout.
 - [x] Профиль Playerok/bootstrap — **305 passed**; полный Python 3.12 набор — **804 passed**; compileall, целевой pyflakes и `git diff --check` прошли.
-- [ ] Нет отдельного интерфейса разбора `manual_review`; Telegram не повторяет такие записи, пока оператор не сверит чат и журнал. CI PR #176 проверить после push; PR остаётся Draft, merge запрещён по Issue #82.
+- [ ] Нет отдельного интерфейса разбора `manual_review`; Telegram не повторяет такие записи, пока оператор не сверит чат и журнал. На head `358bcfc` GitHub Actions run [47326919011](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47326919011) прошёл tests, PowerShell syntax и Playerok SDK smoke. PR #176 остаётся Draft, merge запрещён по Issue #82.
 
 ## 2026-12-04 — запускать монитор Playerok после настройки администратора
 
