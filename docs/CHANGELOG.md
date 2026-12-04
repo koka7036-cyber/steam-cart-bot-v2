@@ -903,3 +903,7 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-04 — fail-closed при конфликтующих описаниях Steam
 
 Пагинатор Steam теперь отклоняет разные payload описания для одного ключа `classid_instanceid`; одинаковое описание на соседних страницах по-прежнему принимается. Ранее поздняя страница молча перезаписывала описание, которое затем использовалось для классификации активов этого класса. Целевой `tests/test_steam_inventory.py` — **35 passed**; связанный Steam профиль — **78 passed**. PR #37 объединён только в integration коммитом `9d62c22eaed065b85303100915df2c9c4e97afc6`; post-merge Python checks [47312397222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397222), CodeQL [47312397210](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397210) и Dependency Review [47312409363](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312409363) прошли. Использованы синтетические страницы: реальные Steam-сессии, API, runtime cache, Trade Offers и выдача не запускались; `main` не менялась.
+
+## 2026-12-04 — уточнить расхождение журнала ASF и файлов плагинов
+
+Последняя запись лога сообщает ASF V7.0.1.0/.NET 11.0.0 и ошибку `ASFEnhance 2.3.15.2`, тогда как read-only проверка каталога этой установки находит ASFEnhance 3.0.0.4 и ASFFreeGames 1.9.0.0. Точный источник расхождения и успешный запуск не подтверждены. Процессы ASF/бота, DLL, конфигурация и авторизация не менялись; `git diff --check` выполнен.
