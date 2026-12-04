@@ -181,3 +181,26 @@ def test_read_only_status_caps_visible_packages_and_hashes_one_package_at_a_time
 
     assert len(state["модули"]) == 30
     assert state["скрыто"] == 1
+
+
+def test_audit_history_is_bounded_and_keeps_the_most_recent_actions(tmp_path):
+    import sqlite3
+
+    db_path = tmp_path / "plugins.sqlite"
+    service = manager(db_path)
+    service.установить(manifest(), PACKAGE, actor_id=7)
+
+    for index in range(1001):
+        if index % 2:
+            service.включить("catalog", actor_id=7)
+        else:
+            service.отключить("catalog", actor_id=7)
+
+    history = service.аудит(limit=1000)
+    with sqlite3.connect(db_path) as db:
+        stored_count = db.execute("SELECT COUNT(*) FROM plugin_audit").fetchone()[0]
+
+    assert stored_count == 1000
+    assert len(history) == 1000
+    assert history[0]["action"] == "отключение"
+    assert history[-1]["action"] == "включение"
