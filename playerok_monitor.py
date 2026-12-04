@@ -75,6 +75,30 @@ def _safe_label(value: Any, limit: int = 140) -> str | None:
     result = " ".join(result.split()).strip()
     return result[:limit] or None
 
+
+def _safe_sync_id(value: Any) -> str | None:
+    """Строго нормализовать внешний ID по тем же границам, что и callback."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or not value:
+        return None
+    deal_id = str(value)
+    if (
+        len(deal_id) > 128
+        or deal_id != deal_id.strip()
+        or deal_id.lower() in {"none", "null"}
+        or _URL_RE.search(deal_id)
+        or _SECRET_RE.search(deal_id)
+        or any(
+            ord(char) < 32
+            or 0x7F <= ord(char) <= 0x9F
+            or char in "\u2028\u2029"
+            or 0xD800 <= ord(char) <= 0xDFFF
+            for char in deal_id
+        )
+    ):
+        return None
+    return deal_id
+
+
 def _has_trade_url(text: str) -> bool:
     candidates = set()
     for candidate in _TRADE_URL_RE.findall(html.unescape(text)):
@@ -422,8 +446,8 @@ class PlayerokMonitor:
                     return scanned, "InconsistentDealCount"
                 missing_id = False
                 for deal in deals:
-                    deal_id = _get(deal, "id")
-                    if not deal_id:
+                    deal_id = _safe_sync_id(_get(deal, "id"))
+                    if deal_id is None:
                         missing_id = True
                         continue
                     direction = _get(deal, "direction")
@@ -432,14 +456,23 @@ class PlayerokMonitor:
                     raw_status = getattr(raw_status, "name", raw_status)
                     if direction != "OUT" or raw_status not in _SYNC_KNOWN_DEAL_STATUSES:
                         return scanned, "UnexpectedDealInSync"
-                    deal_id = str(deal_id)
                     item = _get(deal, "item")
                     chat = _get(deal, "chat")
-                    item_id = _get(item, "id")
-                    нормализованный_item_id = str(item_id) if item_id else None
+                    raw_item_id = _get(item, "id")
+                    raw_chat_id = _get(chat, "id")
+                    item_id = _safe_sync_id(raw_item_id) if raw_item_id is not None else None
+                    нормализованный_chat_id = (
+                        _safe_sync_id(raw_chat_id) if raw_chat_id is not None else None
+                    )
+                    if (
+                        raw_item_id is not None and item_id is None
+                    ) or (
+                        raw_chat_id is not None and нормализованный_chat_id is None
+                    ):
+                        missing_id = True
+                        continue
+                    нормализованный_item_id = item_id
                     item_name = _safe_label(_get(item, "name") or _get(item, "title"))
-                    chat_id = _get(chat, "id")
-                    нормализованный_chat_id = str(chat_id) if chat_id else None
                     снимок_сделки = (
                         normalize_platform_status(raw_status),
                         нормализованный_item_id,

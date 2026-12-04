@@ -76,10 +76,10 @@ py -3.12 -m pytest -q tests/test_local_shop.py::test_fake_shop_uses_reserved_acc
 ## Конфликт повторного deal ID при начальной сверке Playerok
 
 ```powershell
-py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_inbox_consumer.py tests/test_playerok_orders.py
+py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py
 ```
 
-Проверяются конфликт повторного `deal_id` при смене статуса, ID товара, названия лота или чата; точный повтор остаётся неполной страницей и не ослабляет проверку уникального количества против `total_count`. Профиль проверяет только fake-страницы и не вызывает Playerok API или listener. Последний результат: **134 passed**.
+Проверяются конфликт повторного `deal_id` при смене статуса, ID товара, названия лота или чата; точный повтор остаётся неполной страницей и не ослабляет проверку уникального количества против `total_count`. Начальная сверка также отклоняет ID сделки, товара и чата с управляющими символами, C1/Unicode-разделителями, непарными surrogate, внешними пробелами, URL/секретным фрагментом, чрезмерной длиной или неподдерживаемым типом до передачи callback; безопасные числовые scalar ID приводятся к строке. Профиль использует только fake-страницы и не вызывает Playerok API или listener.
 
 ## Сквозной fake-сценарий для комплекта из пяти единиц
 
