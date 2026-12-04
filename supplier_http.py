@@ -489,6 +489,8 @@ def список_настроек_из_окружения(prefix: str = "SUPPLIE
                 or not isinstance(token, str)
                 or isinstance(timeout, bool)
                 or not isinstance(timeout, (int, float))
+                or timeout <= 0
+                or timeout > 60
                 or not math.isfinite(timeout)
                 or not isinstance(adapter, str)
             ):

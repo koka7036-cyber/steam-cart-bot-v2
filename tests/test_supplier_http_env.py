@@ -103,3 +103,15 @@ def test_provider_registry_limits_number_of_entries(monkeypatch):
 
     with pytest.raises(ValueError, match="1 до 32"):
         список_настроек_из_окружения("X_")
+
+
+def test_provider_registry_rejects_timeout_integer_too_large_for_float(monkeypatch):
+    payload = json.dumps([{
+        "name": "A",
+        "catalog_url": "https://a.example.test/c",
+        "timeout": 10**400,
+    }])
+    monkeypatch.setenv("X_PROVIDERS_JSON", payload)
+
+    with pytest.raises(ValueError):
+        список_настроек_из_окружения("X_")
