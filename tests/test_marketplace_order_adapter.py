@@ -230,6 +230,29 @@ def test_playerok_projection_rejects_invalid_quantity_and_unstable_deal_id():
 
     assert no_id.причина == "stable_order_id_missing"
     assert bad_quantity.причина == "quantity_invalid"
+
+
+@pytest.mark.parametrize("separator", ("\u0085", "\u2028", "\u2029"))
+def test_playerok_projection_rejects_controls_and_line_separators_in_deal_id(separator):
+    record = _playerok_record()
+    record["deal_id"] = f"deal{separator}id"
+
+    result = проецировать_playerok_заказ(record, товар_id="cards-one")
+
+    assert result.заказ is None
+    assert result.причина == "stable_order_id_missing"
+
+
+@pytest.mark.parametrize("separator", ("\u0085", "\u2028", "\u2029"))
+def test_playerok_projection_rejects_controls_and_line_separators_in_product_id(separator):
+    result = проецировать_playerok_заказ(
+        _playerok_record(), товар_id=f"cards{separator}one",
+    )
+
+    assert result.заказ is None
+    assert result.причина == "product_identity_missing"
+
+
 def test_playerok_unknown_fulfillment_status_fails_closed():
     result = проецировать_playerok_заказ({
         "deal_id": "deal-13",

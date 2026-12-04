@@ -1,3 +1,7 @@
+## 2026-12-04 — отклонять разделители в marketplace ID
+
+Общий marketplace-проектор теперь закрывает проекцию Playerok-заказа, если order ID или product ID содержит C0/C1 control либо Unicode-разделитель строк U+2028/U+2029. До исправления все 6 синтетических случаев проходили как валидные ID; после — профиль `tests/test_marketplace_order_adapter.py`: **27 passed**, полная Python 3.12 регрессия: **2628 passed, 2 skipped**. Pyflakes, compileall и `git diff --check` прошли. Тесты не вызывали площадки, бот, Steam/ASF или выдачу. `main` не менялась; откат — revert проверки, тестов и этого описания.
+
 ## 2026-12-04 — разрешить safety-переходы снимков заказов
 
 Таблица переходов SQLite CAS-снимка теперь разрешает ручную проверку из нетерминальных состояний и `sending → delivery_uncertain`; недопустимый `paid → delivery_uncertain` остаётся отклонённым. Точечный профиль — **79 passed**, полная регрессия Python 3.12 — **2622 passed, 2 skipped**. PR #307 объединён в integration (`d8c6fe7`); pre-merge Python/CodeQL/Dependency Review прошли, post-merge Python и CodeQL были пропущены защитой от дублирующих запусков, Dependency Review прошёл. Использовалась временная SQLite, runtime не запускался; `main` не менялась.

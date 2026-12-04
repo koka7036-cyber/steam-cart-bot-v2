@@ -73,7 +73,12 @@ def _идентификатор(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     normalized = value.strip()
-    if not normalized or len(normalized) > 128 or any(ord(char) < 32 for char in normalized):
+    if not normalized or len(normalized) > 128 or any(
+        ord(char) < 32
+        or 0x7F <= ord(char) <= 0x9F
+        or char in "\u2028\u2029"
+        for char in normalized
+    ):
         return None
     if "http://" in normalized.lower() or "https://" in normalized.lower():
         return None
