@@ -76,6 +76,7 @@ def _идентификатор(value: Any) -> str | None:
     if not normalized or len(normalized) > 128 or any(
         ord(char) < 32
         or 0x7F <= ord(char) <= 0x9F
+        or 0xD800 <= ord(char) <= 0xDFFF
         or char in "\u2028\u2029"
         for char in normalized
     ):

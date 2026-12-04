@@ -1,3 +1,7 @@
+## 2026-12-04 — отклонять непарные surrogate в общих marketplace ID
+
+Общий marketplace-проектор Playerok теперь отклоняет U+D800–U+DFFF в ID заказа и товара до создания общего заказа. Четыре новых синтетических случая до изменения принимались; после — профиль `tests/test_marketplace_order_adapter.py`: **33 passed**, полная Python 3.12 регрессия: **2643 passed, 2 skipped**. Реальные площадки, бот, Steam/ASF, рабочие данные и выдача не запускались. Откат — убрать проверку диапазона surrogate и соответствующие тесты.
+
 ## 2026-12-04 — отклонять непарные surrogate в callback ID Playerok
 
 Нормализатор Playerok callback отклоняет кодовые точки U+D800–U+DFFF в `deal_id` и `item_id` до UTF-8-кодирования и сохранения события. RED: **2 failed** с `UnicodeEncodeError`; профиль `tests/test_playerok_event_adapter.py` — **13 passed**; полная Python 3.12 регрессия — **2637 passed, 2 skipped**. `compileall`, целевой `pyflakes` и `git diff --check` прошли. GitHub Actions для PR #312: Python 3.11/3.12, PowerShell и Playerok SDK smoke — run `47278306306` **success**; CodeQL — `47278306351` **success**; Dependency Review — `47278306331` **success**. Площадки, бот, Steam/ASF, рабочий ledger и выдача не запускались; `main` не менялась. Откат — убрать проверку диапазона surrogate и новые тесты.

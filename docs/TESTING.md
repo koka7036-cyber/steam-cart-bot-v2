@@ -29,7 +29,7 @@ py -3.12 -m pytest -q tests/test_sqlite_trading_store.py
 py -3.12 -m pytest -q tests/test_marketplace_order_adapter.py
 ```
 
-Проверяются нормализация и fail-closed обработка некорректных/конфликтующих статусов без соединения с Playerok и без изменения ledger.
+Проверяются нормализация и fail-closed обработка некорректных/конфликтующих статусов без соединения с Playerok и без изменения ledger. Также проверяется отказ от surrogate U+D800–U+DFFF в ID заказа и товара до проекции.
 
 ## Контракт LittleFox `delivery_data`
 
