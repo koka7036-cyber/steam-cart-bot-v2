@@ -712,3 +712,12 @@ py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inv
 ```
 
 Результат связанного профиля: **78 passed**. Используются только fake страницы; Steam API, реальные сессии, рабочий кэш, Trade Offers и выдача не затрагиваются.
+## Профильный Steam POST: проверка согласованности получателя
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_trade_transport.py tests/test_local_shop.py
+```
+
+Транспорт должен отклонять форму до вызова HTTP callable, если SteamID64 поля `partner` не соответствует единственному `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
+
+После правок профильные тесты дали **60 passed**; полный `py -3.12 -m pytest -q` — **2688 passed, 3 skipped** за 140,67 с.
