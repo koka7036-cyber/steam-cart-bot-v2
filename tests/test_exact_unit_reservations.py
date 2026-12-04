@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import multiprocessing
 import sqlite3
+from threading import Barrier
 
 import pytest
 
@@ -22,11 +23,12 @@ from services.trading_core import (
 def _заказ(
     order_id: str,
     *,
+    marketplace: str = "FunPay",
     product_id: str = "steam-card-set",
     quantity: int = 1,
     state=СостояниеЗаказа.ОПЛАЧЕН,
 ):
-    return Заказ("FunPay", order_id, product_id, quantity, state, f"FunPay:{order_id}")
+    return Заказ(marketplace, order_id, product_id, quantity, state, f"{marketplace}:{order_id}")
 
 
 def _зарезервировать_точные_в_процессе(database_path, barrier, result_queue, order_id, unit_ids):
@@ -226,6 +228,43 @@ def test_exact_reservations_cannot_allocate_overlapping_units_concurrently(tmp_p
     assert len(successful) == 1
     assert successful[0].единицы == units
     assert store.проверить_целостность().здорово
+
+
+def test_funpay_and_playerok_orders_cannot_reserve_the_same_shared_units(tmp_path):
+    """Разные marketplace ID используют единый глобальный резерв склада."""
+    path = tmp_path / "shared-marketplace.sqlite3"
+    funpay_store = SQLiteТорговоеХранилище(path)
+    playerok_store = SQLiteТорговоеХранилище(path)
+    unit_ids = ("shared-steam-card-1",)
+    funpay_store.добавить_единицы("steam-card-set", unit_ids)
+    start = Barrier(2)
+
+    def reserve(store, marketplace, order_id):
+        start.wait(timeout=10)
+        try:
+            reservation = store.зарезервировать_точные_единицы(
+                _заказ(order_id, marketplace=marketplace),
+                f"reserve-{marketplace}-{order_id}",
+                unit_ids,
+            )
+        except НедостаточноЕдиниц:
+            return marketplace, order_id, "insufficient", ()
+        return marketplace, order_id, "reserved", reservation.единицы
+
+    requests = (
+        (funpay_store, "FunPay", "fp-order-1"),
+        (playerok_store, "Playerok", "po-deal-1"),
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda args: reserve(*args), requests))
+
+    assert sorted(result for _, _, result, _ in results) == ["insufficient", "reserved"]
+    winner = next(item for item in results if item[2] == "reserved")
+    loser = next(item for item in results if item[2] == "insufficient")
+    assert winner[3] == unit_ids
+    assert funpay_store.получить_заказ(winner[0], winner[1]).площадка == winner[0]
+    assert funpay_store.получить_заказ(loser[0], loser[1]) is None
+    assert funpay_store.проверить_целостность().здорово
 
 
 def test_separate_processes_cannot_reserve_overlapping_steam_assets(tmp_path):
