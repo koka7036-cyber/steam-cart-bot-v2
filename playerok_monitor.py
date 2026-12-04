@@ -450,7 +450,7 @@ class PlayerokMonitor:
                     if deal_id in seen_ids:
                         if снимки_сделок[deal_id] != снимок_сделки:
                             return scanned, "ConflictingDuplicateDeal"
-                        return scanned, "IncompleteDealPage"
+                        continue
                     seen_ids.add(deal_id)
                     снимки_сделок[deal_id] = снимок_сделки
                     if expected_total is not None and len(seen_ids) > expected_total:
