@@ -2,8 +2,8 @@
 
 ## Актуальный срез на 2026-12-05
 
-- `main` сейчас на `bf24b68cf4ff2bb24c2843b63ef4f32606eddec4`; PR #362 с изолированной автозагрузкой Web Dashboard demo объединён.
-- Post-merge GitHub Actions для Python 3.11/3.12, браузерного Dashboard, PowerShell, Playerok SDK и CodeQL прошли.
+- `main` сейчас на `c220b970d7b0b30088b44ad3e85b9b7a35f7c0c1`; PR #364 с актуализацией сведений о пакетах ASF V7 объединён.
+- PR #364 и post-merge GitHub Actions прошли: Python 3.11/3.12, браузерный Dashboard, PowerShell, Playerok SDK, CodeQL и проверка зависимостей.
 - Следующий запуск интерфейса для демонстрации: `py -3.12 -u run_dashboard.py --demo --port 0`. Демо использует синтетические данные и не запускает bot/ASF или торговые операции.
 - ASF: журнал последней ошибки указывает на активный ASFEnhance 2.3.15.2, предназначенный для ASF 6; официальные ASFEnhance 3.0.0.4 (ASF 7.0.0.x) и ASFFreeGames v1.11.0 (есть пакет ASF 7/.NET 11) найдены, но полная совместимость с установленной ASF 7.0.1.0 и ASFAchievementManager не подтверждена. Ничего в установленной ASF не менялось.
 - Полная готовность к торговле остаётся **NO-GO**. Открытые внешние/операционные условия ведутся в Issues #133 (FunPay identity), #82 (Playerok), #62 (Steam/ASF) и #300 (Supplier Vault/LittleFox). Не считать наличие кода или зелёный CI подтверждением live-допуска.
