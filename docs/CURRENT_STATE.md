@@ -1,3 +1,7 @@
+## 2026-12-05 — обновить Node.js 24 GitHub Actions
+
+Workflow используют major v7 checkout, setup-python и upload-artifact; контракт `tests/test_github_action_runtime_contract.py` допускает версии не ниже минимально поддерживаемых и отвергает смешение с устаревшими major. Фокусный профиль — **2 passed**, `git diff --check` прошёл. Полная Python 3.12 регрессия — **2706 passed, 3 skipped** за 160,43 с; GitHub CI проверит ветку в PR. Runtime магазина, бот, ASF и production-настройки не затрагивались.
+
 ## 2026-12-05 — синхронизировать интеграционную ветку с main
 
 Разрешены конфликты с сохранением Dashboard из `main` и новых тестов Dashboard, а также сквозного теста восстановления Supplier Vault из интеграционной ветки. Проверка объединённого дерева: `py -3.12 -m pytest -q` — **2705 passed, 3 skipped** за 161,06 с; проверки staged и unstaged diff прошли. PR #339 объединён в интеграционную ветку (`d763d68`); post-merge GitHub Actions для Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли. Сверка с `main` оставила только 5 файлов Supplier Vault для отдельного продвижения. Реальные торговые компоненты не запускались. Откат — revert merge-коммита синхронизации.
