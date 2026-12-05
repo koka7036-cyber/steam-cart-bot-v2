@@ -1,6 +1,7 @@
 """Безопасная локальная read-only панель состояния магазина."""
 from __future__ import annotations
 
+import html
 import hmac
 from html.parser import HTMLParser
 import json
@@ -489,7 +490,8 @@ const marketBody = document.querySelector('#строки-рынка');
 const pricingButton = document.querySelector('#рассчитать-цену');
 const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
-tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
+const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
+tokenInput.value = demoAutoLoad ? tokenInput.value : sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
 const renderPlatformStatus = (targetId, component, facts) => {
   const state = document.querySelector(`#состояние-${targetId}`);
@@ -1266,6 +1268,15 @@ form.addEventListener('submit', async (event) => {
     navigation.hidden = false;
     message.textContent = 'Состояние получено.';
     await loadLogs(token);
+    if (demoAutoLoad) {
+      const demoSections = [
+        ordersButton, catalogButton, inventoryButton,
+        financeButton, marketButton, comparisonButton
+      ];
+      for (const button of demoSections) {
+        button.click();
+      }
+    }
   } catch {
     summary.hidden = true;
     navigation.hidden = true;
@@ -1340,6 +1351,7 @@ comparisonButton.addEventListener('click', async () => {
     comparison.textContent = 'Не удалось получить сравнение поставщиков.';
   }
 });
+if (demoAutoLoad) form.requestSubmit();
 """
 
 
@@ -1357,6 +1369,7 @@ def создать_сервер(
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
+    автозагрузка_демо: bool = False,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -1371,6 +1384,8 @@ def создать_сервер(
         raise ValueError("Токен веб-панели должен состоять из ASCII-букв, цифр и символов -._~")
     if not callable(поставщик_снимка):
         raise ValueError("Для веб-панели нужен источник состояния")
+    if not isinstance(автозагрузка_демо, bool):
+        raise ValueError("Режим автозагрузки демо должен быть логическим значением")
     if поставщик_сравнения is not None and not callable(поставщик_сравнения):
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
@@ -1447,7 +1462,15 @@ def создать_сервер(
                 return
             path = urlsplit(self.path).path
             if path == "/":
-                self._ответ(200, _HTML.encode("utf-8"), "text/html; charset=utf-8")
+                page = _HTML
+                if автозагрузка_демо:
+                    page = page.replace(
+                        '<input id="токен" type="password" autocomplete="current-password" required>',
+                        '<input id="токен" type="password" autocomplete="current-password" '
+                        f'value="{html.escape(токен, quote=True)}" data-demo-autoload="true" required>',
+                        1,
+                    )
+                self._ответ(200, page.encode("utf-8"), "text/html; charset=utf-8")
                 return
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
