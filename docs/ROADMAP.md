@@ -1088,4 +1088,4 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 
 - [x] Добавлен общий явный порядок SQLite recovery с подтверждением остановки старого процесса; delivery `sending` сначала переводится в `unknown`, затем освобождаются истёкшие leases заданных очередей.
 - [x] Fake-интеграция проверяет порядок, отсутствие мутаций без подтверждения, повторный запуск и отсутствие второй выдачи; профиль — **51 passed**, полный набор — **2796 passed, 3 skipped**.
-- [ ] Не подключать к production startup, пока не подтверждены singleton/эксклюзивное владение процессом и полный список runtime namespaces.
+- [x] `bot.py` запускает восстановление после telegram singleton и deployment guards, до фоновых workers; существующая БД проверяется без создания новой, runtime namespace ограничен `Playerok`, ошибка блокирует запуск. `update_bot.ps1` включает модуль в deployment manifest. Профиль — **108 passed**, полный набор — **2800 passed, 3 skipped**.

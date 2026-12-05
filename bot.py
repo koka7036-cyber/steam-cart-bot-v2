@@ -4067,6 +4067,32 @@ def _get_playerok_core_store():
         return _playerok_core_store
 
 
+def _recover_trading_core_before_workers():
+    """Восстановить существующую SQLite-базу после получения startup guards."""
+    if not os.path.isfile(TRADING_CORE_DB_FILE):
+        return None
+
+    from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
+
+    try:
+        report = МенеджерВосстановленияТорговогоЯдра(
+            _get_playerok_core_store(), пространства=("Playerok",),
+        ).восстановить_перед_запуском(старый_процесс_остановлен=True)
+    except Exception as exc:
+        logging.error(
+            "Восстановление торгового ядра не удалось; запуск заблокирован (%s)",
+            type(exc).__name__,
+        )
+        raise SystemExit(26) from exc
+    recovered_events = sum(count for _, count in report.истёкших_событий)
+    logging.info(
+        "Восстановлено торговое ядро: незавершённых выдач=%s, истёкших событий=%s",
+        report.незавершённых_выдач_переведено_в_unknown,
+        recovered_events,
+    )
+    return report
+
+
 def _enqueue_playerok_core_event(event):
     """Записать только минимальное нормализованное событие Playerok в inbox."""
     normalized = нормализовать_playerok_событие(event)
@@ -8310,6 +8336,7 @@ def run_bot():
             logging.error("Маркер восстановления обновления появился во время ожидания; запуск заблокирован.")
             raise SystemExit(24)
         validate_required_handlers(bot.message_handlers)
+        _recover_trading_core_before_workers()
         HeartbeatService(
             HEARTBEAT_FILE,
             get_installed_revision,
