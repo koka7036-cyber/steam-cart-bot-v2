@@ -6,6 +6,7 @@ import time
 import pytest
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.sqlite_task_queue import SQLiteОчередьЗадач
+from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from services.manual_delivery_reconciliation import (
     АдминистративнаяСверкаВыдачи,
     КатегорияРучнойПроверки,
@@ -706,8 +707,11 @@ def test_delivery_transport_crash_is_recovered_without_a_second_attempt(tmp_path
         path, clock=lambda: now[0],
     )
     now[0] = 161.0
-    assert restarted_store.восстановить_прерванные_выдачи() == 1
-    assert restarted_store.восстановить_прерванные_события() == 1
+    recovery_report = МенеджерВосстановленияТорговогоЯдра(
+        restarted_store, пространства=("FakeMarket",),
+    ).восстановить_перед_запуском(старый_процесс_остановлен=True)
+    assert recovery_report.незавершённых_выдач_переведено_в_unknown == 1
+    assert recovery_report.истёкших_событий == (("FakeMarket", 1),)
     restarted_market.повторить(paid)
 
     assert restarted_shop.обработать_следующее() == "требуется_проверка"
