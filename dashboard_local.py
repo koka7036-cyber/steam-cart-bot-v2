@@ -5,6 +5,7 @@ import secrets
 from pathlib import Path
 
 from financial_preview import load_financial_records
+from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
@@ -101,6 +102,7 @@ def создать_локальный_сервер(
             max_change_percent=max_change,
             limit=limit,
         ),
+        поставщик_журналов=lambda: read_local_logs(root),
         порт=порт,
     )
     return server, access_token

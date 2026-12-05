@@ -22,6 +22,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         orders = get("/api/orders")
         catalog = get("/api/catalog")
         inventory = get("/api/inventory")
+        logs = get("/api/logs")
     finally:
         server.shutdown()
         server.server_close()
@@ -37,3 +38,6 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "товар_id": "DEMO-CARD-001", "доступно": 8, "зарезервировано": 2,
         "использовано": 1, "ручная_проверка": 1,
     }]
+    assert logs["журналы"][0]["имя"] == "демо.log"
+    assert logs["журналы"][0]["синтетические"] is True
+    assert "внешние подключения" in logs["журналы"][0]["строки"][1]
