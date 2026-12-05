@@ -16,7 +16,7 @@ from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_snapshot
 from decimal_limits import is_within_monetary_range
 from product_model import Product
-from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
+from services.sqlite_trading_read_model import ОстаткиТовараЯдра, ЗаписьСнимкаЗаказа
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -24,6 +24,7 @@ from services.trading_core import СостояниеЗаказа
 _TOKEN_MIN_LENGTH = 32
 _MAX_SUPPLIER_COMPARISON_CHARS = 3500
 _MAX_ORDERS_PER_RESPONSE = 100
+_MAX_INVENTORY_PRODUCTS_PER_RESPONSE = 100
 _MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
 _MARKET_ROW_FIELDS = {
     "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
@@ -106,7 +107,8 @@ _HTML = """<!doctype html>
   <nav aria-label="Основная навигация" hidden>
     <a href="#раздел-состояние">Главная</a>
     <a href="#раздел-заказы">Заказы</a>
-    <a href="#раздел-каталог">Каталог и склад</a>
+    <a href="#раздел-каталог">Каталог</a>
+    <a href="#раздел-склад">Склад</a>
     <a href="#раздел-рынок">Рынок</a>
     <a href="#раздел-цены">Цены</a>
     <a href="#раздел-финансы">Финансы</a>
@@ -172,6 +174,18 @@ _HTML = """<!doctype html>
         <table>
           <thead><tr><th>ID товара</th><th>Категория</th><th>Название</th><th>Цена продажи</th><th>Кол-во в каталоге</th><th>Способ выдачи</th></tr></thead>
           <tbody id="строки-каталога"></tbody>
+        </table>
+      </div>
+    </div>
+    <h2 id="раздел-склад">Остатки склада торгового ядра</h2>
+    <div class="card">
+      <p>Агрегаты по товарам из SQLite торгового ядра: доступно, зарезервировано, использовано и ручная проверка. Идентификаторы отдельных единиц не показываются; данные читаются без записи.</p>
+      <button id="показать-остатки-склада" type="button">Загрузить остатки</button>
+      <p id="статус-остатков-склада" role="status" aria-live="polite">Остатки не загружены.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>ID товара</th><th>Доступно</th><th>Зарезервировано</th><th>Использовано</th><th>Ручная проверка</th></tr></thead>
+          <tbody id="строки-остатков-склада"></tbody>
         </table>
       </div>
     </div>
@@ -263,6 +277,9 @@ const ordersBody = document.querySelector('#строки-заказов');
 const catalogButton = document.querySelector('#показать-каталог');
 const catalogStatus = document.querySelector('#статус-каталога');
 const catalogBody = document.querySelector('#строки-каталога');
+const inventoryButton = document.querySelector('#показать-остатки-склада');
+const inventoryStatus = document.querySelector('#статус-остатков-склада');
+const inventoryBody = document.querySelector('#строки-остатков-склада');
 const marketButton = document.querySelector('#показать-рынок');
 const marketStatus = document.querySelector('#статус-рынка');
 const marketBody = document.querySelector('#строки-рынка');
@@ -363,6 +380,47 @@ catalogButton.addEventListener('click', async () => {
   } catch {
     catalogBody.replaceChildren();
     catalogStatus.textContent = 'Не удалось получить каталог товаров.';
+  }
+});
+
+inventoryButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '100' });
+  inventoryStatus.textContent = 'Загружаю агрегированные остатки…';
+  try {
+    const response = await fetch(`/api/inventory?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      inventoryBody.replaceChildren();
+      inventoryStatus.textContent = response.status === 401
+        ? 'Токен не принят. Проверьте значение и повторите запрос.'
+        : 'Остатки торгового ядра временно недоступны.';
+      return;
+    }
+    const data = await response.json();
+    inventoryBody.replaceChildren();
+    for (const item of data.остатки) {
+      const row = document.createElement('tr');
+      for (const value of [
+        item.товар_id, String(item.доступно), String(item.зарезервировано),
+        String(item.использовано), String(item.ручная_проверка)
+      ]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      inventoryBody.append(row);
+    }
+    inventoryStatus.textContent = data.предел_достигнут
+      ? `Достигнут предел показа: ${data.остатки.length} товаров.`
+      : data.остатки.length
+        ? `Показаны остатки по товарам: ${data.остатки.length}.`
+        : 'В торговом ядре пока нет складских единиц.';
+  } catch {
+    inventoryBody.replaceChildren();
+    inventoryStatus.textContent = 'Не удалось получить остатки торгового ядра.';
   }
 });
 
@@ -685,6 +743,7 @@ def создать_сервер(
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
@@ -708,6 +767,8 @@ def создать_сервер(
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
         raise ValueError("Источник каталога товаров должен быть вызываемым")
+    if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
+        raise ValueError("Источник складских остатков должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
         raise ValueError("Источник финансовых записей должен быть вызываемым")
     if поставщик_рынка is not None and not callable(поставщик_рынка):
@@ -965,6 +1026,64 @@ def создать_сервер(
                     self._ответ(
                         503,
                         "Каталог товаров временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/inventory":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_остатков_склада is None:
+                    self._ответ(
+                        503,
+                        "Остатки склада временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры списка склада")
+                    raw_limit = params.get("limit", ["100"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит списка склада")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= _MAX_INVENTORY_PRODUCTS_PER_RESPONSE:
+                        raise ValueError("Лимит списка склада вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры списка склада заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    inventory = поставщик_остатков_склада(limit)
+                    if (
+                        not isinstance(inventory, (tuple, list))
+                        or len(inventory) > limit
+                        or any(not isinstance(item, ОстаткиТовараЯдра) for item in inventory)
+                    ):
+                        raise ValueError("Источник вернул неподтверждённые складские остатки")
+                    rows = [{
+                        "товар_id": item.товар_id,
+                        "доступно": item.доступно,
+                        "зарезервировано": item.зарезервировано,
+                        "использовано": item.использовано,
+                        "ручная_проверка": item.ручная_проверка,
+                    } for item in inventory]
+                    payload = {
+                        "лимит": limit,
+                        "предел_достигнут": len(inventory) == limit,
+                        "остатки": rows,
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Остатки склада временно недоступны".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
                     return
@@ -1367,6 +1486,7 @@ def запустить_если_включена(
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
@@ -1391,6 +1511,7 @@ def запустить_если_включена(
         поставщик_сравнения=поставщик_сравнения,
         поставщик_заказов=поставщик_заказов,
         поставщик_каталога=поставщик_каталога,
+        поставщик_остатков_склада=поставщик_остатков_склада,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,

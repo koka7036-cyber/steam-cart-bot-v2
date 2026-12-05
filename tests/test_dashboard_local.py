@@ -39,6 +39,7 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
                 return json.loads(response.read().decode("utf-8"))
 
         catalog = get("/api/catalog")
+        inventory = get("/api/inventory")
         finance = get("/api/finance")
         status = get("/api/status")
     finally:
@@ -47,6 +48,10 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         thread.join(timeout=2)
 
     assert catalog["товары"][0]["товар_id"] == "LOCAL-1"
+    assert inventory["остатки"] == [{
+        "товар_id": "LOCAL-1", "доступно": 3, "зарезервировано": 0,
+        "использовано": 0, "ручная_проверка": 0,
+    }]
     assert finance["прибыль"] == "5"
     assert any(item["имя"] == "Режим панели" for item in status["компоненты"])
     assert status["сводка_склада_ядра"] == {

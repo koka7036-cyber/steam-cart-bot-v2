@@ -21,6 +21,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         status = get("/api/status")
         orders = get("/api/orders")
         catalog = get("/api/catalog")
+        inventory = get("/api/inventory")
     finally:
         server.shutdown()
         server.server_close()
@@ -32,3 +33,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "FunPay (демо)", "Playerok (демо)"
     }
     assert catalog["товары"][0]["товар_id"] == "DEMO-CARD-001"
+    assert inventory["остатки"] == [{
+        "товар_id": "DEMO-CARD-001", "доступно": 8, "зарезервировано": 2,
+        "использовано": 1, "ручная_проверка": 1,
+    }]

@@ -10,6 +10,7 @@ from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
+    прочитать_остатки_склада,
     прочитать_снимки_заказов,
     прочитать_сводку_склада,
 )
@@ -83,6 +84,9 @@ def создать_локальный_сервер(
             trading_db, лимит=limit, площадка=platform, состояние=state
         ),
         поставщик_каталога=lambda: load_catalog(products_path),
+        поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(
+            trading_db, лимит=limit
+        ),
         поставщик_финансовых_записей=lambda: load_financial_records(finance_path),
         поставщик_рынка=lambda limit: build_market_dashboard_snapshot(
             load_catalog(products_path), market_path, limit=limit

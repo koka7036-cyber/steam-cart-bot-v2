@@ -745,3 +745,11 @@ py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_steam_trade
 ```
 
 Профиль проверяет, что runtime transport передаёт `allow_redirects=False`, а ответы 301/302/303/307/308 остаются `unknown`, даже если тело содержит `tradeofferid`. Результат — **41 passed**; полный Python 3.12 набор — **2697 passed, 3 skipped**. Используются только fake callable и синтетические данные; реальные Steam-запросы, бот, ASF и Trade Offers не запускаются.
+
+## Read-only остатки склада в Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_sqlite_trading_read_model.py tests/test_web_dashboard_status.py tests/test_dashboard_local.py tests/test_dashboard_demo.py
+```
+
+Проверяются агрегаты по SKU и статусам, отсутствие физических unit ID в DTO/API, неизвестные состояния, различение отсутствующей и пустой базы, авторизация `/api/inventory`, предел списка, некорректные лимиты и скрытие ошибок источника. Локальный режим читает только явно выбранный `trading_core.sqlite3` через SQLite `mode=ro`; demo возвращает синтетическую строку. Фокусный профиль — **92 passed**. Бот, ASF, внешние API, изменение склада и выдача не запускаются.
