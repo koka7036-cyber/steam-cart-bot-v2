@@ -1,3 +1,7 @@
+## 2026-12-05 — обновить Node.js 24 GitHub Actions
+
+Workflow переведены на `actions/checkout@v7`, `actions/setup-python@v7` и `actions/upload-artifact@v7`. Контрактный тест проверяет минимальные поддерживаемые major-версии и не блокирует безопасное обновление до более новых. До исправления точный контракт падал на CI Dependabot PR #327–329; целевой набор `tests/test_github_action_runtime_contract.py` — **2 passed**, полная Python 3.12 регрессия — **2706 passed, 3 skipped** за 160,43 с, `git diff --check` прошёл. GitHub CI проверит объединённый набор на PR. Изменения не запускают торговый runtime и не меняют его настройки.
+
 ## 2026-12-05 — синхронизировать интеграционную ветку с main
 
 PR #339 синхронизировал интеграционную ветку с `main` (merge-коммит `d763d68`): актуальные файлы Web Dashboard и тесты сохранены, fake-сценарий Supplier Vault не потерян. Полная локальная регрессия — **2705 passed, 3 skipped** за 161,06 с. PR CI и post-merge Actions (Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL, Dependency Review) прошли. Сверка дерева оставила относительно `main` только 5 файлов Supplier Vault. Бот, ASF, реальные площадки, секреты и рабочие данные не затрагивались. Откат PR #339 — revert merge-коммита `d763d68`.
