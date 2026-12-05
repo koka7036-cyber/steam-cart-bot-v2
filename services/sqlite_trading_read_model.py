@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 import sqlite3
 
@@ -60,8 +61,47 @@ class ОстаткиТовараЯдра:
                 raise ValueError("Счётчики остатков товара должны быть неотрицательными целыми")
 
 
+@dataclass(frozen=True)
+class ЗаписьИсторииЗаказа:
+    """Безопасное событие истории без исходных деталей аудита."""
+
+    дата_время: str
+    действие: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.дата_время, str) or not 1 <= len(self.дата_время) <= 40:
+            raise ValueError("Время события заказа не подтверждено")
+        try:
+            parsed = datetime.fromisoformat(self.дата_время.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("Время события заказа не подтверждено") from None
+        if parsed.tzinfo is None:
+            raise ValueError("Время события заказа не подтверждено")
+        if self.действие not in {*_ДЕЙСТВИЯ_АУДИТА.values(), "Системное событие"}:
+            raise ValueError("Действие события заказа не подтверждено")
+
+
 _МАКС_ЗАКАЗОВ_ПАНЕЛИ = 100
 _МАКС_ТОВАРОВ_СКЛАДА_ПАНЕЛИ = 100
+_МАКС_ЗАПИСЕЙ_ИСТОРИИ_ЗАКАЗА = 50
+_ДЕЙСТВИЯ_АУДИТА = {
+    "marketplace_snapshot_created": "Заказ принят торговым ядром",
+    "marketplace_snapshot_updated": "Состояние заказа обновлено",
+    "reservation_created": "Товар зарезервирован",
+    "reservation_released": "Резерв освобождён",
+    "marketplace_event_received": "Событие площадки получено",
+    "marketplace_event_deferred": "Событие площадки отложено",
+    "marketplace_event_requeued_after_restart": "Событие возвращено в очередь после перезапуска",
+    "marketplace_event_requeued_during_lease_upgrade": "Событие возвращено в очередь при обновлении",
+    "delivery_started": "Началась выдача",
+    "delivery_confirmed": "Выдача подтверждена",
+    "delivery_reconciled_confirmed": "Выдача подтверждена после сверки",
+    "delivery_uncertain": "Результат выдачи не подтверждён",
+    "delivery_manual_review": "Выдача требует ручной проверки",
+    "delivery_reconciled_failed": "Выдача не подтверждена при сверке",
+    "delivery_external_reference_attached": "Ссылка внешней выдачи сохранена",
+    "delivery_recovered_as_unknown": "Неопределённая выдача обнаружена при восстановлении",
+}
 
 
 def прочитать_снимки_заказов(
@@ -275,6 +315,77 @@ def прочитать_сводку_склада(путь: str | Path) -> Сво
                 использовано=counts["consumed"],
                 ручная_проверка=counts["manual_review"],
             )
+    except ОшибкаЧтенияСводкиСклада:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиСклада(
+            "Локальная база торгового ядра недоступна или повреждена"
+        ) from None
+
+
+def прочитать_историю_заказа(
+    путь: str | Path,
+    площадка: str,
+    заказ_id: str,
+    *,
+    лимит: int = 20,
+) -> tuple[ЗаписьИсторииЗаказа, ...] | None:
+    """Читает ограниченную историю точного заказа из SQLite строго без записи."""
+    for value, label in ((площадка, "Площадка"), (заказ_id, "Идентификатор заказа")):
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value) > 256
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)
+        ):
+            raise ValueError(f"{label} для истории заказа задан некорректно")
+    if (
+        isinstance(лимит, bool)
+        or not isinstance(лимит, int)
+        or not 1 <= лимит <= _МАКС_ЗАПИСЕЙ_ИСТОРИИ_ЗАКАЗА
+    ):
+        raise ValueError("Лимит истории заказа должен быть от 1 до 50")
+
+    try:
+        database_path = Path(путь).expanduser()
+        if not database_path.exists():
+            return None
+        if database_path.is_symlink() or not database_path.is_file():
+            raise ОшибкаЧтенияСводкиСклада("Путь базы торгового ядра не является обычным файлом")
+        uri = f"{database_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 1000")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиСклада("Версия схемы торгового ядра не подтверждена")
+            integrity = connection.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise ОшибкаЧтенияСводкиСклада("Проверка локальной базы торгового ядра не пройдена")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Связи локальной базы торгового ядра повреждены")
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(audit_log)").fetchall()
+            }
+            if not {"audit_id", "order_platform", "order_id", "action", "created_at"}.issubset(columns):
+                raise ОшибкаЧтенияСводкиСклада("Схема аудита заказов не подтверждена")
+            rows = connection.execute(
+                """SELECT action, created_at FROM audit_log
+                   WHERE order_platform = ? AND order_id = ?
+                   ORDER BY audit_id DESC LIMIT ?""",
+                (площадка.strip(), заказ_id.strip(), лимит),
+            ).fetchall()
+            try:
+                return tuple(
+                    ЗаписьИсторииЗаказа(
+                        дата_время=row["created_at"],
+                        действие=_ДЕЙСТВИЯ_АУДИТА.get(row["action"], "Системное событие"),
+                    )
+                    for row in reversed(rows)
+                )
+            except (TypeError, ValueError):
+                raise ОшибкаЧтенияСводкиСклада("История заказов содержит неподтверждённые данные") from None
     except ОшибкаЧтенияСводкиСклада:
         raise
     except (OSError, sqlite3.Error, TypeError, ValueError):

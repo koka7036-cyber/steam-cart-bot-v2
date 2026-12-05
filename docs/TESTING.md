@@ -591,7 +591,6 @@ SQLite торгового ядра изолирован и не подключё
 - Фокусные тесты аудита и vault: 35 passed; полная регрессия Python 3.12: 2 031 passed, 2 skipped.
 - Эти сценарии используют временные файлы и фиктивные ключи; production база, ключи и данные не открываются.
 
-
 ## Повторная регрессия Steam session guard на интеграционной базе — 2026-12-02
 
 - Steam session validation + Trade adapter: 12 passed.
@@ -599,7 +598,6 @@ SQLite торгового ядра изолирован и не подключё
 - Compileall, `tests/test_update_bot_integrity.ps1` и `git diff --check` прошли.
 - Pyflakes новых тестов и Steam adapter ошибок не выявил; два сообщения `bot.py` относятся к строкам вне изменения session guard.
 - Использованы только локальные fake/mocks; Steam-сессии и торговые операции не запускались.
-
 
 ## Сочетание валютного курса и подтверждённого остатка — 2026-12-02
 
@@ -806,3 +804,13 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 ```
 
 Проверяются русские поля поиска и кнопки страниц для заказов и каталога. Площадка и состояние заказов остаются отдельными фильтрами API; текстовый поиск выполняется по уже загруженным строкам. UI запрашивает не больше 100 записей на список. Фокусный профиль — **77 passed**.
+
+# Дополнение — история операций заказа (2026-12-06)
+
+- `py -3.12 -m pytest tests/test_sqlite_trading_read_model.py tests/test_dashboard_local.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py -q`: **111 passed**.
+- После изменения браузерного теста на сброс горизонтальной прокрутки: `py -3.12 -m pytest tests/test_dashboard_browser.py -q` — **5 passed**.
+- Полная регрессия после реализации истории: `py -3.12 -m pytest -q` — **2757 passed, 3 skipped**.
+- Compileall, целевой pyflakes и `git diff --check` прошли до последней тестовой правки; после неё браузерный тест прошёл повторно. Финальные быстрые проверки перед commit запускаются повторно.
+- Визуально проверены Chromium снимки desktop и mobile из `C:\Users\Koka7\AppData\Local\Temp\steam-cart-dashboard-order-history-20261205`.
+- История проверяет точную пару площадка/ID и не выбирает `details_json`; тесты подтверждают отсутствие записи в SQLite и ограничение выдаваемых полей.
+- Безопасность прогона: демо данные синтетические; бот, ASF, внешние API, реальные продажи/выдачи и рабочая база не использовались.

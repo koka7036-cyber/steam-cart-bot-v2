@@ -17,6 +17,7 @@ from local_system_status import (
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_остатки_склада,
+    прочитать_историю_заказа,
     прочитать_снимки_заказов,
     прочитать_сводку_склада,
 )
@@ -105,6 +106,9 @@ def создать_локальный_сервер(
         snapshot,
         access_token,
         поставщик_заказов=load_dashboard_orders,
+        поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
+            trading_db, platform, order_id, лимит=limit
+        ),
         поставщик_каталога=lambda: load_catalog(products_path),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(
             trading_db, лимит=limit

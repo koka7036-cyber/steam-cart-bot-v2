@@ -5,6 +5,7 @@ import pytest
 import services.sqlite_trading_read_model as read_model
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
+    прочитать_историю_заказа,
     прочитать_снимки_заказов,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -51,6 +52,56 @@ def test_orders_read_model_distinguishes_missing_database_from_empty_database(tm
     empty_path = tmp_path / "empty.sqlite3"
     SQLiteТорговоеХранилище(empty_path)
     assert прочитать_снимки_заказов(empty_path) == ()
+
+
+def test_read_only_order_history_is_exact_bounded_and_excludes_audit_details(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    order = _заказ("Playerok", "deal-1", "sku-1", СостояниеЗаказа.НОВЫЙ)
+    assert store.сохранить_снимок_заказа(order, ожидаемая_ревизия=None)
+    with sqlite3.connect(path) as connection:
+        connection.executemany(
+            """INSERT INTO audit_log(order_platform, order_id, action, details_json, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            [
+                ("Playerok", "deal-1", "delivery_confirmed", '{"private":"secret-a"}', "2026-01-01T00:00:00Z"),
+                ("Playerok", "deal-1", "unknown_sensitive_action", '{"private":"secret-b"}', "2026-01-02T00:00:00Z"),
+                ("playerok", "deal-1", "delivery_confirmed", '{"private":"secret-c"}', "2026-01-03T00:00:00Z"),
+            ],
+        )
+    before = path.read_bytes()
+
+    rows = прочитать_историю_заказа(path, "Playerok", "deal-1", лимит=2)
+    exact_case_rows = прочитать_историю_заказа(path, "playerok", "deal-1")
+
+    assert [(row.дата_время, row.действие) for row in rows] == [
+        ("2026-01-01T00:00:00Z", "Выдача подтверждена"),
+        ("2026-01-02T00:00:00Z", "Системное событие"),
+    ]
+    assert [(row.дата_время, row.действие) for row in exact_case_rows] == [
+        ("2026-01-03T00:00:00Z", "Выдача подтверждена"),
+    ]
+    assert "secret-a" not in repr(rows)
+    assert "secret-b" not in repr(rows)
+    assert "secret-c" not in repr(exact_case_rows)
+    assert path.read_bytes() == before
+
+
+def test_order_history_distinguishes_missing_and_empty_database(tmp_path):
+    missing = tmp_path / "missing-history.sqlite3"
+    assert прочитать_историю_заказа(missing, "Playerok", "deal-1") is None
+
+    empty = tmp_path / "empty-history.sqlite3"
+    SQLiteТорговоеХранилище(empty)
+    assert прочитать_историю_заказа(empty, "Playerok", "deal-1") == ()
+
+
+@pytest.mark.parametrize("limit", [0, -1, 51, True, "5"])
+def test_order_history_rejects_invalid_limit_before_opening_database(tmp_path, limit):
+    with pytest.raises(ValueError, match="Лимит истории"):
+        прочитать_историю_заказа(
+            tmp_path / "not-created.sqlite3", "Playerok", "deal-1", лимит=limit,
+        )
 
 
 def test_orders_read_model_rejects_unconfirmed_schema_without_migration(tmp_path):

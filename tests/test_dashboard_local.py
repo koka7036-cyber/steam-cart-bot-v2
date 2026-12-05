@@ -2,6 +2,7 @@ import hashlib
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 from decimal import Decimal
 
@@ -146,6 +147,20 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
         )
         with urllib.request.urlopen(filtered_request, timeout=2) as response:
             filtered_payload = json.loads(response.read().decode("utf-8"))
+        history_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/orders/history?platform=Playerok&order_id=deal-456&limit=5",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(history_request, timeout=2) as response:
+            history_payload = json.loads(response.read().decode("utf-8"))
+        unauthorized_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/orders/history?platform=Playerok&order_id=deal-456&limit=5",
+        )
+        try:
+            urllib.request.urlopen(unauthorized_request, timeout=2)
+            raise AssertionError("История должна требовать токен панели")
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
     finally:
         server.shutdown()
         server.server_close()
@@ -168,6 +183,11 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
     ):
         assert private_value not in body
     assert [item["заказ_id"] for item in filtered_payload["заказы"]] == ["deal-456"]
+    assert history_payload["доступна"] is True
+    assert len(history_payload["история"]) == 1
+    assert history_payload["история"][0]["действие"] == "Заказ принят торговым ядром"
+    assert set(history_payload["история"][0]) == {"дата_время", "действие"}
+    assert "idempotency:playerok:deal-456" not in json.dumps(history_payload)
     assert tuple(
         hashlib.sha256(path.read_bytes()).digest()
         for path in (funpay_path, playerok_path)

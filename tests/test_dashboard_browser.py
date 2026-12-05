@@ -70,6 +70,15 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
                 "Статусы площадки и выдачи"
             )
+            page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
+            expect(page.locator(".строка-истории-заказа")).to_contain_text(
+                "Заказ принят торговым ядром"
+            )
+            page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
+            expect(page.locator(".строка-истории-заказа")).to_have_count(0)
+            page.locator("#раздел-заказы + div .таблица-прокрутка").evaluate(
+                "element => { element.scrollLeft = 0; document.activeElement?.blur(); }"
+            )
             page.locator("#строки-каталога tr").first.wait_for()
             page.locator("#строки-остатков-склада tr").first.wait_for()
             page.locator("#строки-финансов tr").first.wait_for()

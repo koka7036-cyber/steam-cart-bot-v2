@@ -1,4 +1,10 @@
-## Актуальный срез на 2026-12-05
+## Актуальный срез на 2026-12-06
+
+В Draft PR #378 добавлена read-only история операций для точного заказа: API и UI показывают до 50 безопасных русских типов событий и времён из SQLite audit log. Чувствительные детали аудита не выбираются. Desktop/Mobile демо снимки просмотрены; полная регрессия Python 3.12 — **2757 passed, 3 skipped**, после последней правки браузерный профиль — **5 passed**. Локальные проверки завершены; изменение подготовлено к отдельному коммиту и обновлению Draft PR. История не меняет данные. Бот, ASF и торговые операции не запускались.
+
+Откат: revert отдельного коммита с историей заказа; удаляются endpoint, read model callback, UI-кнопка и соответствующие тесты/описания. Существующие заказы, SQLite и legacy ledgers не мигрируются.
+
+## Предыдущий срез на 2026-12-05
 
 Текущая рабочая ветка `codex/dashboard-unified-orders` добавляет единый read-only список заказов Web Dashboard: только точные строки площадки и ID связывают снимки SQLite с локальными журналами FunPay/Playerok; расхождения переводятся на ручную проверку. Фильтры применяются после объединения. Локальный API и браузерный UI покрыты; в Chromium просмотрены Desktop/Mobile снимки из `C:\Users\Koka7\AppData\Local\Temp\steam-cart-dashboard-unified-orders-final-20261205`. Целевой профиль — **172 passed**, полный Python 3.12 набор — **2750 passed, 3 skipped** за 164 секунды; compileall, pyflakes, манифест Windows updater и `git diff --check` прошли. Ветка отправлена в GitHub; Draft PR #378 создан. GitHub Actions для SHA `46fb369bc2d0c081c20608bb78bbc5b7755d21b1` прошли: Python 3.11/3.12, Dashboard Chromium desktop/mobile, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. [CI run](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47543184280); браузерные скриншоты доступны в artifact `dashboard-screenshots` до 2026-12-19. Откат — revert PR-коммита и удалить read model, UI-поля, provider hookup, updater manifest entry и тесты; ledgers и SQLite при этом не менялись. Бот, ASF, внешние API и торговые операции не запускались.
 

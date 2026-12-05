@@ -17,7 +17,11 @@ from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_snapshot
 from decimal_limits import is_within_monetary_range
 from product_model import Product
-from services.sqlite_trading_read_model import ОстаткиТовараЯдра, ЗаписьСнимкаЗаказа
+from services.sqlite_trading_read_model import (
+    ОстаткиТовараЯдра,
+    ЗаписьИсторииЗаказа,
+    ЗаписьСнимкаЗаказа,
+)
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -306,7 +310,7 @@ _HTML = """<!doctype html>
       <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
       <div class="таблица-прокрутка">
         <table>
-          <thead><tr><th>Источник и площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Статусы площадки и выдачи</th></tr></thead>
+          <thead><tr><th>Источник и площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Статусы площадки и выдачи</th><th>История</th></tr></thead>
           <tbody id="строки-заказов"></tbody>
         </table>
       </div>
@@ -620,6 +624,70 @@ function renderOrdersPage() {
       cell.textContent = value;
       row.append(cell);
     }
+    const historyCell = document.createElement('td');
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.textContent = 'Показать';
+    historyButton.setAttribute('aria-label', `История заказа ${order.заказ_id}`);
+    historyButton.setAttribute('aria-expanded', 'false');
+    historyButton.addEventListener('click', async () => {
+      const currentDetails = row.nextElementSibling;
+      if (currentDetails?.classList.contains('строка-истории-заказа')) {
+        currentDetails.remove();
+        historyButton.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      const detailRow = document.createElement('tr');
+      detailRow.className = 'строка-истории-заказа';
+      const detailCell = document.createElement('td');
+      detailCell.colSpan = 7;
+      const content = document.createElement('div');
+      content.textContent = 'Загружаю историю операций…';
+      detailCell.append(content);
+      detailRow.append(detailCell);
+      row.after(detailRow);
+      historyButton.setAttribute('aria-expanded', 'true');
+      const params = new URLSearchParams({
+        platform: order.площадка, order_id: order.заказ_id, limit: '50'
+      });
+      try {
+        const response = await fetch(`/api/orders/history?${params}`, {
+          headers: { Authorization: `Bearer ${tokenInput.value.trim()}` },
+          cache: 'no-store'
+        });
+        if (!response.ok) {
+          content.textContent = 'История операций временно недоступна.';
+          return;
+        }
+        const data = await response.json();
+        if (!data.доступна) {
+          content.textContent = 'Локальная история торгового ядра недоступна.';
+          return;
+        }
+        if (!Array.isArray(data.история) || data.история.length === 0) {
+          content.textContent = 'Сохранённых событий торгового ядра для этого заказа нет.';
+          return;
+        }
+        const list = document.createElement('ul');
+        for (const event of data.история) {
+          const item = document.createElement('li');
+          const action = document.createElement('span');
+          action.textContent = event.действие;
+          const timestamp = document.createElement('small');
+          const parsed = new Date(event.дата_время);
+          timestamp.textContent = Number.isNaN(parsed.getTime())
+            ? 'Время не подтверждено'
+            : parsed.toLocaleString('ru-RU');
+          item.append(action, timestamp);
+          list.append(item);
+        }
+        content.replaceChildren(list);
+      } catch (_error) {
+        content.textContent = 'История операций временно недоступна.';
+      }
+    });
+    historyCell.append(historyButton);
+    row.append(historyCell);
     ordersBody.append(row);
   }
   orderPageLabel.textContent = `Страница ${orderPage} из ${pageCount}`;
@@ -1482,6 +1550,7 @@ def создать_сервер(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
@@ -1512,6 +1581,8 @@ def создать_сервер(
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
         raise ValueError("Источник списка заказов должен быть вызываемым")
+    if поставщик_истории_заказа is not None and not callable(поставщик_истории_заказа):
+        raise ValueError("Источник истории заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
         raise ValueError("Источник каталога товаров должен быть вызываемым")
     if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
@@ -1648,6 +1719,70 @@ def создать_сервер(
                     self._ответ(
                         503,
                         "Сравнение поставщиков временно недоступно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/orders/history":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_истории_заказа is None:
+                    self._ответ(
+                        503,
+                        "История операций временно недоступна".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) != {"platform", "order_id", "limit"} or any(
+                        len(values) != 1 for values in params.values()
+                    ):
+                        raise ValueError("Неоднозначные параметры истории заказа")
+                    platform = params["platform"][0]
+                    order_id = params["order_id"][0]
+                    raw_limit = params["limit"][0]
+                    for value in (platform, order_id):
+                        if (
+                            not value.strip()
+                            or len(value) > 256
+                            or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                        ):
+                            raise ValueError("Идентификатор истории заказа не подтверждён")
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 2:
+                        raise ValueError("Некорректный лимит истории заказа")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= 50:
+                        raise ValueError("Лимит истории заказа вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры истории заказа заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    events = поставщик_истории_заказа(platform, order_id, limit)
+                    if events is not None and (
+                        not isinstance(events, (tuple, list))
+                        or len(events) > limit
+                        or any(not isinstance(item, ЗаписьИсторииЗаказа) for item in events)
+                    ):
+                        raise ValueError("Источник вернул неподтверждённую историю заказа")
+                    payload = {
+                        "доступна": events is not None,
+                        "история": [
+                            {"дата_время": item.дата_время, "действие": item.действие}
+                            for item in (events or ())
+                        ],
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "История операций временно недоступна".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
                     return
@@ -2298,6 +2433,7 @@ def запустить_если_включена(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
@@ -2323,6 +2459,7 @@ def запустить_если_включена(
         поставщик_установленных_модулей=поставщик_установленных_модулей,
         поставщик_сравнения=поставщик_сравнения,
         поставщик_заказов=поставщик_заказов,
+        поставщик_истории_заказа=поставщик_истории_заказа,
         поставщик_каталога=поставщик_каталога,
         поставщик_остатков_склада=поставщик_остатков_склада,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
