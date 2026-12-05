@@ -1,6 +1,6 @@
 ## 2026-12-05 — активный раздел боковой навигации Dashboard
 
-Текущая Draft-ветка выделяет раздел, соответствующий позиции прокрутки, и выставляет `aria-current="location"`. После успешной загрузки данных активен пункт «Главная»; клик по ссылке обновляет его сразу, прокрутка синхронизирует выделение. Сохранены sticky-меню Desktop, горизонтальное Mobile-меню и существующая авторизация. Браузерный профиль вместе с Dashboard API/demo/local — **86 passed**; `tests/test_dashboard_browser.py` после финального уточнения — **5 passed**. Desktop/Mobile screenshots просмотрены; `py_compile`, pyflakes и `git diff --check` прошли. Откат — удалить обновление навигации в `_JS`, active-стили и браузерные проверки. API, бот, ASF и торговые операции не запускались.
+PR #376 выделяет раздел по позиции прокрутки и выставляет `aria-current="location"`. После успешной загрузки данных активен пункт «Главная»; клик по ссылке обновляет его сразу, прокрутка синхронизирует выделение. Сохранены sticky-меню Desktop, горизонтальное Mobile-меню и существующая авторизация. Dashboard профиль — **86 passed**; `tests/test_dashboard_browser.py` — **5 passed**. Desktop/Mobile screenshots просмотрены; `py_compile`, pyflakes и `git diff --check` прошли. PR #376 объединён в `main` коммитом `ce8aa40df39682ac60be6302defd983ca43fa309`; post-merge Python 3.11/3.12, Dashboard browser, PowerShell, Playerok SDK smoke и CodeQL прошли. Откат — revert merge PR #376. API, бот, ASF и торговые операции не запускались.
 
 ## 2026-12-05 — показывать свежесть heartbeat в локальной панели
 
