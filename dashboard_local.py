@@ -45,7 +45,7 @@ def создать_локальный_сервер(
 
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(
-            trading_db, лимит=100, площадка=platform, состояние=None
+            trading_db, лимит=100, площадка=None, состояние=None
         )
         return собрать_заказы_панели(
             core_rows,

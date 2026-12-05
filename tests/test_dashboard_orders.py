@@ -114,6 +114,34 @@ def test_dashboard_merges_exact_core_order_identity_and_applies_filters(tmp_path
     ) == ()
 
 
+def test_dashboard_does_not_merge_platform_names_with_different_exact_values(tmp_path):
+    funpay_path = tmp_path / "funpay_orders.json"
+    playerok_path = tmp_path / "playerok_orders.json"
+    _write_ledger(funpay_path, {"orders": {}})
+    _write_ledger(playerok_path, {
+        "orders": {
+            "deal-456": {
+                "deal_id": "deal-456",
+                "platform_status": "sent",
+                "fulfillment_status": "sent",
+            }
+        },
+    })
+    core = ЗаписьСнимкаЗаказа(
+        "playerok", "deal-456", "legacy-product", 1,
+        СостояниеЗаказа.ОПЛАЧЕН.value, 1,
+    )
+
+    orders = собрать_заказы_панели(
+        (core,), funpay_path, playerok_path, лимит=10,
+    )
+
+    assert {(item.площадка, item.источник) for item in orders} == {
+        ("Playerok", "playerok_ledger"),
+        ("playerok", "sqlite_core"),
+    }
+
+
 def test_dashboard_order_sources_reject_duplicate_json_keys_and_symlinks(tmp_path):
     funpay_path = tmp_path / "funpay_orders.json"
     playerok_path = tmp_path / "playerok_orders.json"

@@ -140,7 +140,7 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 py -3.12 -m pytest -q tests/test_dashboard_orders.py tests/test_dashboard_local.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py tests/test_sqlite_trading_read_model.py tests/test_playerok_orders.py tests/test_updater_deployment_manifest.py
 ```
 
-Профиль: **171 passed**. В том числе локальный HTTP-путь проверяет слияние конфликтующего снимка и фильтрацию уже после слияния; тесты подтверждают отсутствие записей в JSON-журналы, приватных полей в ответе, проверяют desktop/mobile Chromium и полноту Windows updater manifest. Полная регрессия `py -3.12 -m pytest -q`: **2749 passed, 3 skipped за 163.02 секунды**. `compileall`, pyflakes выбранных изменённых Python-модулей и `git diff --check` прошли. Снимки браузера просмотрены вручную. Бот, ASF, внешние сервисы и торговые операции не запускались.
+Профиль: **172 passed**. В том числе локальный HTTP-путь проверяет слияние конфликтующего снимка и фильтрацию уже после слияния; тесты подтверждают точное регистрозависимое сопоставление площадки, отсутствие записей в JSON-журналы и приватных полей в ответе, проверяют desktop/mobile Chromium и полноту Windows updater manifest. Полная регрессия `py -3.12 -m pytest -q`: **2750 passed, 3 skipped за 164 секунды**. `compileall`, pyflakes выбранных изменённых Python-модулей и `git diff --check` прошли. Снимки браузера просмотрены вручную. Бот, ASF, внешние сервисы и торговые операции не запускались.
 
 ## Opt-in загрузка Supplier Vault
 

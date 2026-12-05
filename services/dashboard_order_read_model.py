@@ -296,7 +296,7 @@ def собрать_заказы_панели(
 
     merged: dict[tuple[str, str], ЗаписьСнимкаЗаказа] = {}
     for row in (*core_rows, *_funpay_orders(путь_funpay), *_playerok_orders(путь_playerok)):
-        identity = (_platform_identity(row.площадка), row.заказ_id)
+        identity = (row.площадка, row.заказ_id)
         previous = merged.get(identity)
         if previous is None:
             merged[identity] = row
