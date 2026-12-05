@@ -1,6 +1,22 @@
+## 2026-12-05 — обновить интеграционную ветку проверенными изменениями main
+
+В интеграционную ветку включены последние изменения `main`: Actions v7, гибкий контрактный тест Actions и согласованные pins `coverage`, `curl_cffi`, `pydantic`, `pydantic_core`, `setuptools`. Разрешение конфликтов сохраняет актуальные документы `main`. Локальный полный набор `py -3.12 -m pytest -q` — **2706 passed, 3 skipped** за 162,01 с; staged/unstaged `git diff --check` прошёл. GitHub CI запускается в PR. Runtime, бот, ASF, секреты и рабочие данные не затрагивались. Откат — revert merge-коммита синхронизации.
+
+## 2026-12-05 — обновить согласованные зависимости
+
+Обновлены `coverage` 7.18.0, `curl_cffi` 0.17.0 и `setuptools` 84.2.1 в `requirements-lock.txt`. Отдельные обновления Dependabot прошли CI; совместный PR #342 также прошёл Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Runtime, секреты и торговые операции не затрагивались. Откат — вернуть три прежние фиксации из родительского коммита.
+
+## 2026-12-05 — обновить Node.js 24 GitHub Actions
+
+Workflow переведены на `actions/checkout@v7`, `actions/setup-python@v7` и `actions/upload-artifact@v7`. Контрактный тест проверяет минимальные поддерживаемые major-версии и не блокирует безопасное обновление до более новых. До исправления точный контракт падал на CI Dependabot PR #327–329; целевой набор `tests/test_github_action_runtime_contract.py` — **2 passed**, полная Python 3.12 регрессия — **2706 passed, 3 skipped** за 160,43 с, `git diff --check` прошёл. GitHub CI проверит объединённый набор на PR. Изменения не запускают торговый runtime и не меняют его настройки.
+
+## 2026-12-05 — согласовать версии Pydantic
+
+В `requirements-lock.txt` обновлены парой `pydantic==2.14.4` и `pydantic_core==2.50.5`, поскольку отдельные PR #330 и #331 ломали тестовую установку. PR #343 прошёл Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Runtime, секреты и торговые операции не затрагивались. Откат — вернуть обе фиксации из родительского коммита.
+
 ## 2026-12-05 — синхронизировать интеграционную ветку с main
 
-В интеграционную ветку перенесены уже проверенные файлы Web Dashboard из `main`; сохранён сквозной fake-сценарий восстановления Supplier Vault. Полный Python 3.12 набор после разрешения конфликтов — **2705 passed, 3 skipped** за 161,06 с; `git diff --cached --check` и `git diff --check` прошли. GitHub CI ещё ожидает PR. Бот, ASF, реальные площадки, секреты и рабочие данные не затрагивались. Откат — revert merge-коммита синхронизации.
+PR #339 синхронизировал интеграционную ветку с `main` (merge-коммит `d763d68`): актуальные файлы Web Dashboard и тесты сохранены, fake-сценарий Supplier Vault не потерян. Полная локальная регрессия — **2705 passed, 3 skipped** за 161,06 с. PR CI и post-merge Actions (Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL, Dependency Review) прошли. Сверка дерева оставила относительно `main` только 5 файлов Supplier Vault. Бот, ASF, реальные площадки, секреты и рабочие данные не затрагивались. Откат PR #339 — revert merge-коммита `d763d68`.
 
 ## 2026-12-04 — ограничить журнал Plugin SDK
 
