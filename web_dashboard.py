@@ -217,6 +217,9 @@ _HTML = """<!doctype html>
 <body>
   <nav aria-label="Основная навигация" hidden>
     <a href="#раздел-состояние">Главная</a>
+    <a href="#раздел-funpay">FunPay</a>
+    <a href="#раздел-playerok">Playerok</a>
+    <a href="#раздел-steam">Steam</a>
     <a href="#раздел-заказы">Заказы</a>
     <a href="#раздел-каталог">Каталог</a>
     <a href="#раздел-склад">Склад</a>
@@ -245,6 +248,27 @@ _HTML = """<!doctype html>
       <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
+    </div>
+    <h2 id="раздел-funpay">FunPay</h2>
+    <div class="card">
+      <p>Показан последний локальный снимок состояния; внешние проверки не выполняются.</p>
+      <p>Состояние: <strong id="состояние-funpay">Состояние не подтверждено.</strong></p>
+      <p id="сводка-funpay">Записи журнала заказов: не подтверждено.</p>
+      <p id="подробности-funpay"></p>
+    </div>
+    <h2 id="раздел-playerok">Playerok</h2>
+    <div class="card">
+      <p>Показан последний локальный снимок состояния; listener не запускается и не опрашивается.</p>
+      <p>Состояние: <strong id="состояние-playerok">Состояние не подтверждено.</strong></p>
+      <p id="сводка-playerok">Сводка очереди не подтверждена.</p>
+      <p id="подробности-playerok"></p>
+    </div>
+    <h2 id="раздел-steam">Steam</h2>
+    <div class="card">
+      <p>Показан последний локальный снимок; Steam и ASF не запускаются.</p>
+      <p>Состояние: <strong id="состояние-steam">Состояние не подтверждено.</strong></p>
+      <p id="сводка-steam">Доступные Steam-сеты: не подтверждено.</p>
+      <p id="подробности-steam"></p>
     </div>
     <h2 id="раздел-заказы">Снимки заказов торгового ядра</h2>
     <div class="card">
@@ -453,6 +477,17 @@ const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
 tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
+const renderPlatformStatus = (targetId, component, facts) => {
+  const state = document.querySelector(`#состояние-${targetId}`);
+  const details = document.querySelector(`#подробности-${targetId}`);
+  const summaryLine = document.querySelector(`#сводка-${targetId}`);
+  state.textContent = component ? component.состояние : 'Состояние не подтверждено.';
+  state.className = component && ['ок', 'предупреждение', 'ошибка', 'неизвестно'].includes(
+    component.состояние
+  ) ? component.состояние : 'неизвестно';
+  details.textContent = component?.подробности || '';
+  summaryLine.textContent = facts;
+};
 const inventoryPageSize = 10;
 let inventoryRows = [];
 let inventoryPage = 1;
@@ -1145,6 +1180,29 @@ form.addEventListener('submit', async (event) => {
       item.append(name, state, details);
       list.append(item);
     }
+    const componentByPrefix = prefix => data.компоненты.find(component =>
+      typeof component.имя === 'string' &&
+      (component.имя === prefix || component.имя.startsWith(`${prefix} `))
+    );
+    const playerokQueue = data.сводка_очереди;
+    renderPlatformStatus(
+      'funpay',
+      componentByPrefix('FunPay'),
+      `Записи журнала заказов: ${renderCount(data.записи_заказов_funpay)}.`
+    );
+    renderPlatformStatus(
+      'playerok',
+      componentByPrefix('Playerok'),
+      playerokQueue
+        ? `Сводка очереди: готово ${renderCount(playerokQueue.готово)}, отложено ${renderCount(playerokQueue.отложено)}, ` +
+          `обрабатывается ${renderCount(playerokQueue.обрабатывается)}, ручная проверка ${renderCount(playerokQueue.ручная_проверка)}.`
+        : 'Сводка очереди не подтверждена.'
+    );
+    renderPlatformStatus(
+      'steam',
+      componentByPrefix('Steam'),
+      `Доступные Steam-сеты: ${renderCount(data.доступные_сеты)}.`
+    );
     const pluginList = document.querySelector('#модули');
     const pluginStatus = document.querySelector('#статус-модулей');
     pluginList.replaceChildren();

@@ -33,6 +33,23 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_text("Демо режим", exact=True).wait_for()
 
+            for platform in ("FunPay", "Playerok", "Steam"):
+                expect(page.get_by_role("link", name=platform, exact=True)).to_be_visible(
+                    timeout=2000
+                )
+            expect(page.locator("#состояние-funpay")).to_have_text("ок")
+            expect(page.locator("#сводка-funpay")).to_have_text(
+                "Записи журнала заказов: 1."
+            )
+            expect(page.locator("#состояние-playerok")).to_have_text("ок")
+            expect(page.locator("#сводка-playerok")).to_contain_text(
+                "готово 1, отложено 0"
+            )
+            expect(page.locator("#состояние-steam")).to_have_text("неизвестно")
+            expect(page.locator("#сводка-steam")).to_have_text(
+                "Доступные Steam-сеты: 12."
+            )
+
             page.locator("#показать-заказы").click()
             page.locator("#строки-заказов tr").first.wait_for()
             page.locator("#показать-каталог").click()
@@ -81,6 +98,64 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_marketplace_status_sections_fail_closed_when_components_missing():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.route("**/api/status", lambda route: _подменить_статус_без_части_данных(route))
+            page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
+            page.get_by_role("button", name="Обновить состояние").click()
+
+            expect(page.locator("#состояние-playerok")).to_have_text(
+                "Состояние не подтверждено.", timeout=2000
+            )
+            expect(page.locator("#подробности-funpay")).to_contain_text(
+                "<img src=x onerror=alert(1)>"
+            )
+            assert page.locator("#подробности-funpay img").count() == 0
+            expect(page.locator("#сводка-funpay")).to_have_text(
+                "Записи журнала заказов: не подтверждено."
+            )
+            expect(page.locator("#сводка-playerok")).to_have_text(
+                "Сводка очереди не подтверждена."
+            )
+            expect(page.locator("#сводка-steam")).to_have_text(
+                "Доступные Steam-сеты: не подтверждено."
+            )
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def _подменить_статус_без_части_данных(route):
+    response = route.fetch()
+    payload = response.json()
+    payload["компоненты"] = [
+        {
+            **component,
+            "подробности": "<img src=x onerror=alert(1)>",
+        } if component["имя"] == "FunPay (демо)" else component
+        for component in payload["компоненты"]
+        if not component["имя"].startswith("Playerok")
+    ]
+    payload["записи_заказов_funpay"] = None
+    payload["сводка_очереди"] = None
+    payload["доступные_сеты"] = None
+    route.fulfill(
+        response=response,
+        body=json.dumps(payload, ensure_ascii=False),
+    )
 
 
 def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
