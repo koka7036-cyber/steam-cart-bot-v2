@@ -2,11 +2,26 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import webbrowser
 from pathlib import Path
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 from dashboard_local import создать_локальный_сервер
+
+
+def _создать_сервер_с_резервным_портом(создатель, *аргументы, порт: int):
+    try:
+        return создатель(*аргументы, порт=порт)
+    except OSError as exc:
+        адрес_занят = (
+            exc.errno == errno.EADDRINUSE
+            or getattr(exc, "winerror", None) == 10048
+        )
+        if порт != 8765 or not адрес_занят:
+            raise
+        print("Порт 8765 занят; панель использует свободный временный порт.")
+        return создатель(*аргументы, порт=0)
 
 
 def main() -> int:
@@ -19,12 +34,16 @@ def main() -> int:
     if args.demo == args.local:
         parser.error("выберите один режим: --demo или --local")
     if args.demo:
-        server = создать_демо_сервер(порт=args.port)
+        server = _создать_сервер_с_резервным_портом(
+            создать_демо_сервер, порт=args.port
+        )
         token = _ДЕМО_ТОКЕН
         mode = "ДЕМО"
     else:
         try:
-            server, token = создать_локальный_сервер(Path(args.data_dir), порт=args.port)
+            server, token = _создать_сервер_с_резервным_портом(
+                создать_локальный_сервер, Path(args.data_dir), порт=args.port
+            )
         except (OSError, ValueError) as exc:
             parser.error(f"не удалось подготовить локальный режим: {exc}")
         mode = "ЛОКАЛЬНЫЕ ДАННЫЕ, ТОЛЬКО ЧТЕНИЕ"
