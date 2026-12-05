@@ -200,6 +200,23 @@ def test_inventory_table_has_search_and_pagination_controls(web_server):
     assert "inventoryLimitReached" in script
     assert "inventoryPrevious.addEventListener('click'" in script
     assert "inventoryNext.addEventListener('click'" in script
+
+
+def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_server):
+    with urllib.request.urlopen(web_server, timeout=2) as response:
+        page = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{web_server}/app.js", timeout=2) as response:
+        script = response.read().decode("utf-8")
+
+    for element_id in (
+        "поиск-заказов", "предыдущая-страница-заказов", "следующая-страница-заказов",
+        "поиск-каталога", "предыдущая-страница-каталога", "следующая-страница-каталога",
+    ):
+        assert f'id="{element_id}"' in page
+    assert "renderOrdersPage" in script
+    assert "orderSearch" in script
+    assert "renderCatalogPage" in script
+    assert "catalogSearch" in script
     assert "Снимки заказов торгового ядра" in page
     assert 'id="фильтр-площадки-заказов"' in page
     assert 'id="фильтр-состояния-заказов"' in page
