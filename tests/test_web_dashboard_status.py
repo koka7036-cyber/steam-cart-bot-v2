@@ -1300,3 +1300,51 @@ def test_status_endpoint_serializes_measured_playerok_queue_breakdown():
         "ручная_проверка": 4,
         "завершено": 5,
     }
+
+
+def test_settings_endpoint_requires_bearer_and_returns_allowlisted_snapshot(web_server):
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(f"{web_server}/api/settings", timeout=2)
+    assert error.value.code == 401
+
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(f"{web_server}/api/settings?token={ТОКЕН}", timeout=2)
+    assert error.value.code == 401
+
+    request = urllib.request.Request(
+        f"{web_server}/api/settings",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.headers["Cache-Control"] == "no-store"
+
+    assert payload == {
+        "режим": "local_read_only",
+        "источник": "явно указанный локальный каталог",
+        "только_чтение": True,
+        "внешние_подключения": False,
+        "автовыдача": False,
+        "изменение_цен_и_лотов": False,
+    }
+
+
+def test_dashboard_settings_navigation_is_russian_and_exposes_only_safe_mode(web_server):
+    with urllib.request.urlopen(web_server, timeout=2) as response:
+        page = response.read().decode("utf-8")
+    assert 'href="#раздел-система"' in page
+    assert 'href="#раздел-аналитика"' in page
+    assert 'href="#раздел-настройки"' in page
+    assert 'id="настройки-режима"' in page
+    assert "Изменение настроек и конфигурации магазина из Dashboard отключено" in page
+    assert "C:\\CardBot" not in page
+
+
+def test_dashboard_factory_rejects_unknown_settings_mode():
+    with pytest.raises(ValueError, match="Неизвестный режим веб-панели"):
+        создать_сервер(
+            lambda: собрать_снимок([]),
+            ТОКЕН,
+            режим_панели="production",
+            порт=0,
+        )

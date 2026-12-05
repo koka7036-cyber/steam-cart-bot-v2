@@ -103,6 +103,7 @@ def создать_локальный_сервер(
             limit=limit,
         ),
         поставщик_журналов=lambda: read_local_logs(root),
+        режим_панели="local_read_only",
         порт=порт,
     )
     return server, access_token

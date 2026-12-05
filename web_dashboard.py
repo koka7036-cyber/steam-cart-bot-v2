@@ -219,7 +219,8 @@ _HTML = """<!doctype html>
 </head>
 <body>
   <nav aria-label="Основная навигация" hidden>
-    <a href="#раздел-состояние">Главная</a>
+    <a href="#сводка">Главная</a>
+    <a href="#раздел-система">Система</a>
     <a href="#раздел-funpay">FunPay</a>
     <a href="#раздел-playerok">Playerok</a>
     <a href="#раздел-steam">Steam</a>
@@ -228,9 +229,11 @@ _HTML = """<!doctype html>
     <a href="#раздел-склад">Склад</a>
     <a href="#раздел-рынок">Рынок</a>
     <a href="#раздел-цены">Цены</a>
+    <a href="#раздел-аналитика">Аналитика</a>
     <a href="#раздел-финансы">Финансы</a>
     <a href="#раздел-поставщики">Поставщики</a>
     <a href="#раздел-модули">Модули</a>
+    <a href="#раздел-настройки">Настройки</a>
     <a href="#раздел-журналы">Журналы</a>
   </nav>
   <h1>Состояние магазина</h1>
@@ -243,7 +246,7 @@ _HTML = """<!doctype html>
   </form>
   <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
-    <h2 id="раздел-состояние">Компоненты</h2>
+    <h2 id="раздел-система">Система</h2>
     <div class="card">
       <p>Общий статус: <strong id="общий-статус"></strong></p>
       <p>Задач в очереди: <strong id="очередь"></strong>; ошибок: <strong id="ошибки"></strong></p>
@@ -384,6 +387,7 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    <h2 id="раздел-аналитика">Аналитика</h2>
     <h2 id="раздел-финансы">Финансы</h2>
     <div class="card">
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
@@ -440,6 +444,12 @@ _HTML = """<!doctype html>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
     </div>
+    <h2 id="раздел-настройки">Настройки</h2>
+    <div class="card">
+      <p>Параметры режима доступны только для просмотра. Изменение настроек и конфигурации магазина из Dashboard отключено.</p>
+      <p id="статус-настроек" role="status" aria-live="polite">Настройки режима ещё не загружены.</p>
+      <ul id="настройки-режима"></ul>
+    </div>
     <h2 id="раздел-журналы">Системные журналы</h2>
     <div class="card">
       <p>Только чтение. Показывается ограниченный хвост разрешённых журналов; секреты маскируются.</p>
@@ -463,6 +473,8 @@ const comparison = document.querySelector('#сравнение-поставщи�
 const logsButton = document.querySelector('#обновить-журналы');
 const logsStatus = document.querySelector('#статус-журналов');
 const logsList = document.querySelector('#список-журналов');
+const settingsStatus = document.querySelector('#статус-настроек');
+const settingsList = document.querySelector('#настройки-режима');
 const ordersButton = document.querySelector('#показать-заказы');
 const ordersStatus = document.querySelector('#статус-заказов');
 const ordersBody = document.querySelector('#строки-заказов');
@@ -1147,6 +1159,48 @@ financeButton.addEventListener('click', async () => {
   }
 });
 
+async function loadSettings(token) {
+  settingsList.replaceChildren();
+  settingsStatus.textContent = 'Получаю безопасные настройки режима…';
+  try {
+    const response = await fetch('/api/settings', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('settings unavailable');
+    const data = await response.json();
+    const sources = {
+      demo: 'Синтетические данные',
+      local_read_only: 'Явно указанный локальный каталог'
+    };
+    if (!Object.hasOwn(sources, data.режим) ||
+        data.источник !== (data.режим === 'demo'
+          ? 'синтетические данные'
+          : 'явно указанный локальный каталог') ||
+        data.только_чтение !== true || data.внешние_подключения !== false ||
+        data.автовыдача !== false || data.изменение_цен_и_лотов !== false) {
+      throw new Error('settings schema mismatch');
+    }
+    const values = [
+      ['Режим', data.режим === 'demo' ? 'Демонстрационный режим' : 'Локальный режим, только чтение'],
+      ['Источник данных', sources[data.режим]],
+      ['Только чтение', 'Да'],
+      ['Внешние подключения', 'Выключены'],
+      ['Автовыдача', 'Выключена'],
+      ['Изменение реальных цен и лотов', 'Выключено']
+    ];
+    for (const [label, value] of values) {
+      const item = document.createElement('li');
+      item.textContent = `${label}: ${value}`;
+      settingsList.append(item);
+    }
+    settingsStatus.textContent = 'Настройки безопасного режима загружены. Конфигурация не изменялась.';
+  } catch {
+    settingsList.replaceChildren();
+    settingsStatus.textContent = 'Безопасные настройки режима временно недоступны.';
+  }
+}
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const token = tokenInput.value.trim();
@@ -1266,6 +1320,7 @@ form.addEventListener('submit', async (event) => {
     }
     summary.hidden = false;
     navigation.hidden = false;
+    void loadSettings(token);
     message.textContent = 'Состояние получено.';
     await loadLogs(token);
     if (demoAutoLoad) {
@@ -1370,6 +1425,7 @@ def создать_сервер(
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
+    режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -1386,6 +1442,8 @@ def создать_сервер(
         raise ValueError("Для веб-панели нужен источник состояния")
     if not isinstance(автозагрузка_демо, bool):
         raise ValueError("Режим автозагрузки демо должен быть логическим значением")
+    if not isinstance(режим_панели, str) or режим_панели not in {"demo", "local_read_only"}:
+        raise ValueError("Неизвестный режим веб-панели")
     if поставщик_сравнения is not None and not callable(поставщик_сравнения):
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
@@ -2042,6 +2100,28 @@ def создать_сервер(
                         "text/plain; charset=utf-8",
                     )
                     return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/settings":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры настроек не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                payload = {
+                    "режим": режим_панели,
+                    "источник": (
+                        "синтетические данные"
+                        if режим_панели == "demo"
+                        else "явно указанный локальный каталог"
+                    ),
+                    "только_чтение": True,
+                    "внешние_подключения": False,
+                    "автовыдача": False,
+                    "изменение_цен_и_лотов": False,
+                }
+                body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path != "/api/status":

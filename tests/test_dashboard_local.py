@@ -47,6 +47,7 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         inventory = get("/api/inventory")
         finance = get("/api/finance")
         status = get("/api/status")
+        settings = get("/api/settings")
     finally:
         server.shutdown()
         server.server_close()
@@ -59,6 +60,14 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     }]
     assert finance["прибыль"] == "5"
     assert any(item["имя"] == "Режим панели" for item in status["компоненты"])
+    assert settings == {
+        "режим": "local_read_only",
+        "источник": "явно указанный локальный каталог",
+        "только_чтение": True,
+        "внешние_подключения": False,
+        "автовыдача": False,
+        "изменение_цен_и_лотов": False,
+    }
     assert status["сводка_склада_ядра"] == {
         "доступно": 3, "зарезервировано": 0, "использовано": 0, "ручная_проверка": 0,
     }
