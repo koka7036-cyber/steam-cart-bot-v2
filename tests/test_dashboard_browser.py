@@ -85,6 +85,10 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["navigationPosition"] == "sticky"
             assert desktop["financeRows"] >= 5
             assert desktop["orderRows"] == 2
+            expect(page.get_by_text(
+                "На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.",
+                exact=True,
+            )).to_be_hidden()
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=str(screenshot_dir / "dashboard-desktop.png"), full_page=True)
 
@@ -98,6 +102,10 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["overflow"] is False
             assert mobile["navigationDisplay"] == "flex"
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
+            expect(page.get_by_text(
+                "На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.",
+                exact=True,
+            )).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
             browser.close()
