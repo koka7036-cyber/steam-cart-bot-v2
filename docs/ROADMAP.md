@@ -2,10 +2,11 @@
 
 ## Актуальный срез на 2026-12-05
 
-- `main` сейчас на `c220b970d7b0b30088b44ad3e85b9b7a35f7c0c1`; PR #364 с актуализацией сведений о пакетах ASF V7 объединён.
-- PR #364 и post-merge GitHub Actions прошли: Python 3.11/3.12, браузерный Dashboard, PowerShell, Playerok SDK, CodeQL и проверка зависимостей.
+- Проверенный `main` после PR #365 — `545b24146716dd8aed4c572d2755b049b933b046`; PR #365 синхронизировал актуальный срез.
+- PR #365 pre-merge Actions прошли: Python 3.11/3.12, браузерный Dashboard, PowerShell, Playerok SDK, CodeQL и проверка зависимостей; post-merge Python run `47519620246` и CodeQL run `47519620239` тоже прошли.
 - Следующий запуск интерфейса для демонстрации: `py -3.12 -u run_dashboard.py --demo --port 0`. Демо использует синтетические данные и не запускает bot/ASF или торговые операции.
 - ASF: журнал последней ошибки указывает на активный ASFEnhance 2.3.15.2, предназначенный для ASF 6; официальные ASFEnhance 3.0.0.4 (ASF 7.0.0.x) и ASFFreeGames v1.11.0 (есть пакет ASF 7/.NET 11) найдены, но полная совместимость с установленной ASF 7.0.1.0 и ASFAchievementManager не подтверждена. Ничего в установленной ASF не менялось.
+- FunPay: актуальный upstream FunPayCardinal не показывает прямого `lot_id` в `OrderShortcut` или полном `Order`; сырой `/api/orders/get` payload публично не специфицирован. Issue #133 остаётся **BLOCKED**, а текущий bridge сохраняет кандидата только для read-only preview; профиль тестов — **47 passed**.
 - Полная готовность к торговле остаётся **NO-GO**. Открытые внешние/операционные условия ведутся в Issues #133 (FunPay identity), #82 (Playerok), #62 (Steam/ASF) и #300 (Supplier Vault/LittleFox). Не считать наличие кода или зелёный CI подтверждением live-допуска.
 - Записи ниже описывают этапы и фактические проверки на дату каждой записи; старые SHA `main` в них исторические.
 
