@@ -31,6 +31,16 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_text("Демо режим", exact=True).wait_for()
             expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
+            expect(page.get_by_role("link", name="Система", exact=True)).to_be_visible()
+            expect(page.get_by_role("link", name="Аналитика", exact=True)).to_be_visible()
+            expect(page.get_by_role("link", name="Настройки", exact=True)).to_be_visible()
+            page.get_by_role("link", name="Настройки", exact=True).click()
+            expect(page.locator("#настройки-режима")).to_contain_text("Демонстрационный режим")
+            expect(page.locator("#настройки-режима")).to_contain_text("Синтетические данные")
+            expect(page.locator("#настройки-режима")).to_contain_text("Автовыдача: Выключена")
+            expect(page.locator("#настройки-режима")).to_contain_text(
+                "Изменение реальных цен и лотов: Выключено"
+            )
             expect(page.locator("#статус-журналов")).to_have_text(
                 "Журналы загружены. Данные не изменялись."
             )
