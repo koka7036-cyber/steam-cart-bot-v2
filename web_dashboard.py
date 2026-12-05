@@ -156,6 +156,8 @@ _HTML = """<!doctype html>
         <option value="manual_review">Ручная проверка</option>
         <option value="delivery_uncertain">Результат выдачи не подтверждён</option>
       </select>
+      <label for="поиск-заказов">Поиск по площадке, ID заказа или товара в загруженном списке</label>
+      <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или название площадки">
       <button id="показать-заказы" type="button">Загрузить снимки</button>
       <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
       <div class="таблица-прокрутка">
@@ -164,17 +166,29 @@ _HTML = """<!doctype html>
           <tbody id="строки-заказов"></tbody>
         </table>
       </div>
+      <div aria-label="Страницы заказов">
+        <button id="предыдущая-страница-заказов" type="button" disabled>Назад</button>
+        <span id="страница-заказов" aria-live="polite">Страница 1 из 1</span>
+        <button id="следующая-страница-заказов" type="button" disabled>Вперёд</button>
+      </div>
     </div>
     <h2 id="раздел-каталог">Каталог товаров</h2>
     <div class="card">
       <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
       <button id="показать-каталог" type="button">Загрузить каталог</button>
       <p id="статус-каталога" role="status" aria-live="polite">Каталог не загружен.</p>
+      <label for="поиск-каталога">Поиск по ID, категории или названию в загруженном списке</label>
+      <input id="поиск-каталога" type="search" maxlength="256" placeholder="Введите ID или название товара">
       <div class="таблица-прокрутка">
         <table>
           <thead><tr><th>ID товара</th><th>Категория</th><th>Название</th><th>Цена продажи</th><th>Кол-во в каталоге</th><th>Способ выдачи</th></tr></thead>
           <tbody id="строки-каталога"></tbody>
         </table>
+      </div>
+      <div aria-label="Страницы каталога">
+        <button id="предыдущая-страница-каталога" type="button" disabled>Назад</button>
+        <span id="страница-каталога" aria-live="polite">Страница 1 из 1</span>
+        <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
       </div>
     </div>
     <h2 id="раздел-склад">Остатки склада торгового ядра</h2>
@@ -281,9 +295,17 @@ const comparison = document.querySelector('#сравнение-поставщи�
 const ordersButton = document.querySelector('#показать-заказы');
 const ordersStatus = document.querySelector('#статус-заказов');
 const ordersBody = document.querySelector('#строки-заказов');
+const orderSearch = document.querySelector('#поиск-заказов');
+const orderPrevious = document.querySelector('#предыдущая-страница-заказов');
+const orderNext = document.querySelector('#следующая-страница-заказов');
+const orderPageLabel = document.querySelector('#страница-заказов');
 const catalogButton = document.querySelector('#показать-каталог');
 const catalogStatus = document.querySelector('#статус-каталога');
 const catalogBody = document.querySelector('#строки-каталога');
+const catalogSearch = document.querySelector('#поиск-каталога');
+const catalogPrevious = document.querySelector('#предыдущая-страница-каталога');
+const catalogNext = document.querySelector('#следующая-страница-каталога');
+const catalogPageLabel = document.querySelector('#страница-каталога');
 const inventoryButton = document.querySelector('#показать-остатки-склада');
 const inventoryStatus = document.querySelector('#статус-остатков-склада');
 const inventoryBody = document.querySelector('#строки-остатков-склада');
@@ -303,6 +325,14 @@ const inventoryPageSize = 10;
 let inventoryRows = [];
 let inventoryPage = 1;
 let inventoryLimitReached = false;
+const orderPageSize = 10;
+let orderRows = [];
+let orderPage = 1;
+let orderLimitReached = false;
+const catalogPageSize = 10;
+let catalogRows = [];
+let catalogPage = 1;
+let catalogLimitReached = false;
 const orderStates = {
   new: 'Новый', awaiting_payment: 'Ожидает оплаты', paid: 'Оплачен',
   processing: 'В обработке', reserved: 'Зарезервирован', sending: 'Выдаётся',
@@ -311,9 +341,41 @@ const orderStates = {
   delivery_uncertain: 'Результат выдачи не подтверждён'
 };
 
+function renderOrdersPage() {
+  const query = orderSearch.value.trim().toLocaleLowerCase('ru');
+  const filtered = orderRows.filter(order => [
+    order.площадка, order.заказ_id, order.товар_id,
+    orderStates[order.состояние] || order.состояние
+  ].join(' ').toLocaleLowerCase('ru').includes(query));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / orderPageSize));
+  orderPage = Math.min(orderPage, pageCount);
+  const first = (orderPage - 1) * orderPageSize;
+  ordersBody.replaceChildren();
+  for (const order of filtered.slice(first, first + orderPageSize)) {
+    const row = document.createElement('tr');
+    const values = [
+      order.площадка, order.заказ_id, order.товар_id, String(order.количество),
+      orderStates[order.состояние] || 'Неизвестно', String(order.ревизия)
+    ];
+    for (const value of values) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    ordersBody.append(row);
+  }
+  orderPageLabel.textContent = `Страница ${orderPage} из ${pageCount}`;
+  orderPrevious.disabled = orderPage <= 1;
+  orderNext.disabled = orderPage >= pageCount;
+  const limitNote = orderLimitReached ? ' Поиск действует среди первых 100 загруженных снимков.' : '';
+  ordersStatus.textContent = filtered.length
+    ? `Найдено снимков: ${filtered.length}; страница ${orderPage} из ${pageCount}.${limitNote}`
+    : query ? `Совпадений по запросу нет.${limitNote}` : 'Заказы по заданным фильтрам не найдены.';
+}
+
 ordersButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
-  const params = new URLSearchParams({ limit: '50' });
+  const params = new URLSearchParams({ limit: '100' });
   const platform = document.querySelector('#фильтр-площадки-заказов').value.trim();
   const state = document.querySelector('#фильтр-состояния-заказов').value;
   if (platform) params.set('platform', platform);
@@ -325,39 +387,83 @@ ordersButton.addEventListener('click', async () => {
       cache: 'no-store'
     });
     if (!response.ok) {
+      orderRows = [];
+      orderLimitReached = false;
       ordersBody.replaceChildren();
+      orderPrevious.disabled = true;
+      orderNext.disabled = true;
+      orderPageLabel.textContent = 'Страница 1 из 1';
       ordersStatus.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Список заказов временно недоступен.';
       return;
     }
     const data = await response.json();
-    ordersBody.replaceChildren();
-    for (const order of data.заказы) {
-      const row = document.createElement('tr');
-      const values = [
-        order.площадка, order.заказ_id, order.товар_id, String(order.количество),
-        orderStates[order.состояние] || 'Неизвестно', String(order.ревизия)
-      ];
-      for (const value of values) {
-        const cell = document.createElement('td');
-        cell.textContent = value;
-        row.append(cell);
-      }
-      ordersBody.append(row);
-    }
-    ordersStatus.textContent = data.заказы.length
-      ? `Показано снимков: ${data.заказы.length}.`
-      : 'Заказы по заданным фильтрам не найдены.';
+    orderRows = data.заказы;
+    orderLimitReached = data.заказы.length === data.лимит;
+    orderPage = 1;
+    renderOrdersPage();
   } catch {
+    orderRows = [];
+    orderLimitReached = false;
     ordersBody.replaceChildren();
+    orderPrevious.disabled = true;
+    orderNext.disabled = true;
+    orderPageLabel.textContent = 'Страница 1 из 1';
     ordersStatus.textContent = 'Не удалось получить список заказов.';
   }
 });
 
+orderSearch.addEventListener('input', () => {
+  orderPage = 1;
+  renderOrdersPage();
+});
+
+orderPrevious.addEventListener('click', () => {
+  orderPage = Math.max(1, orderPage - 1);
+  renderOrdersPage();
+});
+
+orderNext.addEventListener('click', () => {
+  orderPage += 1;
+  renderOrdersPage();
+});
+
+function renderCatalogPage() {
+  const query = catalogSearch.value.trim().toLocaleLowerCase('ru');
+  const filtered = catalogRows.filter(product => [
+    product.товар_id, product.категория, product.название
+  ].join(' ').toLocaleLowerCase('ru').includes(query));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / catalogPageSize));
+  catalogPage = Math.min(catalogPage, pageCount);
+  const first = (catalogPage - 1) * catalogPageSize;
+  catalogBody.replaceChildren();
+  for (const product of filtered.slice(first, first + catalogPageSize)) {
+    const row = document.createElement('tr');
+    const values = [
+      product.товар_id, product.категория, product.название,
+      `${product.цена_продажи} ${product.валюта}`,
+      String(product.количество_каталога), product.способ_выдачи
+    ];
+    for (const value of values) {
+      const catalogCell = document.createElement('td');
+      catalogCell.textContent = value;
+      row.append(catalogCell);
+    }
+    catalogBody.append(row);
+  }
+  catalogPageLabel.textContent = `Страница ${catalogPage} из ${pageCount}`;
+  catalogPrevious.disabled = catalogPage <= 1;
+  catalogNext.disabled = catalogPage >= pageCount;
+  const limitNote = catalogLimitReached ? ' Поиск действует среди первых 100 загруженных товаров.' : '';
+  catalogStatus.textContent = filtered.length
+    ? `Найдено товаров: ${filtered.length}; страница ${catalogPage} из ${pageCount}.${limitNote}`
+    : query ? `Совпадений по запросу нет.${limitNote}` : 'Каталог пока пуст.';
+}
+
 catalogButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
-  const params = new URLSearchParams({ limit: '50' });
+  const params = new URLSearchParams({ limit: '100' });
   catalogStatus.textContent = 'Загружаю каталог…';
   try {
     const response = await fetch(`/api/catalog?${params}`, {
@@ -365,37 +471,46 @@ catalogButton.addEventListener('click', async () => {
       cache: 'no-store'
     });
     if (!response.ok) {
+      catalogRows = [];
+      catalogLimitReached = false;
       catalogBody.replaceChildren();
+      catalogPrevious.disabled = true;
+      catalogNext.disabled = true;
+      catalogPageLabel.textContent = 'Страница 1 из 1';
       catalogStatus.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Каталог временно недоступен.';
       return;
     }
     const data = await response.json();
-    catalogBody.replaceChildren();
-    for (const product of data.товары) {
-      const row = document.createElement('tr');
-      const values = [
-        product.товар_id, product.категория, product.название,
-        `${product.цена_продажи} ${product.валюта}`,
-        String(product.количество_каталога), product.способ_выдачи
-      ];
-      for (const value of values) {
-        const catalogCell = document.createElement('td');
-        catalogCell.textContent = value;
-        row.append(catalogCell);
-      }
-      catalogBody.append(row);
-    }
-    catalogStatus.textContent = data.обрезано
-      ? `Показаны первые ${data.товары.length} товаров; список ограничен.`
-      : data.товары.length
-        ? `Показано товаров: ${data.товары.length}.`
-        : 'Каталог пока пуст.';
+    catalogRows = data.товары;
+    catalogLimitReached = data.обрезано;
+    catalogPage = 1;
+    renderCatalogPage();
   } catch {
+    catalogRows = [];
+    catalogLimitReached = false;
     catalogBody.replaceChildren();
+    catalogPrevious.disabled = true;
+    catalogNext.disabled = true;
+    catalogPageLabel.textContent = 'Страница 1 из 1';
     catalogStatus.textContent = 'Не удалось получить каталог товаров.';
   }
+});
+
+catalogSearch.addEventListener('input', () => {
+  catalogPage = 1;
+  renderCatalogPage();
+});
+
+catalogPrevious.addEventListener('click', () => {
+  catalogPage = Math.max(1, catalogPage - 1);
+  renderCatalogPage();
+});
+
+catalogNext.addEventListener('click', () => {
+  catalogPage += 1;
+  renderCatalogPage();
 });
 
 inventoryButton.addEventListener('click', async () => {
