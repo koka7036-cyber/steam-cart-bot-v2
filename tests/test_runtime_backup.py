@@ -119,6 +119,76 @@ def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
     assert recovered.проверить_целостность().здорово is True
 
 
+def test_fake_shop_delivery_is_not_repeated_after_encrypted_backup_restore(tmp_path):
+    from tests.fakes.local_shop import (
+        ЛокальнаяВыдача,
+        ЛокальнаяПлощадка,
+        ЛокальныйМагазин,
+        СобытиеЗаказа,
+    )
+    from services.trading_core import ТорговоеСобытие, СостояниеВыдачи
+
+    runtime = tmp_path / "fake-shop-runtime"
+    runtime.mkdir()
+    database_path = runtime / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-set", ("opaque-fake-unit",))
+    order = Заказ(
+        "FakeMarket", "backup-replay-order", "steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "fake-order:backup-replay-order",
+    )
+    event = ТорговоеСобытие(
+        "FakeMarket", "fake-event:backup-replay-order", "paid",
+        "fake-idempotency:backup-replay-order", order.идентификатор,
+    )
+    paid = СобытиеЗаказа(event, order)
+    marketplace = ЛокальнаяПлощадка()
+    first_delivery = ЛокальнаяВыдача()
+    marketplace.добавить(paid)
+    shop = ЛокальныйМагазин(store, marketplace, first_delivery)
+
+    assert shop.обработать_следующее() == "delivered"
+    assert first_delivery.вызовы == 1
+    completed = store.получить_выдачу_заказа("FakeMarket", order.идентификатор)
+    assert completed.состояние is СостояниеВыдачи.ВЫПОЛНЕНА
+    assert store.свободные_единицы("steam-set") == ()
+
+    archive = tmp_path / "fake-shop.scbkp"
+    restored_dir = tmp_path / "fake-shop-restored"
+    backup.create_backup(runtime, archive, PASSPHRASE)
+    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 1
+    assert backup.restore_backup(archive, restored_dir, PASSPHRASE)["files"] == 1
+
+    recovered_store = SQLiteТорговоеХранилище(restored_dir / database_path.name)
+    recovered_attempt = recovered_store.получить_выдачу_заказа(
+        "FakeMarket", order.идентификатор,
+    )
+    assert recovered_attempt == completed
+    recovered_order = recovered_store.получить_заказ(
+        "FakeMarket", order.идентификатор,
+    )
+    assert recovered_order.состояние is СостояниеЗаказа.ВЫДАН
+    recovered_reservation = recovered_store.получить_резерв_заказа(
+        "FakeMarket", order.идентификатор,
+    )
+    assert recovered_reservation.состояние.value == "consumed"
+    assert recovered_store.свободные_единицы("steam-set") == ()
+    assert recovered_store.проверить_целостность().здорово is True
+
+    replay_marketplace = ЛокальнаяПлощадка()
+    replay_marketplace.повторить(paid)
+    replay_delivery = ЛокальнаяВыдача()
+    recovered_shop = ЛокальныйМагазин(
+        recovered_store, replay_marketplace, replay_delivery,
+    )
+
+    assert recovered_shop.обработать_следующее() == "повтор_игнорирован"
+    assert first_delivery.вызовы + replay_delivery.вызовы == 1
+    assert recovered_store.получить_выдачу_заказа(
+        "FakeMarket", order.идентификатор,
+    ) == completed
+
+
 def test_plugin_manager_state_survives_encrypted_backup_restore(tmp_path):
     from hashlib import sha256
 

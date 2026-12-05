@@ -1,3 +1,7 @@
+## 2026-12-06 — проверить restore fake-магазина без повторной выдачи
+
+Добавлен интеграционный тест, который создаёт encrypted backup после fake-выдачи, восстанавливает SQLite в новый каталог и повторяет сохранённое событие. Восстановленное ядро сохраняет завершённую попытку, consumed stock и идемпотентность; повтор не вызывает адаптер. Целевой профиль: **21 passed**; полный Python 3.12 набор: **2789 passed, 3 skipped**. Реальные данные и торговые операции не использовались.
+
 ## 2026-12-06 — добавить on-demand read-only ASF Inventory GET
 
 В `steam_asf.py` добавлен явно вызываемый ASF Inventory GET, который строит точный `/Api/Bot/{bot}/Inventory/753/6` из безопасного command endpoint и отдаёт JSON fixture parser-у. Query string, небезопасный HTTP, неправильный путь и redirect отвергаются; используется timeout и существующий Authentication header. Deployment manifest обновлятора включает parser. Targeted HTTP/parser/reader/updater профиль — **79 passed**, полная Python 3.12 регрессия — **2788 passed, 3 skipped**. Метод не подключён к runtime и не меняет склад/выдачу. HTTP проверяется только fake responses. Откат — удалить GET wrapper, запись parser в deployment manifest и связанные тесты/документацию.
