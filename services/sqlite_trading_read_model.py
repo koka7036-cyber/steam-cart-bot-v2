@@ -140,6 +140,7 @@ _ДЕЙСТВИЯ_АУДИТА = {
     "delivery_recovered_as_unknown": "Неопределённая выдача обнаружена при восстановлении",
 }
 _ДЕЙСТВИЯ_СКЛАДА = {
+    "inventory_units_added": "Товар добавлен на склад",
     "supplier_stock_received": "Поступление на склад",
     "reservation_created": "Товар зарезервирован",
     "reservation_released": "Резерв освобождён",
@@ -477,14 +478,17 @@ def прочитать_историю_операций_склада(
             columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(audit_log)").fetchall()
             }
-            required = {"audit_id", "action", "details_json", "created_at"}
+            required = {
+                "audit_id", "order_platform", "order_id", "action", "details_json", "created_at",
+            }
             if not required.issubset(columns):
                 raise ОшибкаЧтенияСводкиСклада("Схема аудита склада не подтверждена")
             actions = tuple(_ДЕЙСТВИЯ_СКЛАДА)
             placeholders = ",".join("?" for _ in actions)
             rows = connection.execute(
-                f"""SELECT action, details_json, created_at FROM audit_log
+                f"""SELECT order_platform, order_id, action, details_json, created_at FROM audit_log
                     WHERE action IN ({placeholders})
+                      AND (action != 'inventory_units_added' OR order_platform = 'inventory')
                     ORDER BY audit_id DESC LIMIT ?""",
                 (*actions, лимит),
             ).fetchall()
@@ -497,6 +501,8 @@ def прочитать_историю_операций_склада(
                 if not isinstance(details, dict):
                     details = {}
                 product_id = details.get("product_id")
+                if row["action"] == "inventory_units_added":
+                    product_id = row["order_id"]
                 if not isinstance(product_id, str):
                     product_id = None
                 quantity = details.get("quantity", details.get("unit_count"))

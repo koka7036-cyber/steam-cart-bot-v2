@@ -135,6 +135,19 @@ def test_warehouse_history_distinguishes_missing_and_empty_database(tmp_path):
     assert reader(path) == ()
 
 
+def test_warehouse_history_includes_direct_stock_additions_without_unit_ids(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("direct-sku", ("private-unit-id",))
+
+    rows = прочитать_историю_операций_склада(path)
+
+    assert [(row.действие, row.товар_id, row.количество) for row in rows] == [
+        ("Товар добавлен на склад", "direct-sku", 1),
+    ]
+    assert "private-unit-id" not in repr(rows)
+
+
 @pytest.mark.parametrize("limit", [0, -1, 51, True, "5"])
 def test_order_history_rejects_invalid_limit_before_opening_database(tmp_path, limit):
     with pytest.raises(ValueError, match="Лимит истории"):
