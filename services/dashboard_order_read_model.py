@@ -63,6 +63,37 @@ _PLAYEROK_TO_CORE_STATE = {
     "unknown": "manual_review",
 }
 _CORE_STATES = frozenset(item.value for item in СостояниеЗаказа)
+_ПРИЧИНА_НЕ_СОХРАНЕНА = "Причина ручной проверки в журнале не сохранена"
+_ПРИЧИНА_РАСХОЖДЕНИЯ_ЯДРА = "Состояния торгового ядра и журнала площадки расходятся"
+_ПРИЧИНА_КОЛИЧЕСТВО_НЕ_ПОДТВЕРЖДЕНО = "Количество заказа FunPay не подтверждено"
+_ПРИЧИНЫ_FUNPAY = {
+    "wrong_recipient": "Получатель Steam не совпадает с ожидаемым",
+    "recipient_unverified": "Получатель Steam не подтверждён",
+    "asset_count_mismatch": "Количество переданных активов не совпало с резервом",
+    "cache_reconcile_failed": "Не удалось согласовать склад после Steam-обмена",
+    "offer_result_persistence_failed": "Не удалось сохранить результат Steam-обмена",
+    "payment_terms_mismatch": "Условия повторного события FunPay расходятся с сохранённым заказом",
+    "missing_order_number": "В событии FunPay отсутствует стабильный номер заказа",
+    "unsupported_quantity": "Количество товара не поддерживается автоматической выдачей",
+    "funpay_lot_unverified": "Лот FunPay не подтверждён",
+}
+_ПРИЧИНЫ_PLAYEROK = frozenset({
+    "Конфликт ID товара или количества в заказе Playerok",
+    "На площадке зарегистрирована проблема сделки",
+    "Площадка сообщила об устранении проблемы; нужна ручная проверка",
+    "Статус сделки Playerok не подтверждён",
+    "Состояния площадки и выдачи конфликтуют",
+    "Товар или количество заказа Playerok не сопоставлены",
+})
+_БЕЗОПАСНЫЕ_ПРИЧИНЫ = frozenset({
+    _ПРИЧИНА_НЕ_СОХРАНЕНА, _ПРИЧИНА_РАСХОЖДЕНИЯ_ЯДРА,
+    _ПРИЧИНА_КОЛИЧЕСТВО_НЕ_ПОДТВЕРЖДЕНО,
+    *_ПРИЧИНЫ_FUNPAY.values(), *_ПРИЧИНЫ_PLAYEROK,
+})
+_FUNPAY_СОСТОЯНИЯ_ПРОВЕРКИ = frozenset({
+    "delivery_uncertain", "refund_review", "review", "retry_required",
+    "completion_review", "unknown",
+})
 
 
 @dataclass(frozen=True)
@@ -79,6 +110,7 @@ class ЗаписьСнимкаЗаказа:
     состояние_площадки: str | None = None
     состояние_выдачи: str | None = None
     обновлено: int | None = None
+    причина: str | None = None
 
     def __post_init__(self) -> None:
         for value in (self.площадка, self.заказ_id):
@@ -115,6 +147,11 @@ class ЗаписьСнимкаЗаказа:
             or self.обновлено <= 0
         ):
             raise ValueError("Время изменения заказа не подтверждено")
+        if self.причина is not None and (
+            not isinstance(self.причина, str)
+            or self.причина not in _БЕЗОПАСНЫЕ_ПРИЧИНЫ
+        ):
+            raise ValueError("Причина заказа не входит в безопасный список")
 
 
 def _safe_identifier(value: Any) -> bool:
@@ -200,6 +237,7 @@ def _funpay_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗаказ
         if not isinstance(status, str) or status not in _FUNPAY_STATES:
             status = "unknown"
         quantity = record.get("quantity")
+        quantity_cause = None
         if quantity is not None and (
             isinstance(quantity, bool)
             or not isinstance(quantity, int)
@@ -208,8 +246,16 @@ def _funpay_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗаказ
         ):
             quantity = None
             status = "review"
+            quantity_cause = _ПРИЧИНА_КОЛИЧЕСТВО_НЕ_ПОДТВЕРЖДЕНО
         elif quantity is not None and quantity > 100:
             status = "review"
+            quantity_cause = _ПРИЧИНЫ_FUNPAY["unsupported_quantity"]
+        reason_code = record.get("manual_review_reason")
+        cause = _ПРИЧИНЫ_FUNPAY.get(reason_code) if isinstance(reason_code, str) else None
+        if cause is None:
+            cause = quantity_cause
+        if cause is None and status in _FUNPAY_СОСТОЯНИЯ_ПРОВЕРКИ:
+            cause = _ПРИЧИНА_НЕ_СОХРАНЕНА
         rows.append(ЗаписьСнимкаЗаказа(
             площадка="FunPay",
             заказ_id=order_id,
@@ -220,6 +266,7 @@ def _funpay_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗаказ
             источник="funpay_ledger",
             состояние_выдачи=status,
             обновлено=_timestamp(record.get("updated_at")),
+            причина=cause,
         ))
     return tuple(rows)
 
@@ -244,12 +291,31 @@ def _playerok_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗака
             "problem": frozenset({"problem", "manual_review", "needs_review"}),
             "problem_resolved": frozenset({"manual_review", "needs_review"}),
         }
-        normalized_state = _PLAYEROK_TO_CORE_STATE[fulfillment_status]
-        if (
+        conflicting_states = (
             platform_status == "unknown"
             or fulfillment_status not in compatible_fulfillment[platform_status]
-        ):
+        )
+        normalized_state = _PLAYEROK_TO_CORE_STATE[fulfillment_status]
+        if conflicting_states:
             normalized_state = СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value
+        if conflicting_states:
+            cause = (
+                "Статус сделки Playerok не подтверждён"
+                if platform_status == "unknown"
+                else "Состояния площадки и выдачи конфликтуют"
+            )
+        elif record.get("mapping_conflict") is True:
+            cause = "Конфликт ID товара или количества в заказе Playerok"
+        elif platform_status == "problem" or fulfillment_status == "problem":
+            cause = "На площадке зарегистрирована проблема сделки"
+        elif platform_status == "problem_resolved" or fulfillment_status == "problem_resolved":
+            cause = "Площадка сообщила об устранении проблемы; нужна ручная проверка"
+        elif fulfillment_status == "needs_review":
+            cause = "Товар или количество заказа Playerok не сопоставлены"
+        elif fulfillment_status == "manual_review":
+            cause = _ПРИЧИНА_НЕ_СОХРАНЕНА
+        else:
+            cause = None
         rows.append(ЗаписьСнимкаЗаказа(
             площадка="Playerok",
             заказ_id=deal_id,
@@ -261,6 +327,7 @@ def _playerok_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗака
             состояние_площадки=platform_status,
             состояние_выдачи=fulfillment_status,
             обновлено=_timestamp(record.get("updated_at")),
+            причина=cause,
         ))
     return tuple(rows)
 
@@ -303,17 +370,23 @@ def собрать_заказы_панели(
             continue
         if previous.источник != "sqlite_core" or row.источник == "sqlite_core":
             raise ValueError("Источники заказов содержат повторный ID заказа")
+        state_conflicts = previous.состояние != row.состояние
         merged[identity] = replace(
             previous,
             состояние=(
                 previous.состояние
-                if previous.состояние == row.состояние
+                if not state_conflicts
                 else СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value
             ),
             источник=f"sqlite_core+{row.источник}",
             состояние_площадки=row.состояние_площадки,
             состояние_выдачи=row.состояние_выдачи,
             обновлено=row.обновлено,
+            причина=(
+                _ПРИЧИНА_РАСХОЖДЕНИЯ_ЯДРА
+                if state_conflicts
+                else row.причина or previous.причина
+            ),
         )
 
     rows = [

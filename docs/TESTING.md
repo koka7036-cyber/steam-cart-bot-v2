@@ -815,3 +815,12 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 - История проверяет точную пару площадка/ID и не выбирает `details_json`; тесты подтверждают отсутствие записи в SQLite и ограничение выдаваемых полей.
 - Безопасность прогона: демо данные синтетические; бот, ASF, внешние API, реальные продажи/выдачи и рабочая база не использовались.
 - GitHub Actions для SHA `4440df8f7b50319dd0101f62b53adfb175d6f826`: Python 3.11/3.12, Dashboard Chromium desktop/mobile, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review — **успешно**. [Python checks](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47545630043), [CodeQL](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47545630003), [Dependency Review](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47545630007).
+
+## Дополнение — причины проблемных заказов (2026-12-06)
+
+- Фокусный профиль `tests/test_dashboard_orders.py tests/test_dashboard_local.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py tests/test_web_dashboard_status.py`: **99 passed**.
+- После добавления браузерного снимка таблицы с пояснениями: `tests/test_dashboard_browser.py` — **5 passed**.
+- Полная регрессия после изменений Python/HTML: `py -3.12 -m pytest -q` — **2764 passed, 3 skipped**. Compileall, pyflakes и `git diff --check` прошли.
+- Проверено: только закрытые русские пояснения; сырой `wrong_recipient`, HTML/JS-текст и нестроковые значения не возвращаются. Неизвестные причины не выводятся.
+- Chromium артефакты: `C:\Users\Koka7\AppData\Local\Temp\steam-cart-dashboard-order-reasons-20261206\dashboard-desktop.png`, `dashboard-mobile.png`, `dashboard-orders-reasons.png`.
+- Внешние подключения, рабочие ledgers, bot/ASF и торговые операции не запускались. Новый CI будет запущен после push ветки.

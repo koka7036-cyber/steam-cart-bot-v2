@@ -180,3 +180,95 @@ def test_dashboard_marks_conflicting_playerok_states_for_manual_review(tmp_path)
     assert order.состояние == "manual_review"
     assert order.состояние_площадки == "confirmed"
     assert order.состояние_выдачи == "awaiting_trade_url"
+
+
+def test_dashboard_maps_funpay_review_reason_to_safe_russian_text(tmp_path):
+    funpay_path = tmp_path / "funpay_orders.json"
+    playerok_path = tmp_path / "playerok_orders.json"
+    _write_ledger(funpay_path, {"orders": {
+        "fp-order-FP1": {"funpay_order_number": "FP1", "status": "review",
+                   "manual_review_reason": "wrong_recipient"},
+        "fp-order-FP2": {"funpay_order_number": "FP2", "status": "review",
+                   "manual_review_reason": "<img src=x onerror=alert(1)>"},
+        "fp-order-FP3": {"funpay_order_number": "FP3", "status": "review",
+                   "manual_review_reason": ["wrong_recipient"]},
+        "fp-order-FP4": {"funpay_order_number": "FP4", "status": "awaiting_input",
+                   "quantity": 101},
+        "fp-order-FP5": {"funpay_order_number": "FP5", "status": "awaiting_input",
+                   "quantity": "many"},
+    }})
+    _write_ledger(playerok_path, {"orders": {}})
+
+    orders = {item.заказ_id: item for item in собрать_заказы_панели(
+        (), funpay_path, playerok_path, лимит=10,
+    )}
+
+    assert orders["FP1"].причина == "Получатель Steam не совпадает с ожидаемым"
+    assert orders["FP2"].причина == "Причина ручной проверки в журнале не сохранена"
+    assert orders["FP3"].причина == "Причина ручной проверки в журнале не сохранена"
+    assert orders["FP4"].причина == "Количество товара не поддерживается автоматической выдачей"
+    assert orders["FP5"].причина == "Количество заказа FunPay не подтверждено"
+    assert "onerror" not in repr(orders)
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        (
+            {"platform_status": "pending", "fulfillment_status": "needs_review",
+             "sets": 5, "mapping_conflict": True},
+            "Конфликт ID товара или количества в заказе Playerok",
+        ),
+        (
+            {"platform_status": "problem", "fulfillment_status": "problem", "sets": 1},
+            "На площадке зарегистрирована проблема сделки",
+        ),
+        (
+            {"platform_status": "confirmed", "fulfillment_status": "awaiting_trade_url", "sets": 1},
+            "Состояния площадки и выдачи конфликтуют",
+        ),
+    ],
+)
+def test_dashboard_explains_playerok_review_from_allowlisted_state(record, expected, tmp_path):
+    funpay_path = tmp_path / "funpay_orders.json"
+    playerok_path = tmp_path / "playerok_orders.json"
+    _write_ledger(funpay_path, {"orders": {}})
+    _write_ledger(playerok_path, {"orders": {
+        "deal-reason": {"deal_id": "deal-reason", "updated_at": 200, **record},
+    }})
+
+    (order,) = собрать_заказы_панели((), funpay_path, playerok_path, лимит=10)
+
+    assert order.причина == expected
+
+
+def test_dashboard_reports_reason_when_core_and_marketplace_statuses_conflict(tmp_path):
+    funpay_path = tmp_path / "funpay_orders.json"
+    playerok_path = tmp_path / "playerok_orders.json"
+    _write_ledger(funpay_path, {"orders": {}})
+    _write_ledger(playerok_path, {"orders": {
+        "deal-conflict": {
+            "deal_id": "deal-conflict", "platform_status": "problem",
+            "fulfillment_status": "problem",
+        },
+    }})
+    core = ЗаписьСнимкаЗаказа(
+        "Playerok", "deal-conflict", "steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН.value, 1,
+    )
+
+    (order,) = собрать_заказы_панели(
+        (core,), funpay_path, playerok_path, лимит=10,
+    )
+
+    assert order.состояние == "manual_review"
+    assert order.причина == "Состояния торгового ядра и журнала площадки расходятся"
+
+
+@pytest.mark.parametrize("reason", ["<img src=x onerror=alert(1)>", ["wrong_recipient"]])
+def test_dashboard_reason_dto_rejects_untrusted_free_text(reason):
+    with pytest.raises(ValueError, match="безопасный список"):
+        ЗаписьСнимкаЗаказа(
+            "FunPay", "FP123", None, 1, "manual_review", None,
+            источник="funpay_ledger", причина=reason,
+        )

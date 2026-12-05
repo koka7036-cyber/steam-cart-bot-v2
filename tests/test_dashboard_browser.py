@@ -70,15 +70,28 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
                 "Статусы площадки и выдачи"
             )
+            expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
+                "Причина / пояснение"
+            )
+            expect(page.locator("#строки-заказов tr").first).to_contain_text(
+                "Получатель Steam не подтверждён"
+            )
+            page.locator("#поиск-заказов").fill("Получатель Steam")
+            expect(page.locator("#строки-заказов tr")).to_have_count(1)
+            page.locator("#поиск-заказов").fill("")
             page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
             expect(page.locator(".строка-истории-заказа")).to_contain_text(
-                "Заказ принят торговым ядром"
+                "Результат выдачи не подтверждён"
             )
             page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
             expect(page.locator(".строка-истории-заказа")).to_have_count(0)
-            page.locator("#раздел-заказы + div .таблица-прокрутка").evaluate(
-                "element => { element.scrollLeft = 0; document.activeElement?.blur(); }"
+            orders_scroller = page.locator("#раздел-заказы + div .таблица-прокрутка")
+            orders_scroller.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
+            expect(page.locator("#строки-заказов tr").first.locator("td").nth(6)).to_have_text(
+                "Получатель Steam не подтверждён"
             )
+            orders_scroller.screenshot(path=str(screenshot_dir / "dashboard-orders-reasons.png"))
+            orders_scroller.evaluate("element => { element.scrollLeft = 0; document.activeElement?.blur(); }")
             page.locator("#строки-каталога tr").first.wait_for()
             page.locator("#строки-остатков-склада tr").first.wait_for()
             page.locator("#строки-финансов tr").first.wait_for()

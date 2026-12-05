@@ -104,6 +104,7 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
         "orders": {"fp-order-FP123": {
             "key": "fp-order-FP123", "funpay_order_number": "FP123",
             "status": "delivery_uncertain", "quantity": 1,
+            "manual_review_reason": "wrong_recipient",
             "buyer": "private-buyer", "node_id": "private-chat",
             "reservation": {"asset_ids": ["private-asset"]},
         }}
@@ -167,8 +168,12 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
         thread.join(timeout=2)
 
     orders = {item["заказ_id"]: item for item in payload["заказы"]}
+    body = json.dumps(payload, ensure_ascii=False)
     assert set(orders) == {"FP123", "deal-456"}
     assert orders["FP123"]["состояние"] == "delivery_uncertain"
+    assert orders["FP123"]["причина"] == "Получатель Steam не совпадает с ожидаемым"
+    assert "wrong_recipient" not in body
+    assert "Получатель Steam не совпадает с ожидаемым" in body
     assert orders["FP123"]["товар_id"] is None
     assert orders["deal-456"]["состояние_площадки"] == "sent"
     assert orders["deal-456"]["состояние_выдачи"] == "sent"
@@ -176,7 +181,6 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
     assert orders["deal-456"]["состояние"] == "manual_review"
     assert orders["deal-456"]["товар_id"] == "STEAM-SET"
     assert orders["deal-456"]["количество"] == 5
-    body = json.dumps(payload, ensure_ascii=False)
     for private_value in (
         "private-buyer", "private-chat", "private-asset", "private-listing",
         "private title", "steamcommunity.com",

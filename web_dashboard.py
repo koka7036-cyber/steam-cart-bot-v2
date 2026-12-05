@@ -310,7 +310,7 @@ _HTML = """<!doctype html>
       <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
       <div class="таблица-прокрутка">
         <table>
-          <thead><tr><th>Источник и площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Статусы площадки и выдачи</th><th>История</th></tr></thead>
+          <thead><tr><th>Источник и площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Статусы площадки и выдачи</th><th>Причина / пояснение</th><th>История</th></tr></thead>
           <tbody id="строки-заказов"></tbody>
         </table>
       </div>
@@ -605,7 +605,7 @@ function renderOrdersPage() {
     orderSources[order.источник] || '', order.площадка, order.заказ_id, order.товар_id,
     orderStates[order.состояние] || order.состояние,
     platformOrderStates[order.состояние_площадки] || '',
-    fulfillmentOrderStates[order.состояние_выдачи] || ''
+    fulfillmentOrderStates[order.состояние_выдачи] || '', order.причина || ''
   ].join(' ').toLocaleLowerCase('ru').includes(query));
   const pageCount = Math.max(1, Math.ceil(filtered.length / orderPageSize));
   orderPage = Math.min(orderPage, pageCount);
@@ -617,7 +617,9 @@ function renderOrdersPage() {
       `${orderSources[order.источник] || 'источник не подтверждён'} · ${order.площадка}`,
       order.заказ_id, order.товар_id || 'Не сопоставлен', renderCount(order.количество),
       orderStates[order.состояние] || 'Неизвестно',
-      `Площадка: ${platformOrderStates[order.состояние_площадки] || '—'} · Выдача: ${fulfillmentOrderStates[order.состояние_выдачи] || '—'}`
+      `Площадка: ${platformOrderStates[order.состояние_площадки] || '—'} · Выдача: ${fulfillmentOrderStates[order.состояние_выдачи] || '—'}`,
+      order.причина || (order.состояние === 'manual_review' || order.состояние === 'delivery_uncertain'
+        ? 'Причина ручной проверки в журнале не сохранена' : '—')
     ];
     for (const value of values) {
       const cell = document.createElement('td');
@@ -640,7 +642,7 @@ function renderOrdersPage() {
       const detailRow = document.createElement('tr');
       detailRow.className = 'строка-истории-заказа';
       const detailCell = document.createElement('td');
-      detailCell.colSpan = 7;
+      detailCell.colSpan = 8;
       const content = document.createElement('div');
       content.textContent = 'Загружаю историю операций…';
       detailCell.append(content);
@@ -1854,6 +1856,7 @@ def создать_сервер(
                                 "состояние_площадки": item.состояние_площадки,
                                 "состояние_выдачи": item.состояние_выдачи,
                                 "обновлено": item.обновлено,
+                                "причина": item.причина,
                             }
                             for item in orders
                         ],
