@@ -43,7 +43,8 @@
 - [x] Добавить browser fixture с отсутствующим Playerok/сводками и недоверенной подробностью; проверить неизвестное состояние и отсутствие вставленного HTML.
 - [x] Прогнать `py -3.12 -m pytest -q tests/test_dashboard_browser.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py` (**80 passed**) и `git diff --check`.
 - [x] Создать Desktop/Mobile скриншоты, просмотреть их, документировать результат и проверить diff.
-- [ ] Commit, push, Draft PR против `main`, проверить обязательные Actions; объединить только после зелёных проверок.
+- [x] Commit `a141781`, push, Draft PR #355; проверки Python 3.11/3.12, PowerShell, Playerok SDK, Chromium, CodeQL и Dependency Review прошли.
+- [x] PR #355 объединён в `main` коммитом `e67a283`; post-merge Python checks `47504492810` и CodeQL `47504492771` прошли.
 
 ## Самопроверка плана
 
