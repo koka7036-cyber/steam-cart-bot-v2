@@ -180,6 +180,15 @@ _HTML = """<!doctype html>
     li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 13px 0; border-bottom: 1px solid var(--граница); }
     li small { flex-basis: 100%; color: var(--текст-вторичный); }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
+    .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: #101a2b; }
+    .финансовая-диаграмма svg { display: block; width: 100%; min-width: 680px; height: auto; }
+    .финансовая-диаграмма text { fill: #d7e0ee; font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
+    .финансовая-диаграмма .ось-прибыли { stroke: #8b9bb3; stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .финансовая-диаграмма .полоса-фона { fill: #202d42; }
+    .финансовая-диаграмма .положительная-прибыль { fill: #58c987; }
+    .финансовая-диаграмма .отрицательная-прибыль { fill: #ff7777; }
+    .финансовая-диаграмма .нулевая-прибыль { fill: #91a1b8; }
+    .финансовая-диаграмма .значение-прибыли { font-weight: 650; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     th, td { padding: 12px 14px; border-bottom: 1px solid var(--граница); white-space: nowrap; }
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
@@ -351,6 +360,9 @@ _HTML = """<!doctype html>
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
       <button id="загрузить-финансы" type="button">Загрузить отчёт</button>
       <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
+      <h3>Чистая прибыль по площадкам</h3>
+      <p id="статус-диаграммы" role="status" aria-live="polite">Диаграмма появится после загрузки отчёта.</p>
+      <div id="финансовая-диаграмма" class="финансовая-диаграмма"></div>
       <div class="таблица-прокрутка">
         <table>
           <thead><tr><th>Показатель</th><th>Значение</th></tr></thead>
@@ -824,6 +836,8 @@ pricingButton.addEventListener('click', async () => {
 const financeButton = document.querySelector('#загрузить-финансы');
 const financeStatus = document.querySelector('#статус-финансов');
 const financeSummary = document.querySelector('#строки-финансов');
+const financeChart = document.querySelector('#финансовая-диаграмма');
+const financeChartStatus = document.querySelector('#статус-диаграммы');
 const financeGroups = {
   товары: {
     body: document.querySelector('#финансы-товары'),
@@ -913,6 +927,8 @@ for (const [dimension, group] of Object.entries(financeGroups)) {
 let financeCurrency = '';
 const clearFinance = () => {
   financeSummary.replaceChildren();
+  financeChart.replaceChildren();
+  financeChartStatus.textContent = 'Диаграмма появится после загрузки отчёта.';
   financeGroupsTruncated = false;
   financeCurrency = '';
   for (const group of Object.values(financeGroups)) {
@@ -926,6 +942,104 @@ const clearFinance = () => {
     group.next.disabled = true;
   }
 };
+
+function renderFinanceProfitChart(platforms, currency) {
+  financeChart.replaceChildren();
+  if (!Array.isArray(platforms) || platforms.length === 0) {
+    financeChartStatus.textContent = 'Нет подтверждённых площадок для диаграммы.';
+    return;
+  }
+
+  const rows = platforms.slice(0, 10).map(item => ({
+    name: String(item.название ?? ''),
+    rawProfit: String(item.прибыль ?? ''),
+    profit: Number(item.прибыль)
+  }));
+  if (rows.some(row => !Number.isFinite(row.profit))) {
+    financeChartStatus.textContent = 'Диаграмма недоступна: числовые значения выходят за допустимый диапазон.';
+    return;
+  }
+
+  const minimum = Math.min(0, ...rows.map(row => row.profit));
+  const maximum = Math.max(0, ...rows.map(row => row.profit));
+  const span = maximum - minimum;
+  if (!Number.isFinite(span)) {
+    financeChartStatus.textContent = 'Диаграмма недоступна: числовые значения выходят за допустимый диапазон.';
+    return;
+  }
+
+  const svgNamespace = 'http://www.w3.org/2000/svg';
+  const createSvgElement = name => document.createElementNS(svgNamespace, name);
+  const svg = createSvgElement('svg');
+  const rowHeight = 42;
+  const chartWidth = 820;
+  const plotLeft = 252;
+  const plotWidth = 360;
+  const valueLeft = 628;
+  const chartHeight = 20 + rows.length * rowHeight;
+  const safeSpan = span || 1;
+  const zeroX = plotLeft + (-minimum / safeSpan) * plotWidth;
+  svg.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Чистая прибыль по площадкам');
+
+  const axis = createSvgElement('line');
+  axis.setAttribute('class', 'ось-прибыли');
+  axis.setAttribute('x1', String(zeroX));
+  axis.setAttribute('x2', String(zeroX));
+  axis.setAttribute('y1', '8');
+  axis.setAttribute('y2', String(chartHeight - 8));
+  svg.append(axis);
+
+  rows.forEach((row, index) => {
+    const y = 12 + index * rowHeight;
+    const group = createSvgElement('g');
+    group.setAttribute('role', 'listitem');
+    group.setAttribute('aria-label', `${row.name}: ${row.rawProfit} ${currency}`);
+
+    const label = createSvgElement('text');
+    label.setAttribute('x', '8');
+    label.setAttribute('y', String(y + 17));
+    label.textContent = row.name.length > 30 ? `${row.name.slice(0, 29)}…` : row.name;
+    const labelTitle = createSvgElement('title');
+    labelTitle.textContent = row.name;
+    label.append(labelTitle);
+
+    const track = createSvgElement('rect');
+    track.setAttribute('class', 'полоса-фона');
+    track.setAttribute('x', String(plotLeft));
+    track.setAttribute('y', String(y + 2));
+    track.setAttribute('width', String(plotWidth));
+    track.setAttribute('height', '16');
+    track.setAttribute('rx', '4');
+
+    const bar = createSvgElement('rect');
+    const barWidth = row.profit === 0 ? 2 : Math.max(2, Math.abs(row.profit / safeSpan) * plotWidth);
+    const profitClass = row.profit > 0
+      ? 'положительная-прибыль'
+      : row.profit < 0 ? 'отрицательная-прибыль' : 'нулевая-прибыль';
+    bar.setAttribute('class', `столбец-прибыли ${profitClass}`);
+    bar.setAttribute('x', String(row.profit < 0 ? zeroX - barWidth : zeroX));
+    bar.setAttribute('y', String(y + 2));
+    bar.setAttribute('width', String(barWidth));
+    bar.setAttribute('height', '16');
+    bar.setAttribute('rx', '4');
+
+    const amount = createSvgElement('text');
+    amount.setAttribute('class', 'значение-прибыли');
+    amount.setAttribute('x', String(valueLeft));
+    amount.setAttribute('y', String(y + 17));
+    amount.textContent = `${row.rawProfit} ${currency}`;
+
+    group.append(label, track, bar, amount);
+    svg.append(group);
+  });
+  financeChart.append(svg);
+  financeChartStatus.textContent = platforms.length > rows.length
+    ? `Показаны первые ${rows.length} из ${platforms.length} площадок.`
+    : `Показано площадок: ${rows.length}.`;
+}
+
 financeButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   financeStatus.textContent = 'Загружаю финансовый отчёт…';
@@ -944,6 +1058,7 @@ financeButton.addEventListener('click', async () => {
     const data = await response.json();
     if (data.статус === 'пусто') {
       financeStatus.textContent = 'Нет подтверждённых финансовых записей.';
+      renderFinanceProfitChart([], '');
       return;
     }
     if (data.статус !== 'готово') {
@@ -971,6 +1086,7 @@ financeButton.addEventListener('click', async () => {
       financeSummary.append(row);
     }
     renderFinanceGroups(data.группы, data.валюта, data.группы_обрезаны);
+    renderFinanceProfitChart(data.группы.площадки, data.валюта);
     financeStatus.textContent = data.группы_обрезаны
       ? 'Отчёт загружен; некоторые группировки ограничены первыми 100 строками.'
       : 'Отчёт загружен. Цены и финансовые записи не изменялись.';
