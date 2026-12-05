@@ -6,7 +6,7 @@
 - [x] Ограничить диаграмму 10 площадками и безопасно скрывать её при числах вне диапазона; мобильный контейнер прокручивается без переполнения страницы.
 - [x] `tests/test_dashboard_browser.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py`: **79 passed**; браузерные Desktop/Mobile снимки визуально проверены.
 - [x] Draft PR #353: Python 3.11/3.12, PowerShell, Playerok SDK smoke, Chromium browser, CodeQL и Dependency Review прошли (workflow runs `47501377933`, `47501377908`, `47501378027`).
-- [ ] Финальная проверка PR и интеграция в `main` ожидаются.
+- [x] PR #353 объединён в `main` коммитом `a4516f2a534f9183a8ca4d4f77dc6df4ae0b583c`; post-merge Python checks `47502098266` и CodeQL `47502098277` прошли.
 
 ## 2026-12-05 — поиск и страницы финансовых групп
 
