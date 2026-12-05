@@ -20,6 +20,7 @@ from plugin_registry import (
 
 
 МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА = 10 * 1024 * 1024
+МАКСИМАЛЬНЫЙ_РАЗМЕР_АУДИТА = 1000
 ВЕРСИЯ_СХЕМЫ = 1
 
 
@@ -137,6 +138,11 @@ class МенеджерМодулей:
             "INSERT INTO plugin_audit(plugin_name,action,actor_id,version,result,created_at) "
             "VALUES(?,?,?,?,?,?)",
             (name, action, actor, version, "успех", float(self._clock())),
+        )
+        db.execute(
+            "DELETE FROM plugin_audit WHERE id < ("
+            "SELECT id FROM plugin_audit ORDER BY id DESC LIMIT 1 OFFSET ?)",
+            (МАКСИМАЛЬНЫЙ_РАЗМЕР_АУДИТА - 1,),
         )
 
     def _validate_package(self, item: МанифестМодуля, package: bytes) -> None:

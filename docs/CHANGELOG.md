@@ -1,3 +1,14 @@
+## 2026-12-04 — ограничить журнал Plugin SDK
+
+Транзакционный plugin manager оставляет последние 1000 записей аудита; при новой операции старейшая строка удаляется в той же транзакции. До изменения новая регрессия показывала 1002 строки после 1001 перехода и установки; после фикса focused профиль `tests/test_plugin_manager.py` — **14 passed**. Полный `py -3.12 -m pytest -q` — **2681 passed, 3 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub CI для PR запускается после push. Старые записи сверх лимита намеренно не сохраняются; runtime и выполнение плагинов не менялись.
+## 2026-12-04 — защитить интеграционную ветку проверками GitHub
+
+Для `codex/publish-local-changes-2026-11-30` включены обязательный PR, актуальность базовой ветки, шесть реально работающих CI проверок, запрет force push/удаления и применение правил к администраторам; обязательные одобрения остаются равны нулю. Настройка подтверждена GitHub API. На merge SHA `9d62c22eaed065b85303100915df2c9c4e97afc6` Python checks, CodeQL и Dependency Review прошли; PR-triggered дубли Python/CodeQL пропущены настройкой CI. `main`, runtime и рабочие данные не менялись.
+
+## 2026-12-04 — зафиксировать CI Azure Key Vault после интеграции
+
+Проверены результаты PR #314 и точного merge SHA `9fb53d62ab65e7237440e08d10345738d5259a82`: PR Python 3.11/3.12, PowerShell, Playerok SDK smoke и CodeQL прошли; Dependency Review run [47286403339](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403339) прошёл до слияния. На integration SHA Python checks run [47286897226](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897226) и CodeQL run [47286897174](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897174) прошли. Dependency Review workflow настроен только на `pull_request`, поэтому post-merge запуска для него нет. Это документальная правка: Azure, бот, реальные ключи и runtime не запускались.
+
 ## 2026-12-04 — read-only ключи Supplier Vault из Azure Key Vault
 
 Добавлен opt-in источник на Azure Managed Identity; текущий Windows Credential Manager остаётся источником по умолчанию. Loader читает только конкретные именованные secrets, проверяет все перечисленные версии ключей и отказывает при отсутствующей версии, некорректном Base64/длине или ошибке Azure. URL ограничен публичным `*.vault.azure.net`; SDK optional и закреплён отдельным lock-файлом. Бот и импорт vault не подключены к фабрике, Azure-запросы и реальные ключи не использовались. Локально: полный набор Python 3.12 — 2660 passed, 2 skipped; `pip-audit` для основного, Windows runtime и Azure lock-файлов — без известных уязвимостей; `git diff --check` пройден. CI, CodeQL, Dependency Review и post-merge проверки ожидают Draft PR. Откат — revert PR/коммита; Azure, бот и runtime не запускались.
@@ -377,6 +388,12 @@
 - Откат: остановить приложение, восстановить согласованную резервную копию БД до v10 и предыдущую версию кода. Следующий шаг — проверить GitHub Actions после публикации.
 
 # История изменений
+
+## 2026-12-04 — запускать ASF только вручную
+
+- `start.bat` больше не ищет, не запрашивает путь и не запускает ASF. Бот запускается отдельно; ASF владелец запускает вручную только когда он нужен. В документации закреплено требование .NET 11.0 для общей сборки ASF V7 и необходимость проверить, не включает ли runtime загруженная OS-specific сборка.
+- RED: две регрессии launcher падали на автоматическом запуске ASF; после изменения связанные наборы `tests/test_win_autostart.py` и `tests/test_telegram_update_handoff.py` — **63 passed**; `git diff --check` прошёл.
+- Бот, ASF, updater и рабочие данные не запускались и не менялись. Откат — вернуть удалённый блок поиска/запуска ASF в `start.bat` и прежние формулировки документации.
 
 ## 2026-12-03 — аудит legacy поставок без раскрытия данных
 
@@ -875,6 +892,45 @@ Fake-магазин принимает опциональный callback точ�
 ## 2026-12-04 — безопасно диагностировать сбой Playerok inbox
 
 Consumer продолжает откладывать событие при сбое загрузки или проекции и обрабатывать остальные события пакета. В журнал попадает только тип исключения; сообщение и ID сделки не раскрываются. Профиль: 152 passed; полная Python 3.12 регрессия: 2578 passed, 2 skipped. PR #296 squash-слит в integration (b469fb7); после слияния Python checks 47245192471, CodeQL 47245192428 и Dependency Review 47245199701 прошли. Live Playerok и реальные сделки не запускались; main не менялась.
+
+## 2026-12-04 — проверять ID в начальной сверке Playerok
+
+Начальная read-only сверка теперь применяет строгую проверку ID сделки, товара и чата до публикации `INITIAL_SYNC`, согласованную с durable callback: отклоняются управляющие символы, C1 и Unicode-разделители, непарные surrogate, внешние пробелы, URL/секретный фрагмент, чрезмерная длина и неподдерживаемый тип. Семь ID сделки были воспроизведены до исправления; добавлено ещё 6 сценариев item/chat. Playerok monitor/orders/event adapter/spool — **147 passed**, полный Python 3.12 набор на исходном PR — **2677 passed, 3 skipped**. После обновления ветки и добавления защиты перезапуска worker целевой профиль — **165 passed**. PR #317 squash-слит только в integration (`3e3bbf6414b6af4f5ec048adcad2bca2da0980b6`); CI на head `bf6bf007d1fc3eb072acc98df7eb487b0d9e264e`: Python checks [47307524307](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47307524307), CodeQL [47307524429](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47307524429), Dependency Review [47307524409](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47307524409) прошли. На merge SHA Python checks [47308032784](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47308032784), CodeQL [47308032790](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47308032790) и Dependency Review [47308040440](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47308040440) также прошли. Все сценарии используют fake SDK; площадка, бот, Steam/ASF, рабочие данные и выдача не запускались. `main` не менялась. Откат — revert проверки ID и тестов.
+## 2026-12-04 — корректно сообщать о перезапуске Playerok worker
+
+Запуск больше не сообщает успех, если старый inbox worker ещё жив, но уже получил сигнал остановки; второй параллельный поток не создаётся. До исправления регрессионный тест воспроизводился как **1 failed**; после исправления профиль `tests/test_playerok_inbox_worker.py` — **18 passed**, `git diff --check` прошёл. Полная Python 3.12 регрессия — **2660 passed, 3 skipped**. Изменение проверяет только синтетический поток и не запускает бота или площадку. Риск: вызывающий код должен повторить запуск после завершения старого потока. Откат — убрать проверку stop-события и регрессионный тест.
+
+## 2026-12-04 — fail-closed при конфликтующих описаниях Steam
+
+Пагинатор Steam теперь отклоняет разные payload описания для одного ключа `classid_instanceid`; одинаковое описание на соседних страницах по-прежнему принимается. Ранее поздняя страница молча перезаписывала описание, которое затем использовалось для классификации активов этого класса. Целевой `tests/test_steam_inventory.py` — **35 passed**; связанный Steam профиль — **78 passed**. PR #37 объединён только в integration коммитом `9d62c22eaed065b85303100915df2c9c4e97afc6`; post-merge Python checks [47312397222](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397222), CodeQL [47312397210](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312397210) и Dependency Review [47312409363](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47312409363) прошли. Использованы синтетические страницы: реальные Steam-сессии, API, runtime cache, Trade Offers и выдача не запускались; `main` не менялась.
+## 2026-12-04 — сверять получателя Steam до POST
+
+Профильный транспорт теперь до POST проверяет, что `partner` формы содержит допустимый SteamID64, а единственный HTTPS Referer ведёт на `steamcommunity.com/tradeoffer/new/` и указывает соответствующий account ID. Несовпадение или неоднозначная ссылка блокируются без вызова транспорта; проверка подтверждает согласованность полей, но сама по себе не подтверждает личность покупателя. Fake-профиль: **60 passed**; полный `py -3.12 -m pytest -q`: **2688 passed, 3 skipped** за 140,67 с; `compileall`, целевой `pyflakes` и `git diff --check` прошли. На кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) прошли. Реальные Steam-запросы и передачи не выполнялись. Откат — вернуть транспорт, тесты и синтетический пример fake-магазина к предыдущему состоянию.
+## 2026-12-04 — сверять токен Steam с Referer до POST
+
+Профильный транспорт дополнительно проверяет, что `trade_offer_access_token` в JSON формы совпадает с единственным `token` в Referer; отсутствующий, некорректный или противоречивый параметр блокирует POST. Тест профиля теперь передаёт валидные синтетические данные и действительно проверяет отказ при отсутствии проверенной сессии. Профиль Steam transport/adapter/fake shop — **64 passed**; полный набор Python 3.12 — **2692 passed, 3 skipped** за 136,03 с; compileall, целевой pyflakes и `git diff --check` прошли. Использованы только fake вызовы; реальные Steam-запросы и передачи не выполнялись.
+## 2026-12-04 — запретить автоматические перенаправления Steam POST
+
+Профильный транспорт передаёт `allow_redirects=False`, чтобы один вызов не скрывал переход на дополнительный URL; неопределённый ответ по-прежнему не повторяется. RED/GREEN проверено fake HTTP callable. Связанный профиль — **64 passed**; полный набор Python 3.12 — **2692 passed, 3 skipped** за 136,15 с. Реальные Steam-запросы и передачи не выполнялись.
+
+## 2026-12-04 — запретить перенаправления в runtime Steam POST
+
+Фактический runtime `SteamTradeTransport` также передаёт `allow_redirects=False`. Ответы HTTP 301/302/303/307/308 больше не могут считаться успешной выдачей только по `tradeofferid`; классификатор возвращает `unknown`, без автоматического повтора. RED/GREEN проверено на fake HTTP callable и синтетических ответах: транспорт/ответ/профильный адаптер — **41 passed**, полный Python 3.12 набор — **2697 passed, 3 skipped**. Compileall, целевой pyflakes и `git diff --check` прошли. Steam, бот, ASF и реальные передачи не запускались.
+
+## 2026-12-04 — отклонять неоднозначные Steam Trade URL
+
+`extract_steam_trade_url()` теперь требует ровно один непустой `partner` и `token`, включая явный учёт пустых повторов. Иначе runtime брал первое значение, но сохранял исходный URL с конфликтующими параметрами в Referer. Четыре из пяти новых вариантов до исправления принимались; явный `:443` уже отклонялся extractor-ом. Целевой профиль — **10 passed**, полный Python 3.12 набор — **2702 passed, 3 skipped** за 136,72 с; `git diff --check` прошёл. Реальные внешние операции не запускались.
+
+## 2026-12-04 — определить активный плагин, на котором падает ASF
+
+Сверка исправила прежний вывод: путь из `InitCore() ... in [...]` — каталог данных BotForge, тогда как программа находится в `%LOCALAPPDATA%\Programs\appwin\resources\asf`. В активном `plugins` ASFEnhance.dll — **2.3.15.2**, совпадает со сборкой, названной последней ошибкой ASF V7.0.1.0; версия 3.0.0.4 есть только в резервной копии и официально заявлена для ASF 7.0.0.x. Найдены также активные ASFFreeGames 1.9.0.0 и ASFAchievementManager 1.1.0.0, совместимость которых с 7.0.1.0 не подтверждена.
+
+Изолированная копия без bot/account-конфигов не дошла до `InitPlugins` за 30 секунд и остановилась на глобальной базе; это не подтверждает совместимость/несовместимость плагинов. Тестовые процессы остановлены, установленная ASF не менялась. `git diff --check` выполнен. На PR #325 для head `57c246f1bdc0195afe51e822ad5a24ad7f5fed31` прошли Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review (runs `47355134166`, `47355134156`, `47355134188`, `145118116500`).
+
+## 2026-12-04 — подтвердить целевую версию ASFEnhance
+
+Официальная таблица ASFEnhance указывает для 2.3.15.2 целевую ASF 6.3.0.2 и адаптацию под .NET 10; активный ASF 7.0.1.0/.NET 11 не соответствует этой матрице. Поэтому `ASFEnhance` является вероятной причиной `ReflectionTypeLoadException` при `InitPlugins`, хотя изолированный запуск не дошёл до загрузки плагина. ASFEnhance 3.0.0.4 заявлен для ASF 7.0.0.x, а совместимость с 7.0.1.0 не подтверждена. Установленный DLL не заменяли. Источники: [официальная таблица ASFEnhance](https://github.com/chr233/ASFEnhance/blob/master/README.md), [релиз 3.0.0.4](https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.4).
+
 ## 2026-12-04 — сквозная fake-проверка восстановления Supplier Vault
 
 Проверка keyring backup и SQLite snapshot ранее была разнесена по отдельным тестам. Добавлен полный синтетический сценарий: два материала шифруются разными исторической и текущей версиями; keyring архивируется, восстанавливается через fake Credential Manager и загружается тем же loader; восстановленная копия SQLite проходит AEAD/HMAC и `integrity_check`. Целевой профиль: `tests/test_supplier_vault_backup_verify.py` — **7 passed**. Тест не обращается к системному Credential Manager, реальным секретам, Azure, поставщику или runtime. Откат — удалить новый сценарий и уточнения документации.

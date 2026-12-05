@@ -36,7 +36,13 @@ def test_transport_sends_one_offer_request_to_the_fixed_endpoint():
     assert result is response
     assert calls == [(
         ("https://steamcommunity.com/tradeoffer/new/send",),
-        {"data": data, "cookies": cookies, "headers": headers, "timeout": 20},
+        {
+            "data": data,
+            "cookies": cookies,
+            "headers": headers,
+            "timeout": 20,
+            "allow_redirects": False,
+        },
     )]
 
 

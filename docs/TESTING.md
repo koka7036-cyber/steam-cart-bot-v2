@@ -1,4 +1,12 @@
 
+## Парсер Steam Trade URL
+
+```powershell
+py -3.12 -m pytest -q tests/test_funpay_orders.py -k extract_steam_trade_url
+```
+
+Проверяются извлечение одной корректной HTTPS-ссылки и отказ от повторных или пустых `partner`/`token`, другого домена и нескольких ссылок. Проверки офлайн и не отправляют запросы в Steam.
+
 ## Marketplace ID и управляющие символы
 
 ```powershell
@@ -76,10 +84,10 @@ py -3.12 -m pytest -q tests/test_local_shop.py::test_fake_shop_uses_reserved_acc
 ## Конфликт повторного deal ID при начальной сверке Playerok
 
 ```powershell
-py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_inbox_consumer.py tests/test_playerok_orders.py
+py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py
 ```
 
-Проверяются конфликт повторного `deal_id` при смене статуса, ID товара, названия лота или чата; точный повтор остаётся неполной страницей и не ослабляет проверку уникального количества против `total_count`. Профиль проверяет только fake-страницы и не вызывает Playerok API или listener. Последний результат: **134 passed**.
+Проверяются конфликт повторного `deal_id` при смене статуса, ID товара, названия лота или чата; точный повтор остаётся неполной страницей и не ослабляет проверку уникального количества против `total_count`. Начальная сверка также отклоняет ID сделки, товара и чата с управляющими символами, C1/Unicode-разделителями, непарными surrogate, внешними пробелами, URL/секретным фрагментом, чрезмерной длиной или неподдерживаемым типом до передачи callback; безопасные числовые scalar ID приводятся к строке. Профиль использует только fake-страницы и не вызывает Playerok API или listener.
 
 ## Сквозной fake-сценарий для комплекта из пяти единиц
 
@@ -189,7 +197,7 @@ py -3.12 -m pytest -q tests/test_local_system_status.py tests/test_system_status
 py -3.12 -m pytest -q tests/test_runtime_backup.py::test_plugin_manager_state_survives_encrypted_backup_restore
 ```
 
-Проверяется offline round-trip синтетической базы менеджера модулей: сохранение состояния установки, BLOB-пакета, SHA-256-проверки при повторном открытии и аудита. База и архив создаются во временной директории; тест не обращается к runtime `C:\CardBot` и не запускает код расширения.
+Проверяется offline round-trip синтетической базы менеджера модулей: сохранение состояния установки, BLOB-пакета, SHA-256-проверки при повторном открытии и аудита. Отдельная регрессия выполняет более 1000 действий и проверяет, что в таблице остаются только 1000 последних записей. База и архив создаются во временной директории; тест не обращается к runtime `C:\CardBot` и не запускает код расширения.
 
 Профиль `py -3.12 -m pytest -q tests/test_runtime_backup.py`: **20 passed**.
 
@@ -688,3 +696,52 @@ py -3.12 -m pytest -q tests/test_supplier_azure_key_vault.py tests/test_supplier
 ```
 
 Проверяются явный выбор Azure источника, HTTPS hostname validation до создания credential, чтение только заявленных исторических/активной версии без `list`, Managed Identity client ID, закрытие SDK client/credential, отказ при недостающем или некорректном ключе и redaction ошибок. SDK surface smoke пропускается, если необязательные Azure пакеты не установлены. Все сетевые вызовы заменены fake client; live Azure, bot и supplier vault runtime не запускаются.
+
+Для PR #314 GitHub Actions run [47286403324](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403324) подтвердил тесты Python 3.11/3.12, PowerShell и Playerok SDK smoke; CodeQL [47286403322](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403322) и Dependency Review [47286403339](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286403339) прошли до слияния. На точном integration SHA `9fb53d62ab65e7237440e08d10345738d5259a82` post-merge Python checks [47286897226](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897226) и CodeQL [47286897174](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47286897174) прошли. Dependency Review workflow запускается только на PR; post-merge Dependency Review не настроен. Эти CI результаты не доказывают подключение к реальному Azure или восстановление production keyring.
+
+## Строгие ID в начальной сверке Playerok
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py tests/test_playerok_inbox_worker.py
+```
+
+Профиль проверяет отказ до публикации `INITIAL_SYNC` при некорректных ID сделки, товара или чата, безопасную нормализацию числового ID и связанный inbox worker. На обновлённом integration base результат — **165 passed**. Используются fake SDK и синтетические данные; сеть, бот, Steam/ASF, рабочий ledger и выдача не запускаются.
+
+## Конфликтующие повторные описания Steam-инвентаря
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory.py
+```
+
+Проверяются два соседних ответа с одинаковым ключом `classid_instanceid`: при разных описаниях пагинатор отказывает без выдачи частичного результата; одинаковые описания дедуплицируются. Целевой профиль: **35 passed**. Связанный профиль:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inventory.py tests/test_steam_inventory_reservation_adapter.py tests/test_steam_profile_trade_transport.py tests/test_steam_session_registry.py tests/test_steam_trade_adapter.py
+```
+
+Результат связанного профиля: **78 passed**. Используются только fake страницы; Steam API, реальные сессии, рабочий кэш, Trade Offers и выдача не затрагиваются.
+## Профильный Steam POST: проверка согласованности получателя
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_trade_transport.py tests/test_local_shop.py
+```
+
+Транспорт должен отклонять форму до вызова HTTP callable, если SteamID64 поля `partner` не соответствует единственному `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
+
+После правок профильные тесты дали **60 passed**; полный `py -3.12 -m pytest -q` — **2688 passed, 3 skipped** за 140,67 с.
+
+GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) завершились успешно.
+## Steam: токен формы и Referer
+
+Фокусные fake-тесты проверяют блокировку до HTTP-вызова для отсутствующего, повреждённого и несовпадающего `trade_offer_access_token`. Проверка использует синтетические значения и не отправляет реальные Steam Trade Offers.
+
+Результат после изменения: **64 passed** для профильного transport/adapter/fake shop; полный `py -3.12 -m pytest -q` — **2692 passed, 3 skipped** за 136,03 с.
+Профильный транспорт также передаёт `allow_redirects=False`; проверка выполняется точным сравнением аргументов fake callable. После изменения полный `py -3.12 -m pytest -q`: **2692 passed, 3 skipped** за 136,15 с.
+
+## Runtime Steam POST без HTTP-перенаправлений
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_trade_transport.py tests/test_steam_trade_response.py tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py
+```
+
+Профиль проверяет, что runtime transport передаёт `allow_redirects=False`, а ответы 301/302/303/307/308 остаются `unknown`, даже если тело содержит `tradeofferid`. Результат — **41 passed**; полный Python 3.12 набор — **2697 passed, 3 skipped**. Используются только fake callable и синтетические данные; реальные Steam-запросы, бот, ASF и Trade Offers не запускаются.

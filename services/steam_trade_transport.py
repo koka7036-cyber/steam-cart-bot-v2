@@ -31,4 +31,5 @@ class SteamTradeTransport:
             cookies=cookies,
             headers=headers,
             timeout=20,
+            allow_redirects=False,
         )
