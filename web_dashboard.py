@@ -19,6 +19,7 @@ from decimal_limits import is_within_monetary_range
 from product_model import Product
 from services.sqlite_trading_read_model import (
     ОстаткиТовараЯдра,
+    ЗаписьИсторииСклада,
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
@@ -357,6 +358,16 @@ _HTML = """<!doctype html>
         <span id="страница-склада" aria-live="polite">Страница 1 из 1</span>
         <button id="следующая-страница-склада" type="button" disabled>Вперёд</button>
       </div>
+      <h3>История складских операций</h3>
+      <p>Последние события из журнала торгового ядра. Содержимое аудита и ID отдельных единиц не показываются.</p>
+      <button id="загрузить-историю-склада" type="button">Загрузить историю</button>
+      <p id="статус-истории-склада" role="status" aria-live="polite">История не загружена.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Время</th><th>Операция</th><th>ID товара</th><th>Количество</th></tr></thead>
+          <tbody id="строки-истории-склада"></tbody>
+        </table>
+      </div>
     </div>
     <h2 id="раздел-рынок">Рыночные снимки</h2>
     <div class="card">
@@ -536,6 +547,9 @@ const inventoryFilter = document.querySelector('#поиск-остатков-с�
 const inventoryPrevious = document.querySelector('#предыдущая-страница-склада');
 const inventoryNext = document.querySelector('#следующая-страница-склада');
 const inventoryPageLabel = document.querySelector('#страница-склада');
+const warehouseHistoryButton = document.querySelector('#загрузить-историю-склада');
+const warehouseHistoryStatus = document.querySelector('#статус-истории-склада');
+const warehouseHistoryBody = document.querySelector('#строки-истории-склада');
 const marketButton = document.querySelector('#показать-рынок');
 const marketStatus = document.querySelector('#статус-рынка');
 const marketBody = document.querySelector('#строки-рынка');
@@ -921,6 +935,40 @@ inventoryPrevious.addEventListener('click', () => {
 inventoryNext.addEventListener('click', () => {
   inventoryPage += 1;
   renderInventoryPage();
+});
+
+warehouseHistoryButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({ limit: '50' });
+  warehouseHistoryStatus.textContent = 'Загружаю историю складских операций…';
+  warehouseHistoryBody.replaceChildren();
+  try {
+    const response = await fetch(`/api/inventory/history?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      warehouseHistoryStatus.textContent = response.status === 401
+        ? 'Введите корректный токен доступа.'
+        : 'История торгового ядра временно недоступна.';
+      return;
+    }
+    const data = await response.json();
+    for (const item of data.операции) {
+      const row = document.createElement('tr');
+      for (const value of [item.дата_время, item.действие, item.товар_id || '—', item.количество ?? '—']) {
+        const cell = document.createElement('td');
+        cell.textContent = String(value);
+        row.append(cell);
+      }
+      warehouseHistoryBody.append(row);
+    }
+    warehouseHistoryStatus.textContent = data.операции.length
+      ? `Показано операций: ${data.операции.length}.`
+      : 'В журнале пока нет операций склада.';
+  } catch {
+    warehouseHistoryStatus.textContent = 'Не удалось получить историю складских операций.';
+  }
 });
 
 marketButton.addEventListener('click', async () => {
@@ -1555,6 +1603,7 @@ def создать_сервер(
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
+    поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
@@ -2018,6 +2067,61 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/inventory/history":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_истории_склада is None:
+                    self._ответ(
+                        503,
+                        "История склада временно недоступна".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Неоднозначные параметры истории склада")
+                    raw_limit = params.get("limit", ["50"])[0]
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
+                        raise ValueError("Некорректный лимит истории склада")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= 100:
+                        raise ValueError("Лимит истории склада вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры истории склада заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    events = поставщик_истории_склада(limit)
+                    if (
+                        not isinstance(events, (tuple, list))
+                        or len(events) > limit
+                        or any(not isinstance(item, ЗаписьИсторииСклада) for item in events)
+                    ):
+                        raise ValueError("Источник вернул неподтверждённую историю склада")
+                    payload = {
+                        "лимит": limit,
+                        "операции": [{
+                            "дата_время": item.дата_время,
+                            "действие": item.действие,
+                            "товар_id": item.товар_id,
+                            "количество": item.количество,
+                        } for item in events],
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "История склада временно недоступна".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path == "/api/finance":
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
@@ -2439,6 +2543,7 @@ def запустить_если_включена(
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
+    поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
@@ -2465,6 +2570,7 @@ def запустить_если_включена(
         поставщик_истории_заказа=поставщик_истории_заказа,
         поставщик_каталога=поставщик_каталога,
         поставщик_остатков_склада=поставщик_остатков_склада,
+        поставщик_истории_склада=поставщик_истории_склада,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,

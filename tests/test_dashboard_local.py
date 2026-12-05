@@ -37,7 +37,7 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         timestamp=time.time(),
     )
     store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
-    store.добавить_единицы("LOCAL-1", ("unit-1", "unit-2", "unit-3"))
+    store.зачислить_поступление("receipt-local", "LOCAL-1", ("unit-1", "unit-2", "unit-3"))
     server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")
     original_finance = hashlib.sha256(finance_path.read_bytes()).digest()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -58,6 +58,7 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
 
         catalog = get("/api/catalog")
         inventory = get("/api/inventory")
+        warehouse_history = get("/api/inventory/history")
         finance = get("/api/finance")
         status = get("/api/status")
         settings = get("/api/settings")
@@ -71,6 +72,13 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         "товар_id": "LOCAL-1", "доступно": 3, "зарезервировано": 0,
         "использовано": 0, "ручная_проверка": 0,
     }]
+    assert warehouse_history["операции"] == [{
+        "дата_время": warehouse_history["операции"][0]["дата_время"],
+        "действие": "Поступление на склад",
+        "товар_id": "LOCAL-1",
+        "количество": 3,
+    }]
+    assert "unit-1" not in json.dumps(warehouse_history)
     assert finance["прибыль"] == "5"
     assert any(item["имя"] == "Режим панели" for item in status["компоненты"])
     backup_status = next(item for item in status["компоненты"] if item["имя"] == "Резервная копия")

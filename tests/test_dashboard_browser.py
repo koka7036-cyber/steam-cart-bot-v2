@@ -30,6 +30,11 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_text("Демо режим", exact=True).wait_for()
+            page.get_by_role("button", name="Загрузить историю").click()
+            expect(page.locator("#статус-истории-склада")).to_have_text("Показано операций: 1.")
+            expect(page.locator("#строки-истории-склада tr").first).to_contain_text(
+                "Поступление на склад"
+            )
             expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Система", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Аналитика", exact=True)).to_be_visible()

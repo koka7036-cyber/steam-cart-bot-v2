@@ -22,6 +22,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         orders = get("/api/orders")
         catalog = get("/api/catalog")
         inventory = get("/api/inventory")
+        warehouse_history = get("/api/inventory/history")
         logs = get("/api/logs")
         settings = get("/api/settings")
     finally:
@@ -38,6 +39,12 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
     assert inventory["остатки"] == [{
         "товар_id": "DEMO-CARD-001", "доступно": 8, "зарезервировано": 2,
         "использовано": 1, "ручная_проверка": 1,
+    }]
+    assert warehouse_history["операции"] == [{
+        "дата_время": "2026-12-06T00:00:00Z",
+        "действие": "Поступление на склад",
+        "товар_id": "DEMO-CARD-001",
+        "количество": 3,
     }]
     assert logs["журналы"][0]["имя"] == "демо.log"
     assert logs["журналы"][0]["синтетические"] is True

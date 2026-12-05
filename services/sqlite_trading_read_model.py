@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
+import json
 from pathlib import Path
 import sqlite3
 
@@ -81,9 +82,45 @@ class ЗаписьИсторииЗаказа:
             raise ValueError("Действие события заказа не подтверждено")
 
 
+@dataclass(frozen=True)
+class ЗаписьИсторииСклада:
+    """Безопасное представление операции склада без исходных деталей аудита."""
+
+    дата_время: str
+    действие: str
+    товар_id: str | None
+    количество: int | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.дата_время, str) or not 1 <= len(self.дата_время) <= 40:
+            raise ValueError("Время операции склада не подтверждено")
+        try:
+            parsed = datetime.fromisoformat(self.дата_время.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("Время операции склада не подтверждено") from None
+        if parsed.tzinfo is None:
+            raise ValueError("Время операции склада не подтверждено")
+        if self.действие not in {*_ДЕЙСТВИЯ_СКЛАДА.values()}:
+            raise ValueError("Действие операции склада не подтверждено")
+        if self.товар_id is not None and (
+            not isinstance(self.товар_id, str)
+            or not self.товар_id.strip()
+            or len(self.товар_id) > 256
+            or any(ord(char) < 32 or ord(char) == 127 for char in self.товар_id)
+        ):
+            raise ValueError("Идентификатор товара операции не подтверждён")
+        if self.количество is not None and (
+            isinstance(self.количество, bool)
+            or not isinstance(self.количество, int)
+            or not 1 <= self.количество <= 1_000_000
+        ):
+            raise ValueError("Количество складской операции не подтверждено")
+
+
 _МАКС_ЗАКАЗОВ_ПАНЕЛИ = 100
 _МАКС_ТОВАРОВ_СКЛАДА_ПАНЕЛИ = 100
 _МАКС_ЗАПИСЕЙ_ИСТОРИИ_ЗАКАЗА = 50
+_МАКС_ЗАПИСЕЙ_ИСТОРИИ_СКЛАДА = 100
 _ДЕЙСТВИЯ_АУДИТА = {
     "marketplace_snapshot_created": "Заказ принят торговым ядром",
     "marketplace_snapshot_updated": "Состояние заказа обновлено",
@@ -100,6 +137,17 @@ _ДЕЙСТВИЯ_АУДИТА = {
     "delivery_manual_review": "Выдача требует ручной проверки",
     "delivery_reconciled_failed": "Выдача не подтверждена при сверке",
     "delivery_external_reference_attached": "Ссылка внешней выдачи сохранена",
+    "delivery_recovered_as_unknown": "Неопределённая выдача обнаружена при восстановлении",
+}
+_ДЕЙСТВИЯ_СКЛАДА = {
+    "supplier_stock_received": "Поступление на склад",
+    "reservation_created": "Товар зарезервирован",
+    "reservation_released": "Резерв освобождён",
+    "delivery_confirmed": "Выдача подтверждена",
+    "delivery_reconciled_confirmed": "Выдача подтверждена после сверки",
+    "delivery_uncertain": "Результат выдачи не подтверждён",
+    "delivery_manual_review": "Выдача требует ручной проверки",
+    "delivery_reconciled_failed": "Выдача не подтверждена при сверке",
     "delivery_recovered_as_unknown": "Неопределённая выдача обнаружена при восстановлении",
 }
 
@@ -386,6 +434,86 @@ def прочитать_историю_заказа(
                 )
             except (TypeError, ValueError):
                 raise ОшибкаЧтенияСводкиСклада("История заказов содержит неподтверждённые данные") from None
+    except ОшибкаЧтенияСводкиСклада:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиСклада(
+            "Локальная база торгового ядра недоступна или повреждена"
+        ) from None
+
+
+def прочитать_историю_операций_склада(
+    путь: str | Path,
+    *,
+    лимит: int = 50,
+) -> tuple[ЗаписьИсторииСклада, ...] | None:
+    """Читает ограниченный список разрешённых операций склада строго без записи."""
+    if (
+        isinstance(лимит, bool)
+        or not isinstance(лимит, int)
+        or not 1 <= лимит <= _МАКС_ЗАПИСЕЙ_ИСТОРИИ_СКЛАДА
+    ):
+        raise ValueError("Лимит истории склада должен быть от 1 до 100")
+
+    try:
+        database_path = Path(путь).expanduser()
+        if not database_path.exists():
+            return None
+        if database_path.is_symlink() or not database_path.is_file():
+            raise ОшибкаЧтенияСводкиСклада("Путь базы торгового ядра не является обычным файлом")
+        uri = f"{database_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 1000")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиСклада("Версия схемы торгового ядра не подтверждена")
+            integrity = connection.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise ОшибкаЧтенияСводкиСклада("Проверка локальной базы торгового ядра не пройдена")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Связи локальной базы торгового ядра повреждены")
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(audit_log)").fetchall()
+            }
+            required = {"audit_id", "action", "details_json", "created_at"}
+            if not required.issubset(columns):
+                raise ОшибкаЧтенияСводкиСклада("Схема аудита склада не подтверждена")
+            actions = tuple(_ДЕЙСТВИЯ_СКЛАДА)
+            placeholders = ",".join("?" for _ in actions)
+            rows = connection.execute(
+                f"""SELECT action, details_json, created_at FROM audit_log
+                    WHERE action IN ({placeholders})
+                    ORDER BY audit_id DESC LIMIT ?""",
+                (*actions, лимит),
+            ).fetchall()
+            result = []
+            for row in reversed(rows):
+                try:
+                    details = json.loads(row["details_json"])
+                except (TypeError, ValueError):
+                    details = {}
+                if not isinstance(details, dict):
+                    details = {}
+                product_id = details.get("product_id")
+                if not isinstance(product_id, str):
+                    product_id = None
+                quantity = details.get("quantity", details.get("unit_count"))
+                if isinstance(quantity, bool) or not isinstance(quantity, int):
+                    quantity = None
+                try:
+                    result.append(ЗаписьИсторииСклада(
+                        дата_время=row["created_at"],
+                        действие=_ДЕЙСТВИЯ_СКЛАДА[row["action"]],
+                        товар_id=product_id,
+                        количество=quantity,
+                    ))
+                except (TypeError, ValueError):
+                    raise ОшибкаЧтенияСводкиСклада(
+                        "История склада содержит неподтверждённые данные"
+                    ) from None
+            return tuple(result)
     except ОшибкаЧтенияСводкиСклада:
         raise
     except (OSError, sqlite3.Error, TypeError, ValueError):
