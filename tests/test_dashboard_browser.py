@@ -93,6 +93,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 exact=True,
             )).to_be_hidden()
             page.evaluate("window.scrollTo(0, 0)")
+            expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
+                "aria-current", "location"
+            )
             page.screenshot(path=str(screenshot_dir / "dashboard-desktop.png"), full_page=True)
 
             page.set_viewport_size({"width": 390, "height": 844})
@@ -111,6 +114,37 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_navigation_marks_the_current_section_after_click_and_scroll():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            settings_link = page.get_by_role("link", name="Настройки", exact=True)
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
+                "aria-current", "location"
+            )
+            settings_link.click()
+            expect(settings_link).to_have_attribute("aria-current", "location")
+
+            page.evaluate("""() => {
+              const target = document.querySelector('#раздел-заказы');
+              window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - 80);
+            }""")
+            orders_link = page.get_by_role("link", name="Заказы", exact=True)
+            expect(orders_link).to_have_attribute("aria-current", "location")
+            assert page.locator('nav a[aria-current="location"]').count() == 1
             browser.close()
     finally:
         server.shutdown()

@@ -130,6 +130,8 @@ _HTML = """<!doctype html>
     }
     nav a::before { content: ""; width: 6px; height: 6px; margin-right: 11px; border-radius: 50%; background: #657793; }
     nav a:hover { background: #202e45; color: #fff; }
+    nav a[aria-current="location"] { background: #202e45; color: #fff; }
+    nav a[aria-current="location"]::before { background: var(--акцент); box-shadow: 0 0 0 4px rgb(145 183 255 / 14%); }
     nav a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
       outline: 3px solid #9dbdff;
       outline-offset: 2px;
@@ -468,6 +470,41 @@ const tokenInput = document.querySelector('#токен');
 const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
+const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
+let navigationFrame = null;
+const setCurrentNavigationLink = (activeLink) => {
+  for (const link of navigationLinks) {
+    if (link === activeLink) {
+      link.setAttribute('aria-current', 'location');
+    } else {
+      link.removeAttribute('aria-current');
+    }
+  }
+};
+const updateCurrentNavigationLink = () => {
+  if (navigation.hidden) return;
+  const marker = 160;
+  let activeLink = null;
+  for (const link of navigationLinks) {
+    if (link.getAttribute('href') === '#сводка') continue;
+    const target = document.querySelector(link.getAttribute('href'));
+    if (target && target.getBoundingClientRect().top <= marker) activeLink = link;
+  }
+  setCurrentNavigationLink(
+    activeLink || navigationLinks.find((link) => link.getAttribute('href') === '#сводка')
+  );
+};
+navigation.addEventListener('click', (event) => {
+  const link = event.target.closest('a[href^="#"]');
+  if (link) setCurrentNavigationLink(link);
+});
+window.addEventListener('scroll', () => {
+  if (navigationFrame !== null || navigation.hidden) return;
+  navigationFrame = window.requestAnimationFrame(() => {
+    navigationFrame = null;
+    updateCurrentNavigationLink();
+  });
+}, { passive: true });
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
 const logsButton = document.querySelector('#обновить-журналы');
@@ -1320,6 +1357,7 @@ form.addEventListener('submit', async (event) => {
     }
     summary.hidden = false;
     navigation.hidden = false;
+    updateCurrentNavigationLink();
     void loadSettings(token);
     message.textContent = 'Состояние получено.';
     await loadLogs(token);
