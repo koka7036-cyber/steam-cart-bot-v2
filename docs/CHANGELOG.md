@@ -1,3 +1,7 @@
+## 2026-12-05 — обновить согласованные зависимости
+
+Обновлены `coverage` 7.18.0, `curl_cffi` 0.17.0 и `setuptools` 84.2.1 в `requirements-lock.txt`. Отдельные обновления Dependabot прошли CI; совместный PR #342 также прошёл Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Runtime, секреты и торговые операции не затрагивались. Откат — вернуть три прежние фиксации из родительского коммита.
+
 ## 2026-12-05 — обновить Node.js 24 GitHub Actions
 
 Workflow переведены на `actions/checkout@v7`, `actions/setup-python@v7` и `actions/upload-artifact@v7`. Контрактный тест проверяет минимальные поддерживаемые major-версии и не блокирует безопасное обновление до более новых. До исправления точный контракт падал на CI Dependabot PR #327–329; целевой набор `tests/test_github_action_runtime_contract.py` — **2 passed**, полная Python 3.12 регрессия — **2706 passed, 3 skipped** за 160,43 с, `git diff --check` прошёл. GitHub CI проверит объединённый набор на PR. Изменения не запускают торговый runtime и не меняют его настройки.
