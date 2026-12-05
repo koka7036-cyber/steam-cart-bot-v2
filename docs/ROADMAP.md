@@ -2,7 +2,7 @@
 
 ## Актуальный срез на 2026-12-05
 
-- До PR #368 последним функциональным merge был PR #364 (`c220b970d7b0b30088b44ad3e85b9b7a35f7c0c1`); документационный срез после него синхронизирован коммитом `545b24146716dd8aed4c572d2755b049b933b046`.
+- Последний функциональный merge — PR #368 (`45e94c98b3f30e22beafc2ee6aa141781069f9a1`). PR и post-merge checks Python 3.11/3.12, браузера, PowerShell, Playerok SDK, CodeQL и Dependency Review прошли.
 - PR #364 и post-merge GitHub Actions прошли: Python 3.11/3.12, браузерный Dashboard, PowerShell, Playerok SDK, CodeQL и проверка зависимостей.
 - Следующий запуск интерфейса для демонстрации: `py -3.12 -u run_dashboard.py --demo --port 0`. Демо использует синтетические данные и не запускает bot/ASF или торговые операции.
 - PR #368 добавляет навигацию «Система», «Аналитика», «Настройки» и защищённый read-only GET /api/settings. Профиль — 84 passed плюс 1 проверка режима; полный Python 3.12 набор — 2739 passed, 3 skipped. GitHub checks Python 3.11/3.12, browser, PowerShell, Playerok SDK, CodeQL и Dependency Review прошли.
