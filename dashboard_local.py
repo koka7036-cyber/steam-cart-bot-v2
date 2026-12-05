@@ -10,7 +10,10 @@ from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
-from local_system_status import компоненты_локальной_инфраструктуры
+from local_system_status import (
+    компонент_состояния_heartbeat,
+    компоненты_локальной_инфраструктуры,
+)
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_остатки_склада,
@@ -53,10 +56,7 @@ def создать_локальный_сервер(
                 "Режим панели", Состояние.ПРЕДУПРЕЖДЕНИЕ,
                 подробности="Standalone read-only. Торговые службы и площадки не запускаются.",
             ),
-            КомпонентСостояния(
-                "Telegram-бот", Состояние.НЕИЗВЕСТНО,
-                подробности="Панель не запускает и не проверяет процесс бота.",
-            ),
+            компонент_состояния_heartbeat(root / "bot_heartbeat.json"),
             КомпонентСостояния(
                 "FunPay / Playerok", Состояние.НЕИЗВЕСТНО,
                 подробности="Сетевые запросы не выполняются.",

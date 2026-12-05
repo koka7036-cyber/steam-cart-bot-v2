@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from local_system_status import компоненты_локальной_инфраструктуры
+from local_system_status import (
+    компонент_состояния_heartbeat,
+    компоненты_локальной_инфраструктуры,
+)
 from system_status import Состояние
 
 
@@ -74,3 +80,72 @@ def test_present_update_recovery_marker_blocks_healthy_update_status(tmp_path):
     assert "требуется ручная проверка" in update.подробности
     assert "secret path" not in update.подробности
     assert str(marker) not in update.подробности
+
+
+def test_heartbeat_status_reports_freshness_without_exposing_process_metadata(tmp_path):
+    heartbeat = tmp_path / "bot_heartbeat.json"
+    heartbeat.write_text(json.dumps({
+        "timestamp": 1_700_000_100,
+        "pid": 54321,
+        "revision": "private-revision-value",
+    }), encoding="utf-8")
+
+    component = компонент_состояния_heartbeat(heartbeat, сейчас=1_700_000_110)
+
+    assert component.состояние is Состояние.ОК
+    assert "heartbeat" in component.подробности.lower()
+    assert "Telegram" in component.подробности
+    assert "54321" not in component.подробности
+    assert "private-revision-value" not in component.подробности
+    assert str(heartbeat) not in component.подробности
+
+
+def test_heartbeat_status_marks_stale_and_future_timestamps_as_unconfirmed(tmp_path):
+    heartbeat = tmp_path / "bot_heartbeat.json"
+    heartbeat.write_text(json.dumps({
+        "timestamp": 1_700_000_000, "pid": 1, "revision": "a" * 40,
+    }), encoding="utf-8")
+
+    stale = компонент_состояния_heartbeat(heartbeat, сейчас=1_700_000_121)
+    future = компонент_состояния_heartbeat(heartbeat, сейчас=1_699_999_900)
+
+    assert stale.состояние is Состояние.ПРЕДУПРЕЖДЕНИЕ
+    assert "устарел" in stale.подробности
+    assert future.состояние is Состояние.ПРЕДУПРЕЖДЕНИЕ
+    assert "будущем" in future.подробности
+
+
+def test_heartbeat_status_is_unknown_when_missing_and_error_when_malformed(tmp_path):
+    missing = компонент_состояния_heartbeat(tmp_path / "missing.json", сейчас=100)
+    malformed_path = tmp_path / "bot_heartbeat.json"
+    malformed_path.write_text("{broken", encoding="utf-8")
+    malformed = компонент_состояния_heartbeat(malformed_path, сейчас=100)
+
+    assert missing.состояние is Состояние.НЕИЗВЕСТНО
+    assert "не подтверждено" in missing.подробности
+    assert malformed.состояние is Состояние.ОШИБКА
+    assert malformed.ошибка
+    assert str(malformed_path) not in malformed.подробности
+
+
+def test_heartbeat_status_rejects_symlink_before_opening(tmp_path, monkeypatch):
+    heartbeat = tmp_path / "bot_heartbeat.json"
+    real_lstat = Path.lstat
+
+    def fake_lstat(path):
+        if path == heartbeat:
+            return SimpleNamespace(
+                st_mode=stat.S_IFLNK, st_size=1, st_dev=1, st_ino=1,
+            )
+        return real_lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", fake_lstat)
+    monkeypatch.setattr(
+        Path, "open",
+        lambda *_args, **_kwargs: pytest.fail("Symlink heartbeat must not be opened."),
+    )
+
+    component = компонент_состояния_heartbeat(heartbeat, сейчас=100)
+
+    assert component.состояние is Состояние.ОШИБКА
+    assert "недоступен" in component.подробности.lower()
