@@ -10,7 +10,7 @@ from dashboard_local import создать_локальный_сервер
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
-def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path):
+def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path, monkeypatch):
     product = Product(
         product_id="LOCAL-1", category="Steam", name="Локальный товар",
         source="manual", source_product_id="LOCAL-1", purchase_price=Decimal("4"),
@@ -23,6 +23,10 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         "confirmed": True, "revenue": "10", "cost": "4", "commission": "1",
         "currency": "RUB", "product": "Локальный товар", "platform": "Локально",
     }]), encoding="utf-8")
+    backup_dir = tmp_path / "configured-backups"
+    backup_dir.mkdir()
+    (backup_dir / "private-archive-name.scbkp").write_bytes(b"not opened")
+    monkeypatch.setenv("CARDBOT_BACKUP_DIR", str(backup_dir))
     store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
     store.добавить_единицы("LOCAL-1", ("unit-1", "unit-2", "unit-3"))
     server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")
@@ -60,6 +64,9 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     }]
     assert finance["прибыль"] == "5"
     assert any(item["имя"] == "Режим панели" for item in status["компоненты"])
+    backup_status = next(item for item in status["компоненты"] if item["имя"] == "Резервная копия")
+    assert backup_status["подробности"].endswith("содержимое не проверено.")
+    assert "private-archive-name" not in backup_status["подробности"]
     assert settings == {
         "режим": "local_read_only",
         "источник": "явно указанный локальный каталог",
