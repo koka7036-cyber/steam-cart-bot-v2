@@ -9,4 +9,4 @@
 - Browser review after the final test cleanup: 4 passed; desktop/mobile screenshots visually inspected at `C:\Users\Koka7\AppData\Local\Temp\steam-cart-dashboard-settings-review`.
 - Final `git diff --check`: passed.
 - No bot, ASF, credentials, local store files, marketplace, Steam, or purchase/delivery operations were used.
-- Remaining: final review, diff checks, commit, push, Draft PR, CI verification.
+- Delivery record: commit and push completed, Draft PR #368 created, full CI checks passed on its current head.

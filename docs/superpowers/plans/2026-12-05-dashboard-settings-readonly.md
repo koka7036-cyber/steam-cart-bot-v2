@@ -48,4 +48,4 @@
 - [x] **Step 3: Implement the read-only settings DTO and mode-specific launcher wiring** — без чтения секретов/конфигов, без записи и внешних запросов.
 - [x] **Step 4: Run focused tests, then full regression** — целевые файлы выше и `py -3.12 -m pytest -q`; также `git diff --check`.
 - [x] **Step 5: Update Russian status documents and review the complete diff** — описать режимы, API и ограничения; подтвердить отсутствие paths/secrets и mutation routes.
-- [ ] **Step 6: Commit and publish a Draft PR** — отправить ветку, проверить Python 3.11/3.12, browser, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
+- [x] **Step 6: Commit and publish a Draft PR** — ветка опубликована; Python 3.11/3.12, browser, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.
