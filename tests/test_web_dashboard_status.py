@@ -183,6 +183,23 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "comparison.textContent = data.текст" in script
     assert "fetch(`/api/inventory?${params}`" in script
     assert "cell.textContent = value" in script
+
+
+def test_inventory_table_has_search_and_pagination_controls(web_server):
+    with urllib.request.urlopen(web_server, timeout=2) as response:
+        page = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{web_server}/app.js", timeout=2) as response:
+        script = response.read().decode("utf-8")
+
+    assert 'id="поиск-остатков-склада"' in page
+    assert 'id="предыдущая-страница-склада"' in page
+    assert 'id="следующая-страница-склада"' in page
+    assert "inventoryFilter" in script
+    assert "inventoryPageSize" in script
+    assert "inventoryRows" in script
+    assert "inventoryLimitReached" in script
+    assert "inventoryPrevious.addEventListener('click'" in script
+    assert "inventoryNext.addEventListener('click'" in script
     assert "Снимки заказов торгового ядра" in page
     assert 'id="фильтр-площадки-заказов"' in page
     assert 'id="фильтр-состояния-заказов"' in page

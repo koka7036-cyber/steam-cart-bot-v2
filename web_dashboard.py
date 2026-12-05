@@ -182,11 +182,18 @@ _HTML = """<!doctype html>
       <p>Агрегаты по товарам из SQLite торгового ядра: доступно, зарезервировано, использовано и ручная проверка. Идентификаторы отдельных единиц не показываются; данные читаются без записи.</p>
       <button id="показать-остатки-склада" type="button">Загрузить остатки</button>
       <p id="статус-остатков-склада" role="status" aria-live="polite">Остатки не загружены.</p>
+      <label for="поиск-остатков-склада">Поиск по ID товара в загруженном списке</label>
+      <input id="поиск-остатков-склада" type="search" maxlength="256" placeholder="Например, DEMO-CARD-001">
       <div class="таблица-прокрутка">
         <table>
           <thead><tr><th>ID товара</th><th>Доступно</th><th>Зарезервировано</th><th>Использовано</th><th>Ручная проверка</th></tr></thead>
           <tbody id="строки-остатков-склада"></tbody>
         </table>
+      </div>
+      <div aria-label="Страницы склада">
+        <button id="предыдущая-страница-склада" type="button" disabled>Назад</button>
+        <span id="страница-склада" aria-live="polite">Страница 1 из 1</span>
+        <button id="следующая-страница-склада" type="button" disabled>Вперёд</button>
       </div>
     </div>
     <h2 id="раздел-рынок">Рыночные снимки</h2>
@@ -280,6 +287,10 @@ const catalogBody = document.querySelector('#строки-каталога');
 const inventoryButton = document.querySelector('#показать-остатки-склада');
 const inventoryStatus = document.querySelector('#статус-остатков-склада');
 const inventoryBody = document.querySelector('#строки-остатков-склада');
+const inventoryFilter = document.querySelector('#поиск-остатков-склада');
+const inventoryPrevious = document.querySelector('#предыдущая-страница-склада');
+const inventoryNext = document.querySelector('#следующая-страница-склада');
+const inventoryPageLabel = document.querySelector('#страница-склада');
 const marketButton = document.querySelector('#показать-рынок');
 const marketStatus = document.querySelector('#статус-рынка');
 const marketBody = document.querySelector('#строки-рынка');
@@ -288,6 +299,10 @@ const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
 tokenInput.value = sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
+const inventoryPageSize = 10;
+let inventoryRows = [];
+let inventoryPage = 1;
+let inventoryLimitReached = false;
 const orderStates = {
   new: 'Новый', awaiting_payment: 'Ожидает оплаты', paid: 'Оплачен',
   processing: 'В обработке', reserved: 'Зарезервирован', sending: 'Выдаётся',
@@ -393,35 +408,76 @@ inventoryButton.addEventListener('click', async () => {
       cache: 'no-store'
     });
     if (!response.ok) {
+      inventoryRows = [];
+      inventoryLimitReached = false;
       inventoryBody.replaceChildren();
+      inventoryPrevious.disabled = true;
+      inventoryNext.disabled = true;
+      inventoryPageLabel.textContent = 'Страница 1 из 1';
       inventoryStatus.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Остатки торгового ядра временно недоступны.';
       return;
     }
     const data = await response.json();
-    inventoryBody.replaceChildren();
-    for (const item of data.остатки) {
-      const row = document.createElement('tr');
-      for (const value of [
-        item.товар_id, String(item.доступно), String(item.зарезервировано),
-        String(item.использовано), String(item.ручная_проверка)
-      ]) {
-        const cell = document.createElement('td');
-        cell.textContent = value;
-        row.append(cell);
-      }
-      inventoryBody.append(row);
-    }
-    inventoryStatus.textContent = data.предел_достигнут
-      ? `Достигнут предел показа: ${data.остатки.length} товаров.`
-      : data.остатки.length
-        ? `Показаны остатки по товарам: ${data.остатки.length}.`
-        : 'В торговом ядре пока нет складских единиц.';
+    inventoryRows = data.остатки;
+    inventoryLimitReached = data.предел_достигнут;
+    inventoryPage = 1;
+    renderInventoryPage();
   } catch {
+    inventoryRows = [];
+    inventoryLimitReached = false;
     inventoryBody.replaceChildren();
+    inventoryPrevious.disabled = true;
+    inventoryNext.disabled = true;
+    inventoryPageLabel.textContent = 'Страница 1 из 1';
     inventoryStatus.textContent = 'Не удалось получить остатки торгового ядра.';
   }
+});
+
+function renderInventoryPage() {
+  const query = inventoryFilter.value.trim().toLocaleLowerCase('ru');
+  const filtered = inventoryRows.filter(item =>
+    item.товар_id.toLocaleLowerCase('ru').includes(query)
+  );
+  const pageCount = Math.max(1, Math.ceil(filtered.length / inventoryPageSize));
+  inventoryPage = Math.min(inventoryPage, pageCount);
+  const first = (inventoryPage - 1) * inventoryPageSize;
+  inventoryBody.replaceChildren();
+  for (const item of filtered.slice(first, first + inventoryPageSize)) {
+    const row = document.createElement('tr');
+    for (const value of [
+      item.товар_id, String(item.доступно), String(item.зарезервировано),
+      String(item.использовано), String(item.ручная_проверка)
+    ]) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    inventoryBody.append(row);
+  }
+  inventoryPageLabel.textContent = `Страница ${inventoryPage} из ${pageCount}`;
+  inventoryPrevious.disabled = inventoryPage <= 1;
+  inventoryNext.disabled = inventoryPage >= pageCount;
+  const limitNote = inventoryLimitReached ? ' Поиск ограничен загруженными первыми 100 товарами.' : '';
+  inventoryStatus.textContent = filtered.length
+    ? `Найдено товаров: ${filtered.length}; показана страница ${inventoryPage} из ${pageCount}.${limitNote}`
+    : query ? `По этому ID товара ничего не найдено.${limitNote}` : 'В торговом ядре пока нет складских единиц.';
+}
+
+inventoryFilter.addEventListener('input', () => {
+  inventoryPage = 1;
+  renderInventoryPage();
+});
+
+inventoryPrevious.addEventListener('click', () => {
+  inventoryPage = Math.max(1, inventoryPage - 1);
+  renderInventoryPage();
+});
+
+inventoryNext.addEventListener('click', () => {
+  inventoryPage += 1;
+  renderInventoryPage();
 });
 
 marketButton.addEventListener('click', async () => {

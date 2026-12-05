@@ -1,5 +1,11 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-05 — поиск и пагинация складской таблицы Web Dashboard
+
+- [x] Добавить поиск по ID товара и локальную пагинацию по 10 строк в загруженном списке остатков.
+- [x] Сохранить безопасный `textContent` рендер и явно сообщать о пределе API в 100 SKU.
+- [x] Целевой профиль `tests/test_web_dashboard_status.py tests/test_dashboard_demo.py tests/test_dashboard_local.py`: **76 passed**; полная регрессия: **2721 passed, 3 skipped**.
+
 ## 2026-12-04 — сверять получателя Steam до POST
 
 - [x] Блокировать fake-only транспорт до POST, если SteamID64 формы не соответствует account ID единственного Referer Steam.
