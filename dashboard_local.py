@@ -17,9 +17,11 @@ from local_system_status import (
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_остатки_склада,
+    прочитать_историю_заказа,
     прочитать_снимки_заказов,
     прочитать_сводку_склада,
 )
+from services.dashboard_order_read_model import собрать_заказы_панели
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
 from web_dashboard import создать_сервер
 
@@ -39,6 +41,21 @@ def создать_локальный_сервер(
     finance_path = root / "financial_records.json"
     market_path = root / "market_history.json"
     trading_db = root / "trading_core.sqlite3"
+    funpay_orders_path = root / "funpay_orders.json"
+    playerok_orders_path = root / "playerok_orders.json"
+
+    def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
+        core_rows = прочитать_снимки_заказов(
+            trading_db, лимит=100, площадка=None, состояние=None
+        )
+        return собрать_заказы_панели(
+            core_rows,
+            funpay_orders_path,
+            playerok_orders_path,
+            лимит=limit,
+            площадка=platform,
+            состояние=state,
+        )
 
     def snapshot():
         backup_component, _ = компоненты_локальной_инфраструктуры(
@@ -88,8 +105,9 @@ def создать_локальный_сервер(
     server = создать_сервер(
         snapshot,
         access_token,
-        поставщик_заказов=lambda limit, platform, state: прочитать_снимки_заказов(
-            trading_db, лимит=limit, площадка=platform, состояние=state
+        поставщик_заказов=load_dashboard_orders,
+        поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
+            trading_db, platform, order_id, лимит=limit
         ),
         поставщик_каталога=lambda: load_catalog(products_path),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(

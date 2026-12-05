@@ -66,6 +66,32 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             page.locator("#строки-заказов tr").first.wait_for()
+            expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
+            expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
+                "Статусы площадки и выдачи"
+            )
+            expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
+                "Причина / пояснение"
+            )
+            expect(page.locator("#строки-заказов tr").first).to_contain_text(
+                "Получатель Steam не подтверждён"
+            )
+            page.locator("#поиск-заказов").fill("Получатель Steam")
+            expect(page.locator("#строки-заказов tr")).to_have_count(1)
+            page.locator("#поиск-заказов").fill("")
+            page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
+            expect(page.locator(".строка-истории-заказа")).to_contain_text(
+                "Результат выдачи не подтверждён"
+            )
+            page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
+            expect(page.locator(".строка-истории-заказа")).to_have_count(0)
+            orders_scroller = page.locator("#раздел-заказы + div .таблица-прокрутка")
+            orders_scroller.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
+            expect(page.locator("#строки-заказов tr").first.locator("td").nth(6)).to_have_text(
+                "Получатель Steam не подтверждён"
+            )
+            orders_scroller.screenshot(path=str(screenshot_dir / "dashboard-orders-reasons.png"))
+            orders_scroller.evaluate("element => { element.scrollLeft = 0; document.activeElement?.blur(); }")
             page.locator("#строки-каталога tr").first.wait_for()
             page.locator("#строки-остатков-склада tr").first.wait_for()
             page.locator("#строки-финансов tr").first.wait_for()
@@ -89,9 +115,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["financeRows"] >= 5
             assert desktop["orderRows"] == 2
             expect(page.get_by_text(
-                "На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.",
+                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
                 exact=True,
-            )).to_be_hidden()
+            )).to_be_visible()
             page.evaluate("window.scrollTo(0, 0)")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
                 "aria-current", "location"
@@ -109,7 +135,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["navigationDisplay"] == "flex"
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
             expect(page.get_by_text(
-                "На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.",
+                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
                 exact=True,
             )).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)

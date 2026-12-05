@@ -5,7 +5,11 @@ from decimal import Decimal
 
 from dashboard_logs import synthetic_demo_logs
 from product_model import Product
-from services.sqlite_trading_read_model import ОстаткиТовараЯдра, ЗаписьСнимкаЗаказа
+from services.sqlite_trading_read_model import (
+    ОстаткиТовараЯдра,
+    ЗаписьИсторииЗаказа,
+    ЗаписьСнимкаЗаказа,
+)
 from services.trading_core import СостояниеЗаказа
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
@@ -26,7 +30,8 @@ def создать_демо_сервер(*, порт: int = 0):
     )
     orders = (
         ЗаписьСнимкаЗаказа("FunPay (демо)", "DEMO-FP-1001", продукт.product_id, 1,
-                            СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ.value, 1),
+                            СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value, 1,
+                            причина="Получатель Steam не подтверждён"),
         ЗаписьСнимкаЗаказа("Playerok (демо)", "DEMO-PO-2001", продукт.product_id, 1,
                             СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value, 1),
     )
@@ -55,6 +60,10 @@ def создать_демо_сервер(*, порт: int = 0):
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
         поставщик_заказов=lambda limit, _platform, _state: orders[:limit],
+        поставщик_истории_заказа=lambda _platform, order_id, _limit: (
+            (ЗаписьИсторииЗаказа("2026-12-05T00:00:00Z", "Результат выдачи не подтверждён"),)
+            if order_id == "DEMO-FP-1001" else ()
+        ),
         поставщик_каталога=lambda: (продукт,),
         поставщик_остатков_склада=lambda limit: (
             ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),
