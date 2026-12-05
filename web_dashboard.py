@@ -77,30 +77,132 @@ _HTML = """<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Состояние магазина</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10141c; color: #eef2f8; }
-    body { max-width: 1440px; margin: 0 auto; padding: 0 1rem; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 2rem; }
-    body > h1, body > p, body > form, body > #сообщение, body > #сводка { grid-column: 2; }
-    body > h1 { margin-top: 2rem; }
-    nav { position: sticky; top: 1rem; align-self: start; grid-column: 1; grid-row: 1 / span 6; margin-top: 2rem; }
-    nav a { display: block; color: #cbd6e8; text-decoration: none; padding: .6rem .75rem; border-radius: 7px; }
-    nav a:hover, nav a:focus-visible { background: #263247; color: #fff; }
-    h2 { scroll-margin-top: 1rem; }
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", Inter, system-ui, sans-serif;
+      background: #0b1120;
+      color: #e8eef8;
+      --фон-карточки: #131d30;
+      --фон-поля: #0e1728;
+      --граница: #28364d;
+      --текст-вторичный: #a7b5ca;
+      --акцент: #91b7ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 28px clamp(16px, 3vw, 48px) 56px;
+      display: grid;
+      grid-template-columns: minmax(190px, 230px) minmax(0, 1fr);
+      align-content: start;
+      gap: 0 clamp(24px, 4vw, 56px);
+    }
+    body > h1, body > p, body > form, body > #сообщение, body > #сводка { grid-column: 2; min-width: 0; }
+    body > h1 { margin: 18px 0 8px; font-size: clamp(1.8rem, 3vw, 2.6rem); line-height: 1.12; letter-spacing: -.035em; }
+    body > p { margin: 0 0 16px; }
+    nav {
+      position: sticky;
+      top: 24px;
+      align-self: start;
+      grid-column: 1;
+      grid-row: 1 / span 6;
+      margin-top: 24px;
+      max-height: calc(100vh - 48px);
+      overflow-y: auto;
+      padding: 12px;
+      border: 1px solid var(--граница);
+      border-radius: 18px;
+      background: linear-gradient(160deg, #151f32, #101827 78%);
+      box-shadow: 0 18px 44px rgb(0 0 0 / 20%);
+    }
+    nav a {
+      display: flex;
+      align-items: center;
+      min-height: 42px;
+      color: #c4d0e2;
+      text-decoration: none;
+      padding: 9px 12px;
+      border-radius: 10px;
+      transition: background-color .16s ease, color .16s ease;
+    }
+    nav a::before { content: ""; width: 6px; height: 6px; margin-right: 11px; border-radius: 50%; background: #657793; }
+    nav a:hover { background: #202e45; color: #fff; }
+    nav a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 3px solid #9dbdff;
+      outline-offset: 2px;
+    }
+    h1, h2, h3 { color: #f3f6fc; }
     h1 { margin-bottom: .3rem; }
-    p { color: #aeb8c8; }
-    form, .card { background: #1a2230; border: 1px solid #303b4d; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
-    label { display: block; margin-bottom: .4rem; }
-    input { box-sizing: border-box; width: min(100%, 34rem); padding: .7rem; border-radius: 7px; border: 1px solid #526078; background: #10141c; color: inherit; }
-    button { padding: .7rem 1rem; margin-left: .4rem; border: 0; border-radius: 7px; background: #74a7ff; color: #10141c; font-weight: 650; cursor: pointer; }
-    ul { list-style: none; padding: 0; }
-    li { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid #303b4d; }
-    li small { flex-basis: 100%; color: #aeb8c8; }
-    .таблица-прокрутка { overflow-x: auto; }
+    h2 { margin: 34px 0 12px; scroll-margin-top: 1rem; font-size: 1.2rem; letter-spacing: -.015em; }
+    h3 { margin-top: 24px; font-size: 1rem; }
+    p { color: var(--текст-вторичный); line-height: 1.55; }
+    form, .card {
+      background: var(--фон-карточки);
+      border: 1px solid var(--граница);
+      border-radius: 16px;
+      padding: clamp(16px, 2vw, 24px);
+      margin: 12px 0;
+      box-shadow: 0 14px 36px rgb(0 0 0 / 12%);
+    }
+    form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px 14px; }
+    form label { grid-column: 1 / -1; }
+    label { display: block; margin-bottom: 7px; color: #d7e0ee; font-size: .92rem; font-weight: 600; }
+    input, select {
+      min-height: 44px;
+      max-width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #3a4b67;
+      background: var(--фон-поля);
+      color: inherit;
+    }
+    input { width: min(100%, 34rem); }
+    input::placeholder { color: #7889a3; }
+    select { margin: 4px 0; }
+    button {
+      min-height: 42px;
+      padding: 9px 15px;
+      margin: 4px 4px 4px 0;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: var(--акцент);
+      color: #0c1422;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      transition: filter .16s ease, transform .16s ease;
+    }
+    button:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+    button:disabled { opacity: .48; cursor: not-allowed; }
+    ul { list-style: none; padding: 0; margin: 16px 0 0; }
+    li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 13px 0; border-bottom: 1px solid var(--граница); }
+    li small { flex-basis: 100%; color: var(--текст-вторичный); }
+    .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
-    th, td { padding: .65rem; border-bottom: 1px solid #303b4d; white-space: nowrap; }
-    select { padding: .65rem; margin: .35rem; border-radius: 7px; background: #10141c; color: inherit; border: 1px solid #526078; }
+    th, td { padding: 12px 14px; border-bottom: 1px solid var(--граница); white-space: nowrap; }
+    th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
+    tbody tr:hover { background: rgb(145 183 255 / 5%); }
+    tbody tr:last-child td { border-bottom: 0; }
+    pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: #dce7f7; white-space: pre-wrap; }
     .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
     #сообщение { min-height: 1.5rem; }
-    @media (max-width: 760px) { body { display: block; margin-top: 1rem; } body > h1 { margin-top: 1rem; } nav { position: static; margin: 0 0 1rem; display: flex; overflow-x: auto; } nav a { white-space: nowrap; } form button { margin: .6rem 0 0; } li { display: block; } }
+    @media (max-width: 760px) {
+      body { display: block; padding: 16px 14px 36px; }
+      body > h1 { margin-top: 14px; }
+      nav { position: static; display: flex; gap: 4px; max-height: none; margin: 0 -2px 18px; padding: 8px; overflow-x: auto; }
+      nav a { flex: 0 0 auto; min-height: 40px; padding: 8px 10px; }
+      nav a::before { width: 5px; height: 5px; margin-right: 8px; }
+      form { grid-template-columns: 1fr; }
+      form label { grid-column: auto; }
+      form button { width: 100%; margin: 0; }
+      .card { padding: 15px; }
+      h2 { margin-top: 26px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
   </style>
 </head>
 <body>

@@ -1,0 +1,2 @@
+# Optional dependency used only by the isolated Chromium acceptance workflow.
+playwright==1.65.3

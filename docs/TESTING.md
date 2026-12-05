@@ -1,4 +1,17 @@
+## Браузерная проверка Web Dashboard
 
+GitHub Actions запускает отдельную Chromium-проверку только на изолированном демо-сервере. Тест авторизуется демонстрационным токеном, загружает синтетические заказы, каталог, склад и финансы, проверяет Desktop/Mobile ширины и отсутствие ошибок JavaScript, затем сохраняет полноразмерные снимки `dashboard-desktop.png` и `dashboard-mobile.png` в artifact `dashboard-screenshots` на 14 дней. Рабочие данные, бот, ASF и внешние API не используются.
+
+Локальный запуск на Windows при установленном Chromium:
+
+```powershell
+py -3.12 -m pip install -r requirements-lock.txt -r requirements-dashboard-browser.txt
+py -3.12 -m playwright install chromium
+$env:DASHBOARD_SCREENSHOT_DIR = 'dashboard-artifacts'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+```
+
+Обычный набор pytest пропускает этот тест, если необязательный Playwright не установлен. В CI отдельная job устанавливает Chromium и выполняет проверку. См. [инструкции Playwright для CI](https://playwright.dev/python/docs/ci).
 ## Резервный порт локальной панели
 
 ```powershell
