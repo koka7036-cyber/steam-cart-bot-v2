@@ -196,6 +196,8 @@ def test_dashboard_maps_funpay_review_reason_to_safe_russian_text(tmp_path):
                    "quantity": 101},
         "fp-order-FP5": {"funpay_order_number": "FP5", "status": "awaiting_input",
                    "quantity": "many"},
+        "fp-order-FP6": {"funpay_order_number": "FP6", "status": "completed",
+                   "manual_review_reason": "cache_reconcile_failed"},
     }})
     _write_ledger(playerok_path, {"orders": {}})
 
@@ -208,6 +210,7 @@ def test_dashboard_maps_funpay_review_reason_to_safe_russian_text(tmp_path):
     assert orders["FP3"].причина == "Причина ручной проверки в журнале не сохранена"
     assert orders["FP4"].причина == "Количество товара не поддерживается автоматической выдачей"
     assert orders["FP5"].причина == "Количество заказа FunPay не подтверждено"
+    assert orders["FP6"].причина is None
     assert "onerror" not in repr(orders)
 
 

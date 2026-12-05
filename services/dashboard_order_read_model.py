@@ -251,7 +251,11 @@ def _funpay_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗаказ
             status = "review"
             quantity_cause = _ПРИЧИНЫ_FUNPAY["unsupported_quantity"]
         reason_code = record.get("manual_review_reason")
-        cause = _ПРИЧИНЫ_FUNPAY.get(reason_code) if isinstance(reason_code, str) else None
+        cause = (
+            _ПРИЧИНЫ_FUNPAY.get(reason_code)
+            if status in _FUNPAY_СОСТОЯНИЯ_ПРОВЕРКИ and isinstance(reason_code, str)
+            else None
+        )
         if cause is None:
             cause = quantity_cause
         if cause is None and status in _FUNPAY_СОСТОЯНИЯ_ПРОВЕРКИ:
