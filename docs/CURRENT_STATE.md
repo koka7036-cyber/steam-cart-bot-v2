@@ -1,6 +1,22 @@
+## 2026-12-05 — обновить интеграционную ветку проверенными изменениями main
+
+Интеграционная ветка получает проверенные `main` workflow Actions v7, contract test и lockfile обновления зависимостей. Конфликты только в журналах разрешены в пользу актуальной истории `main`. Полный локальный regression: **2706 passed, 3 skipped** за 162,01 с; `git diff --check` прошёл. PR CI ещё выполняется. Торговый runtime, бот, ASF, секреты и рабочие данные не запускались и не менялись. Откат — revert merge-коммита.
+
+## 2026-12-05 — обновить согласованные зависимости
+
+`requirements-lock.txt` обновлён до `coverage==7.18.0`, `curl_cffi==0.17.0` и `setuptools==84.2.1`. На PR #342 прошли Python checks 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. `git diff --check` прошёл. Изменение не запускает runtime и не меняет рабочие данные. Откатить можно возвратом трёх фиксаций к значениям из родительского коммита.
+
+## 2026-12-05 — обновить Node.js 24 GitHub Actions
+
+Workflow используют major v7 checkout, setup-python и upload-artifact; контракт `tests/test_github_action_runtime_contract.py` допускает версии не ниже минимально поддерживаемых и отвергает смешение с устаревшими major. Фокусный профиль — **2 passed**, `git diff --check` прошёл. Полная Python 3.12 регрессия — **2706 passed, 3 skipped** за 160,43 с; GitHub CI проверит ветку в PR. Runtime магазина, бот, ASF и production-настройки не затрагивались.
+
+## 2026-12-05 — согласовать версии Pydantic
+
+В `requirements-lock.txt` установлена совместимая пара `pydantic==2.14.4` и `pydantic_core==2.50.5`. GitHub checks PR #343 завершены успешно для Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review; локальный `git diff --check` прошёл. Исходные PR #330/#331 отдельно тесты не прошли. Runtime и рабочие данные не менялись. Откатить можно возвратом двух pins к значениям родительского коммита.
+
 ## 2026-12-05 — синхронизировать интеграционную ветку с main
 
-Разрешены конфликты с сохранением Dashboard из `main` и новых тестов Dashboard, а также сквозного теста восстановления Supplier Vault из интеграционной ветки. Проверка объединённого дерева: `py -3.12 -m pytest -q` — **2705 passed, 3 skipped** за 161,06 с; проверки staged и unstaged diff прошли. PR и GitHub Actions ещё не созданы. Реальные торговые компоненты не запускались. Откат — revert merge-коммита синхронизации.
+Разрешены конфликты с сохранением Dashboard из `main` и новых тестов Dashboard, а также сквозного теста восстановления Supplier Vault из интеграционной ветки. Проверка объединённого дерева: `py -3.12 -m pytest -q` — **2705 passed, 3 skipped** за 161,06 с; проверки staged и unstaged diff прошли. PR #339 объединён в интеграционную ветку (`d763d68`); post-merge GitHub Actions для Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли. Сверка с `main` оставила только 5 файлов Supplier Vault для отдельного продвижения. Реальные торговые компоненты не запускались. Откат — revert merge-коммита синхронизации.
 
 ## 2026-12-04 — отключить автоматический запуск ASF
 
