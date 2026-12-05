@@ -1,3 +1,7 @@
+## 2026-12-06 — добавить fixture-only ASF Inventory parser
+
+Зафиксирован безопасный ASF 7.0.1.0 JSON контракт и добавлен чистый parser, который преобразует ровно один выбранный bot inventory в существующий Steam page формат. Неверные/неполные ответы, `null`-коллекции и чужой app/context отвергаются без выдачи частичного результата. Parser не выполняет IPC, не подключён к runtime и не заявляет SteamID64 account binding. Targeted parser+reader tests — **62 passed**; полная Python 3.12 регрессия — **2780 passed, 3 skipped**. Откат — revert parser, fixture, тестов и документации. Реальная ASF, бот, Steam и внешние операции не запускались.
+
 ## 2026-12-06 — объединить read-only заказы Web Dashboard в main
 
 PR #378 объединил снимки заказов SQLite и локальные журналы FunPay/Playerok в единый read-only список и добавил безопасную историю операций. Merge-коммит `6b07fd8b9eedf8175e62d8b749de7e50c9c15cb4`; все 8 PR checks и post-merge Python checks/CodeQL прошли. Локальный Chromium smoke деморежима — **5 passed**, Desktop/Mobile скриншоты просмотрены. Демо-сервер остановлен; бот, ASF, площадки и торговые операции не запускались. Откат — revert merge-коммита PR #378.

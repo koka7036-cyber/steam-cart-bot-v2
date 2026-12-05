@@ -1,5 +1,12 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-06 — зафиксировать ASF Inventory response на fixture
+
+- [x] Добавить parser ASF 7.0.1.0 без HTTP/IPC, конфигурации и runtime hookup.
+- [x] Fail closed на неверной оболочке, неожиданном ASF bot, `null` коллекциях и несовпадающем app/context; выдавать только allowlist к текущему Steam page контракту.
+- [x] Сверить композицию с account-scoped reader на synthetic fixture; targeted профиль — **62 passed**, полная регрессия — **2780 passed, 3 skipped**.
+- [x] Сохранить текущий Steam inventory/Trade path и не заявлять account binding: ASF DTO не содержит SteamID64. Live IPC и реальные Steam операции не выполнялись.
+
 ## 2026-12-06 — безопасные пояснения к проблемным заказам
 
 - [x] Добавить в общий список заказов русское поле причины/пояснения.

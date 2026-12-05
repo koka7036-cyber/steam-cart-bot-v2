@@ -1,0 +1,24 @@
+{
+  "Success": true,
+  "Result": {
+    "demo_asf_bot": {
+      "Assets": [
+        {"appid": 753, "contextid": "6", "assetid": "10000000001", "classid": "20000000001", "instanceid": "0", "amount": "1"}
+      ],
+      "Descriptions": [
+        {
+          "classid": "20000000001",
+          "instanceid": "0",
+          "name": "Тестовая карточка",
+          "market_hash_name": "Test Game Trading Card",
+          "tags": [
+            {"category": "item_class", "internal_name": "item_class_2", "localized_tag_name": "Коллекционная карточка"},
+            {"category": "cardborder", "internal_name": "cardborder_0", "localized_tag_name": "Обычная"},
+            {"category": "Game", "internal_name": "test_game", "localized_tag_name": "Test Game"}
+          ]
+        }
+      ]
+    }
+  },
+  "Message": null
+}
