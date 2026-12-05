@@ -249,6 +249,28 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "innerHTML" not in script
 
 
+def test_finance_group_tables_have_search_and_pagination_controls(web_server):
+    with urllib.request.urlopen(web_server, timeout=2) as response:
+        page = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{web_server}/app.js", timeout=2) as response:
+        script = response.read().decode("utf-8")
+
+    for dimension in ("товары", "площадки", "поставщики"):
+        for control in (
+            f"поиск-финансов-{dimension}",
+            f"предыдущая-страница-финансов-{dimension}",
+            f"следующая-страница-финансов-{dimension}",
+            f"страница-финансов-{dimension}",
+            f"статус-финансов-{dimension}",
+        ):
+            assert f'id="{control}"' in page
+    assert "financeGroupPageSize" in script
+    assert "renderFinanceGroup" in script
+    assert "group.rows" in script
+    assert "group.search" in script
+    assert "Отчёт загружен; некоторые группировки ограничены первыми 100 строками." in script
+
+
 def test_dashboard_api_shows_read_only_plugin_catalog():
     snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
     manifests = ({

@@ -186,15 +186,20 @@ def test_dashboard_snapshot_fails_closed_for_ambiguous_currency_or_amounts(recor
     assert result["группы"] == {"товары": [], "площадки": [], "поставщики": []}
 
 
-def test_dashboard_snapshot_limits_each_dimension_to_ten_rows():
+def test_dashboard_snapshot_limits_each_dimension_to_one_hundred_rows():
     records = [
-        {**row(), "currency": "RUB", "product": f"product-{index}"}
-        for index in range(12)
+        {
+            **row(), "currency": "RUB", "product": f"product-{index}",
+            "platform": f"platform-{index}", "supplier": f"supplier-{index}",
+        }
+        for index in range(102)
     ]
 
     result = build_financial_dashboard_snapshot(records)
 
-    assert len(result["группы"]["товары"]) == 10
+    assert len(result["группы"]["товары"]) == 100
+    assert len(result["группы"]["площадки"]) == 100
+    assert len(result["группы"]["поставщики"]) == 100
     assert result["группы_обрезаны"] is True
 
 

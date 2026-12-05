@@ -256,10 +256,28 @@ _HTML = """<!doctype html>
         </table>
       </div>
       <h3>По товарам</h3>
+      <label for="поиск-финансов-товары">Поиск по названию товара (не более 100 групп)</label>
+      <input id="поиск-финансов-товары" type="search" maxlength="256" placeholder="Введите название товара">
+      <button id="предыдущая-страница-финансов-товары" type="button" disabled>Назад</button>
+      <span id="страница-финансов-товары">Страница 1 из 1</span>
+      <button id="следующая-страница-финансов-товары" type="button" disabled>Вперёд</button>
+      <p id="статус-финансов-товары" role="status" aria-live="polite"></p>
       <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
       <h3>По площадкам</h3>
+      <label for="поиск-финансов-площадки">Поиск по названию площадки (не более 100 групп)</label>
+      <input id="поиск-финансов-площадки" type="search" maxlength="256" placeholder="Введите площадку">
+      <button id="предыдущая-страница-финансов-площадки" type="button" disabled>Назад</button>
+      <span id="страница-финансов-площадки">Страница 1 из 1</span>
+      <button id="следующая-страница-финансов-площадки" type="button" disabled>Вперёд</button>
+      <p id="статус-финансов-площадки" role="status" aria-live="polite"></p>
       <div class="таблица-прокрутка"><table><thead><tr><th>Площадка</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-площадки"></tbody></table></div>
       <h3>По поставщикам</h3>
+      <label for="поиск-финансов-поставщики">Поиск по названию поставщика (не более 100 групп)</label>
+      <input id="поиск-финансов-поставщики" type="search" maxlength="256" placeholder="Введите поставщика">
+      <button id="предыдущая-страница-финансов-поставщики" type="button" disabled>Назад</button>
+      <span id="страница-финансов-поставщики">Страница 1 из 1</span>
+      <button id="следующая-страница-финансов-поставщики" type="button" disabled>Вперёд</button>
+      <p id="статус-финансов-поставщики" role="status" aria-live="polite"></p>
       <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
     </div>
     <h2 id="раздел-модули">Установленные модули</h2>
@@ -705,13 +723,106 @@ const financeButton = document.querySelector('#загрузить-финансы
 const financeStatus = document.querySelector('#статус-финансов');
 const financeSummary = document.querySelector('#строки-финансов');
 const financeGroups = {
-  товары: document.querySelector('#финансы-товары'),
-  площадки: document.querySelector('#финансы-площадки'),
-  поставщики: document.querySelector('#финансы-поставщики')
+  товары: {
+    body: document.querySelector('#финансы-товары'),
+    search: document.querySelector('#поиск-финансов-товары'),
+    status: document.querySelector('#статус-финансов-товары'),
+    pageLabel: document.querySelector('#страница-финансов-товары'),
+    previous: document.querySelector('#предыдущая-страница-финансов-товары'),
+    next: document.querySelector('#следующая-страница-финансов-товары'),
+    rows: [], page: 1
+  },
+  площадки: {
+    body: document.querySelector('#финансы-площадки'),
+    search: document.querySelector('#поиск-финансов-площадки'),
+    status: document.querySelector('#статус-финансов-площадки'),
+    pageLabel: document.querySelector('#страница-финансов-площадки'),
+    previous: document.querySelector('#предыдущая-страница-финансов-площадки'),
+    next: document.querySelector('#следующая-страница-финансов-площадки'),
+    rows: [], page: 1
+  },
+  поставщики: {
+    body: document.querySelector('#финансы-поставщики'),
+    search: document.querySelector('#поиск-финансов-поставщики'),
+    status: document.querySelector('#статус-финансов-поставщики'),
+    pageLabel: document.querySelector('#страница-финансов-поставщики'),
+    previous: document.querySelector('#предыдущая-страница-финансов-поставщики'),
+    next: document.querySelector('#следующая-страница-финансов-поставщики'),
+    rows: [], page: 1
+  }
 };
+const financeGroupPageSize = 10;
+let financeGroupsTruncated = false;
+
+function renderFinanceGroup(dimension) {
+  const group = financeGroups[dimension];
+  const query = group.search.value.trim().toLocaleLowerCase('ru');
+  const filtered = group.rows.filter(row => row.название.toLocaleLowerCase('ru').includes(query));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / financeGroupPageSize));
+  group.page = Math.min(group.page, pageCount);
+  const first = (group.page - 1) * financeGroupPageSize;
+  group.body.replaceChildren();
+  for (const item of filtered.slice(first, first + financeGroupPageSize)) {
+    const row = document.createElement('tr');
+    const values = [item.название, String(item.заказов), `${item.выручка} ${financeCurrency}`, `${item.прибыль} ${financeCurrency}`];
+    for (const value of values) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    group.body.append(row);
+  }
+  group.pageLabel.textContent = `Страница ${group.page} из ${pageCount}`;
+  group.previous.disabled = group.page <= 1;
+  group.next.disabled = group.page >= pageCount;
+  const limitNote = financeGroupsTruncated
+    ? ' В одной или нескольких группировках доступны только первые 100 строк.' : '';
+  group.status.textContent = filtered.length
+    ? `Найдено групп: ${filtered.length}; страница ${group.page} из ${pageCount}.${limitNote}`
+    : query ? `Совпадений нет.${limitNote}` : 'Группы не найдены.';
+}
+
+function renderFinanceGroups(groups, currency, truncated) {
+  financeGroupsTruncated = truncated;
+  financeCurrency = currency;
+  for (const dimension of Object.keys(financeGroups)) {
+    const group = financeGroups[dimension];
+    group.rows = groups[dimension];
+    group.page = 1;
+    renderFinanceGroup(dimension);
+  }
+}
+
+for (const [dimension, group] of Object.entries(financeGroups)) {
+  group.search.addEventListener('input', () => {
+    group.page = 1;
+    renderFinanceGroup(dimension);
+  });
+  group.previous.addEventListener('click', () => {
+    group.page = Math.max(1, group.page - 1);
+    renderFinanceGroup(dimension);
+  });
+  group.next.addEventListener('click', () => {
+    group.page += 1;
+    renderFinanceGroup(dimension);
+  });
+}
+
+let financeCurrency = '';
 const clearFinance = () => {
   financeSummary.replaceChildren();
-  for (const body of Object.values(financeGroups)) body.replaceChildren();
+  financeGroupsTruncated = false;
+  financeCurrency = '';
+  for (const group of Object.values(financeGroups)) {
+    group.rows = [];
+    group.page = 1;
+    group.search.value = '';
+    group.body.replaceChildren();
+    group.status.textContent = '';
+    group.pageLabel.textContent = 'Страница 1 из 1';
+    group.previous.disabled = true;
+    group.next.disabled = true;
+  }
 };
 financeButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
@@ -757,20 +868,9 @@ financeButton.addEventListener('click', async () => {
       row.append(labelCell, financeCell);
       financeSummary.append(row);
     }
-    for (const [dimension, body] of Object.entries(financeGroups)) {
-      for (const group of data.группы[dimension]) {
-        const row = document.createElement('tr');
-        const values = [group.название, String(group.заказов), `${group.выручка} ${data.валюта}`, `${group.прибыль} ${data.валюта}`];
-        for (const value of values) {
-          const financeCell = document.createElement('td');
-          financeCell.textContent = value;
-          row.append(financeCell);
-        }
-        body.append(row);
-      }
-    }
+    renderFinanceGroups(data.группы, data.валюта, data.группы_обрезаны);
     financeStatus.textContent = data.группы_обрезаны
-      ? 'Отчёт загружен; в группах показаны только первые 10 строк.'
+      ? 'Отчёт загружен; некоторые группировки ограничены первыми 100 строками.'
       : 'Отчёт загружен. Цены и финансовые записи не изменялись.';
   } catch {
     clearFinance();
