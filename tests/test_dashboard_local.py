@@ -7,6 +7,7 @@ from decimal import Decimal
 from product_catalog import save_catalog
 from product_model import Product
 from dashboard_local import создать_локальный_сервер
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
 def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path):
@@ -22,6 +23,8 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         "confirmed": True, "revenue": "10", "cost": "4", "commission": "1",
         "currency": "RUB", "product": "Локальный товар", "platform": "Локально",
     }]), encoding="utf-8")
+    store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
+    store.добавить_единицы("LOCAL-1", ("unit-1", "unit-2", "unit-3"))
     server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")
     original_finance = hashlib.sha256(finance_path.read_bytes()).digest()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -46,4 +49,7 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     assert catalog["товары"][0]["товар_id"] == "LOCAL-1"
     assert finance["прибыль"] == "5"
     assert any(item["имя"] == "Режим панели" for item in status["компоненты"])
+    assert status["сводка_склада_ядра"] == {
+        "доступно": 3, "зарезервировано": 0, "использовано": 0, "ручная_проверка": 0,
+    }
     assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance
