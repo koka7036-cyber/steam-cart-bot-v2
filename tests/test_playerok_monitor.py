@@ -446,7 +446,8 @@ def test_sync_retry_does_not_hide_callback_failure(monkeypatch, failure):
     assert "synthetic private detail" not in repr(states)
 
 
-def test_sync_marks_paid_deal_with_problem_as_problem(monkeypatch):
+@pytest.mark.parametrize("status", ["PAID", "CONFIRMED"])
+def test_sync_marks_deal_with_problem_as_problem(monkeypatch, status):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
@@ -456,7 +457,7 @@ def test_sync_marks_paid_deal_with_problem_as_problem(monkeypatch):
     class Account:
         async def get_deals(self, **kwargs):
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(id="d", status="PAID", has_problem=True)],
+                deals=[types.SimpleNamespace(id="d", status=status, has_problem=True)],
                 page_info=types.SimpleNamespace(has_next_page=False),
             )
 
@@ -469,7 +470,7 @@ def test_sync_marks_paid_deal_with_problem_as_problem(monkeypatch):
     ("DEAL_HAS_PROBLEM", "PAID", True, "problem"),
     ("DEAL_PROBLEM_RESOLVED", "PAID", False, "problem_resolved"),
     ("DEAL_PROBLEM_RESOLVED", "PAID", True, "problem"),
-    ("DEAL_STATUS_CHANGED", "CONFIRMED", True, "confirmed"),
+    ("DEAL_STATUS_CHANGED", "CONFIRMED", True, "problem"),
 ])
 def test_deal_problem_flag_and_events_take_precedence(event_type, status, has_problem, expected):
     from playerok_monitor import _deal_status

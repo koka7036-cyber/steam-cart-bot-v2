@@ -120,6 +120,7 @@ def test_corrupt_ledger_blocks_playerok_listener_before_start(tmp_path, monkeypa
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=True),
@@ -149,6 +150,7 @@ def test_missing_ledger_does_not_block_playerok_listener_start(tmp_path, monkeyp
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=True),
@@ -159,6 +161,31 @@ def test_missing_ledger_does_not_block_playerok_listener_start(tmp_path, monkeyp
     namespace["start_playerok_monitor"]()
     namespace["playerok_monitor"].start.assert_called_once()
     namespace["playerok_monitor"]._set_status.assert_not_called()
+
+
+def test_playerok_listener_waits_until_admin_is_initialized(monkeypatch):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(node for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "start_playerok_monitor")
+    monkeypatch.setenv("PLAYEROK_TOKEN", "synthetic")
+
+    class Monitor:
+        def __init__(self, **kwargs):
+            raise AssertionError("Playerok monitor must not be constructed before admin setup")
+
+    namespace = {
+        "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": None}), "DB_FILE": "vouchers.json",
+        "queue_playerok_event": Mock(), "drain_playerok_pending_events": Mock(),
+        "handle_playerok_monitor_status": Mock(),
+        "logging": Mock(),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["start_playerok_monitor"]()
+
+    namespace["logging"].info.assert_called_once()
+    assert namespace["playerok_monitor"] is None
 
 
 def test_playerok_monitor_runs_durable_queue_drain_after_periodic_sync(tmp_path, monkeypatch):
@@ -178,6 +205,7 @@ def test_playerok_monitor_runs_durable_queue_drain_after_periodic_sync(tmp_path,
     drain = Mock(return_value=True)
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(), "drain_playerok_pending_events": drain,
         "playerok_orders_lock": threading.RLock(), "load_playerok_orders": load_orders,
@@ -212,6 +240,7 @@ def test_pending_event_recovery_failure_blocks_playerok_listener(tmp_path, monke
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=False),
@@ -246,6 +275,7 @@ def test_notification_recovery_failure_does_not_block_playerok_listener(tmp_path
 
     namespace = {
         "playerok_monitor": None, "PlayerokMonitor": Monitor, "os": __import__("os"),
+        "load_json": Mock(return_value={"admin_id": 202}), "DB_FILE": "vouchers.json",
         "handle_playerok_event": Mock(), "handle_playerok_monitor_status": Mock(),
         "queue_playerok_event": Mock(),
         "drain_playerok_pending_events": Mock(return_value=False),
@@ -533,6 +563,23 @@ def test_unknown_deal_becomes_payable_when_paid_event_arrives():
 
 def test_first_problem_resolved_event_is_manual_review():
     record, _, _ = upsert_deal({}, deal_id="d", status="PROBLEM_RESOLVED", sets=1)
+    assert record["fulfillment_status"] == "manual_review"
+
+
+@pytest.mark.parametrize("terminal_status,initial_fulfillment", [
+    ("CONFIRMED", "confirmed"),
+    ("ROLLED_BACK", "rolled_back"),
+])
+def test_problem_observed_after_terminal_status_requires_manual_review(terminal_status, initial_fulfillment):
+    orders = {}
+    record, _, _ = upsert_deal(orders, deal_id="d", status=terminal_status, sets=1)
+    assert record["platform_status"] == terminal_status.lower()
+    assert record["fulfillment_status"] == initial_fulfillment
+
+    record, _, changed = upsert_deal(orders, deal_id="d", status="PROBLEM", sets=1)
+
+    assert changed is True
+    assert record["platform_status"] == terminal_status.lower()
     assert record["fulfillment_status"] == "manual_review"
 
 
@@ -1078,7 +1125,6 @@ def test_normal_order_progression_survives_reload(tmp_path):
     ("SENT", "PAID"),
     ("CONFIRMED", "PAID"),
     ("CONFIRMED", "PENDING"),
-    ("CONFIRMED", "PROBLEM"),
     ("CONFIRMED", "SENT"),
     ("CONFIRMED", "ROLLED_BACK"),
     ("ROLLED_BACK", "CONFIRMED"),
@@ -1173,6 +1219,40 @@ def test_problem_resolved_notifies_admin_once():
     assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
 
 
+@pytest.mark.parametrize("initial_status,expected_status,expected_fulfillment", [
+    ("CONFIRMED", "confirmed", "manual_review"),
+    ("PAID", "problem", "problem"),
+])
+def test_problem_escalation_notifies_admin_once(initial_status, expected_status, expected_fulfillment):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger = {"orders": {}}
+    upsert_deal(ledger["orders"], deal_id="d", status=initial_status, sets=1)
+    bot = SimpleNamespace(send_message=Mock())
+    save = Mock()
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42}, "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": "unused", "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger, "upsert_deal": upsert_deal,
+        "save_playerok_orders": save, "logging": Mock(), "html": html, "bot": bot,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    event = {"deal_id": "d", "status": "PROBLEM", "sets": 1}
+    namespace["handle_playerok_event"](event)
+    namespace["handle_playerok_event"](event)
+
+    assert ledger["orders"]["d"]["platform_status"] == expected_status
+    assert ledger["orders"]["d"]["fulfillment_status"] == expected_fulfillment
+    assert len(ledger["pending_notifications"]) == 1
+    assert ledger["pending_notifications"][0]["notification_id"]
+    assert "ручн" in ledger["pending_notifications"][0]["text"].lower()
+    assert save.call_count == 1
+    bot.send_message.assert_not_called()
+
+
 @pytest.mark.parametrize("sequence,expected", [
     (["PAID", "PENDING", "SENT", "PAID"], ("sent", "sent")),
     (["PAID", "CONFIRMED", "PENDING"], ("confirmed", "confirmed")),
@@ -1217,7 +1297,12 @@ def test_platform_transition_matrix_and_duplicate_after_reload(tmp_path, current
             ledger["orders"], deal_id="d", status=event, item_id="i", chat_id="c", sets=1
         )
         assert not created and record["platform_status"] == result
-        assert changed is (current != result)
+        assert changed is (
+            current != result
+            or (current in {"confirmed", "rolled_back"} and event == "problem")
+        )
+        if current in {"confirmed", "rolled_back"} and event == "problem":
+            assert record["fulfillment_status"] == "manual_review"
         save_orders(ledger, target)
         ledger = load_orders(target)
         _, created, changed = upsert_deal(
@@ -1520,6 +1605,185 @@ def test_playerok_dashboard_labels_stopping_state_in_russian():
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
     assert "Остановка слушателя" in namespace["build_playerok_dashboard_text"]()
+
+
+def test_playerok_dashboard_lists_ambiguous_notifications_as_read_only_manual_review():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    ledger = {
+        "orders": {},
+        "pending_notifications": [{
+            "notification_id": "a" * 64,
+            "chat_id": "42",
+            "text": "Сверьте <b>сделку</b> с сообщением в Telegram",
+            "attempts": 0,
+            "retry_after": 0,
+            "delivery_state": "manual_review",
+        }],
+    }
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {
+            "state": "listening", "one_set_mapping_ready": True,
+            "five_set_mapping_ready": True, "mappings_distinct": True,
+        },
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+
+    assert "Уведомления для ручной сверки: <b>1</b>" in text
+    assert "aaaaaaaaaaaa" in text
+    assert "Сверьте &lt;b&gt;сделку&lt;/b&gt; с сообщением в Telegram" in text
+    assert "автоматический повтор запрещён" in text
+
+
+def test_playerok_dashboard_does_not_cut_html_escape_entity_midway():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    raw_text = ("a" * 277) + "<unsafe>"
+    ledger = {
+        "orders": {},
+        "pending_notifications": [{
+            "notification_id": "a" * 64, "chat_id": "42", "text": raw_text,
+            "attempts": 0, "retry_after": 0, "delivery_state": "manual_review",
+        }],
+    }
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {
+            "state": "listening", "one_set_mapping_ready": True,
+            "five_set_mapping_ready": True, "mappings_distinct": True,
+        },
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+
+    assert "&lt;" not in text
+    assert "&l" not in text
+    assert "&lt;unsafe&gt;" not in text
+
+
+def test_playerok_dashboard_prioritizes_interrupted_sending_over_older_reviews():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    ledger = {
+        "orders": {},
+        "pending_notifications": [
+            {
+                "notification_id": f"{index + 1:064x}", "chat_id": "42",
+                "text": f"Старая сверка {index}", "delivery_state": "manual_review",
+            }
+            for index in range(6)
+        ] + [{
+            "notification_id": "f" * 64, "chat_id": "42",
+            "text": "Последняя попытка, прерванная во время отправки", "delivery_state": "sending",
+        }],
+    }
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {
+            "state": "listening", "one_set_mapping_ready": True,
+            "five_set_mapping_ready": True, "mappings_distinct": True,
+        },
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": lambda *_: ledger,
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+
+    assert "Последняя попытка, прерванная во время отправки" in text
+    assert "Показаны 5 из 7 записей." in text
+    assert "отправка прервана" in text
+
+
+def test_playerok_manual_review_dashboard_callback_is_admin_only():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "playerok_dashboard_callback"
+    )
+    function.decorator_list = []
+    dashboard = Mock(return_value="Синтетическая панель")
+    bot = SimpleNamespace(
+        answer_callback_query=Mock(), edit_message_text=Mock(),
+    )
+    namespace = {
+        "load_json": Mock(return_value={"admin_id": 42}), "DB_FILE": "unused",
+        "build_playerok_dashboard_text": dashboard,
+        "build_playerok_dashboard_markup": Mock(return_value="markup"),
+        "bot": bot, "logging": logging,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    def call(user_id):
+        return SimpleNamespace(
+            id="callback-id", data="podash_notifications",
+                message=SimpleNamespace(chat=SimpleNamespace(id=42), message_id=7),
+            from_user=SimpleNamespace(id=user_id),
+        )
+
+    namespace["playerok_dashboard_callback"](call(99))
+    dashboard.assert_not_called()
+    bot.edit_message_text.assert_not_called()
+
+    namespace["playerok_dashboard_callback"](call(42))
+    dashboard.assert_called_once_with(show_orders=False, show_notifications=True)
+    bot.edit_message_text.assert_called_once()
+    assert bot.answer_callback_query.call_args.args[1] == "Список уведомлений обновлён."
+
+
+def test_playerok_dashboard_keyboard_exposes_manual_review_button():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_markup"
+    )
+    buttons = []
+
+    class InlineMarkup:
+        def __init__(self, **_kwargs):
+            pass
+
+        def add(self, *items):
+            buttons.extend(items)
+
+    namespace = {
+        "types": SimpleNamespace(
+            InlineKeyboardMarkup=InlineMarkup,
+            InlineKeyboardButton=lambda text, callback_data: SimpleNamespace(
+                text=text, callback_data=callback_data,
+            ),
+        ),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["build_playerok_dashboard_markup"]()
+
+    assert any(item.callback_data == "podash_notifications" for item in buttons)
 
 
 def test_bot_shutdown_calls_playerok_stop_with_bounded_timeout():

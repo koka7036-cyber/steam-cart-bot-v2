@@ -116,9 +116,13 @@ def _has_trade_url(text: str) -> bool:
 
 def _deal_status(deal: Any, event_type: str = "") -> str:
     status = normalize_platform_status(_get(deal, "status"))
+    has_problem = _get(deal, "has_problem", "hasProblem")
+    if status == "confirmed" and has_problem is True:
+        # Противоречивый снимок нельзя показывать как успешное подтверждение.
+        return "problem"
     if status in {"confirmed", "rolled_back"}:
         return status
-    if _get(deal, "has_problem", "hasProblem") is True:
+    if has_problem is True:
         return "problem"
     event_status = normalize_platform_status(event_type)
     if event_status in {"problem", "problem_resolved"}:

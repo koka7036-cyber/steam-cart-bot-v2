@@ -3799,12 +3799,14 @@ def _get_playerok_monitor_status():
     return playerok_monitor.status()
 
 
-def build_playerok_dashboard_text(show_orders=False):
+def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
     state = _get_playerok_monitor_status()
+    pending_notifications = []
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
             orders = ledger["orders"]
+            pending_notifications = ledger.get("pending_notifications", [])
     except Exception as exc:
         logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
         orders = {}
@@ -3812,6 +3814,15 @@ def build_playerok_dashboard_text(show_orders=False):
     else:
         ledger_error = False
     stats = summarize_orders(orders)
+    notifications_for_review = [
+        item for item in pending_notifications
+        if item.get("delivery_state") in {"sending", "manual_review"}
+    ]
+    # A sending record is the newest unresolved boundary; put it before older
+    # manual-review entries so a long outbox cannot hide it below the UI limit.
+    notifications_for_review.sort(
+        key=lambda item: item.get("delivery_state") != "sending"
+    )
     state_labels = {
         "not_configured": "Не настроен",
         "stopped": "Остановлен",
@@ -3868,6 +3879,7 @@ def build_playerok_dashboard_text(show_orders=False):
         f"Отправлено по статусу площадки: <b>{stats['sent']}</b> | Подтверждено: <b>{stats['confirmed']}</b>",
         f"Проблемы: <b>{stats['problem']}</b> | Возвраты: <b>{stats['rolled_back']}</b>",
         f"Ручная проверка: <b>{stats['needs_review']}</b>",
+        f"Уведомления для ручной сверки: <b>{len(notifications_for_review)}</b>",
         "",
         "🚦 Автовыдача и изменение статусов Playerok: <b>ВЫКЛЮЧЕНЫ</b>",
         "ℹ️ Журнал не сохраняет сами трейд-ссылки или текст сообщений.",
@@ -3886,6 +3898,28 @@ def build_playerok_dashboard_text(show_orders=False):
             lines.append(f"• <code>{deal_id}</code> — {sets if sets in (1, 5) else '?'} сет. — {status}/{fulfillment} — {item_name}")
         if not latest:
             lines.append("Пока сделок нет.")
+    if show_notifications:
+        lines.extend(["", "<b>Уведомления с неясным исходом</b>"])
+        for notification in notifications_for_review[:5]:
+            notification_id = str(notification.get("notification_id") or "")
+            preview = html.escape(str(notification.get("text") or ""))
+            if len(preview) > 280:
+                preview = preview[:280]
+                # HTML escaping expands characters such as '<' into entities.
+                # Keep the Telegram HTML well-formed when the preview hits a limit.
+                entity_start = preview.rfind("&")
+                if entity_start > preview.rfind(";"):
+                    preview = preview[:entity_start]
+            state_label = "отправка прервана" if notification.get("delivery_state") == "sending" else "исход не подтверждён"
+            lines.append(
+                f"• <code>{html.escape(notification_id[:12])}</code> — {state_label}; "
+                f"автоматический повтор запрещён. Текст: {preview}"
+            )
+        if not notifications_for_review:
+            lines.append("Уведомлений для ручной сверки нет.")
+        elif len(notifications_for_review) > 5:
+            lines.append(f"Показаны 5 из {len(notifications_for_review)} записей.")
+        lines.append("Сверьте, появилось ли сообщение в Telegram. Эта панель не отправляет и не подтверждает уведомления.")
     return "\n".join(lines)
 
 
@@ -3894,6 +3928,7 @@ def build_playerok_dashboard_markup():
     markup.add(
         types.InlineKeyboardButton("🔄 Обновить", callback_data="podash_refresh"),
         types.InlineKeyboardButton("📋 Последние сделки", callback_data="podash_orders"),
+        types.InlineKeyboardButton("⚠️ Уведомления для сверки", callback_data="podash_notifications"),
     )
     return markup
 
@@ -3915,6 +3950,7 @@ def handle_playerok_event(event):
     created = False
     changed = False
     status_changed = False
+    review_started = False
     conflict_deal_id = None
     notification_added = False
     try:
@@ -3924,6 +3960,7 @@ def handle_playerok_event(event):
             if deal_id:
                 previous = orders.get(str(deal_id))
                 previous_status = previous.get("platform_status") if isinstance(previous, dict) else None
+                previous_fulfillment = previous.get("fulfillment_status") if isinstance(previous, dict) else None
                 previous_conflicts = {
                     key for key, value in orders.items()
                     if isinstance(value, dict) and value.get("mapping_conflict")
@@ -3939,6 +3976,11 @@ def handle_playerok_event(event):
                     event_type=event_type,
                 )
                 status_changed = not created and record.get("platform_status") != previous_status
+                review_started = (
+                    not created
+                    and record.get("fulfillment_status") in {"needs_review", "manual_review", "problem"}
+                    and previous_fulfillment not in {"needs_review", "manual_review", "problem"}
+                )
                 if record.get("mapping_conflict") and record["deal_id"] not in previous_conflicts:
                     conflict_deal_id = record["deal_id"]
             if event.get("has_trade_url") and event.get("chat_id"):
@@ -3975,6 +4017,11 @@ def handle_playerok_event(event):
                     )
                     notification_added = notification_added or added
 
+                if review_started and not conflict_deal_id:
+                    queue_notification(
+                        "review_escalation",
+                        f"⚠️ <b>Требуется ручная проверка сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nОбнаружено противоречивое или требующее проверки состояние. Автовыдача выключена.",
+                    )
                 if conflict_deal_id:
                     queue_notification(
                         "mapping_conflict",
@@ -3989,7 +4036,10 @@ def handle_playerok_event(event):
                         "new_deal",
                         f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
                     )
-                elif status_changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+                elif (
+                    status_changed and not review_started and record
+                    and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
+                ):
                     review = " Требуется ручная проверка." if record.get("platform_status") == "problem_resolved" else ""
                     queue_notification(
                         "status_update",
@@ -4156,6 +4206,12 @@ def stop_scheduled_backup():
 
 def start_playerok_monitor():
     global playerok_monitor
+    database = load_json(DB_FILE, {})
+    admin_id = database.get("admin_id") if isinstance(database, dict) else None
+    if not isinstance(admin_id, int) or isinstance(admin_id, bool) or admin_id <= 0:
+        playerok_monitor = None
+        logging.info("Монитор Playerok ожидает настройки администратора; аккаунт площадки не запускался.")
+        return
     playerok_monitor = PlayerokMonitor(
         token=os.getenv("PLAYEROK_TOKEN", ""),
         user_agent=os.getenv("PLAYEROK_USER_AGENT", ""),
@@ -4273,6 +4329,7 @@ def build_admin_start_text():
 
 @bot.message_handler(commands=["start"])
 def start_cmd(message):
+    admin_initialized = False
     with delivery_lock:
         db = load_voucher_database()
         if db.get("admin_id") is None:
@@ -4293,6 +4350,10 @@ def start_cmd(message):
             ):
                 db["admin_id"] = configured_admin_id
                 save_json(DB_FILE, db)
+                admin_initialized = True
+
+    if admin_initialized:
+        start_playerok_monitor()
 
     is_admin = (
         isinstance(db.get("admin_id"), int)
@@ -5636,7 +5697,7 @@ def funpay_dashboard_callback(call):
     bot.answer_callback_query(call.id, "Сводка обновлена." if call.data == "fpdash_refresh" else "Журнал обновлён.")
 
 
-@bot.callback_query_handler(func=lambda call: call.data in {"podash_refresh", "podash_orders"})
+@bot.callback_query_handler(func=lambda call: call.data in {"podash_refresh", "podash_orders", "podash_notifications"})
 def playerok_dashboard_callback(call):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
@@ -5646,7 +5707,10 @@ def playerok_dashboard_callback(call):
     ):
         bot.answer_callback_query(call.id, "Нет доступа.", show_alert=True)
         return
-    text = build_playerok_dashboard_text(show_orders=(call.data == "podash_orders"))
+    text = build_playerok_dashboard_text(
+        show_orders=(call.data == "podash_orders"),
+        show_notifications=(call.data == "podash_notifications"),
+    )
     try:
         bot.edit_message_text(
             text, call.message.chat.id, call.message.message_id,
@@ -5655,7 +5719,12 @@ def playerok_dashboard_callback(call):
     except Exception as exc:
         if "message is not modified" not in str(exc).lower():
             logging.exception("Не удалось обновить панель Playerok")
-    bot.answer_callback_query(call.id, "Сделки обновлены." if call.data == "podash_refresh" else "Журнал обновлён.")
+    callback_text = {
+        "podash_refresh": "Сводка обновлена.",
+        "podash_orders": "Журнал обновлён.",
+        "podash_notifications": "Список уведомлений обновлён.",
+    }
+    bot.answer_callback_query(call.id, callback_text[call.data])
 
 @bot.message_handler(commands=["fp_status"])
 @bot.message_handler(func=lambda m: m.text == "🟢 Статус FunPay 24/7")

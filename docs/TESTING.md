@@ -1,5 +1,33 @@
 # Проверки и фактические результаты
 
+## Не обрывать экранирование в панели Playerok — 2026-12-04
+
+Регрессия с 277 обычными символами и следующим `<` воспроизводила незакрытую HTML-сущность `&lt` на границе лимита 280 символов; после исправления незавершённая сущность отсекается целиком. Playerok monitor/orders/notifications/inbox/bootstrap — **310 passed**, полный `py -3.12 -m pytest -q` — **809 passed**. Compileall, целевой pyflakes и `git diff --check` прошли; Telegram API не вызывается. GitHub Actions run [47330650696](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47330650696) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
+
+## Приоритет прерванной отправки в панели Playerok — 2026-12-04
+
+Новая регрессия создала шесть старых `manual_review` и одну `sending`, проверив, что незавершённая отправка оказывается в пределах первых пяти и явно помечается. Профиль monitor/orders/notifications/inbox/bootstrap — **309 passed**, полный `py -3.12 -m pytest -q` — **808 passed**. Compileall, целевой pyflakes и `git diff --check` прошли; проверки синтетические и не подключают внешние сервисы. GitHub Actions run [47329151902](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47329151902) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
+
+## Read-only панель ручной сверки Playerok — 2026-12-04
+
+Три новые регрессии проверяют список `manual_review`, безопасное HTML-экранирование, запрет доступа не-администратору и кнопку панели. Профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **308 passed**; полный `py -3.12 -m pytest -q` — **807 passed**. `compileall`, целевой pyflakes и `git diff --check` прошли. CI run [47328545856](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47328545856) на `8b326ff` прошёл все три job. Проверки синтетические; Telegram, площадки, бот, Steam/ASF и рабочие данные не запускались.
+
+## Не повторять неясную отправку Telegram-уведомления Playerok — 2026-12-04
+
+Новые синтетические тесты проверили: timeout после возможного принятия сообщения не вызывает автоматический повтор; сбой записи ACK после успешного send оставляет `sending`, а при восстановлении переводится в `manual_review`; старый outbox без состояния остаётся совместимым; явный отрицательный ответ отправителя продолжает отложенный retry. Профиль `tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **305 passed**. Полный `py -3.12 -m pytest -q` — **804 passed**. `compileall`, целевой pyflakes `playerok_inbox.py playerok_orders.py tests/test_playerok_notifications.py` и `git diff --check` прошли. GitHub Actions на head `358bcfc` — tests, PowerShell syntax и Playerok SDK smoke — прошли, run [47326919011](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47326919011). Внешний Telegram, Playerok, FunPay, Steam/ASF, runtime и рабочие данные не вызывались.
+
+## Bootstrap администратора перед подключением Playerok — 2026-12-04
+
+Добавлены синтетические регрессии: до настройки администратора клиент Playerok не создаётся; после первого успешного приватного bootstrap вызывается запуск монитора; повторный `/start` существующего администратора не создаёт повторный запуск. Команда `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py` — **302 passed**. Полный `py -3.12 -m pytest -q` — **801 passed**. Compileall, pyflakes двух изменённых тестовых файлов и `git diff --check` прошли. Использованы fake/stub объекты; сеть, runtime-бот, внешние операции, Steam/ASF и рабочие данные не затрагивались. GitHub Actions для нового коммита ещё не запускались.
+
+## Поздний конфликт сделки после финального статуса — 2026-12-04
+
+Синтетические проверки подтвердили: после `confirmed`/`rolled_back` статус площадки остаётся неизменным, поздний `problem` переводит исполнение в `manual_review`, durable уведомление администратору ставится ровно один раз, replay не дублирует его. Playerok профиль (`monitor`, `orders`, `notifications`, `inbox`) — **297 passed**; полный набор `py -3.12 -m pytest -q` — **800 passed**. Compileall и целевой pyflakes `playerok_orders.py`/`tests/test_playerok_orders.py` прошли. Полный pyflakes `bot.py` сообщает 6 прежних предупреждений в импортах/строках 944, 5686, 5782 и 5811; изменённая функция чистая. `git diff --check` прошёл. GitHub Actions run [47300368625](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47300368625) прошёл tests, PowerShell syntax и Playerok SDK smoke.
+
+## Противоречивый статус Playerok — 2026-12-04
+
+Синтетический тест подтвердил, что `CONFIRMED` вместе с `has_problem=true` не должен становиться подтверждённой выдачей: до исправления он давал `confirmed`, после — `problem`. Команда `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py` — **294 passed**; `py -3.12 -m pytest -q` — **797 passed**. `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions run [47298709258](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47298709258) прошёл tests, PowerShell syntax и Playerok SDK smoke.
+
 ## Изолированное восстановление backup — 2026-12-04
 
 Добавлены synthetic-only проверки восстановления согласованного snapshot в новую папку через API и CLI, отказа при существующем назначении и отказа при неполном backup. Восстановление сверяет исходные и записанные SHA-256, запускает read-only диагностику и не копирует manifest в рабочую папку. Профиль `tests/test_offline_recovery.py` — **26 passed**; полный набор Python 3.12 — **796 passed**. Pyflakes, compileall и `git diff --check` прошли. Ни один рабочий каталог или внешний сервис не использовался.

@@ -1,5 +1,62 @@
 # Дорожная карта Steam Cart Bot 3.0
 
+## 2026-12-04 — не ломать Telegram HTML при обрезке preview Playerok
+
+- [x] Синтетически воспроизвести разрезанную сущность `&lt` на лимите preview.
+- [x] Перед показом удалять только неполный хвост сущности; не менять исходную очередь и отправку уведомлений.
+- [x] Профиль Playerok — **310 passed**, полный набор — **809 passed**; compileall, целевой pyflakes и `git diff --check` прошли.
+- [x] GitHub Actions run [47330650696](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47330650696) для `dabdd6d` прошёл tests, PowerShell syntax и Playerok SDK smoke; панель остаётся read-only.
+
+## 2026-12-04 — не скрывать прерванную отправку в панели Playerok
+
+- [x] Ставить `sending` выше старых `manual_review` и показывать отдельную русскую подпись состояния.
+- [x] Проверить сценарий с шестью старыми записями и одной прерванной синтетической регрессией.
+- [x] Профиль — **309 passed**, полный набор — **808 passed**; compileall, целевой pyflakes и `git diff --check` прошли.
+- [x] GitHub Actions run [47329151902](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47329151902) на commit `f251c69` прошёл tests, PowerShell syntax и Playerok SDK smoke; интерфейс остаётся read-only, ручная сверка обязательна.
+
+## 2026-12-04 — read-only сверка неопределённых уведомлений Playerok
+
+- [x] Добавить в админ-панель просмотр до пяти уведомлений со статусом `sending`/`manual_review`.
+- [x] Ограничить просмотр администратором; экранировать пользовательский текст; не добавлять действие отправки/ACK.
+- [x] Три новых регрессии: отображение, авторизация, кнопка. Профиль — **308 passed**, полный набор — **807 passed**.
+- [ ] Автоматическое разрешение `manual_review` не предусмотрено: оператор сверяет Telegram и журнал вручную. PR #176 остаётся Draft, Issue #82 запрещает объединение.
+- [x] GitHub Actions run [47328545856](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47328545856) на commit `8b326ff` прошёл tests, PowerShell syntax и Playerok SDK smoke.
+
+## 2026-12-04 — не повторять Playerok-уведомления с неизвестным результатом
+
+- [x] Сохранять попытку `sending` до обращения к Telegram, чтобы ACK-сбой не приводил к автоматической повторной отправке после перезапуска.
+- [x] Явный отказ отправителя продолжает использовать bounded retry; transport exception и прерванная отправка остаются в `manual_review`.
+- [x] Сохранять совместимость старых outbox-записей без поля состояния. RED подтверждён для ACK failure и неопределённого timeout.
+- [x] Профиль Playerok/bootstrap — **305 passed**; полный Python 3.12 набор — **804 passed**; compileall, целевой pyflakes и `git diff --check` прошли.
+- [x] Добавлен безопасный read-only интерфейс просмотра до пяти неопределённых записей; он не выполняет отправку/ACK. Автоматический повтор остаётся запрещённым до ручной сверки.
+- [x] На head `358bcfc` GitHub Actions run [47326919011](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47326919011) прошёл tests, PowerShell syntax и Playerok SDK smoke. PR #176 остаётся Draft, merge запрещён по Issue #82.
+
+## 2026-12-04 — запускать монитор Playerok после настройки администратора
+
+- [x] Не запускать монитор и не подключаться к аккаунту Playerok, пока в базе нет корректного положительного `admin_id`.
+- [x] После первой успешной настройки администратора запускать монитор один раз; повторный `/start` не создаёт дубликат.
+- [x] Регрессионный профиль Playerok и bootstrap администратора: **302 passed**; полный набор Python 3.12: **801 passed**; compileall, целевой pyflakes и `git diff --check` прошли.
+- [x] Проверки синтетические; бот, Playerok, Steam/ASF и рабочие данные не запускались. Откат — revert логики, тестов и документации.
+
+## 2026-12-04 — сохранять ручную проверку позднего конфликта Playerok
+
+- [x] Если после финального `confirmed` или `rolled_back` сверка обнаруживает `problem`, не откатывать платформенный статус и выставлять `manual_review`.
+- [x] При первом переходе в состояние проверки надёжно поставить администратору одно идемпотентное уведомление; не создавать дубликаты с обычным уведомлением о статусе.
+- [x] RED воспроизвёл сохранение финального статуса без ручной проверки и отсутствие уведомления; тесты проверяют confirmed/rolled_back, уведомление и повтор события.
+- [x] Профиль monitor/orders/notifications/inbox: **297 passed**; полный набор Python 3.12: **800 passed**; `git diff --check` прошёл.
+- [x] Compileall и pyflakes `playerok_orders.py`/теста прошли; `bot.py` компилируется. Pyflakes всего `bot.py` показывает 6 прежних предупреждений в импортах/строках 944, 5686, 5782 и 5811; изменённая функция не отмечена.
+- [x] Коммит `489da73` отправлен в существующий Draft PR #176; GitHub Actions run [47300368625](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47300368625) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
+- [ ] PR #176 пока нельзя безопасно интегрировать: GitHub показывает конфликт с базой `codex/luna-review-2026-11-27`; `git merge-tree` подтвердил конфликты в README, общих документах, сторонних тестах и `update_bot.ps1`. Base не изменялась; конфликты за пределами Playerok не разрешались.
+- [x] Внешние площадки и торговые действия не запускались. Откат — revert логики, regression tests и записей в документации.
+
+## 2026-12-04 — не отмечать противоречивую сделку Playerok подтверждённой
+
+- [x] Если API возвращает `status=CONFIRMED` одновременно с `has_problem=true`, переводить наблюдение в безопасное состояние `problem`.
+- [x] RED: прежняя проверка ожидала `confirmed`; исправленный синтетический сценарий воспроизводил ошибку до изменения.
+- [x] Профиль мониторинга, заказов, уведомлений и inbox: **294 passed**; полный набор Python 3.12: **797 passed**.
+- [x] `compileall`, целевой pyflakes и `git diff --check` прошли. GitHub Actions run [47298709258](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47298709258) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
+- [x] Внешняя площадка, runtime и торговые операции не запускались. Откат — вернуть прежний порядок приоритетов в `_deal_status` и тестах.
+
 ## 2026-12-04 — изолированное восстановление проверенного snapshot
 
 - [x] Добавить CLI восстановления только в новую, отсутствующую папку.
