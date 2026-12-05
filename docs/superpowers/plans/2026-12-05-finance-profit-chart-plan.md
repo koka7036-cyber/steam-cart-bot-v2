@@ -38,7 +38,8 @@
 - [x] Повторить browser-проверку и проверить Desktop/Mobile, включая глобальное отсутствие переполнения.
 - [x] Запустить `py -3.12 -m pytest -q tests/test_dashboard_browser.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py` (**79 passed**) и `git diff --check`.
 - [x] Обновить документы; выполнить самопроверку diff.
-- [ ] Commit, push в рабочую ветку, Draft PR, CI и интеграция подтверждённого кода в `main` согласно разрешению владельца.
+- [x] Commit `20d6ec7`, push в рабочую ветку, Draft PR #353; GitHub Actions прошли на Python 3.11/3.12, PowerShell, Playerok SDK, Chromium, CodeQL и Dependency Review.
+- [ ] Финальный статус PR и интеграция подтверждённого кода в `main` согласно разрешению владельца.
 
 ## Review Focus
 

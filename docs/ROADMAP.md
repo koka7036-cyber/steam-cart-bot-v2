@@ -5,7 +5,8 @@
 - [x] Построить read-only SVG из `группы.площадки` текущего финансового API; поддержать прибыль, убыток, ноль, пустые данные и безопасные текстовые подписи.
 - [x] Ограничить диаграмму 10 площадками и безопасно скрывать её при числах вне диапазона; мобильный контейнер прокручивается без переполнения страницы.
 - [x] `tests/test_dashboard_browser.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py`: **79 passed**; браузерные Desktop/Mobile снимки визуально проверены.
-- [ ] GitHub CI, ревью и интеграция в `main` ожидаются для Draft PR.
+- [x] Draft PR #353: Python 3.11/3.12, PowerShell, Playerok SDK smoke, Chromium browser, CodeQL и Dependency Review прошли (workflow runs `47501377933`, `47501377908`, `47501378027`).
+- [ ] Финальная проверка PR и интеграция в `main` ожидаются.
 
 ## 2026-12-05 — поиск и страницы финансовых групп
 
