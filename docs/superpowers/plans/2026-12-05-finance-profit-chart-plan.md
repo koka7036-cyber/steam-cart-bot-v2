@@ -39,7 +39,7 @@
 - [x] Запустить `py -3.12 -m pytest -q tests/test_dashboard_browser.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py` (**79 passed**) и `git diff --check`.
 - [x] Обновить документы; выполнить самопроверку diff.
 - [x] Commit `20d6ec7`, push в рабочую ветку, Draft PR #353; GitHub Actions прошли на Python 3.11/3.12, PowerShell, Playerok SDK, Chromium, CodeQL и Dependency Review.
-- [ ] Финальный статус PR и интеграция подтверждённого кода в `main` согласно разрешению владельца.
+- [x] PR #353 объединён в `main` коммитом `a4516f2a534f9183a8ca4d4f77dc6df4ae0b583c`; post-merge Python checks `47502098266` и CodeQL `47502098277` прошли.
 
 ## Review Focus
 
