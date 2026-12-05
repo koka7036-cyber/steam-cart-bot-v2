@@ -1,0 +1,55 @@
+import json
+import hashlib
+import threading
+import urllib.request
+from decimal import Decimal
+
+from product_catalog import save_catalog
+from product_model import Product
+from dashboard_local import создать_локальный_сервер
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+
+def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path):
+    product = Product(
+        product_id="LOCAL-1", category="Steam", name="Локальный товар",
+        source="manual", source_product_id="LOCAL-1", purchase_price=Decimal("4"),
+        sale_price=Decimal("10"), currency="RUB", quantity=2,
+        delivery_method="manual", risk_level="low",
+    )
+    save_catalog(tmp_path / "products.json", (product,))
+    finance_path = tmp_path / "financial_records.json"
+    finance_path.write_text(json.dumps([{
+        "confirmed": True, "revenue": "10", "cost": "4", "commission": "1",
+        "currency": "RUB", "product": "Локальный товар", "platform": "Локально",
+    }]), encoding="utf-8")
+    store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
+    store.добавить_единицы("LOCAL-1", ("unit-1", "unit-2", "unit-3"))
+    server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")
+    original_finance = hashlib.sha256(finance_path.read_bytes()).digest()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        def get(path):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}{path}", headers=headers
+            )
+            with urllib.request.urlopen(request, timeout=2) as response:
+                return json.loads(response.read().decode("utf-8"))
+
+        catalog = get("/api/catalog")
+        finance = get("/api/finance")
+        status = get("/api/status")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert catalog["товары"][0]["товар_id"] == "LOCAL-1"
+    assert finance["прибыль"] == "5"
+    assert any(item["имя"] == "Режим панели" for item in status["компоненты"])
+    assert status["сводка_склада_ядра"] == {
+        "доступно": 3, "зарезервировано": 0, "использовано": 0, "ручная_проверка": 0,
+    }
+    assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance

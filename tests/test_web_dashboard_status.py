@@ -153,9 +153,16 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
         script = response.read().decode("utf-8")
 
     assert "Состояние магазина" in page
+    assert 'aria-label="Основная навигация"' in page
+    assert 'aria-label="Основная навигация" hidden' in page
+    assert 'href="#раздел-заказы"' in page
+    assert 'id="раздел-заказы"' in page
+    assert 'href="#раздел-каталог"' in page
+    assert 'id="раздел-каталог"' in page
     assert 'src="/app.js"' in page
     assert "https://" not in page
     assert "fetch('/api/status'" in script
+    assert "navigation.hidden = false" in script
     assert "textContent" in script
     assert "не подтверждено" in script
     assert "Доступные полные Steam-сеты" in page
