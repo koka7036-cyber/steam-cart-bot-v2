@@ -1,6 +1,7 @@
 """Standalone read-only dashboard backed by an explicit local data directory."""
 from __future__ import annotations
 
+import os
 import secrets
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
+from local_system_status import компоненты_локальной_инфраструктуры
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_остатки_склада,
@@ -36,6 +38,10 @@ def создать_локальный_сервер(
     trading_db = root / "trading_core.sqlite3"
 
     def snapshot():
+        backup_component, _ = компоненты_локальной_инфраструктуры(
+            backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
+            update_recovery_marker=None,
+        )
         try:
             warehouse = прочитать_сводку_склада(trading_db)
             warehouse_error = False
@@ -75,6 +81,7 @@ def создать_локальный_сервер(
                 ошибка="Read-only сводка склада недоступна." if warehouse_error else "",
                 подробности="Агрегированные остатки; идентификаторы складских единиц не показываются.",
             ),
+            backup_component,
         ]
         return собрать_снимок(components, сводка_склада_ядра=warehouse)
 
