@@ -31,6 +31,11 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     thread.start()
     headers = {"Authorization": f"Bearer {token}"}
     try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/", timeout=2) as response:
+            page = response.read().decode("utf-8")
+        assert "data-demo-autoload" not in page
+        assert token not in page
+
         def get(path):
             request = urllib.request.Request(
                 f"http://127.0.0.1:{server.server_port}{path}", headers=headers

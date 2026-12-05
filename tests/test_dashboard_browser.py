@@ -28,8 +28,6 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
-            page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_text("Демо режим", exact=True).wait_for()
             expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
@@ -57,13 +55,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 "Доступные Steam-сеты: 12."
             )
 
-            page.locator("#показать-заказы").click()
             page.locator("#строки-заказов tr").first.wait_for()
-            page.locator("#показать-каталог").click()
             page.locator("#строки-каталога tr").first.wait_for()
-            page.locator("#показать-остатки-склада").click()
             page.locator("#строки-остатков-склада tr").first.wait_for()
-            page.locator("#загрузить-финансы").click()
             page.locator("#строки-финансов tr").first.wait_for()
             page.locator("#финансовая-диаграмма svg").wait_for(timeout=2000)
             assert page.locator("#финансовая-диаграмма svg").get_attribute("aria-label") == (
@@ -72,7 +66,6 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert page.locator("#финансовая-диаграмма svg text").all_text_contents()[-1] == (
                 "25 RUB"
             )
-            page.locator("#показать-сравнение").click()
             page.get_by_text("ДЕМО: поставщик А", exact=False).wait_for()
 
             desktop = page.evaluate("""() => ({
@@ -251,10 +244,6 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 390, "height": 844})
-            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
-            page.get_by_role("button", name="Обновить состояние").click()
-            page.locator("#сводка").wait_for(state="visible")
 
             def вернуть_финансовый_срез(route):
                 payload = responses.pop(0)
@@ -265,8 +254,9 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
                 )
 
             page.route("**/api/finance", вернуть_финансовый_срез)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
             button = page.locator("#загрузить-финансы")
-            button.click()
             chart = page.locator("#финансовая-диаграмма svg")
             chart.wait_for(timeout=2000)
             assert chart.get_attribute("aria-label") == "Чистая прибыль по площадкам"
