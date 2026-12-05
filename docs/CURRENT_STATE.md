@@ -1,6 +1,10 @@
+## 2026-12-06 — неизвестная выдача остаётся quarantined после backup restore
+
+Сквозной fake-сценарий создаёт encrypted backup после результата `unknown`, восстанавливает его и replay-ит то же событие. После восстановления заказ остаётся `ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА`, резерв — `manual_review`, единица недоступна к повторному выбору, вызова адаптера второй раз нет. `tests/test_runtime_backup.py` — **22 passed**; полный Python 3.12 набор — **2790 passed, 3 skipped**. Только fake/временная SQLite.
+
 ## 2026-12-06 — восстановление fake-магазина из encrypted backup
 
-Добавлена сквозная проверка `test_fake_shop_delivery_is_not_repeated_after_encrypted_backup_restore`: fake-магазин выполняет одну синтетическую выдачу, создаёт и проверяет encrypted backup, восстанавливает его в новый каталог и после replay того же payment event не вызывает выдачу повторно. Целевой `tests/test_runtime_backup.py` — **21 passed**; полный набор Python 3.12 — **2789 passed, 3 skipped**. Изменены только тест и документация; fake-only, live runtime и рабочие данные не затрагивались.
+Добавлены сквозные проверки подтверждённой и неизвестной выдачи через encrypted backup restore. Подтверждённая попытка остаётся завершённой, неизвестная остаётся quarantined; оба replay не вызывают адаптер второй раз. `tests/test_runtime_backup.py` — **22 passed**; полный Python 3.12 — **2790 passed, 3 skipped**. Только fake/временная SQLite.
 
 ## 2026-12-06 — on-demand read-only GET ASF Inventory
 

@@ -1,10 +1,16 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-06 — восстановление unknown выдачи после backup
+
+- [x] После fake delivery `unknown` создать, проверить и восстановить encrypted backup в новый каталог.
+- [x] Подтвердить состояние заказа `ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА`, резерв `manual_review`, блокировку единицы и отсутствие повторного вызова адаптера при replay.
+- [x] `tests/test_runtime_backup.py`: **22 passed**; полный Python 3.12 — **2790 passed, 3 skipped**.
+
 ## 2026-12-06 — сквозная проверка restore fake-магазина
 
 - [x] После fake выдачи создать, проверить и восстановить encrypted backup в новый каталог.
 - [x] Повторить то же fake payment event и подтвердить сохранение завершённого заказа/выдачи и отсутствие второго вызова адаптера.
-- [x] `tests/test_runtime_backup.py`: **21 passed**; полный Python 3.12 набор — **2789 passed, 3 skipped**. Сценарий использует только временную SQLite и fake-компоненты.
+- [x] Подтверждённый и неизвестный результаты проходят restore/replay без второй выдачи; профиль backup — **22 passed**, полный набор — **2790 passed, 3 skipped**. Используются только временная SQLite и fake-компоненты.
 
 ## 2026-12-06 — read-only ASF Inventory GET transport
 
