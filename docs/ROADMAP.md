@@ -2,10 +2,10 @@
 
 ## Актуальный срез на 2026-12-05
 
-- Последний функциональный merge — PR #368 (`45e94c98b3f30e22beafc2ee6aa141781069f9a1`). PR и post-merge checks Python 3.11/3.12, браузера, PowerShell, Playerok SDK, CodeQL и Dependency Review прошли.
-- PR #364 и post-merge GitHub Actions прошли: Python 3.11/3.12, браузерный Dashboard, PowerShell, Playerok SDK, CodeQL и проверка зависимостей.
+- Последний функциональный merge — PR #371 (`508706a0ad48084b6695ecd24c72d2769d1b6b42`); последняя синхронизация документации — PR #372 (`7cdfde8df90e72494a554f83c2019d6780255a4b`). На merge-коммитах прошли post-merge проверки Python 3.11/3.12, браузера, PowerShell, Playerok SDK smoke и CodeQL; на PR также прошёл Dependency Review.
 - Следующий запуск интерфейса для демонстрации: `py -3.12 -u run_dashboard.py --demo --port 0`. Демо использует синтетические данные и не запускает bot/ASF или торговые операции.
-- PR #368 добавляет навигацию «Система», «Аналитика», «Настройки» и защищённый read-only GET /api/settings. Профиль — 84 passed плюс 1 проверка режима; полный Python 3.12 набор — 2739 passed, 3 skipped. GitHub checks Python 3.11/3.12, browser, PowerShell, Playerok SDK, CodeQL и Dependency Review прошли.
+- PR #371 подключает в локальную панель read-only состояние последнего `.scbkp` из явно заданного `CARDBOT_BACKUP_DIR`. Показывается только время файла; его имя и содержимое не читаются. Локальный профиль — 103 passed, браузерный — 4 passed; post-merge CI прошёл.
+- PR #368 добавил навигацию «Система», «Аналитика», «Настройки» и защищённый read-only GET /api/settings. Проверки PR #368 и post-merge прошли; полная Python 3.12 регрессия тогда составила 2739 passed, 3 skipped.
 - ASF: журнал последней ошибки указывает на активный ASFEnhance 2.3.15.2, предназначенный для ASF 6; официальные ASFEnhance 3.0.0.4 (ASF 7.0.0.x) и ASFFreeGames v1.11.0 (есть пакет ASF 7/.NET 11) найдены, но полная совместимость с установленной ASF 7.0.1.0 и ASFAchievementManager не подтверждена. Ничего в установленной ASF не менялось.
 - Полная готовность к торговле остаётся **NO-GO**. Открытые внешние/операционные условия ведутся в Issues #133 (FunPay identity), #82 (Playerok), #62 (Steam/ASF) и #300 (Supplier Vault/LittleFox). Не считать наличие кода или зелёный CI подтверждением live-допуска.
 - Записи ниже описывают этапы и фактические проверки на дату каждой записи; старые SHA `main` в них исторические.
