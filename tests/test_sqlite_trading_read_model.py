@@ -5,6 +5,7 @@ import pytest
 import services.sqlite_trading_read_model as read_model
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
+    прочитать_историю_операций_склада,
     прочитать_историю_заказа,
     прочитать_снимки_заказов,
 )
@@ -94,6 +95,44 @@ def test_order_history_distinguishes_missing_and_empty_database(tmp_path):
     empty = tmp_path / "empty-history.sqlite3"
     SQLiteТорговоеХранилище(empty)
     assert прочитать_историю_заказа(empty, "Playerok", "deal-1") == ()
+
+
+def test_warehouse_history_is_bounded_and_exposes_only_allowlisted_audit_fields(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    SQLiteТорговоеХранилище(path)
+    with sqlite3.connect(path) as connection:
+        connection.executemany(
+            """INSERT INTO audit_log(order_platform, order_id, action, details_json, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            [
+                ("supplier", "receipt-1", "supplier_stock_received",
+                 '{"product_id":"sku-1","quantity":3,"unit_ids":["secret-unit"]}',
+                 "2026-01-01T00:00:00Z"),
+                ("FunPay", "order-1", "reservation_created",
+                 '{"product_id":"sku-1","quantity":2,"reservation_id":"secret-reserve"}',
+                 "2026-01-02T00:00:00Z"),
+                ("FunPay", "order-1", "unsupported_action", '{"secret":"private"}',
+                 "2026-01-03T00:00:00Z"),
+            ],
+        )
+    before = path.read_bytes()
+
+    rows = прочитать_историю_операций_склада(path, лимит=1)
+
+    assert [(row.дата_время, row.действие, row.товар_id, row.количество) for row in rows] == [
+        ("2026-01-02T00:00:00Z", "Товар зарезервирован", "sku-1", 2),
+    ]
+    assert "secret" not in repr(rows)
+    assert прочитать_историю_операций_склада(path, лимит=10)[0].действие == "Поступление на склад"
+    assert path.read_bytes() == before
+
+
+def test_warehouse_history_distinguishes_missing_and_empty_database(tmp_path):
+    reader = прочитать_историю_операций_склада
+    assert reader(tmp_path / "missing-history.sqlite3") is None
+    path = tmp_path / "empty-history.sqlite3"
+    SQLiteТорговоеХранилище(path)
+    assert reader(path) == ()
 
 
 @pytest.mark.parametrize("limit", [0, -1, 51, True, "5"])

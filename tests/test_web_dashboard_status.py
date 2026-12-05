@@ -8,8 +8,12 @@ import pytest
 
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from product_model import Product
-from services.sqlite_trading_read_model import ОстаткиТовараЯдра, СводкаСкладаЯдра
-from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
+from services.sqlite_trading_read_model import (
+    ОстаткиТовараЯдра,
+    СводкаСкладаЯдра,
+    ЗаписьИсторииСклада,
+    ЗаписьСнимкаЗаказа,
+)
 from web_dashboard import (
     _допустимое_десятичное_значение,
     создать_сервер,
@@ -861,6 +865,55 @@ def test_inventory_endpoint_is_authenticated_bounded_and_exposes_only_product_co
     assert calls == [7]
     assert "unit_id" not in json.dumps(payload)
     assert headers["Cache-Control"] == "no-store"
+
+
+def test_warehouse_history_endpoint_is_authenticated_and_exposes_only_safe_fields():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    rows = (ЗаписьИсторииСклада(
+        "2026-01-02T00:00:00Z", "Товар зарезервирован", "steam-set", 2,
+    ),)
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_истории_склада=lambda limit: calls.append(limit) or rows,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/inventory/history?limit=7"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "лимит": 7,
+        "операции": [{
+            "дата_время": "2026-01-02T00:00:00Z",
+            "действие": "Товар зарезервирован",
+            "товар_id": "steam-set",
+            "количество": 2,
+        }],
+    }
+    assert calls == [7]
+    assert "unit_id" not in json.dumps(payload)
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_warehouse_history_section_is_present_in_dashboard():
+    from web_dashboard import _HTML, _JS
+
+    assert "История складских операций" in _HTML
+    assert "fetch(`/api/inventory/history?${params}`" in _JS
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])
