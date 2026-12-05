@@ -2,6 +2,7 @@ import sqlite3
 
 import pytest
 
+import services.sqlite_trading_read_model as read_model
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_снимки_заказов,
@@ -74,3 +75,78 @@ def test_orders_read_model_rejects_unknown_state_before_opening_database(tmp_pat
         прочитать_снимки_заказов(
             tmp_path / "not-created.sqlite3", состояние="unknown",
         )
+
+
+def test_warehouse_read_model_returns_per_product_counts_without_unit_ids(tmp_path):
+    reader = getattr(read_model, "прочитать_остатки_склада", None)
+    assert callable(reader), "The read-only per-product inventory reader is missing"
+
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("product-b", ("private-unit-b",))
+    store.добавить_единицы(
+        "product-a",
+        ("private-a-1", "private-a-2", "private-a-3", "private-a-4"),
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE inventory_units SET state = 'reserved' WHERE unit_id = ?",
+            ("private-a-2",),
+        )
+        connection.execute(
+            "UPDATE inventory_units SET state = 'consumed' WHERE unit_id = ?",
+            ("private-a-3",),
+        )
+        connection.execute(
+            "UPDATE inventory_units SET state = 'manual_review' WHERE unit_id = ?",
+            ("private-a-4",),
+        )
+    before = path.read_bytes()
+
+    rows = reader(path)
+
+    assert [
+        (row.товар_id, row.доступно, row.зарезервировано, row.использовано, row.ручная_проверка)
+        for row in rows
+    ] == [
+        ("product-a", 1, 1, 1, 1),
+        ("product-b", 1, 0, 0, 0),
+    ]
+    assert all(not hasattr(row, "unit_id") for row in rows)
+    assert all("private-" not in repr(row) for row in rows)
+    assert path.read_bytes() == before
+
+
+def test_warehouse_read_model_distinguishes_missing_database_from_empty_database(tmp_path):
+    reader = getattr(read_model, "прочитать_остатки_склада", None)
+    assert callable(reader)
+    assert reader(tmp_path / "missing.sqlite3") is None
+
+    path = tmp_path / "empty.sqlite3"
+    SQLiteТорговоеХранилище(path)
+    assert reader(path) == ()
+
+
+@pytest.mark.parametrize("limit", [0, -1, 101, True, "10"])
+def test_warehouse_read_model_rejects_invalid_limit_before_opening_database(tmp_path, limit):
+    reader = getattr(read_model, "прочитать_остатки_склада", None)
+    assert callable(reader)
+    with pytest.raises(ValueError):
+        reader(tmp_path / "not-created.sqlite3", лимит=limit)
+
+
+def test_warehouse_read_model_rejects_unknown_state_without_writing_database(tmp_path):
+    reader = getattr(read_model, "прочитать_остатки_склада", None)
+    assert callable(reader)
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("product-a", ("unit-a",))
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA ignore_check_constraints = ON")
+        connection.execute("UPDATE inventory_units SET state = 'unknown'")
+    before = path.read_bytes()
+
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        reader(path)
+
+    assert path.read_bytes() == before

@@ -8,7 +8,7 @@ import pytest
 
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from product_model import Product
-from services.sqlite_trading_read_model import СводкаСкладаЯдра
+from services.sqlite_trading_read_model import ОстаткиТовараЯдра, СводкаСкладаЯдра
 from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
 from web_dashboard import (
     _допустимое_десятичное_значение,
@@ -159,6 +159,9 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert 'id="раздел-заказы"' in page
     assert 'href="#раздел-каталог"' in page
     assert 'id="раздел-каталог"' in page
+    assert 'href="#раздел-склад"' in page
+    assert 'id="раздел-склад"' in page
+    assert 'id="показать-остатки-склада"' in page
     assert 'src="/app.js"' in page
     assert "https://" not in page
     assert "fetch('/api/status'" in script
@@ -178,6 +181,8 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "Сравнение цен и наличия в режиме DRY RUN" in page
     assert "fetch('/api/suppliers/compare'" in script
     assert "comparison.textContent = data.текст" in script
+    assert "fetch(`/api/inventory?${params}`" in script
+    assert "cell.textContent = value" in script
     assert "Снимки заказов торгового ядра" in page
     assert 'id="фильтр-площадки-заказов"' in page
     assert 'id="фильтр-состояния-заказов"' in page
@@ -748,6 +753,114 @@ def test_catalog_endpoint_is_authenticated_bounded_and_exposes_only_public_produ
     assert "123456" not in json.dumps(payload)
     assert "private-listing-id" not in json.dumps(payload)
     assert headers["Cache-Control"] == "no-store"
+
+
+def test_inventory_endpoint_is_authenticated_bounded_and_exposes_only_product_counts():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    rows = (ОстаткиТовараЯдра("steam-set", 2, 1, 3, 0),)
+    calls = []
+
+    def inventory_provider(limit):
+        calls.append(limit)
+        return rows
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_остатков_склада=inventory_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/inventory?limit=7"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "лимит": 7,
+        "предел_достигнут": False,
+        "остатки": [{
+            "товар_id": "steam-set",
+            "доступно": 2,
+            "зарезервировано": 1,
+            "использовано": 3,
+            "ручная_проверка": 0,
+        }],
+    }
+    assert calls == [7]
+    assert "unit_id" not in json.dumps(payload)
+    assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])
+def test_inventory_endpoint_rejects_invalid_query_without_calling_provider(query):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_остатков_склада=lambda *_args: calls.append(True) or (),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/inventory?{query}",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert "параметры" in body.lower()
+    assert calls == []
+
+
+def test_inventory_endpoint_hides_storage_errors():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_остатков_склада=lambda _limit: (_ for _ in ()).throw(
+            RuntimeError("DATABASE_PATH=private")
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/inventory",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert body == "Остатки склада временно недоступны"
+    assert "DATABASE_PATH" not in body
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])

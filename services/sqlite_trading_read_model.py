@@ -34,6 +34,32 @@ class СводкаСкладаЯдра:
 
 
 @dataclass(frozen=True)
+class ОстаткиТовараЯдра:
+    """Агрегаты одной карточки товара без физических ID складских единиц."""
+
+    товар_id: str
+    доступно: int
+    зарезервировано: int
+    использовано: int
+    ручная_проверка: int
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.товар_id, str)
+            or not self.товар_id.strip()
+            or len(self.товар_id) > 256
+            or any(ord(char) < 32 or ord(char) == 127 for char in self.товар_id)
+        ):
+            raise ValueError("Идентификатор товара склада не подтверждён")
+        for value in (
+            self.доступно, self.зарезервировано,
+            self.использовано, self.ручная_проверка,
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("Счётчики остатков товара должны быть неотрицательными целыми")
+
+
+@dataclass(frozen=True)
 class ЗаписьСнимкаЗаказа:
     """Безопасное представление внешнего снимка без idempotency key и секретов."""
 
@@ -64,6 +90,7 @@ class ЗаписьСнимкаЗаказа:
 
 
 _МАКС_ЗАКАЗОВ_ПАНЕЛИ = 100
+_МАКС_ТОВАРОВ_СКЛАДА_ПАНЕЛИ = 100
 
 
 def прочитать_снимки_заказов(
@@ -147,6 +174,91 @@ def прочитать_снимки_заказов(
                 )
             except (TypeError, ValueError):
                 raise ОшибкаЧтенияСводкиСклада("Снимки заказов содержат неподтверждённые данные") from None
+    except ОшибкаЧтенияСводкиСклада:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиСклада(
+            "Локальная база торгового ядра недоступна или повреждена"
+        ) from None
+
+
+def прочитать_остатки_склада(
+    путь: str | Path,
+    *,
+    лимит: int = 100,
+) -> tuple[ОстаткиТовараЯдра, ...] | None:
+    """Читает по товарам агрегаты единиц из существующей БД строго без записи."""
+    if (
+        isinstance(лимит, bool)
+        or not isinstance(лимит, int)
+        or not 1 <= лимит <= _МАКС_ТОВАРОВ_СКЛАДА_ПАНЕЛИ
+    ):
+        raise ValueError("Лимит списка складских товаров должен быть от 1 до 100")
+
+    try:
+        database_path = Path(путь).expanduser()
+        if not database_path.exists():
+            return None
+        if database_path.is_symlink() or not database_path.is_file():
+            raise ОшибкаЧтенияСводкиСклада("Путь базы торгового ядра не является обычным файлом")
+        uri = f"{database_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 1000")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиСклада("Версия схемы торгового ядра не подтверждена")
+            integrity = connection.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise ОшибкаЧтенияСводкиСклада("Проверка локальной базы торгового ядра не пройдена")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Связи локальной базы торгового ядра повреждены")
+            rows = connection.execute(
+                "WITH selected_products AS ("
+                " SELECT product_id FROM inventory_units"
+                " GROUP BY product_id ORDER BY product_id LIMIT ?"
+                ") "
+                "SELECT units.product_id, units.state, COUNT(*) AS quantity "
+                "FROM inventory_units AS units "
+                "JOIN selected_products AS selected ON selected.product_id = units.product_id "
+                "GROUP BY units.product_id, units.state "
+                "ORDER BY units.product_id, units.state",
+                (лимит,),
+            ).fetchall()
+            counts: dict[str, dict[str, int]] = {}
+            for row in rows:
+                product_id = row["product_id"]
+                state = row["state"]
+                quantity = row["quantity"]
+                if (
+                    not isinstance(product_id, str)
+                    or not product_id.strip()
+                    or len(product_id) > 256
+                    or any(ord(char) < 32 or ord(char) == 127 for char in product_id)
+                    or state not in _СТАТУСЫ_ЕДИНИЦ
+                    or type(quantity) is not int
+                    or quantity < 1
+                ):
+                    raise ОшибкаЧтенияСводкиСклада("Остатки склада содержат неподтверждённые данные")
+                product_counts = counts.setdefault(
+                    product_id,
+                    {status: 0 for status in _СТАТУСЫ_ЕДИНИЦ},
+                )
+                product_counts[state] = quantity
+            try:
+                return tuple(
+                    ОстаткиТовараЯдра(
+                        товар_id=product_id,
+                        доступно=values["available"],
+                        зарезервировано=values["reserved"],
+                        использовано=values["consumed"],
+                        ручная_проверка=values["manual_review"],
+                    )
+                    for product_id, values in sorted(counts.items())
+                )
+            except (TypeError, ValueError):
+                raise ОшибкаЧтенияСводкиСклада("Остатки склада содержат неподтверждённые данные") from None
     except ОшибкаЧтенияСводкиСклада:
         raise
     except (OSError, sqlite3.Error, TypeError, ValueError):

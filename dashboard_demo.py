@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from product_model import Product
-from services.sqlite_trading_read_model import ЗаписьСнимкаЗаказа
+from services.sqlite_trading_read_model import ОстаткиТовараЯдра, ЗаписьСнимкаЗаказа
 from services.trading_core import СостояниеЗаказа
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
@@ -55,6 +55,9 @@ def создать_демо_сервер(*, порт: int = 0):
         _ДЕМО_ТОКЕН,
         поставщик_заказов=lambda limit, _platform, _state: orders[:limit],
         поставщик_каталога=lambda: (продукт,),
+        поставщик_остатков_склада=lambda limit: (
+            ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),
+        )[:limit],
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
         адрес="127.0.0.1",
