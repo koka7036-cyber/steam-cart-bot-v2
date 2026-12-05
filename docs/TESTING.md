@@ -270,6 +270,8 @@ py -3.12 -m pytest -q tests/test_steam_product_mapping.py tests/test_steam_accou
 
 ## Устойчивость уведомлений Playerok
 
+`tests/test_playerok_monitor.py::test_initial_sync_error_does_not_construct_or_start_listener` передаёт ошибку начальной сверки и проверяет, что listener не создаётся, монитор явно становится `error` и сохраняет безопасный `last_sync_error`.
+
 ```powershell
 py -3.12 -m pytest -q tests/test_playerok_event_adapter.py tests/test_playerok_orders.py tests/test_playerok_inbox_consumer.py tests/test_playerok_monitor.py
 ```
