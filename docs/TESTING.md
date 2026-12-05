@@ -79,7 +79,7 @@ py -3.12 -m pytest -q tests/test_local_shop.py::test_fake_shop_uses_reserved_acc
 `py -3.12 -m pytest -q tests/test_updater_deployment_manifest.py -k funpay_connection_guide` проверяет, что инструкция называет runtime-переменную `CARDBOT_DATA_DIR` и не содержит ошибочный вариант `CARD_BOT_DATA_DIR`.
 ## Контракт версий GitHub Actions
 
-`tests/test_github_action_runtime_contract.py` читает все workflow и блокирует возврат `actions/checkout@v4`, `actions/setup-python@v5` и `actions/upload-artifact@v4`. Тест проверяет наличие Node.js 24 major-версий checkout v5, setup-python v6 и upload-artifact v6.
+`tests/test_github_action_runtime_contract.py` читает все workflow и проверяет минимальные major-версии Node.js 24: checkout v5, setup-python v6 и upload-artifact v6. Более новые major-версии разрешены; если в workflow осталась хотя бы одна версия ниже минимума, проверка падает.
 
 ## Конфликт повторного deal ID при начальной сверке Playerok
 
@@ -322,10 +322,10 @@ py -3.12 -m pytest -q tests/test_plugin_registry.py tests/test_plugin_preview.py
 ## Проверка внешнего keyring для восстановления vault
 
 ```powershell
-py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py
+py -3.12 -m pytest -q tests/test_supplier_delivery_vault.py tests/test_supplier_keyring_backup.py tests/test_supplier_vault_backup_verify.py
 ```
 
-Тесты проверяют безопасное перечисление отсутствующих версий key ID после backup и ротации, отсутствие расшифрования при нехватке ключа и пустое хранилище. Используются только временная SQLite и synthetic материалы.
+Тесты проверяют безопасное перечисление отсутствующих версий key ID после backup и ротации, отсутствие расшифрования при нехватке ключа и пустое хранилище. Сквозной сценарий создаёт партии под исторической и текущей версиями, шифрует внешний keyring в архив, восстанавливает обе версии через fake Credential Manager, загружает восстановленный keyring и проверяет восстановленную копию SQLite по AEAD/HMAC и `integrity_check`. Отдельные регрессии блокируют отсутствующую историческую версию, неверный ключ и повреждённый ciphertext. Используются только временная SQLite, fake backend и синтетические материалы; системный Credential Manager, реальные ключи и production база не читаются.
 
 ## Сравнение поставщиков с явным валютным курсом
 
