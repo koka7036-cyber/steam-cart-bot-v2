@@ -228,6 +228,7 @@ _HTML = """<!doctype html>
     <a href="#раздел-финансы">Финансы</a>
     <a href="#раздел-поставщики">Поставщики</a>
     <a href="#раздел-модули">Модули</a>
+    <a href="#раздел-журналы">Журналы</a>
   </nav>
   <h1>Состояние магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
@@ -435,6 +436,13 @@ _HTML = """<!doctype html>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
     </div>
+    <h2 id="раздел-журналы">Системные журналы</h2>
+    <div class="card">
+      <p>Только чтение. Показывается ограниченный хвост разрешённых журналов; секреты маскируются.</p>
+      <button id="обновить-журналы" type="button">Обновить журналы</button>
+      <p id="статус-журналов" role="status" aria-live="polite">Журналы ещё не загружены.</p>
+      <div id="список-журналов"></div>
+    </div>
   </section>
   <script src="/app.js" defer></script>
 </body>
@@ -448,6 +456,9 @@ const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
+const logsButton = document.querySelector('#обновить-журналы');
+const logsStatus = document.querySelector('#статус-журналов');
+const logsList = document.querySelector('#список-журналов');
 const ordersButton = document.querySelector('#показать-заказы');
 const ordersStatus = document.querySelector('#статус-заказов');
 const ordersBody = document.querySelector('#строки-заказов');
@@ -1251,12 +1262,60 @@ form.addEventListener('submit', async (event) => {
     summary.hidden = false;
     navigation.hidden = false;
     message.textContent = 'Состояние получено.';
+    await loadLogs(token);
   } catch {
     summary.hidden = true;
     navigation.hidden = true;
     message.textContent = 'Не удалось подключиться к локальной панели.';
   }
 });
+
+async function loadLogs(token) {
+  logsStatus.textContent = 'Загружаю журналы…';
+  logsList.replaceChildren();
+  try {
+    const response = await fetch('/api/logs', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      logsStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние.'
+        : 'Просмотр журналов временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    const files = Array.isArray(data.журналы) ? data.журналы : [];
+    if (files.length === 0) {
+      logsStatus.textContent = 'Разрешённых журналов пока нет.';
+      return;
+    }
+    for (const log of files) {
+      if (!log || typeof log.имя !== 'string') continue;
+      const card = document.createElement('article');
+      const heading = document.createElement('h3');
+      const details = document.createElement('small');
+      const content = document.createElement('pre');
+      heading.textContent = log.имя;
+      const meta = [];
+      if (typeof log.изменено === 'string') meta.push(`Обновлён: ${log.изменено}`);
+      if (log.обрезано === true) meta.push('Показан ограниченный хвост журнала.');
+      if (log.синтетические === true) meta.push('Синтетические данные демо-режима.');
+      if (typeof log.ошибка === 'string') meta.push(log.ошибка);
+      details.textContent = meta.join(' ');
+      content.textContent = Array.isArray(log.строки)
+        ? log.строки.filter(line => typeof line === 'string').join('\\n')
+        : '';
+      card.append(heading, details, content);
+      logsList.append(card);
+    }
+    logsStatus.textContent = 'Журналы загружены. Данные не изменялись.';
+  } catch {
+    logsStatus.textContent = 'Не удалось получить журналы.';
+  }
+}
+
+logsButton.addEventListener('click', () => loadLogs(tokenInput.value.trim()));
 
 comparisonButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
@@ -1294,6 +1353,7 @@ def создать_сервер(
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
+    поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     адрес: str = "127.0.0.1",
     порт: int = 8765,
 ) -> ThreadingHTTPServer:
@@ -1324,6 +1384,8 @@ def создать_сервер(
         raise ValueError("Источник предпросмотра цен должен быть вызываемым")
     if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
         raise ValueError("Источник установленных модулей должен быть вызываемым")
+    if поставщик_журналов is not None and not callable(поставщик_журналов):
+        raise ValueError("Источник журналов должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -1386,6 +1448,36 @@ def создать_сервер(
                 return
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path == "/api/logs":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_журналов is None:
+                    self._ответ(
+                        503,
+                        "Просмотр журналов временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    if urlsplit(self.path).query:
+                        raise ValueError("Параметры журналов не поддерживаются")
+                    payload = поставщик_журналов()
+                    logs = payload.get("журналы") if isinstance(payload, dict) else None
+                    if not isinstance(logs, list) or len(logs) > 4:
+                        raise ValueError("Недопустимый ответ источника журналов")
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 3 * 1024 * 1024:
+                        raise ValueError("Ответ журналов слишком большой")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Просмотр журналов временно недоступен".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/suppliers/compare":
                 if not self._авторизован():

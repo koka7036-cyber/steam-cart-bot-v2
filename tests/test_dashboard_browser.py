@@ -32,6 +32,13 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_text("Демо режим", exact=True).wait_for()
+            expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
+            expect(page.locator("#статус-журналов")).to_have_text(
+                "Журналы загружены. Данные не изменялись."
+            )
+            expect(page.locator("#список-журналов pre")).to_contain_text(
+                "внешние подключения и торговые операции отключены"
+            )
 
             for platform in ("FunPay", "Playerok", "Steam"):
                 expect(page.get_by_role("link", name=platform, exact=True)).to_be_visible(
@@ -93,6 +100,42 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_log_viewer_inserts_untrusted_lines_as_text():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    malicious_line = '<img src=x onerror="window.__logXss=true">'
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1000, "height": 800})
+            page.route(
+                "**/api/logs",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {"журналы": [{"имя": "тест.log", "строки": [malicious_line]}]},
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#статус-журналов")).to_have_text(
+                "Журналы загружены. Данные не изменялись."
+            )
+            expect(page.locator("#список-журналов pre")).to_have_text(malicious_line)
+            assert page.locator("#список-журналов img").count() == 0
+            assert page.evaluate("window.__logXss === true") is False
             browser.close()
     finally:
         server.shutdown()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from dashboard_logs import synthetic_demo_logs
 from product_model import Product
 from services.sqlite_trading_read_model import ОстаткиТовараЯдра, ЗаписьСнимкаЗаказа
 from services.trading_core import СостояниеЗаказа
@@ -60,6 +61,7 @@ def создать_демо_сервер(*, порт: int = 0):
         )[:limit],
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+        поставщик_журналов=synthetic_demo_logs,
         адрес="127.0.0.1",
         порт=порт,
     )
