@@ -8,7 +8,11 @@ from financial_preview import load_financial_records
 from market_preview import build_market_dashboard_snapshot
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
-from services.sqlite_trading_read_model import прочитать_снимки_заказов
+from services.sqlite_trading_read_model import (
+    ОшибкаЧтенияСводкиСклада,
+    прочитать_снимки_заказов,
+    прочитать_сводку_склада,
+)
 from system_status import КомпонентСостояния, Состояние, собрать_снимок
 from web_dashboard import создать_сервер
 
@@ -30,6 +34,12 @@ def создать_локальный_сервер(
     trading_db = root / "trading_core.sqlite3"
 
     def snapshot():
+        try:
+            warehouse = прочитать_сводку_склада(trading_db)
+            warehouse_error = False
+        except ОшибкаЧтенияСводкиСклада:
+            warehouse = None
+            warehouse_error = True
         components = [
             КомпонентСостояния(
                 "Режим панели", Состояние.ПРЕДУПРЕЖДЕНИЕ,
@@ -55,8 +65,16 @@ def создать_локальный_сервер(
                 "SQLite торгового ядра", Состояние.ОК if trading_db.is_file() else Состояние.НЕИЗВЕСТНО,
                 подробности="При наличии используется штатный read-only reader.",
             ),
+            КомпонентСостояния(
+                "Склад торгового ядра",
+                Состояние.ОШИБКА if warehouse_error else (
+                    Состояние.ОК if warehouse is not None else Состояние.НЕИЗВЕСТНО
+                ),
+                ошибка="Read-only сводка склада недоступна." if warehouse_error else "",
+                подробности="Агрегированные остатки; идентификаторы складских единиц не показываются.",
+            ),
         ]
-        return собрать_снимок(components)
+        return собрать_снимок(components, сводка_склада_ядра=warehouse)
 
     server = создать_сервер(
         snapshot,
