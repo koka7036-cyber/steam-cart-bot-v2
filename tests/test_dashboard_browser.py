@@ -1,6 +1,7 @@
 """Browser acceptance check for the isolated manager demo."""
 from __future__ import annotations
 
+import json
 import os
 import threading
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 
@@ -40,6 +41,13 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.locator("#строки-остатков-склада tr").first.wait_for()
             page.locator("#загрузить-финансы").click()
             page.locator("#строки-финансов tr").first.wait_for()
+            page.locator("#финансовая-диаграмма svg").wait_for(timeout=2000)
+            assert page.locator("#финансовая-диаграмма svg").get_attribute("aria-label") == (
+                "Чистая прибыль по площадкам"
+            )
+            assert page.locator("#финансовая-диаграмма svg text").all_text_contents()[-1] == (
+                "25 RUB"
+            )
             page.locator("#показать-сравнение").click()
             page.get_by_text("ДЕМО: поставщик А", exact=False).wait_for()
 
@@ -68,6 +76,99 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    platforms = [
+        {"название": "Площадка <img src=x onerror=alert(1)>", "заказов": 1,
+         "выручка": "200", "прибыль": "120.50"},
+        {"название": "Нулевая площадка", "заказов": 1,
+         "выручка": "100", "прибыль": "0"},
+        {"название": "Убыточная площадка", "заказов": 1,
+         "выручка": "50", "прибыль": "-45.25"},
+        *[
+            {"название": f"Площадка {index}", "заказов": 1,
+             "выручка": "10", "прибыль": str(index)}
+            for index in range(4, 13)
+        ],
+    ]
+    responses = [
+        {
+            "статус": "готово", "заказов": 12, "валюта": "RUB",
+            "выручка": "500", "себестоимость": "200", "комиссии": "10",
+            "прибыль": "290", "маржа_процентов": "58", "средний_чек": "50",
+            "группы": {"товары": [], "площадки": platforms, "поставщики": []},
+            "группы_обрезаны": False, "причина": None,
+        },
+        {"статус": "пусто"},
+        {
+            "статус": "готово", "заказов": 1, "валюта": "RUB",
+            "выручка": "1e10000", "себестоимость": "0", "комиссии": "0",
+            "прибыль": "1e10000", "маржа_процентов": "100", "средний_чек": "1e10000",
+            "группы": {"товары": [], "площадки": [
+                {"название": "Слишком большое число", "заказов": 1,
+                 "выручка": "1e10000", "прибыль": "1e10000"},
+            ], "поставщики": []},
+            "группы_обрезаны": False, "причина": None,
+        },
+    ]
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+
+            def вернуть_финансовый_срез(route):
+                payload = responses.pop(0)
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(payload, ensure_ascii=False),
+                )
+
+            page.route("**/api/finance", вернуть_финансовый_срез)
+            button = page.locator("#загрузить-финансы")
+            button.click()
+            chart = page.locator("#финансовая-диаграмма svg")
+            chart.wait_for(timeout=2000)
+            assert chart.get_attribute("aria-label") == "Чистая прибыль по площадкам"
+            assert page.locator("#финансовая-диаграмма .столбец-прибыли").count() == 10
+            assert page.locator("#финансовая-диаграмма .положительная-прибыль").count() == 8
+            assert page.locator("#финансовая-диаграмма .отрицательная-прибыль").count() == 1
+            assert page.locator("#финансовая-диаграмма .нулевая-прибыль").count() == 1
+            assert page.locator("#статус-диаграммы").inner_text() == (
+                "Показаны первые 10 из 12 площадок."
+            )
+            assert page.locator("#финансовая-диаграмма img").count() == 0
+            assert page.locator("#финансовая-диаграмма svg title").first.text_content() == (
+                "Площадка <img src=x onerror=alert(1)>"
+            )
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+            button.click()
+            assert page.locator("#финансовая-диаграмма svg").count() == 0
+            expect(page.locator("#статус-диаграммы")).to_have_text(
+                "Нет подтверждённых площадок для диаграммы."
+            )
+
+            button.click()
+            assert page.locator("#финансовая-диаграмма svg").count() == 0
+            expect(page.locator("#статус-диаграммы")).to_have_text(
+                "Диаграмма недоступна: числовые значения выходят за допустимый диапазон."
+            )
+            assert page.locator("#строки-финансов tr").count() == 8
             browser.close()
     finally:
         server.shutdown()
