@@ -1,5 +1,11 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-06 — сквозная проверка restore fake-магазина
+
+- [x] После fake выдачи создать, проверить и восстановить encrypted backup в новый каталог.
+- [x] Повторить то же fake payment event и подтвердить сохранение завершённого заказа/выдачи и отсутствие второго вызова адаптера.
+- [x] `tests/test_runtime_backup.py`: **21 passed**; полный Python 3.12 набор — **2789 passed, 3 skipped**. Сценарий использует только временную SQLite и fake-компоненты.
+
 ## 2026-12-06 — read-only ASF Inventory GET transport
 
 - [x] Добавить on-demand GET к точному `/Api/Bot/{bot}/Inventory/753/6` через существующую IPC-конфигурацию.

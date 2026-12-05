@@ -1,3 +1,7 @@
+## 2026-12-06 — восстановление fake-магазина из encrypted backup
+
+Добавлена сквозная проверка `test_fake_shop_delivery_is_not_repeated_after_encrypted_backup_restore`: fake-магазин выполняет одну синтетическую выдачу, создаёт и проверяет encrypted backup, восстанавливает его в новый каталог и после replay того же payment event не вызывает выдачу повторно. Целевой `tests/test_runtime_backup.py` — **21 passed**; полный набор Python 3.12 — **2789 passed, 3 skipped**. Изменены только тест и документация; fake-only, live runtime и рабочие данные не затрагивались.
+
 ## 2026-12-06 — on-demand read-only GET ASF Inventory
 
 В `steam_asf.получить_инвентарь_asf` добавлен явно вызываемый GET для ASF 7.0.1.0, который использует parser fixture из PR #380 и не вызывает торговые команды. Endpoint должен безопасно завершаться `/Api/Command`; query/небезопасный HTTP отклоняются, редиректы не следуются, принимаются только 2xx, токен передаётся только в `Authentication`, ошибки не раскрывают body. Runtime call sites не добавлялись. Mock-профиль ASF client + parser + Steam inventory/account reader — **79 passed**; полная Python 3.12 регрессия после исправления deployment manifest — **2788 passed, 3 skipped**. Обновлятор включает новый parser в список deployable application files. Код проверялся только на fake HTTP.
