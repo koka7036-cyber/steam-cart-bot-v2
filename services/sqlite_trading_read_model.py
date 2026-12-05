@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 
+from services.dashboard_order_read_model import ЗаписьСнимкаЗаказа
 from services.sqlite_trading_store import ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 from services.trading_core import СостояниеЗаказа
 
@@ -57,36 +58,6 @@ class ОстаткиТовараЯдра:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError("Счётчики остатков товара должны быть неотрицательными целыми")
-
-
-@dataclass(frozen=True)
-class ЗаписьСнимкаЗаказа:
-    """Безопасное представление внешнего снимка без idempotency key и секретов."""
-
-    площадка: str
-    заказ_id: str
-    товар_id: str
-    количество: int
-    состояние: str
-    ревизия: int
-
-    def __post_init__(self) -> None:
-        for value in (self.площадка, self.заказ_id, self.товар_id):
-            if (
-                not isinstance(value, str)
-                or not value.strip()
-                or len(value) > 256
-                or any(ord(char) < 32 or ord(char) == 127 for char in value)
-            ):
-                raise ValueError("Идентификаторы снимка заказа не подтверждены")
-        if isinstance(self.количество, bool) or not isinstance(self.количество, int) or self.количество < 1:
-            raise ValueError("Количество снимка заказа не подтверждено")
-        if not isinstance(self.состояние, str) or self.состояние not in {
-            state.value for state in СостояниеЗаказа
-        }:
-            raise ValueError("Состояние снимка заказа не подтверждено")
-        if isinstance(self.ревизия, bool) or not isinstance(self.ревизия, int) or self.ревизия < 1:
-            raise ValueError("Ревизия снимка заказа не подтверждена")
 
 
 _МАКС_ЗАКАЗОВ_ПАНЕЛИ = 100

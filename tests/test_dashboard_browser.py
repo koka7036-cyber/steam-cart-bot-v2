@@ -66,6 +66,10 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             page.locator("#строки-заказов tr").first.wait_for()
+            expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
+            expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
+                "Статусы площадки и выдачи"
+            )
             page.locator("#строки-каталога tr").first.wait_for()
             page.locator("#строки-остатков-склада tr").first.wait_for()
             page.locator("#строки-финансов tr").first.wait_for()
@@ -89,9 +93,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["financeRows"] >= 5
             assert desktop["orderRows"] == 2
             expect(page.get_by_text(
-                "На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.",
+                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
                 exact=True,
-            )).to_be_hidden()
+            )).to_be_visible()
             page.evaluate("window.scrollTo(0, 0)")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
                 "aria-current", "location"
@@ -109,7 +113,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["navigationDisplay"] == "flex"
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
             expect(page.get_by_text(
-                "На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.",
+                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
                 exact=True,
             )).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)

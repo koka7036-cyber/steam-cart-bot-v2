@@ -217,7 +217,9 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "orderSearch" in script
     assert "renderCatalogPage" in script
     assert "catalogSearch" in script
-    assert "Снимки заказов торгового ядра" in page
+    assert "Заказы магазина" in page
+    assert "Загрузить заказы" in page
+    assert "Статусы площадки и выдачи" in page
     assert 'id="фильтр-площадки-заказов"' in page
     assert 'id="фильтр-состояния-заказов"' in page
     assert "fetch(`/api/orders?${params}`" in script
@@ -670,6 +672,8 @@ def test_orders_endpoint_requires_auth_and_returns_bounded_core_read_model():
         "заказы": [{
             "площадка": "Playerok", "заказ_id": "deal-1", "товар_id": "steam-set",
             "количество": 2, "состояние": "paid", "ревизия": 3,
+                "источник": "sqlite_core", "состояние_площадки": None,
+                "состояние_выдачи": None, "обновлено": None,
         }],
     }
     assert calls == [(8, "Playerok", "paid")]

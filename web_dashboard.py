@@ -200,7 +200,7 @@ _HTML = """<!doctype html>
     pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: #dce7f7; white-space: pre-wrap; }
     .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
     #сообщение { min-height: 1.5rem; }
-    .подсказка-таблиц { display: none; }
+    .подсказка-таблиц { color: var(--текст-вторичный); margin-top: -6px; }
     @media (max-width: 760px) {
       body { display: block; padding: 16px 14px 36px; }
       body > h1 { margin-top: 14px; }
@@ -212,7 +212,6 @@ _HTML = """<!doctype html>
       form button { width: 100%; margin: 0; }
       .card { padding: 15px; }
       h2 { margin-top: 26px; }
-      .подсказка-таблиц { display: block; color: var(--текст-вторичный); margin-top: -6px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
@@ -240,7 +239,7 @@ _HTML = """<!doctype html>
   </nav>
   <h1>Состояние магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
-  <p class="подсказка-таблиц">На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.</p>
+  <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
   <form id="форма">
     <label for="токен">Локальный токен доступа</label>
     <input id="токен" type="password" autocomplete="current-password" required>
@@ -280,9 +279,9 @@ _HTML = """<!doctype html>
       <p id="сводка-steam">Доступные Steam-сеты: не подтверждено.</p>
       <p id="подробности-steam"></p>
     </div>
-    <h2 id="раздел-заказы">Снимки заказов торгового ядра</h2>
+    <h2 id="раздел-заказы">Заказы магазина</h2>
     <div class="card">
-      <p>Только чтение: показываются нормализованные снимки, без резервирования и выдачи.</p>
+      <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и trade URL не отображаются.</p>
       <label for="фильтр-площадки-заказов">Площадка</label>
       <input id="фильтр-площадки-заказов" type="text" maxlength="256" placeholder="Все площадки">
       <label for="фильтр-состояния-заказов">Состояние</label>
@@ -301,13 +300,13 @@ _HTML = """<!doctype html>
         <option value="manual_review">Ручная проверка</option>
         <option value="delivery_uncertain">Результат выдачи не подтверждён</option>
       </select>
-      <label for="поиск-заказов">Поиск по площадке, ID заказа или товара в загруженном списке</label>
-      <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или название площадки">
-      <button id="показать-заказы" type="button">Загрузить снимки</button>
+      <label for="поиск-заказов">Поиск по площадке, ID заказа, товара и состояниям</label>
+      <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или площадки">
+      <button id="показать-заказы" type="button">Загрузить заказы</button>
       <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
       <div class="таблица-прокрутка">
         <table>
-          <thead><tr><th>Площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Ревизия</th></tr></thead>
+          <thead><tr><th>Источник и площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Статусы площадки и выдачи</th></tr></thead>
           <tbody id="строки-заказов"></tbody>
         </table>
       </div>
@@ -572,12 +571,37 @@ const orderStates = {
   refunded: 'Возврат', manual_review: 'Ручная проверка',
   delivery_uncertain: 'Результат выдачи не подтверждён'
 };
+const orderSources = {
+  sqlite_core: 'ядро',
+  funpay_ledger: 'журнал',
+  playerok_ledger: 'журнал',
+  'sqlite_core+funpay_ledger': 'ядро + журнал',
+  'sqlite_core+playerok_ledger': 'ядро + журнал'
+};
+const platformOrderStates = {
+  unknown: 'Не подтверждено', paid: 'Оплачен', pending: 'Ожидает', sent: 'Отправлен',
+  confirmed: 'Подтверждён', rolled_back: 'Отменён на площадке', problem: 'Проблема',
+  problem_resolved: 'Проблема разрешена'
+};
+const fulfillmentOrderStates = {
+  unknown: 'Не подтверждено', awaiting_input: 'Ожидает данные заказа',
+  awaiting_trade_url: 'Ожидает ссылку обмена', manual_review: 'Ручная проверка',
+  needs_review: 'Нужна сверка', awaiting_payment: 'Ожидает оплаты', sent: 'Отправлено',
+  confirmed: 'Подтверждено', rolled_back: 'Откат выдачи', problem: 'Проблема',
+  problem_resolved: 'Проблема разрешена', reserved: 'Зарезервировано', sending: 'Выдаётся',
+  delivery_uncertain: 'Результат выдачи не подтверждён', completed: 'Завершён',
+  delivered: 'Выдан', cancelled: 'Отменён', refunded: 'Возврат', refund_review: 'Сверка возврата',
+  review: 'Ручная проверка', retry_required: 'Нужна повторная сверка',
+  completion_review: 'Сверка завершения'
+};
 
 function renderOrdersPage() {
   const query = orderSearch.value.trim().toLocaleLowerCase('ru');
   const filtered = orderRows.filter(order => [
-    order.площадка, order.заказ_id, order.товар_id,
-    orderStates[order.состояние] || order.состояние
+    orderSources[order.источник] || '', order.площадка, order.заказ_id, order.товар_id,
+    orderStates[order.состояние] || order.состояние,
+    platformOrderStates[order.состояние_площадки] || '',
+    fulfillmentOrderStates[order.состояние_выдачи] || ''
   ].join(' ').toLocaleLowerCase('ru').includes(query));
   const pageCount = Math.max(1, Math.ceil(filtered.length / orderPageSize));
   orderPage = Math.min(orderPage, pageCount);
@@ -586,8 +610,10 @@ function renderOrdersPage() {
   for (const order of filtered.slice(first, first + orderPageSize)) {
     const row = document.createElement('tr');
     const values = [
-      order.площадка, order.заказ_id, order.товар_id, String(order.количество),
-      orderStates[order.состояние] || 'Неизвестно', String(order.ревизия)
+      `${orderSources[order.источник] || 'источник не подтверждён'} · ${order.площадка}`,
+      order.заказ_id, order.товар_id || 'Не сопоставлен', renderCount(order.количество),
+      orderStates[order.состояние] || 'Неизвестно',
+      `Площадка: ${platformOrderStates[order.состояние_площадки] || '—'} · Выдача: ${fulfillmentOrderStates[order.состояние_выдачи] || '—'}`
     ];
     for (const value of values) {
       const cell = document.createElement('td');
@@ -601,7 +627,7 @@ function renderOrdersPage() {
   orderNext.disabled = orderPage >= pageCount;
   const limitNote = orderLimitReached ? ' Поиск действует среди первых 100 загруженных снимков.' : '';
   ordersStatus.textContent = filtered.length
-    ? `Найдено снимков: ${filtered.length}; страница ${orderPage} из ${pageCount}.${limitNote}`
+    ? `Найдено заказов: ${filtered.length}; страница ${orderPage} из ${pageCount}.${limitNote}`
     : query ? `Совпадений по запросу нет.${limitNote}` : 'Заказы по заданным фильтрам не найдены.';
 }
 
@@ -612,7 +638,7 @@ ordersButton.addEventListener('click', async () => {
   const state = document.querySelector('#фильтр-состояния-заказов').value;
   if (platform) params.set('platform', platform);
   if (state) params.set('state', state);
-  ordersStatus.textContent = 'Загружаю снимки заказов…';
+  ordersStatus.textContent = 'Загружаю заказы из локальных источников…';
   try {
     const response = await fetch(`/api/orders?${params}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -1689,6 +1715,10 @@ def создать_сервер(
                                 "количество": item.количество,
                                 "состояние": item.состояние,
                                 "ревизия": item.ревизия,
+                                "источник": item.источник,
+                                "состояние_площадки": item.состояние_площадки,
+                                "состояние_выдачи": item.состояние_выдачи,
+                                "обновлено": item.обновлено,
                             }
                             for item in orders
                         ],

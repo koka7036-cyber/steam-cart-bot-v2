@@ -488,6 +488,11 @@ def _sanitize_ledger(data: Any) -> dict:
     return result
 
 
+def normalize_orders_for_reading(data: Any) -> dict:
+    """Return the validated allow-listed order metadata without writing it."""
+    return _sanitize_ledger(data)
+
+
 def load_orders(path: str | os.PathLike[str] = "playerok_orders.json", *, migrate: bool = True) -> dict:
     """Load a local ledger and discard unknown/sensitive fields from old records."""
     target = Path(path)

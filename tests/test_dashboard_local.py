@@ -10,6 +10,7 @@ from product_model import Product
 from dashboard_local import создать_локальный_сервер
 from heartbeat import записать_heartbeat
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.trading_core import Заказ, СостояниеЗаказа
 
 
 def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path, monkeypatch):
@@ -93,3 +94,81 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         "доступно": 3, "зарезервировано": 0, "использовано": 0, "ручная_проверка": 0,
     }
     assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance
+
+
+def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path):
+    funpay_path = tmp_path / "funpay_orders.json"
+    playerok_path = tmp_path / "playerok_orders.json"
+    funpay_path.write_text(json.dumps({
+        "orders": {"fp-order-FP123": {
+            "key": "fp-order-FP123", "funpay_order_number": "FP123",
+            "status": "delivery_uncertain", "quantity": 1,
+            "buyer": "private-buyer", "node_id": "private-chat",
+            "reservation": {"asset_ids": ["private-asset"]},
+        }}
+    }), encoding="utf-8")
+    playerok_path.write_text(json.dumps({
+        "orders": {"deal-456": {
+            "deal_id": "deal-456", "platform_status": "sent",
+            "fulfillment_status": "sent", "item_id": "private-listing",
+            "item_name": "private title", "chat_id": "private-chat",
+            "sets": 5, "trade_url_received": True, "updated_at": 200,
+        }}
+    }), encoding="utf-8")
+    trading_db = tmp_path / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(trading_db)
+    assert store.сохранить_снимок_заказа(
+        Заказ(
+            "Playerok", "deal-456", "STEAM-SET", 5,
+            СостояниеЗаказа.ОПЛАЧЕН, "idempotency:playerok:deal-456",
+        ),
+        ожидаемая_ревизия=None,
+    )
+    original_hashes = tuple(
+        hashlib.sha256(path.read_bytes()).digest()
+        for path in (funpay_path, playerok_path)
+    )
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-dashboard-orders-token-00001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/orders?limit=10",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        filtered_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/orders?limit=10&platform=Playerok&state=manual_review",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(filtered_request, timeout=2) as response:
+            filtered_payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    orders = {item["заказ_id"]: item for item in payload["заказы"]}
+    assert set(orders) == {"FP123", "deal-456"}
+    assert orders["FP123"]["состояние"] == "delivery_uncertain"
+    assert orders["FP123"]["товар_id"] is None
+    assert orders["deal-456"]["состояние_площадки"] == "sent"
+    assert orders["deal-456"]["состояние_выдачи"] == "sent"
+    assert orders["deal-456"]["источник"] == "sqlite_core+playerok_ledger"
+    assert orders["deal-456"]["состояние"] == "manual_review"
+    assert orders["deal-456"]["товар_id"] == "STEAM-SET"
+    assert orders["deal-456"]["количество"] == 5
+    body = json.dumps(payload, ensure_ascii=False)
+    for private_value in (
+        "private-buyer", "private-chat", "private-asset", "private-listing",
+        "private title", "steamcommunity.com",
+    ):
+        assert private_value not in body
+    assert [item["заказ_id"] for item in filtered_payload["заказы"]] == ["deal-456"]
+    assert tuple(
+        hashlib.sha256(path.read_bytes()).digest()
+        for path in (funpay_path, playerok_path)
+    ) == original_hashes

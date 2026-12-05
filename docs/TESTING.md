@@ -134,6 +134,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Общий read-only список заказов Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_orders.py tests/test_dashboard_local.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py tests/test_sqlite_trading_read_model.py tests/test_playerok_orders.py tests/test_updater_deployment_manifest.py
+```
+
+Профиль: **171 passed**. В том числе локальный HTTP-путь проверяет слияние конфликтующего снимка и фильтрацию уже после слияния; тесты подтверждают отсутствие записей в JSON-журналы, приватных полей в ответе, проверяют desktop/mobile Chromium и полноту Windows updater manifest. Полная регрессия `py -3.12 -m pytest -q`: **2749 passed, 3 skipped за 163.02 секунды**. `compileall`, pyflakes выбранных изменённых Python-модулей и `git diff --check` прошли. Снимки браузера просмотрены вручную. Бот, ASF, внешние сервисы и торговые операции не запускались.
+
 ## Opt-in загрузка Supplier Vault
 
 ```powershell
@@ -198,7 +206,7 @@ py -3.12 -m pytest -q tests/test_pricing_scenario_command.py tests/test_admin_he
 py -3.12 -m pytest -vv tests/test_sqlite_trading_read_model.py tests/test_web_dashboard_status.py
 ```
 
-Проверяются ограниченная read-only выборка снимков заказов, сортировка, фильтры, лимиты, обработка отсутствующей/неподдерживаемой БД, Bearer auth, валидация query-параметров и безопасный ответ при ошибке provider. UI-контракт проверяет русскоязычную таблицу и вставку значений через текстовые DOM API. Используются временная SQLite и локальный HTTP-сервер; внешние площадки и runtime не вызываются.
+Проверяются ограниченная read-only выборка снимков ядра и JSON-журналов FunPay/Playerok, объединение только по точному ID, сортировка/фильтры/лимиты, отклонение повторных JSON-ключей и ссылочных файлов, обработка отсутствующей/неподдерживаемой БД, Bearer auth, валидация query-параметров и безопасный ответ при ошибке provider. Отдельно проверяется, что несогласованные статусы требуют ручной проверки, а buyer/chat, listing title, резерв, asset ID и trade URL не попадают в API. Хеши JSON-файлов до/после совпадают. UI-контракт проверяет русскоязычную таблицу и вставку значений через текстовые DOM API. Используются временные файлы и локальный HTTP-сервер; внешние площадки и runtime не вызываются.
 
 Последний целевой результат: **33 passed**. Полный `py -3.12 -m pytest -q`: **2427 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли.
 
