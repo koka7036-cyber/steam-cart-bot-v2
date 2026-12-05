@@ -1,14 +1,20 @@
-"""Локальные read-only сводки резервных копий и восстановления обновлений."""
+"""Локальные read-only сводки инфраструктуры."""
 from __future__ import annotations
 
+import json
+import math
+import os
+import stat
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-import stat
 
 from system_status import КомпонентСостояния, Состояние
 
 
 _МАКС_ФАЙЛОВ_КАТАЛОГА = 10_000
+_МАКС_РАЗМЕР_HEARTBEAT = 64 * 1024
+_HEARTBEAT_УСТАРЕВАНИЕ_СЕК = 120
 
 
 def компоненты_локальной_инфраструктуры(
@@ -21,6 +27,131 @@ def компоненты_локальной_инфраструктуры(
         _сводка_резервных_копий(backup_directory),
         _сводка_отката_обновления(update_recovery_marker),
     )
+
+
+def компонент_состояния_heartbeat(
+    путь: str | Path | None,
+    *,
+    сейчас: float | None = None,
+) -> КомпонентСостояния:
+    """Показать свежесть heartbeat без проверки API и управления процессом."""
+    name = "Процесс бота (heartbeat)"
+    if not isinstance(путь, (str, Path)) or not str(путь).strip():
+        return КомпонентСостояния(
+            name,
+            Состояние.НЕИЗВЕСТНО,
+            подробности="Heartbeat не настроен; состояние процесса не подтверждено.",
+        )
+
+    heartbeat_path = Path(путь)
+    try:
+        path_info = heartbeat_path.lstat()
+        if (
+            not stat.S_ISREG(path_info.st_mode)
+            or path_info.st_size > _МАКС_РАЗМЕР_HEARTBEAT
+        ):
+            raise ValueError("heartbeat недоступен или повреждён")
+        with heartbeat_path.open("rb") as stream:
+            opened_info = os.fstat(stream.fileno())
+            if (
+                not stat.S_ISREG(opened_info.st_mode)
+                or path_info.st_dev != opened_info.st_dev
+                or path_info.st_ino != opened_info.st_ino
+            ):
+                raise ValueError("heartbeat недоступен или повреждён")
+            raw = stream.read(_МАКС_РАЗМЕР_HEARTBEAT + 1)
+        if len(raw) > _МАКС_РАЗМЕР_HEARTBEAT:
+            raise ValueError("heartbeat недоступен или повреждён")
+    except FileNotFoundError:
+        return КомпонентСостояния(
+            name,
+            Состояние.НЕИЗВЕСТНО,
+            подробности="Heartbeat не найден; состояние процесса не подтверждено.",
+        )
+    except (OSError, ValueError):
+        return КомпонентСостояния(
+            name,
+            Состояние.ОШИБКА,
+            ошибка="Heartbeat недоступен или повреждён.",
+            подробности="Heartbeat недоступен или повреждён; состояние процесса не подтверждено.",
+        )
+
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_отклонить_повторы_json)
+        if not isinstance(data, dict):
+            raise ValueError("heartbeat имеет неверную структуру")
+        timestamp = data.get("timestamp")
+        pid = data.get("pid")
+        revision = data.get("revision")
+        if (
+            isinstance(timestamp, bool)
+            or not isinstance(timestamp, (int, float))
+            or not math.isfinite(float(timestamp))
+            or timestamp < 0
+            or not isinstance(pid, int)
+            or isinstance(pid, bool)
+            or pid < 1
+            or not isinstance(revision, str)
+            or not revision.strip()
+        ):
+            raise ValueError("heartbeat имеет неверные поля")
+        if isinstance(сейчас, bool):
+            raise ValueError("некорректное текущее время")
+        current_time = time.time() if сейчас is None else float(сейчас)
+        if not math.isfinite(current_time) or current_time < 0:
+            raise ValueError("некорректное текущее время")
+        age = current_time - float(timestamp)
+        observed_at = datetime.fromtimestamp(
+            float(timestamp), timezone.utc
+        ).strftime("%Y-%m-%d %H:%M UTC")
+    except (
+        OSError,
+        RecursionError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        OverflowError,
+        TypeError,
+        ValueError,
+    ):
+        return КомпонентСостояния(
+            name,
+            Состояние.ОШИБКА,
+            ошибка="Heartbeat недоступен или повреждён.",
+            подробности="Heartbeat недоступен или повреждён; состояние процесса не подтверждено.",
+        )
+
+    if age < -30:
+        return КомпонентСостояния(
+            name,
+            Состояние.ПРЕДУПРЕЖДЕНИЕ,
+            подробности="Время heartbeat находится в будущем; состояние процесса не подтверждено.",
+        )
+    if age <= _HEARTBEAT_УСТАРЕВАНИЕ_СЕК:
+        return КомпонентСостояния(
+            name,
+            Состояние.ОК,
+            подробности=(
+                f"Heartbeat обновлялся: {observed_at}; "
+                "доступность Telegram и площадок отдельно не проверялась."
+            ),
+        )
+    return КомпонентСостояния(
+        name,
+        Состояние.ПРЕДУПРЕЖДЕНИЕ,
+        подробности=(
+            f"Heartbeat устарел: {observed_at}; "
+            "процесс не останавливался и повторно не запускался."
+        ),
+    )
+
+
+def _отклонить_повторы_json(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("heartbeat содержит повторяющиеся поля")
+        result[key] = value
+    return result
 
 
 def _сводка_резервных_копий(directory: str | Path | None) -> КомпонентСостояния:

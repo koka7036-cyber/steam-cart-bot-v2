@@ -1,12 +1,14 @@
-import json
 import hashlib
+import json
 import threading
+import time
 import urllib.request
 from decimal import Decimal
 
 from product_catalog import save_catalog
 from product_model import Product
 from dashboard_local import создать_локальный_сервер
+from heartbeat import записать_heartbeat
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
@@ -27,6 +29,11 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     backup_dir.mkdir()
     (backup_dir / "private-archive-name.scbkp").write_bytes(b"not opened")
     monkeypatch.setenv("CARDBOT_BACKUP_DIR", str(backup_dir))
+    записать_heartbeat(
+        tmp_path / "bot_heartbeat.json",
+        revision="a" * 40,
+        timestamp=time.time(),
+    )
     store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
     store.добавить_единицы("LOCAL-1", ("unit-1", "unit-2", "unit-3"))
     server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")
@@ -67,6 +74,13 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     backup_status = next(item for item in status["компоненты"] if item["имя"] == "Резервная копия")
     assert backup_status["подробности"].endswith("содержимое не проверено.")
     assert "private-archive-name" not in backup_status["подробности"]
+    bot_status = next(
+        item for item in status["компоненты"]
+        if item["имя"] == "Процесс бота (heartbeat)"
+    )
+    assert bot_status["состояние"] == "ок"
+    assert "доступность Telegram и площадок отдельно не проверялась" in bot_status["подробности"]
+    assert "a" * 40 not in bot_status["подробности"]
     assert settings == {
         "режим": "local_read_only",
         "источник": "явно указанный локальный каталог",
