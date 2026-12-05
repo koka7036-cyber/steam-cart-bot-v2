@@ -1,3 +1,11 @@
+## 2026-12-05 — обновить Node.js 24 GitHub Actions
+
+Workflow переведены на `actions/checkout@v7`, `actions/setup-python@v7` и `actions/upload-artifact@v7`. Контрактный тест проверяет минимальные поддерживаемые major-версии и не блокирует безопасное обновление до более новых. До исправления точный контракт падал на CI Dependabot PR #327–329; целевой набор `tests/test_github_action_runtime_contract.py` — **2 passed**, полная Python 3.12 регрессия — **2706 passed, 3 skipped** за 160,43 с, `git diff --check` прошёл. GitHub CI проверит объединённый набор на PR. Изменения не запускают торговый runtime и не меняют его настройки.
+
+## 2026-12-05 — синхронизировать интеграционную ветку с main
+
+PR #339 синхронизировал интеграционную ветку с `main` (merge-коммит `d763d68`): актуальные файлы Web Dashboard и тесты сохранены, fake-сценарий Supplier Vault не потерян. Полная локальная регрессия — **2705 passed, 3 skipped** за 161,06 с. PR CI и post-merge Actions (Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL, Dependency Review) прошли. Сверка дерева оставила относительно `main` только 5 файлов Supplier Vault. Бот, ASF, реальные площадки, секреты и рабочие данные не затрагивались. Откат PR #339 — revert merge-коммита `d763d68`.
+
 ## 2026-12-04 — ограничить журнал Plugin SDK
 
 Транзакционный plugin manager оставляет последние 1000 записей аудита; при новой операции старейшая строка удаляется в той же транзакции. До изменения новая регрессия показывала 1002 строки после 1001 перехода и установки; после фикса focused профиль `tests/test_plugin_manager.py` — **14 passed**. Полный `py -3.12 -m pytest -q` — **2681 passed, 3 skipped**; compileall, целевой pyflakes и `git diff --check` прошли. GitHub CI для PR запускается после push. Старые записи сверх лимита намеренно не сохраняются; runtime и выполнение плагинов не менялись.
@@ -930,3 +938,7 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-04 — подтвердить целевую версию ASFEnhance
 
 Официальная таблица ASFEnhance указывает для 2.3.15.2 целевую ASF 6.3.0.2 и адаптацию под .NET 10; активный ASF 7.0.1.0/.NET 11 не соответствует этой матрице. Поэтому `ASFEnhance` является вероятной причиной `ReflectionTypeLoadException` при `InitPlugins`, хотя изолированный запуск не дошёл до загрузки плагина. ASFEnhance 3.0.0.4 заявлен для ASF 7.0.0.x, а совместимость с 7.0.1.0 не подтверждена. Установленный DLL не заменяли. Источники: [официальная таблица ASFEnhance](https://github.com/chr233/ASFEnhance/blob/master/README.md), [релиз 3.0.0.4](https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.4).
+
+## 2026-12-05 — сквозная fake-проверка восстановления Supplier Vault
+
+Проверка keyring backup и SQLite snapshot ранее была разнесена по отдельным тестам. Добавлен полный синтетический сценарий: два материала шифруются разными исторической и текущей версиями; keyring архивируется, восстанавливается через fake Credential Manager и загружается тем же loader; восстановленная копия SQLite проходит AEAD/HMAC и `integrity_check`. Профиль keyring/vault — **69 passed**. Тест использует только временную SQLite и fake backend; системный Credential Manager, Azure, реальные ключи, поставщик и runtime не затрагивались. Полная регрессия до синхронизации с main: **2703 passed, 3 skipped**; проверки PR #316 и post-merge integration CI прошли. Issue #300 остаётся открытой до контролируемой deployment-проверки и подтверждённого per-unit формата LittleFox.
