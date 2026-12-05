@@ -12,7 +12,7 @@
 
 Дата последней проверки текущей документации: 2026-12-04; API-запросы и покупки не выполнялись. Контракт OpenAPI закреплён fixture `tests/contracts/littlefox_delivery_contract_v1_2_1.json` и тестом `tests/test_supplier_littlefox_contract.py`. Из-за отсутствия multi-unit схемы decoder остаётся ограничен одной единицей на заказ. Внешние проекты используются только как источники публичной информации. Код, секреты и данные пользователей не копировались.
 
-Повторная проверка исходников FunPayCardinal выполнена на upstream commit `ca8faf3c4464b55bbb56aab5c9ab79fc1ee72bf8`.
+Первичная проверка исходников FunPayCardinal была выполнена на commit `ca8faf3c4464b55bbb56aab5c9ab79fc1ee72bf8`. Повторная проверка 2026-12-05 выполнена на upstream commit [`f726619c2afefd66cbddc4f0816c404be94efec6`](https://github.com/sidor0912/FunPayCardinal/commit/f726619c2afefd66cbddc4f0816c404be94efec6).
 
 ## G-Engine API v2.1: разрешённость доступа
 
@@ -32,6 +32,14 @@
 - Ветка интеграции не выполняет реальную выдачу на основании этой эвристики. Совпадение нельзя считать основанием для резервирования.
 
 ### Вывод и ограничения
+
+### Обновление источника — 2026-12-05
+
+- В текущем upstream `OrderShortcut` и полном `Order` по-прежнему нет отдельного `lot_id`. См. [`types.py` на проверенном commit](https://github.com/sidor0912/FunPayCardinal/blob/f726619c2afefd66cbddc4f0816c404be94efec6/FunPayAPI/types.py).
+- `get_order` вызывает `get_orders_by_ids`, который отправляет запрос к `/api/orders/get`. Текущий `__parse_order` использует `section.local_id` для поиска подкатегории и нормализует `type_data` (amount/player/secrets/server/side/fields), но отдельный ID лота не извлекает ([`account.py` на проверенном commit](https://github.com/sidor0912/FunPayCardinal/blob/f726619c2afefd66cbddc4f0816c404be94efec6/FunPayAPI/account.py)).
+- Это подтверждает отсутствие прямого идентификатора в текущем публичном типизированном контракте библиотеки. Raw JSON ответа и его схема upstream не опубликованы; поэтому отсутствие дополнительного неизвестного поля в сыром ответе не доказано. Авторизованные/live запросы не выполнялись.
+- Существующий bridge остаётся read-only preview. `py -3.12 -m pytest -q tests/test_funpay_cardinal_bridge.py` — **47 passed**; тесты используют fake Cardinal и проверяют отсутствие сетевого вызова. Issue #133 сохраняет статус **BLOCKED** до появления source-authored схемы, безопасной обезличенной fixture сырого ответа или поддерживаемого поля.
+
 
 Подтверждённого source-authored order-to-lot поля в изученных публичных моделях и обработчике не обнаружено. Это не доказывает, что такого значения нет в непубличном ответе или поддерживаемом endpoint. Источник пока нельзя проверить без безопасной redacted fixture/schema сырого ответа или официальной документации; до появления такого артефакта исследование помечено **BLOCKED**. Lot candidate остаётся только read-only диагностикой и не может стать product mapping, резервом или основанием выдачи.
 

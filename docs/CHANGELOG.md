@@ -988,3 +988,7 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-05 — уточнить актуальные пакеты ASF V7
 
 По официальным страницам релизов подтверждены кандидаты ASFEnhance 3.0.0.4 для ASF 7.0.0.x и ASFFreeGames v1.11.0 с отдельной сборкой ASF 7/.NET 11. Предыдущая запись об отсутствии нового официального ASFFreeGames помечена как устаревшая; совместимость ASFEnhance с 7.0.1.0 и ASFAchievementManager с ASF 7 остаётся неподтверждённой. Только документация; активные DLL, настройки, авторизация, ASF и торговые операции не затрагивались. Проверка — сверка официальных release notes и `git diff --check`. Откат — удалить эту запись и соответствующее уточнение ASF в `ROADMAP.md` и `ASF_INTEGRATION.md`.
+
+## 2026-12-05 — повторно проверить FunPay order-to-lot поля
+
+Проверены публичные `OrderShortcut`, `Order`, `get_order` и `__parse_order` текущего upstream FunPayCardinal. Типизированная модель не предоставляет прямой lot ID; `section.local_id` используется как подкатегория. Публичная схема сырого `/api/orders/get` ответа не найдена, поэтому отсутствие дополнительного неизвестного ключа в payload не утверждается. Issue #133 остаётся **BLOCKED**; bridge остаётся read-only. Профиль `tests/test_funpay_cardinal_bridge.py` — **47 passed**. Live FunPay, аккаунт, Golden Key, cookies, сообщения, лоты, резервы и выдача не использовались. Откат — удалить эту запись и соответствующие уточнения в `REFERENCE_ANALYSIS.md`, `CURRENT_STATE.md` и `ROADMAP.md`.
