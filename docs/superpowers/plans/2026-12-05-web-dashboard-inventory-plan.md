@@ -29,8 +29,9 @@
 
 - [x] Обновить `docs/TESTING.md`, `docs/CHANGELOG.md`, `docs/CURRENT_STATE.md`.
 - [x] Запустить профиль: 92 passed; полную регрессию: 2720 passed, 3 skipped.
-- [ ] Завершить `git diff --check` и ручной просмотр diff.
-- [ ] Создать Draft PR в `main`, дождаться всех обязательных Actions, затем объединить только при успешных проверках.
+- [x] Завершить `git diff --check` и ручной просмотр diff.
+- [x] PR #345 прошёл Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review; PR объединён в `main`.
+- [x] Post-merge Python checks и CodeQL на `main` прошли.
 
 ## Фокус ревью
 
