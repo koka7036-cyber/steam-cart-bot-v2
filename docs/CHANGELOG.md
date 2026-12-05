@@ -930,3 +930,7 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-04 — подтвердить целевую версию ASFEnhance
 
 Официальная таблица ASFEnhance указывает для 2.3.15.2 целевую ASF 6.3.0.2 и адаптацию под .NET 10; активный ASF 7.0.1.0/.NET 11 не соответствует этой матрице. Поэтому `ASFEnhance` является вероятной причиной `ReflectionTypeLoadException` при `InitPlugins`, хотя изолированный запуск не дошёл до загрузки плагина. ASFEnhance 3.0.0.4 заявлен для ASF 7.0.0.x, а совместимость с 7.0.1.0 не подтверждена. Установленный DLL не заменяли. Источники: [официальная таблица ASFEnhance](https://github.com/chr233/ASFEnhance/blob/master/README.md), [релиз 3.0.0.4](https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.4).
+
+## 2026-12-04 — сквозная fake-проверка восстановления Supplier Vault
+
+Проверка keyring backup и SQLite snapshot ранее была разнесена по отдельным тестам. Добавлен полный синтетический сценарий: два материала шифруются разными исторической и текущей версиями; keyring архивируется, восстанавливается через fake Credential Manager и загружается тем же loader; восстановленная копия SQLite проходит AEAD/HMAC и `integrity_check`. Целевой профиль: `tests/test_supplier_vault_backup_verify.py` — **7 passed**. Тест не обращается к системному Credential Manager, реальным секретам, Azure, поставщику или runtime. Откат — удалить новый сценарий и уточнения документации.
