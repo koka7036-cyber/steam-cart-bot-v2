@@ -263,6 +263,80 @@ def test_unknown_fake_delivery_stays_quarantined_after_encrypted_backup_restore(
     ) == unknown_attempt
 
 
+def test_interrupted_fake_delivery_crash_is_recovered_after_encrypted_backup_restore(tmp_path):
+    from tests.fakes.local_shop import (
+        ЛокальнаяВыдача,
+        ЛокальнаяПлощадка,
+        ЛокальныйМагазин,
+        СобытиеЗаказа,
+    )
+    from services.trading_core import ТорговоеСобытие, СостояниеВыдачи
+
+    now = [100.0]
+    runtime = tmp_path / "interrupted-shop-runtime"
+    runtime.mkdir()
+    database_path = runtime / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path, clock=lambda: now[0])
+    store.добавить_единицы("steam-set", ("opaque-interrupted-unit",))
+    order = Заказ(
+        "FakeMarket", "backup-interrupted-order", "steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "fake-order:backup-interrupted-order",
+    )
+    event = ТорговоеСобытие(
+        "FakeMarket", "fake-event:backup-interrupted-order", "paid",
+        "fake-idempotency:backup-interrupted-order", order.идентификатор,
+    )
+    paid = СобытиеЗаказа(event, order)
+    marketplace = ЛокальнаяПлощадка()
+    first_delivery = ЛокальнаяВыдача([
+        RuntimeError("synthetic crash after external request started"),
+    ])
+    marketplace.добавить(paid)
+    shop = ЛокальныйМагазин(store, marketplace, first_delivery)
+
+    with pytest.raises(RuntimeError, match="synthetic crash after external request started"):
+        shop.обработать_следующее()
+
+    sending = store.получить_выдачу_заказа("FakeMarket", order.идентификатор)
+    assert sending.состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+    assert first_delivery.вызовы == 1
+
+    archive = tmp_path / "interrupted-shop.scbkp"
+    restored_dir = tmp_path / "interrupted-shop-restored"
+    backup.create_backup(runtime, archive, PASSPHRASE)
+    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 1
+    assert backup.restore_backup(archive, restored_dir, PASSPHRASE)["files"] == 1
+
+    now[0] = 161.0
+    recovered_store = SQLiteТорговоеХранилище(
+        restored_dir / database_path.name,
+        clock=lambda: now[0],
+    )
+    recovered_marketplace = ЛокальнаяПлощадка()
+    recovered_delivery = ЛокальнаяВыдача()
+    recovered_shop = ЛокальныйМагазин(
+        recovered_store, recovered_marketplace, recovered_delivery,
+    )
+    assert recovered_store.восстановить_прерванные_выдачи() == 1
+    assert recovered_store.восстановить_прерванные_события() == 1
+    recovered_marketplace.повторить(paid)
+
+    assert recovered_shop.обработать_следующее() == "требуется_проверка"
+    recovered_attempt = recovered_store.получить_выдачу_заказа(
+        "FakeMarket", order.идентификатор,
+    )
+    assert recovered_attempt.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert recovered_store.получить_заказ(
+        "FakeMarket", order.идентификатор,
+    ).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert recovered_store.получить_резерв_заказа(
+        "FakeMarket", order.идентификатор,
+    ).состояние.value == "manual_review"
+    assert recovered_store.свободные_единицы("steam-set") == ()
+    assert first_delivery.вызовы + recovered_delivery.вызовы == 1
+    assert recovered_store.проверить_целостность().здорово is True
+
+
 def test_plugin_manager_state_survives_encrypted_backup_restore(tmp_path):
     from hashlib import sha256
 

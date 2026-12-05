@@ -567,9 +567,9 @@ Read-only FunPay ping покрыт тестами без обращения к �
 
 `tests/test_runtime_backup.py` также проверяет, что `verify` и `restore` отклоняют SQLite с повреждёнными страницами или нарушенными внешними ключами; конечный каталог восстановления при этом не публикуется, а временный staging удаляется. Валидная торговая база проходит зашифрованный round trip и повторную прикладную проверку целостности.
 
-`test_fake_shop_delivery_is_not_repeated_after_encrypted_backup_restore` соединяет fake-магазин с encrypted backup: после синтетической выдачи SQLite восстанавливается в новый каталог, сохраняет завершённую попытку и занятый склад, а повтор того же события игнорируется без второго вызова адаптера. `test_unknown_fake_delivery_stays_quarantined_after_encrypted_backup_restore` проверяет тот же restore/replay путь при неопределённом исходе: статус `unknown`, резерв `manual_review`, складская единица недоступна, повтор запрещён. `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **22 passed** на 2026-12-06. Сетевые сервисы и реальные данные не используются.
+`tests/test_runtime_backup.py` соединяет fake-магазин с encrypted backup: после подтверждённой выдачи, уже известного `unknown` или сбоя при `sending` база восстанавливается в новый каталог. Recovery сохраняет завершённый исход или переводит interrupted attempt в `unknown`/ручную проверку; replay не вызывает адаптер второй раз. Профиль — **23 passed** на 2026-12-06. Сетевые сервисы и реальные данные не используются.
 
-После добавления этих сценариев `py -3.12 -m pytest -q` — **2790 passed, 3 skipped** за 165.26 секунды.
+После добавления этих сценариев `py -3.12 -m pytest -q` — **2791 passed, 3 skipped** за 171.64 секунды.
 
 ```powershell
 py -3.12 -m pytest -q tests/test_runtime_backup.py
