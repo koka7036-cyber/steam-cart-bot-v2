@@ -1,3 +1,11 @@
+## Устаревшая причина ручной проверки у завершённого FunPay-заказа
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_orders.py::test_dashboard_maps_funpay_review_reason_to_safe_russian_text
+```
+
+Проверяется, что известный `manual_review_reason` показывается в состоянии проверки, но не остаётся текущей причиной после перевода того же заказа в `completed`. Тест использует только временный синтетический ledger. Профиль `tests/test_dashboard_orders.py` — **12 passed**; полная регрессия после исправления — **2764 passed, 3 skipped**. Запуск не изменяет реальные журналы, бот, ASF и внешние сервисы.
+
 ## Браузерная проверка Web Dashboard
 
 GitHub Actions запускает отдельную Chromium-проверку только на изолированном демо-сервере. Тест авторизуется демонстрационным токеном, загружает синтетические заказы, каталог, склад и финансы, проверяет Desktop/Mobile ширины и отсутствие ошибок JavaScript, разделы FunPay/Playerok/Steam из единого статуса и график прибыли по площадкам. Fixture-проверки охватывают отсутствующее состояние и сводки, безопасный вывод текста, положительные/нулевые/отрицательные значения прибыли, предел в 10 площадок, пустые данные и переполнение числового диапазона. Затем сохраняются полноразмерные снимки `dashboard-desktop.png` и `dashboard-mobile.png` в artifact `dashboard-screenshots` на 14 дней. Рабочие данные, бот, ASF и внешние API не используются.
@@ -134,6 +142,14 @@ py -3.12 -m pytest -q tests/test_exact_unit_reservations.py tests/test_sqlite_tr
 
 # Тестирование Steam Cart Bot
 
+## Общий read-only список заказов Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_orders.py tests/test_dashboard_local.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py tests/test_sqlite_trading_read_model.py tests/test_playerok_orders.py tests/test_updater_deployment_manifest.py
+```
+
+Профиль: **172 passed**. В том числе локальный HTTP-путь проверяет слияние конфликтующего снимка и фильтрацию уже после слияния; тесты подтверждают точное регистрозависимое сопоставление площадки, отсутствие записей в JSON-журналы и приватных полей в ответе, проверяют desktop/mobile Chromium и полноту Windows updater manifest. Полная регрессия `py -3.12 -m pytest -q`: **2750 passed, 3 skipped за 164 секунды**. `compileall`, pyflakes выбранных изменённых Python-модулей и `git diff --check` прошли. Снимки браузера просмотрены вручную. Бот, ASF, внешние сервисы и торговые операции не запускались.
+
 ## Opt-in загрузка Supplier Vault
 
 ```powershell
@@ -198,7 +214,7 @@ py -3.12 -m pytest -q tests/test_pricing_scenario_command.py tests/test_admin_he
 py -3.12 -m pytest -vv tests/test_sqlite_trading_read_model.py tests/test_web_dashboard_status.py
 ```
 
-Проверяются ограниченная read-only выборка снимков заказов, сортировка, фильтры, лимиты, обработка отсутствующей/неподдерживаемой БД, Bearer auth, валидация query-параметров и безопасный ответ при ошибке provider. UI-контракт проверяет русскоязычную таблицу и вставку значений через текстовые DOM API. Используются временная SQLite и локальный HTTP-сервер; внешние площадки и runtime не вызываются.
+Проверяются ограниченная read-only выборка снимков ядра и JSON-журналов FunPay/Playerok, объединение только по точному ID, сортировка/фильтры/лимиты, отклонение повторных JSON-ключей и ссылочных файлов, обработка отсутствующей/неподдерживаемой БД, Bearer auth, валидация query-параметров и безопасный ответ при ошибке provider. Отдельно проверяется, что несогласованные статусы требуют ручной проверки, а buyer/chat, listing title, резерв, asset ID и trade URL не попадают в API. Хеши JSON-файлов до/после совпадают. UI-контракт проверяет русскоязычную таблицу и вставку значений через текстовые DOM API. Используются временные файлы и локальный HTTP-сервер; внешние площадки и runtime не вызываются.
 
 Последний целевой результат: **33 passed**. Полный `py -3.12 -m pytest -q`: **2427 passed, 2 skipped**. `compileall`, целевой pyflakes и `git diff --check` прошли.
 
@@ -583,7 +599,6 @@ SQLite торгового ядра изолирован и не подключё
 - Фокусные тесты аудита и vault: 35 passed; полная регрессия Python 3.12: 2 031 passed, 2 skipped.
 - Эти сценарии используют временные файлы и фиктивные ключи; production база, ключи и данные не открываются.
 
-
 ## Повторная регрессия Steam session guard на интеграционной базе — 2026-12-02
 
 - Steam session validation + Trade adapter: 12 passed.
@@ -591,7 +606,6 @@ SQLite торгового ядра изолирован и не подключё
 - Compileall, `tests/test_update_bot_integrity.ps1` и `git diff --check` прошли.
 - Pyflakes новых тестов и Steam adapter ошибок не выявил; два сообщения `bot.py` относятся к строкам вне изменения session guard.
 - Использованы только локальные fake/mocks; Steam-сессии и торговые операции не запускались.
-
 
 ## Сочетание валютного курса и подтверждённого остатка — 2026-12-02
 
@@ -798,3 +812,23 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 ```
 
 Проверяются русские поля поиска и кнопки страниц для заказов и каталога. Площадка и состояние заказов остаются отдельными фильтрами API; текстовый поиск выполняется по уже загруженным строкам. UI запрашивает не больше 100 записей на список. Фокусный профиль — **77 passed**.
+
+# Дополнение — история операций заказа (2026-12-06)
+
+- `py -3.12 -m pytest tests/test_sqlite_trading_read_model.py tests/test_dashboard_local.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py -q`: **111 passed**.
+- После изменения браузерного теста на сброс горизонтальной прокрутки: `py -3.12 -m pytest tests/test_dashboard_browser.py -q` — **5 passed**.
+- Полная регрессия после реализации истории: `py -3.12 -m pytest -q` — **2757 passed, 3 skipped**.
+- Compileall, целевой pyflakes и `git diff --check` прошли до последней тестовой правки; после неё браузерный тест прошёл повторно. Финальные быстрые проверки перед commit запускаются повторно.
+- Визуально проверены Chromium снимки desktop и mobile из `C:\Users\Koka7\AppData\Local\Temp\steam-cart-dashboard-order-history-20261205`.
+- История проверяет точную пару площадка/ID и не выбирает `details_json`; тесты подтверждают отсутствие записи в SQLite и ограничение выдаваемых полей.
+- Безопасность прогона: демо данные синтетические; бот, ASF, внешние API, реальные продажи/выдачи и рабочая база не использовались.
+- GitHub Actions для SHA `4440df8f7b50319dd0101f62b53adfb175d6f826`: Python 3.11/3.12, Dashboard Chromium desktop/mobile, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review — **успешно**. [Python checks](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47545630043), [CodeQL](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47545630003), [Dependency Review](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47545630007).
+
+## Дополнение — причины проблемных заказов (2026-12-06)
+
+- Фокусный профиль `tests/test_dashboard_orders.py tests/test_dashboard_local.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py tests/test_web_dashboard_status.py`: **99 passed**.
+- После добавления браузерного снимка таблицы с пояснениями: `tests/test_dashboard_browser.py` — **5 passed**.
+- Полная регрессия после изменений Python/HTML: `py -3.12 -m pytest -q` — **2764 passed, 3 skipped**. Compileall, pyflakes и `git diff --check` прошли.
+- Проверено: только закрытые русские пояснения; сырой `wrong_recipient`, HTML/JS-текст и нестроковые значения не возвращаются. Неизвестные причины не выводятся.
+- Chromium артефакты: `C:\Users\Koka7\AppData\Local\Temp\steam-cart-dashboard-order-reasons-20261206\dashboard-desktop.png`, `dashboard-mobile.png`, `dashboard-orders-reasons.png`.
+- Внешние подключения, рабочие ledgers, bot/ASF и торговые операции не запускались. Новый CI будет запущен после push ветки.

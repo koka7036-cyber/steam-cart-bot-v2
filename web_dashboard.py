@@ -17,7 +17,11 @@ from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_snapshot
 from decimal_limits import is_within_monetary_range
 from product_model import Product
-from services.sqlite_trading_read_model import ОстаткиТовараЯдра, ЗаписьСнимкаЗаказа
+from services.sqlite_trading_read_model import (
+    ОстаткиТовараЯдра,
+    ЗаписьИсторииЗаказа,
+    ЗаписьСнимкаЗаказа,
+)
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -200,7 +204,7 @@ _HTML = """<!doctype html>
     pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: #dce7f7; white-space: pre-wrap; }
     .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
     #сообщение { min-height: 1.5rem; }
-    .подсказка-таблиц { display: none; }
+    .подсказка-таблиц { color: var(--текст-вторичный); margin-top: -6px; }
     @media (max-width: 760px) {
       body { display: block; padding: 16px 14px 36px; }
       body > h1 { margin-top: 14px; }
@@ -212,7 +216,6 @@ _HTML = """<!doctype html>
       form button { width: 100%; margin: 0; }
       .card { padding: 15px; }
       h2 { margin-top: 26px; }
-      .подсказка-таблиц { display: block; color: var(--текст-вторичный); margin-top: -6px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
@@ -240,7 +243,7 @@ _HTML = """<!doctype html>
   </nav>
   <h1>Состояние магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
-  <p class="подсказка-таблиц">На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.</p>
+  <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
   <form id="форма">
     <label for="токен">Локальный токен доступа</label>
     <input id="токен" type="password" autocomplete="current-password" required>
@@ -280,9 +283,9 @@ _HTML = """<!doctype html>
       <p id="сводка-steam">Доступные Steam-сеты: не подтверждено.</p>
       <p id="подробности-steam"></p>
     </div>
-    <h2 id="раздел-заказы">Снимки заказов торгового ядра</h2>
+    <h2 id="раздел-заказы">Заказы магазина</h2>
     <div class="card">
-      <p>Только чтение: показываются нормализованные снимки, без резервирования и выдачи.</p>
+      <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и trade URL не отображаются.</p>
       <label for="фильтр-площадки-заказов">Площадка</label>
       <input id="фильтр-площадки-заказов" type="text" maxlength="256" placeholder="Все площадки">
       <label for="фильтр-состояния-заказов">Состояние</label>
@@ -301,13 +304,13 @@ _HTML = """<!doctype html>
         <option value="manual_review">Ручная проверка</option>
         <option value="delivery_uncertain">Результат выдачи не подтверждён</option>
       </select>
-      <label for="поиск-заказов">Поиск по площадке, ID заказа или товара в загруженном списке</label>
-      <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или название площадки">
-      <button id="показать-заказы" type="button">Загрузить снимки</button>
+      <label for="поиск-заказов">Поиск по площадке, ID заказа, товара и состояниям</label>
+      <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или площадки">
+      <button id="показать-заказы" type="button">Загрузить заказы</button>
       <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
       <div class="таблица-прокрутка">
         <table>
-          <thead><tr><th>Площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Ревизия</th></tr></thead>
+          <thead><tr><th>Источник и площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Статусы площадки и выдачи</th><th>Причина / пояснение</th><th>История</th></tr></thead>
           <tbody id="строки-заказов"></tbody>
         </table>
       </div>
@@ -572,12 +575,37 @@ const orderStates = {
   refunded: 'Возврат', manual_review: 'Ручная проверка',
   delivery_uncertain: 'Результат выдачи не подтверждён'
 };
+const orderSources = {
+  sqlite_core: 'ядро',
+  funpay_ledger: 'журнал',
+  playerok_ledger: 'журнал',
+  'sqlite_core+funpay_ledger': 'ядро + журнал',
+  'sqlite_core+playerok_ledger': 'ядро + журнал'
+};
+const platformOrderStates = {
+  unknown: 'Не подтверждено', paid: 'Оплачен', pending: 'Ожидает', sent: 'Отправлен',
+  confirmed: 'Подтверждён', rolled_back: 'Отменён на площадке', problem: 'Проблема',
+  problem_resolved: 'Проблема разрешена'
+};
+const fulfillmentOrderStates = {
+  unknown: 'Не подтверждено', awaiting_input: 'Ожидает данные заказа',
+  awaiting_trade_url: 'Ожидает ссылку обмена', manual_review: 'Ручная проверка',
+  needs_review: 'Нужна сверка', awaiting_payment: 'Ожидает оплаты', sent: 'Отправлено',
+  confirmed: 'Подтверждено', rolled_back: 'Откат выдачи', problem: 'Проблема',
+  problem_resolved: 'Проблема разрешена', reserved: 'Зарезервировано', sending: 'Выдаётся',
+  delivery_uncertain: 'Результат выдачи не подтверждён', completed: 'Завершён',
+  delivered: 'Выдан', cancelled: 'Отменён', refunded: 'Возврат', refund_review: 'Сверка возврата',
+  review: 'Ручная проверка', retry_required: 'Нужна повторная сверка',
+  completion_review: 'Сверка завершения'
+};
 
 function renderOrdersPage() {
   const query = orderSearch.value.trim().toLocaleLowerCase('ru');
   const filtered = orderRows.filter(order => [
-    order.площадка, order.заказ_id, order.товар_id,
-    orderStates[order.состояние] || order.состояние
+    orderSources[order.источник] || '', order.площадка, order.заказ_id, order.товар_id,
+    orderStates[order.состояние] || order.состояние,
+    platformOrderStates[order.состояние_площадки] || '',
+    fulfillmentOrderStates[order.состояние_выдачи] || '', order.причина || ''
   ].join(' ').toLocaleLowerCase('ru').includes(query));
   const pageCount = Math.max(1, Math.ceil(filtered.length / orderPageSize));
   orderPage = Math.min(orderPage, pageCount);
@@ -586,14 +614,82 @@ function renderOrdersPage() {
   for (const order of filtered.slice(first, first + orderPageSize)) {
     const row = document.createElement('tr');
     const values = [
-      order.площадка, order.заказ_id, order.товар_id, String(order.количество),
-      orderStates[order.состояние] || 'Неизвестно', String(order.ревизия)
+      `${orderSources[order.источник] || 'источник не подтверждён'} · ${order.площадка}`,
+      order.заказ_id, order.товар_id || 'Не сопоставлен', renderCount(order.количество),
+      orderStates[order.состояние] || 'Неизвестно',
+      `Площадка: ${platformOrderStates[order.состояние_площадки] || '—'} · Выдача: ${fulfillmentOrderStates[order.состояние_выдачи] || '—'}`,
+      order.причина || (order.состояние === 'manual_review' || order.состояние === 'delivery_uncertain'
+        ? 'Причина ручной проверки в журнале не сохранена' : '—')
     ];
     for (const value of values) {
       const cell = document.createElement('td');
       cell.textContent = value;
       row.append(cell);
     }
+    const historyCell = document.createElement('td');
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.textContent = 'Показать';
+    historyButton.setAttribute('aria-label', `История заказа ${order.заказ_id}`);
+    historyButton.setAttribute('aria-expanded', 'false');
+    historyButton.addEventListener('click', async () => {
+      const currentDetails = row.nextElementSibling;
+      if (currentDetails?.classList.contains('строка-истории-заказа')) {
+        currentDetails.remove();
+        historyButton.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      const detailRow = document.createElement('tr');
+      detailRow.className = 'строка-истории-заказа';
+      const detailCell = document.createElement('td');
+      detailCell.colSpan = 8;
+      const content = document.createElement('div');
+      content.textContent = 'Загружаю историю операций…';
+      detailCell.append(content);
+      detailRow.append(detailCell);
+      row.after(detailRow);
+      historyButton.setAttribute('aria-expanded', 'true');
+      const params = new URLSearchParams({
+        platform: order.площадка, order_id: order.заказ_id, limit: '50'
+      });
+      try {
+        const response = await fetch(`/api/orders/history?${params}`, {
+          headers: { Authorization: `Bearer ${tokenInput.value.trim()}` },
+          cache: 'no-store'
+        });
+        if (!response.ok) {
+          content.textContent = 'История операций временно недоступна.';
+          return;
+        }
+        const data = await response.json();
+        if (!data.доступна) {
+          content.textContent = 'Локальная история торгового ядра недоступна.';
+          return;
+        }
+        if (!Array.isArray(data.история) || data.история.length === 0) {
+          content.textContent = 'Сохранённых событий торгового ядра для этого заказа нет.';
+          return;
+        }
+        const list = document.createElement('ul');
+        for (const event of data.история) {
+          const item = document.createElement('li');
+          const action = document.createElement('span');
+          action.textContent = event.действие;
+          const timestamp = document.createElement('small');
+          const parsed = new Date(event.дата_время);
+          timestamp.textContent = Number.isNaN(parsed.getTime())
+            ? 'Время не подтверждено'
+            : parsed.toLocaleString('ru-RU');
+          item.append(action, timestamp);
+          list.append(item);
+        }
+        content.replaceChildren(list);
+      } catch (_error) {
+        content.textContent = 'История операций временно недоступна.';
+      }
+    });
+    historyCell.append(historyButton);
+    row.append(historyCell);
     ordersBody.append(row);
   }
   orderPageLabel.textContent = `Страница ${orderPage} из ${pageCount}`;
@@ -601,7 +697,7 @@ function renderOrdersPage() {
   orderNext.disabled = orderPage >= pageCount;
   const limitNote = orderLimitReached ? ' Поиск действует среди первых 100 загруженных снимков.' : '';
   ordersStatus.textContent = filtered.length
-    ? `Найдено снимков: ${filtered.length}; страница ${orderPage} из ${pageCount}.${limitNote}`
+    ? `Найдено заказов: ${filtered.length}; страница ${orderPage} из ${pageCount}.${limitNote}`
     : query ? `Совпадений по запросу нет.${limitNote}` : 'Заказы по заданным фильтрам не найдены.';
 }
 
@@ -612,7 +708,7 @@ ordersButton.addEventListener('click', async () => {
   const state = document.querySelector('#фильтр-состояния-заказов').value;
   if (platform) params.set('platform', platform);
   if (state) params.set('state', state);
-  ordersStatus.textContent = 'Загружаю снимки заказов…';
+  ordersStatus.textContent = 'Загружаю заказы из локальных источников…';
   try {
     const response = await fetch(`/api/orders?${params}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -1456,6 +1552,7 @@ def создать_сервер(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
@@ -1486,6 +1583,8 @@ def создать_сервер(
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
         raise ValueError("Источник списка заказов должен быть вызываемым")
+    if поставщик_истории_заказа is not None and not callable(поставщик_истории_заказа):
+        raise ValueError("Источник истории заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
         raise ValueError("Источник каталога товаров должен быть вызываемым")
     if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
@@ -1627,6 +1726,70 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/orders/history":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_истории_заказа is None:
+                    self._ответ(
+                        503,
+                        "История операций временно недоступна".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) != {"platform", "order_id", "limit"} or any(
+                        len(values) != 1 for values in params.values()
+                    ):
+                        raise ValueError("Неоднозначные параметры истории заказа")
+                    platform = params["platform"][0]
+                    order_id = params["order_id"][0]
+                    raw_limit = params["limit"][0]
+                    for value in (platform, order_id):
+                        if (
+                            not value.strip()
+                            or len(value) > 256
+                            or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                        ):
+                            raise ValueError("Идентификатор истории заказа не подтверждён")
+                    if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 2:
+                        raise ValueError("Некорректный лимит истории заказа")
+                    limit = int(raw_limit)
+                    if not 1 <= limit <= 50:
+                        raise ValueError("Лимит истории заказа вне допустимого диапазона")
+                except (TypeError, ValueError):
+                    self._ответ(
+                        400,
+                        "Параметры истории заказа заданы некорректно".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    events = поставщик_истории_заказа(platform, order_id, limit)
+                    if events is not None and (
+                        not isinstance(events, (tuple, list))
+                        or len(events) > limit
+                        or any(not isinstance(item, ЗаписьИсторииЗаказа) for item in events)
+                    ):
+                        raise ValueError("Источник вернул неподтверждённую историю заказа")
+                    payload = {
+                        "доступна": events is not None,
+                        "история": [
+                            {"дата_время": item.дата_время, "действие": item.действие}
+                            for item in (events or ())
+                        ],
+                    }
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "История операций временно недоступна".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path == "/api/orders":
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
@@ -1689,6 +1852,11 @@ def создать_сервер(
                                 "количество": item.количество,
                                 "состояние": item.состояние,
                                 "ревизия": item.ревизия,
+                                "источник": item.источник,
+                                "состояние_площадки": item.состояние_площадки,
+                                "состояние_выдачи": item.состояние_выдачи,
+                                "обновлено": item.обновлено,
+                                "причина": item.причина,
                             }
                             for item in orders
                         ],
@@ -2268,6 +2436,7 @@ def запустить_если_включена(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
@@ -2293,6 +2462,7 @@ def запустить_если_включена(
         поставщик_установленных_модулей=поставщик_установленных_модулей,
         поставщик_сравнения=поставщик_сравнения,
         поставщик_заказов=поставщик_заказов,
+        поставщик_истории_заказа=поставщик_истории_заказа,
         поставщик_каталога=поставщик_каталога,
         поставщик_остатков_склада=поставщик_остатков_склада,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
