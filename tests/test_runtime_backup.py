@@ -189,6 +189,80 @@ def test_fake_shop_delivery_is_not_repeated_after_encrypted_backup_restore(tmp_p
     ) == completed
 
 
+def test_unknown_fake_delivery_stays_quarantined_after_encrypted_backup_restore(tmp_path):
+    from tests.fakes.local_shop import (
+        ЛокальнаяВыдача,
+        ЛокальнаяПлощадка,
+        ЛокальныйМагазин,
+        СобытиеЗаказа,
+    )
+    from services.trading_core import ТорговоеСобытие, СостояниеВыдачи
+
+    runtime = tmp_path / "unknown-shop-runtime"
+    runtime.mkdir()
+    database_path = runtime / "trading.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-set", ("opaque-uncertain-unit",))
+    order = Заказ(
+        "FakeMarket", "backup-unknown-order", "steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "fake-order:backup-unknown-order",
+    )
+    event = ТорговоеСобытие(
+        "FakeMarket", "fake-event:backup-unknown-order", "paid",
+        "fake-idempotency:backup-unknown-order", order.идентификатор,
+    )
+    paid = СобытиеЗаказа(event, order)
+    marketplace = ЛокальнаяПлощадка()
+    first_delivery = ЛокальнаяВыдача([СостояниеВыдачи.НЕИЗВЕСТНО])
+    marketplace.добавить(paid)
+    shop = ЛокальныйМагазин(store, marketplace, first_delivery)
+
+    assert shop.обработать_следующее() == "unknown"
+    unknown_attempt = store.получить_выдачу_заказа(
+        "FakeMarket", order.идентификатор,
+    )
+    assert unknown_attempt.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert store.получить_заказ(
+        "FakeMarket", order.идентификатор,
+    ).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert store.получить_резерв_заказа(
+        "FakeMarket", order.идентификатор,
+    ).состояние.value == "manual_review"
+    assert store.свободные_единицы("steam-set") == ()
+
+    archive = tmp_path / "unknown-shop.scbkp"
+    restored_dir = tmp_path / "unknown-shop-restored"
+    backup.create_backup(runtime, archive, PASSPHRASE)
+    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 1
+    assert backup.restore_backup(archive, restored_dir, PASSPHRASE)["files"] == 1
+
+    recovered_store = SQLiteТорговоеХранилище(restored_dir / database_path.name)
+    assert recovered_store.получить_выдачу_заказа(
+        "FakeMarket", order.идентификатор,
+    ) == unknown_attempt
+    assert recovered_store.получить_заказ(
+        "FakeMarket", order.идентификатор,
+    ).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert recovered_store.получить_резерв_заказа(
+        "FakeMarket", order.идентификатор,
+    ).состояние.value == "manual_review"
+    assert recovered_store.свободные_единицы("steam-set") == ()
+    assert recovered_store.проверить_целостность().здорово is True
+
+    replay_marketplace = ЛокальнаяПлощадка()
+    replay_marketplace.повторить(paid)
+    replay_delivery = ЛокальнаяВыдача()
+    recovered_shop = ЛокальныйМагазин(
+        recovered_store, replay_marketplace, replay_delivery,
+    )
+
+    assert recovered_shop.обработать_следующее() == "повтор_игнорирован"
+    assert first_delivery.вызовы + replay_delivery.вызовы == 1
+    assert recovered_store.получить_выдачу_заказа(
+        "FakeMarket", order.идентификатор,
+    ) == unknown_attempt
+
+
 def test_plugin_manager_state_survives_encrypted_backup_restore(tmp_path):
     from hashlib import sha256
 
