@@ -1,3 +1,11 @@
+## 2026-12-05 — фактический статус интеграционного PR #132
+
+PR #132 «Добавить общие контракты торгового ядра» объединён в `main` 2026-12-04 коммитом `405b60290f863913545a59087905fa02d199efd1`. Текущий `main` на момент записи — `7434f33b844e5ffdac83e04234e1477ddfe1f42a`; GitHub API и локальная ancestry-проверка подтверждают, что merge-коммит входит в эту историю. Post-merge Python checks `47364323769` и CodeQL `47364323619` завершились успешно.
+
+Merge перенёс в `main` общий контракт торгового ядра, изолированное SQLite-хранилище, fake-магазин, Playerok/Steam safeguards, migration preflight, Supplier/Plugin SDK и read-only Dashboard согласно составу PR. Это не означает готовность к реальной торговле: production cutover и подключение ядра к live обработчикам остаются выключены; FunPay order-to-lot identity, исторический Steam recipient mismatch и условия поставщиков остаются отдельными gates. Реальные продажи, закупки, выдача и Trade Offers не выполнялись.
+
+Эта запись уточняет исторические срезы за 2026-12-01 ниже. Изменение только документальное; доказательство — метаданные merge PR #132, ancestry и успешные post-merge workflows. Откат — удалить эту запись.
+
 ## 2026-12-05 — отдельные разделы FunPay, Playerok и Steam Web Dashboard
 
 Навигация панели теперь открывает отдельные карточки FunPay, Playerok и Steam. Рендер берёт последний общий `/api/status`, показывает только подтверждённые счётчики и сохраняет неизвестное состояние при отсутствующем компоненте. Подробности и счётчики вставляются как текст. Браузерный Desktop/Mobile профиль `tests/test_dashboard_browser.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py` — **80 passed**; снимки просмотрены; `git diff --check` прошёл. PR #355 объединён в `main` коммитом `e67a283aa19ed16b6c2cbaef60abf32006bfbe04`. На PR прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, Chromium, CodeQL и Dependency Review; post-merge Python checks `47504492810` и CodeQL `47504492771` тоже прошли. Откат — revert merge commit и убрать три ссылки, карточки и рендер снимка вместе с соответствующими browser assertions. Сеть, заказные/финансовые операции, bot runtime, Steam и ASF не запускались.
