@@ -7,9 +7,12 @@ ASF остаётся отдельным внешним компонентом. �
 import ipaddress
 import os
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import requests
+
+from services.steam_asf_inventory_adapter import parse_asf_inventory_response
+from steam_inventory import SteamInventoryPaginationError
 
 
 АДРЕС_IPC_ASF = os.getenv("ASF_IPC_URL", "http://127.0.0.1:1242/Api/Command")
@@ -116,3 +119,52 @@ def подтвердить_2фа_asf(имя_бота: str) -> tuple[bool, str]:
     if имя is None:
         return False, "Некорректное имя бота ASF."
     return выполнить_команду_asf(f"2faok {имя}")
+
+
+def получить_инвентарь_asf(имя_бота: str) -> dict[str, Any]:
+    """Прочитать Steam Community 753/6 у одного ASF bot через GET-only IPC."""
+    имя = _нормализовать_имя_бота_asf(имя_бота)
+    if имя is None or имя in {".", ".."} or "/" in имя or "\\" in имя:
+        raise SteamInventoryPaginationError("Некорректное имя бота ASF для Inventory.")
+
+    if not _адрес_ipc_asf_безопасен(АДРЕС_IPC_ASF):
+        raise SteamInventoryPaginationError("Адрес ASF IPC для Inventory небезопасен.")
+    parsed = urlsplit(АДРЕС_IPC_ASF)
+    command_path = parsed.path.rstrip("/")
+    suffix = "/Api/Command"
+    if parsed.query or not command_path.endswith(suffix):
+        raise SteamInventoryPaginationError("Адрес ASF IPC для Inventory задан некорректно.")
+
+    prefix = command_path[:-len(suffix)]
+    path = f"{prefix}/Api/Bot/{quote(имя, safe='')}/Inventory/753/6"
+    inventory_url = urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+    headers = {"Authentication": ПАРОЛЬ_IPC_ASF} if ПАРОЛЬ_IPC_ASF else None
+
+    try:
+        response = requests.get(
+            inventory_url,
+            headers=headers,
+            timeout=ТАЙМАУТ_IPC_ASF,
+            allow_redirects=False,
+        )
+        status_code = getattr(response, "status_code", None)
+        if type(status_code) is not int or not 200 <= status_code < 300:
+            raise SteamInventoryPaginationError(
+                "ASF Inventory IPC вернул неожиданный HTTP-статус; результат не обновлён."
+            )
+        response.raise_for_status()
+        payload = response.json()
+    except SteamInventoryPaginationError:
+        raise
+    except requests.RequestException as exc:
+        raise SteamInventoryPaginationError(
+            f"Не удалось прочитать ASF Inventory: {type(exc).__name__}."
+        ) from None
+    except ValueError:
+        raise SteamInventoryPaginationError("ASF Inventory IPC вернул некорректный JSON.") from None
+    except Exception as exc:
+        raise SteamInventoryPaginationError(
+            f"Ошибка чтения ASF Inventory: {type(exc).__name__}."
+        ) from None
+
+    return parse_asf_inventory_response(payload, имя)

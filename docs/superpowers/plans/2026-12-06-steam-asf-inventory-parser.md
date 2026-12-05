@@ -5,6 +5,6 @@
 - [x] Реализовать чистый parser в `services/` без HTTP и runtime hookup.
 - [x] Запустить targeted tests, затем полный pytest, `compileall`, целевой pyflakes и `git diff --check`.
 - [x] Обновить русские ASF/current-state/roadmap/testing/changelog документы с фактическими результатами.
-- [ ] Проверить diff, создать commit и Draft PR, дождаться всех checks; не сливать до зелёного CI.
+- [x] Проверить diff, создать commit и Draft PR #380; все checks прошли до объединения в `main` коммитом `498c0fb`.
 
 Торговый Steam/ASF runtime и локальная установка ASF не затрагиваются.

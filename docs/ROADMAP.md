@@ -1,5 +1,10 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-06 — read-only ASF Inventory GET transport
+
+- [x] Добавить on-demand GET к точному `/Api/Bot/{bot}/Inventory/753/6` через существующую IPC-конфигурацию.
+- [x] Отклонять небезопасный HTTP, query string и неправильный command endpoint; запретить redirects и принимать только успешный 2xx JSON.
+- [x] Передавать ответ через fixture parser; mock HTTP/reader профиль — **79 passed**, полная регрессия — **2788 passed, 3 skipped**. Deployment manifest включает parser. Не подключать вызов к автозадачам, складу или выдаче и не использовать live IPC.
 ## 2026-12-06 — зафиксировать ASF Inventory response на fixture
 
 - [x] Добавить parser ASF 7.0.1.0 без HTTP/IPC, конфигурации и runtime hookup.
