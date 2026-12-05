@@ -197,6 +197,7 @@ _HTML = """<!doctype html>
     pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: #dce7f7; white-space: pre-wrap; }
     .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
     #сообщение { min-height: 1.5rem; }
+    .подсказка-таблиц { display: none; }
     @media (max-width: 760px) {
       body { display: block; padding: 16px 14px 36px; }
       body > h1 { margin-top: 14px; }
@@ -208,6 +209,7 @@ _HTML = """<!doctype html>
       form button { width: 100%; margin: 0; }
       .card { padding: 15px; }
       h2 { margin-top: 26px; }
+      .подсказка-таблиц { display: block; color: var(--текст-вторичный); margin-top: -6px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
@@ -232,6 +234,7 @@ _HTML = """<!doctype html>
   </nav>
   <h1>Состояние магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
+  <p class="подсказка-таблиц">На узком экране прокручивайте таблицы вбок, чтобы увидеть остальные столбцы.</p>
   <form id="форма">
     <label for="токен">Локальный токен доступа</label>
     <input id="токен" type="password" autocomplete="current-password" required>
