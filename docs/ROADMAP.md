@@ -1,5 +1,11 @@
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-06 — восстановить backup после crash при sending
+
+- [x] Снять encrypted backup после синтетического transport crash при persisted `sending`.
+- [x] Восстановить архив и выполнить startup recovery: `unknown`, заказ на ручной проверке, reserve/unit заблокированы, повторного вызова нет.
+- [x] `tests/test_runtime_backup.py`: **23 passed**; полный Python 3.12 набор — **2791 passed, 3 skipped**.
+
 ## 2026-12-06 — восстановление unknown выдачи после backup
 
 - [x] После fake delivery `unknown` создать, проверить и восстановить encrypted backup в новый каталог.
