@@ -43,6 +43,7 @@ $ApplicationFiles = @(
     'services/sqlite_task_queue.py', 'services/playerok_inbox_consumer.py',
     'services/playerok_inbox_worker.py',
     'services/steam_account_inventory.py', 'services/steam_asset_identity.py',
+    'services/steam_asf_inventory_adapter.py',
     'services/steam_session_registry.py', 'services/steam_account_service.py',
     'services/steam_session_file_source.py',
     'services/steam_account_routing.py',

@@ -836,3 +836,9 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 ## ASF Inventory fixture-contract tests
 
 `py -3.12 -m pytest -q tests/test_steam_asf_inventory_adapter.py tests/test_steam_account_inventory.py tests/test_steam_inventory.py` проверяет synthetic ASF 7.0.1.0 envelope, точное имя bot, `Success`, коллекции Assets/Descriptions, Steam app/context `753/6`, allowlist преобразование и совместимость с существующим account-scoped reader. Отдельно проверяется, что ошибка ASF не раскрывает `Message`/имя неверного bot и parser не меняет входной JSON. Результат targeted профиля вместе с существующими Steam reader tests: **62 passed**; полный набор Python 3.12 — **2780 passed, 3 skipped**. Fixture не содержит реальных Steam данных. Тесты не обращаются к ASF IPC, Steam Community, ботам или Trade Offers; adapter не подключён к runtime.
+
+## Mock-проверки ASF Inventory GET
+
+`tests/test_steam_asf.py` проверяет read-only GET route для ASF Inventory на synthetic HTTP response: точный bot path и Steam context `753/6`, `Authentication` header, timeout, запрет redirects, отказ от query string, небезопасного HTTP/неожиданного пути, безопасную ошибку без server body и HTTPS reverse-proxy prefix. Реальный `requests.get` к ASF/Steam не выполнялся. Совместно с `tests/test_steam_asf_inventory_adapter.py`, `tests/test_steam_inventory.py` и `tests/test_steam_account_inventory.py`: **80 passed**.
+
+Проверка deployment manifest обновлятора: `py -3.12 -m pytest -q tests/test_updater_deployment_manifest.py::test_updater_deploys_the_full_local_import_closure_of_bot` — **1 passed**. После включения ASF parser в `$ApplicationFiles` полный набор `py -3.12 -m pytest -q` — **2788 passed, 3 skipped** за 164.80 секунды. `pyflakes`, `compileall` изменённых Python-модулей и `git diff --check` прошли.
