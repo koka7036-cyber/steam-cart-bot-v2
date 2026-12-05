@@ -17,6 +17,7 @@ import rsa
 import telebot
 from telebot import types, apihelper
 from runtime_paths import resolve_runtime_paths, runtime_instance_mutex_name
+from scheduled_backup import ScheduledBackupWorker, default_backup_root
 from steam_accounts import (
     LEGACY_ACCOUNT_ID,
     account_cache_name,
@@ -700,6 +701,7 @@ playerok_notification_lock = InterProcessFileLock(
     os.path.join(DATA_DIR, ".playerok-notifications.lock"), timeout=1.0
 )
 playerok_monitor = None
+scheduled_backup_worker = None
 
 def get_fp_session():
     try:
@@ -4168,6 +4170,40 @@ def stop_playerok_monitor():
     return stopped
 
 
+def start_scheduled_backup():
+    global scheduled_backup_worker
+    try:
+        backup_root = default_backup_root(DATA_DIR)
+        worker = ScheduledBackupWorker(
+            DATA_DIR,
+            backup_root,
+            lock=SHARED_DATA_LOCK,
+        )
+        if worker.start():
+            scheduled_backup_worker = worker
+    except Exception as exc:
+        logging.error(
+            "Автоматическое резервное копирование не запущено (%s).",
+            type(exc).__name__,
+        )
+
+
+def stop_scheduled_backup():
+    if scheduled_backup_worker is None:
+        return True
+    try:
+        stopped = scheduled_backup_worker.stop(timeout=30.0)
+    except Exception as exc:
+        logging.error(
+            "Поток резервного копирования не остановлен штатно (%s).",
+            type(exc).__name__,
+        )
+        return False
+    if not stopped:
+        logging.error("Поток резервного копирования не остановился за отведённое время.")
+    return stopped
+
+
 def start_playerok_monitor():
     global playerok_monitor
     database = load_json(DB_FILE, {})
@@ -6230,6 +6266,7 @@ if _instance_mutex is None:
 
 try:
     threading.Thread(target=funpay_background_worker, daemon=True).start()
+    start_scheduled_backup()
     start_playerok_monitor()
     # Long-poll timeout is shorter than the HTTP read timeout so transient socket resets
     # are treated as retriable transport errors by pyTelegramBotAPI's infinity loop.
@@ -6239,6 +6276,7 @@ try:
         raise SystemExit(43 if update_restart_requested else 42)
 finally:
     stop_playerok_monitor()
+    stop_scheduled_backup()
     stop_accepting_delivery_transports()
     wait_for_delivery_transports()
     try:

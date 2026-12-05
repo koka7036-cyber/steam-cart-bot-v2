@@ -83,6 +83,7 @@ def test_deployment_manifest_contains_runtime_modules_and_excludes_development_f
         "vouchers.json",
         "inventory_cache.json",
         "funpay_orders.json",
+        "playerok_orders.json",
         "asset_release_transactions.json",
         "asset_release_recovery_audit.json",
     ):
