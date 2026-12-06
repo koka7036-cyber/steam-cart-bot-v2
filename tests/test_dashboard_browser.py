@@ -242,6 +242,45 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
         thread.join(timeout=2)
 
 
+def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#заголовок-страницы")).to_have_text("Обзор магазина")
+            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
+            expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-очередь")).to_have_text("1")
+            expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
+            expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
+            expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
+            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
+            expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
+            expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
+            expect(page.locator("#обзор-динамика")).to_contain_text("Временная история недоступна")
+            page.screenshot(path=str(tmp_path / "dashboard-home-overview.png"), full_page=True)
+            for width in (1920, 2560, 390):
+                page.set_viewport_size({"width": width, "height": 1000})
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(tmp_path / "dashboard-home-overview-mobile.png"), full_page=True)
+            page.route("**/api/finance", lambda route: route.abort())
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
+            expect(page.locator("#обзор-предупреждения")).to_contain_text(
+                "Финансовая сводка временно недоступна."
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -421,7 +460,14 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 390, "height": 844})
 
+            первый_запрос_обзора = True
+
             def вернуть_финансовый_срез(route):
+                nonlocal первый_запрос_обзора
+                if первый_запрос_обзора:
+                    первый_запрос_обзора = False
+                    route.fulfill(status=503, content_type="application/json", body="{}")
+                    return
                 payload = responses.pop(0)
                 route.fulfill(
                     status=200,

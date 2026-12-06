@@ -6,6 +6,7 @@ from decimal import Decimal
 from dashboard_logs import synthetic_demo_logs
 from product_model import Product
 from services.sqlite_trading_read_model import (
+    СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
     ЗаписьИсторииЗаказа,
@@ -51,6 +52,9 @@ def создать_демо_сервер(*, порт: int = 0):
                                     ручная_проверка=1, завершено=3),
         доступные_сеты=12,
         записи_заказов_funpay=1,
+        сводка_склада_ядра=СводкаСкладаЯдра(
+            доступно=8, зарезервировано=2, использовано=1, ручная_проверка=1,
+        ),
     )
     финансовые_записи = ({
         "confirmed": True, "revenue": "100.00", "cost": "70.00",

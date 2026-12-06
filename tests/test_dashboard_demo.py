@@ -31,6 +31,10 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         thread.join(timeout=2)
 
     assert status["компоненты"][0]["имя"] == "Демо режим"
+    assert status["сводка_склада_ядра"] == {
+        "доступно": 8, "зарезервировано": 2, "использовано": 1,
+        "ручная_проверка": 1,
+    }
     assert len(orders["заказы"]) == 2
     assert {row["площадка"] for row in orders["заказы"]} == {
         "FunPay (демо)", "Playerok (демо)"
