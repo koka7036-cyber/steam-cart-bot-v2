@@ -82,9 +82,19 @@ def test_window_size_load_accepts_only_bounded_integers(desktop_app, tmp_path):
 
     state.write_text(json.dumps({"width": True, "height": 1000}), encoding="utf-8")
     assert desktop_app._прочитать_размер_окна(state) == (1440, 900)
-
     state.write_text("повреждённые настройки", encoding="utf-8")
     assert desktop_app._прочитать_размер_окна(state) == (1440, 900)
+
+
+def test_windows_build_script_waits_for_explicit_smoke_exit_code():
+    script = Path(__file__).parents[1] / "scripts" / "build_windows_app.ps1"
+    source = script.read_text(encoding="utf-8")
+
+    assert "Start-Process `" in source
+    assert "-FilePath $executable" in source
+    assert "-Wait" in source
+    assert "-PassThru" in source
+    assert "$smokeCheck.ExitCode -ne 0" in source
 
 
 def test_window_size_is_saved_atomically_without_unbounded_values(desktop_app, tmp_path):
