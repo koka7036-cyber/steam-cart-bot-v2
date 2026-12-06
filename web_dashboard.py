@@ -427,6 +427,58 @@ _HTML = """<!doctype html>
     h1,h2,h3 { color:inherit; }
     th { background:color-mix(in srgb,var(--фон-карточки) 75%,var(--акцент) 5%); color:inherit; }
     .финансовая-диаграмма { background:var(--фон-карточки); }
+    .метка-синтетических-данных {
+      display:flex; align-items:center; gap:12px; margin:0 0 16px; padding:12px 15px;
+      border:1px solid color-mix(in srgb,var(--акцент) 38%,var(--граница));
+      border-left:3px solid var(--акцент); border-radius:11px;
+      background:linear-gradient(100deg,color-mix(in srgb,var(--акцент) 13%,var(--фон-карточки)),var(--фон-карточки) 68%);
+      color:var(--текст-основной);
+    }
+    .метка-синтетических-данных .значок-демо { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border-radius:10px; background:var(--акцент); color:#17191c; font-weight:800; }
+    .метка-синтетических-данных strong,.метка-синтетических-данных span { display:block; }
+    .метка-синтетических-данных span { margin-top:2px; color:var(--текст-вторичный); font-size:.84rem; }
+    .метка-синтетических-данных[hidden] { display:none; }
+    .профили-заголовок { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:18px; }
+    .профили-заголовок h3 { margin:0 0 6px; font-size:1.04rem; }
+    .профили-заголовок p { margin:0; max-width:760px; }
+    .профили-заголовок .кнопка-загрузки { flex:0 0 auto; }
+    .профили-метрики { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0 20px; }
+    .профили-метрика { min-width:0; padding:14px 16px; border:1px solid var(--граница); border-radius:12px; background:linear-gradient(145deg,color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки)),var(--фон-карточки) 70%); }
+    .профили-метрика span,.профили-метрика small { display:block; color:var(--текст-вторичный); font-size:.8rem; }
+    .профили-метрика strong { display:block; margin:6px 0 3px; font-size:1.16rem; }
+    .профили-панели { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+    .профили-фильтры { display:grid; grid-template-columns:minmax(220px,1fr) minmax(180px,.45fr); align-items:end; gap:12px; margin:14px 0; }
+    .профили-фильтры label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    .профили-фильтры input,.профили-фильтры select { display:block; width:100%; margin-top:6px; }
+    .профили-таблица table { min-width:1240px; }
+    .профили-таблица th { position:sticky; top:0; z-index:1; }
+    .профили-таблица td:first-child { font-weight:650; }
+    .профили-ячейка { display:flex; align-items:center; gap:10px; min-width:175px; white-space:normal; }
+    .инициал-профиля { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border:1px solid color-mix(in srgb,var(--акцент) 40%,var(--граница)); border-radius:10px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:800; }
+    .текст-профиля strong,.текст-профиля small { display:block; }
+    .текст-профиля small,.профили-таблица td small { margin-top:3px; color:var(--текст-вторичный); font-size:.75rem; font-weight:400; }
+    .профили-таблица td { vertical-align:middle; }
+    .статус-профиля { display:inline-flex; align-items:center; gap:7px; color:var(--текст-вторичный); }
+    .статус-профиля::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--текст-вторичный); }
+    .статус-профиля[data-state="confirmed"] { color:var(--цвет-статус-успех); }
+    .статус-профиля[data-state="confirmed"]::before { background:var(--цвет-статус-успех); }
+    .статус-профиля[data-state="mismatch"],.статус-профиля[data-state="offline"] { color:var(--цвет-статус-предупреждение); }
+    .статус-профиля[data-state="mismatch"]::before,.статус-профиля[data-state="offline"]::before { background:var(--цвет-статус-предупреждение); }
+    .профили-действия { display:grid; grid-template-columns:minmax(220px,.55fr) minmax(0,1fr); gap:16px; align-items:end; }
+    .профили-действия label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    .профили-действия select { display:block; width:100%; margin-top:6px; }
+    .профили-кнопки { display:flex; flex-wrap:wrap; gap:8px; }
+    .профили-кнопки button { margin:0; }
+    .профили-диагностика { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
+    .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
+    .профили-инвентарь { margin-top:14px; }
+    .профили-инвентарь h3 { margin:0 0 10px; }
+    @media (max-width: 760px) {
+      .профили-заголовок { flex-direction:column; }
+      .профили-метрики { grid-template-columns:1fr; }
+      .профили-фильтры,.профили-действия,.профили-диагностика { grid-template-columns:1fr; }
+      .профили-заголовок .кнопка-загрузки { width:100%; }
+    }
     body[data-sidebar="collapsed"] { grid-template-columns:76px minmax(0,1fr); }
     body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] { width:76px; padding-inline:8px; }
     body[data-sidebar="collapsed"] nav .бренд-текст,
@@ -572,11 +624,15 @@ _HTML = """<!doctype html>
         <label for="период-обзора">Период финансовых показателей</label>
         <select id="период-обзора">
           <option value="all">За всё время</option>
-          <option value="7d">Последние 7 дней</option>
+          <option value="7d" selected>Последние 7 дней</option>
           <option value="30d">Последние 30 дней</option>
           <option value="90d">Последние 90 дней</option>
         </select>
         <span id="обзор-период-статус" role="status" aria-live="polite">Период не выбран.</span>
+      </div>
+      <div id="метка-синтетических-данных" class="метка-синтетических-данных" hidden>
+        <span class="значок-демо" aria-hidden="true">Д</span>
+        <div><strong>Демонстрационные показатели</strong><span>Числа синтетические; подключения к FunPay, Playerok, Steam и поставщикам выключены.</span></div>
       </div>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
         <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
@@ -655,32 +711,59 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-steam-аккаунты" hidden>
       <h2 id="раздел-steam-аккаунты">Профили Steam</h2>
-      <div class="card">
-        <p>Показаны только профили из локальной конфигурации. Steam и ASF не запускаются.</p>
-        <p id="связь-профилей-steam">Связь со Steam и ASF не проверена.</p>
-        <button id="загрузить-профили-steam" type="button">Загрузить профили</button>
-        <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
-        <p>Связь SteamID64 с ASF профилем не подтверждена. Снимок будет показан только здесь и не изменит общий склад.</p>
-        <label for="выбор-профиля-инвентаря-steam">Профиль для ручного просмотра</label>
-        <select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select>
-        <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
-        <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
-        <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить привязку SteamID64</button>
-        <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
-        <button id="снять-снимок-инвентаря-steam" type="button" disabled>Получить read-only снимок ASF Inventory</button>
-        <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
-        <div class="таблица-прокрутка">
-          <table>
-            <thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead>
-            <tbody id="строки-инвентаря-steam"></tbody>
-          </table>
+      <section class="card">
+        <div class="профили-заголовок">
+          <div><h3>Управление профилями</h3><p>Панель показывает локальную конфигурацию. Автоматический вход в Steam/ASF не выполняется; проверка и инвентарь доступны только по отдельному запросу.</p></div>
+          <button id="загрузить-профили-steam" class="кнопка-загрузки" type="button">Загрузить профили</button>
         </div>
-        <div class="таблица-прокрутка">
+        <p id="связь-профилей-steam" role="status">Связь со Steam и ASF не проверена.</p>
+        <div class="профили-метрики" aria-label="Сводка профилей Steam">
+          <div class="профили-метрика"><span>Профили в конфигурации</span><strong id="количество-профилей-steam">—</strong><small>Без изменения файлов</small></div>
+          <div class="профили-метрика"><span>Связь SteamID64 / ASF</span><strong id="состояние-привязки-профилей-steam">Не проверена</strong><small>Проверяется отдельно для выбранного профиля</small></div>
+          <div class="профили-метрика"><span>Инвентарь</span><strong id="состояние-инвентаря-профилей-steam">Не загружен</strong><small>Снимок не меняет общий склад</small></div>
+        </div>
+        <div class="профили-фильтры">
+          <label for="поиск-профилей-steam">Поиск профилей Steam<input id="поиск-профилей-steam" type="search" maxlength="128" placeholder="Имя, SteamID64 или профиль ASF"></label>
+          <label for="фильтр-статуса-профилей-steam">Состояние связи<select id="фильтр-статуса-профилей-steam">
+            <option value="all">Все профили</option><option value="unknown">Не проверено</option>
+            <option value="confirmed">Подтверждена</option><option value="mismatch">Не совпадает</option>
+            <option value="offline">ASF не подключён</option><option value="demo">Демо-проверка</option>
+          </select></label>
+        </div>
+        <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
+        <div class="таблица-прокрутка профили-таблица">
           <table>
-            <thead><tr><th>Название</th><th>SteamID64</th><th>Профиль ASF</th><th>Состояние проверки</th></tr></thead>
+            <thead><tr><th>Профиль и ASF</th><th>SteamID64 из конфигурации</th><th>Подключение</th><th>Фарм и уровень</th><th>Группа и роль</th><th>Инвентарь</th><th>Синхронизация и ошибки</th><th>Связь SteamID64 / ASF</th></tr></thead>
             <tbody id="строки-профилей-steam"></tbody>
           </table>
         </div>
+        <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группы, роли, уровень, фарм и склад ещё не берутся из текущей конфигурации.</p>
+      </section>
+      <div class="профили-панели">
+        <section class="card">
+          <div class="обзор-заголовок"><h3>Разовая диагностика</h3><span>По выбранному профилю</span></div>
+          <p>SteamID64 из конфигурации сверяется отдельно. Результат ASF сам по себе не подтверждает личность аккаунта.</p>
+          <div class="профили-действия">
+            <label for="выбор-профиля-инвентаря-steam">Профиль для ручного просмотра<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
+            <div class="профили-кнопки">
+              <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
+              <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
+              <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
+            </div>
+          </div>
+          <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
+            <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
+            <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
+            <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
+          </div>
+        </section>
+        <section class="card профили-инвентарь">
+          <h3>Последний снимок карточек</h3>
+          <p>Полные наборы и возможность передачи не вычисляются без подтверждённых данных.</p>
+          <div class="таблица-прокрутка">
+            <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
+          </div>
+        </section>
       </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
@@ -1115,6 +1198,11 @@ const steamAccountsButton = document.querySelector('#загрузить-проф
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const steamAccountStatusCells = new Map();
+const steamAccountSearch = document.querySelector('#поиск-профилей-steam');
+const steamAccountIdentityFilter = document.querySelector('#фильтр-статуса-профилей-steam');
+const steamAccountCount = document.querySelector('#количество-профилей-steam');
+const steamIdentityOverview = document.querySelector('#состояние-привязки-профилей-steam');
+const steamInventoryOverview = document.querySelector('#состояние-инвентаря-профилей-steam');
 const steamInventoryProfile = document.querySelector('#выбор-профиля-инвентаря-steam');
 const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
@@ -1124,6 +1212,7 @@ const steamAsfStatus = document.querySelector('#статус-asf');
 const steamIdentityCheckButton = document.querySelector('#проверить-привязку-steamid-asf');
 const steamIdentityCheckStatus = document.querySelector('#статус-привязки-steam-asf');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
+document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
   : 'Локально · только чтение';
@@ -2575,6 +2664,21 @@ comparisonButton.addEventListener('click', async () => {
   }
 });
 
+function renderSteamAccountFilters() {
+  const query = steamAccountSearch.value.trim().toLocaleLowerCase('ru');
+  const identityState = steamAccountIdentityFilter.value;
+  let visible = 0;
+  for (const row of steamAccountsBody.querySelectorAll('tr')) {
+    const matchesText = row.textContent.toLocaleLowerCase('ru').includes(query);
+    const matchesState = identityState === 'all' || row.dataset.identityState === identityState;
+    row.hidden = !matchesText || !matchesState;
+    if (!row.hidden) visible += 1;
+  }
+  const total = steamAccountsBody.children.length;
+  if (total) steamAccountsStatus.textContent = `Найдено: ${visible} из ${total} профилей.`;
+}
+steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
+steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
 steamAccountsButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   steamAccountsStatus.textContent = 'Загружаю профили…';
@@ -2585,6 +2689,9 @@ steamAccountsButton.addEventListener('click', async () => {
   steamInventoryButton.disabled = true;
   steamAsfStatusButton.disabled = true;
   steamIdentityCheckButton.disabled = true;
+  steamAccountCount.textContent = '—';
+  steamIdentityOverview.textContent = 'Не проверена';
+  steamInventoryOverview.textContent = 'Не загружен';
   try {
     const response = await fetch('/api/steam/accounts', {
       headers: { Authorization: `Bearer ${token}` },
@@ -2613,10 +2720,31 @@ steamAccountsButton.addEventListener('click', async () => {
         (key) => typeof account[key] !== 'string'
       )) continue;
       const row = document.createElement('tr');
+      const profileName = account.отображаемое_имя || account.имя;
+      const profileCell = document.createElement('td');
+      const profileContent = document.createElement('span');
+      profileContent.className = 'профили-ячейка';
+      const avatar = document.createElement('span');
+      avatar.className = 'инициал-профиля';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = profileName.trim().slice(0, 1).toLocaleUpperCase('ru');
+      const profileText = document.createElement('span');
+      profileText.className = 'текст-профиля';
+      const profileTitle = document.createElement('strong');
+      profileTitle.textContent = profileName;
+      const asfName = document.createElement('small');
+      asfName.textContent = `Профиль ASF: ${account.asf_bot}`;
+      profileText.append(profileTitle, asfName);
+      profileContent.append(avatar, profileText);
+      profileCell.append(profileContent);
+      row.append(profileCell);
       for (const value of [
-        account.отображаемое_имя || account.имя,
         account.steam_id,
-        account.asf_bot,
+        'Не проверено',
+        'Фарм: не проверено · уровень: не получен',
+        'Группа и роль не заданы',
+        'Не загружен · карточки/наборы/резервы: —',
+        'Нет снимка · ошибки не проверены',
       ]) {
         const cell = document.createElement('td');
         cell.textContent = value;
@@ -2624,6 +2752,9 @@ steamAccountsButton.addEventListener('click', async () => {
       }
       const statusCell = document.createElement('td');
       statusCell.textContent = 'Связь не проверена';
+      statusCell.className = 'статус-профиля';
+      statusCell.dataset.state = 'unknown';
+      row.dataset.identityState = 'unknown';
       row.append(statusCell);
       steamAccountStatusCells.set(account.имя, statusCell);
       steamAccountsBody.append(row);
@@ -2635,6 +2766,7 @@ steamAccountsButton.addEventListener('click', async () => {
     steamAccountsStatus.textContent = steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
       : 'Профили не прошли проверку формата.';
+    steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
     steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
@@ -2689,7 +2821,16 @@ steamIdentityCheckButton.addEventListener('click', async () => {
     };
     steamIdentityCheckStatus.textContent = messages[data.состояние];
     const statusCell = steamAccountStatusCells.get(profile);
-    if (statusCell) statusCell.textContent = tableMessages[data.состояние];
+    const identityStates = {
+      подтверждено: 'confirmed', не_совпадает: 'mismatch', не_подключен: 'offline', демо: 'demo'
+    };
+    if (statusCell) {
+      statusCell.textContent = tableMessages[data.состояние];
+      statusCell.dataset.state = identityStates[data.состояние];
+      statusCell.closest('tr').dataset.identityState = identityStates[data.состояние];
+      renderSteamAccountFilters();
+    }
+    steamIdentityOverview.textContent = tableMessages[data.состояние];
   } catch {
     steamIdentityCheckStatus.textContent = 'Не удалось проверить привязку ASF.';
   }
@@ -2763,6 +2904,7 @@ steamInventoryButton.addEventListener('click', async () => {
       steamInventoryBody.append(row);
     }
     steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Полные наборы и доступность передачи не подтверждены.`;
+    steamInventoryOverview.textContent = `${data.количество_карточек} карточек в снимке`;
   } catch {
     steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }

@@ -85,6 +85,7 @@ def test_https_remote_asf_endpoint_remains_supported_with_password_header(monkey
     from unittest.mock import Mock
 
     post = Mock(return_value=SimpleNamespace(
+        status_code=200,
         raise_for_status=lambda: None,
         json=lambda: {"Success": True, "Result": "ok"},
     ))
@@ -96,6 +97,137 @@ def test_https_remote_asf_endpoint_remains_supported_with_password_header(monkey
     assert post.call_args.kwargs["headers"] == {"Authentication": "synthetic-asf-password"}
 
 
+def test_read_only_clients_keep_multiple_asf_instances_isolated():
+    client_type = getattr(steam_asf, "AsfReadOnlyClient", None)
+    assert client_type is not None, "Добавьте клиент ASF с независимой конфигурацией экземпляра"
+
+    requests_seen = []
+
+    class Transport:
+        @staticmethod
+        def post(url, **kwargs):
+            requests_seen.append((url, kwargs))
+            return SimpleNamespace(
+                status_code=200,
+                raise_for_status=lambda: None,
+                json=lambda: {"Success": True, "Result": url},
+            )
+
+        @staticmethod
+        def get(*_args, **_kwargs):
+            raise AssertionError("Для проверки статуса GET не ожидается")
+
+    transport = Transport()
+    first = client_type(
+        "http://127.0.0.1:1242/Api/Command", "synthetic-secret-first", transport=transport,
+    )
+    second = client_type(
+        "https://asf.example.test:1242/Api/Command", "synthetic-secret-second", transport=transport,
+    )
+
+    assert first.check_availability() == (True, "http://127.0.0.1:1242/Api/Command")
+    assert second.get_bot_status("BotTwo") == (True, "https://asf.example.test:1242/Api/Command")
+    assert requests_seen[0] == (
+        "http://127.0.0.1:1242/Api/Command",
+        {"json": {"Command": "status"}, "headers": {"Authentication": "synthetic-secret-first"}, "timeout": 15, "allow_redirects": False},
+    )
+    assert requests_seen[1] == (
+        "https://asf.example.test:1242/Api/Command",
+        {"json": {"Command": "status BotTwo"}, "headers": {"Authentication": "synthetic-secret-second"}, "timeout": 15, "allow_redirects": False},
+    )
+
+
+def test_read_only_asf_client_repr_does_not_expose_credentials():
+    client_type = getattr(steam_asf, "AsfReadOnlyClient", None)
+    assert client_type is not None, "Добавьте клиент ASF с безопасным представлением"
+    client = client_type(
+        "https://asf.example.test:1242/Api/Command", "synthetic-private-ipc-secret",
+    )
+
+    assert "synthetic-private-ipc-secret" not in repr(client)
+
+
+def test_read_only_asf_client_rejects_remote_plain_http_before_transport():
+    client_type = getattr(steam_asf, "AsfReadOnlyClient", None)
+    assert client_type is not None, "Добавьте клиент ASF с проверкой транспорта"
+    calls = []
+
+    class Transport:
+        @staticmethod
+        def post(url, **kwargs):
+            calls.append((url, kwargs))
+            raise AssertionError("Удалённый HTTP не должен обращаться к transport")
+
+        @staticmethod
+        def get(*_args, **_kwargs):
+            raise AssertionError("Для проверки статуса GET не ожидается")
+
+    client = client_type(
+        "http://192.0.2.10:1242/Api/Command", "synthetic-ipc-secret", transport=Transport(),
+    )
+
+    assert client.check_availability() == (False, "Удалённый ASF IPC требует HTTPS.")
+    assert calls == []
+
+
+def test_read_only_asf_status_does_not_follow_redirect_or_read_its_body():
+    from unittest.mock import Mock
+
+    client_type = getattr(steam_asf, "AsfReadOnlyClient", None)
+    assert client_type is not None, "Добавьте клиент ASF с безопасной обработкой redirects"
+    response = SimpleNamespace(
+        status_code=302,
+        raise_for_status=lambda: None,
+        json=Mock(side_effect=AssertionError("redirect body must not be read")),
+    )
+    calls = []
+
+    class Transport:
+        @staticmethod
+        def post(url, **kwargs):
+            calls.append((url, kwargs))
+            return response
+
+        @staticmethod
+        def get(*_args, **_kwargs):
+            raise AssertionError("Для проверки статуса GET не ожидается")
+
+    client = client_type(
+        "https://asf.example.test:1242/Api/Command", "synthetic-secret", transport=Transport(),
+    )
+
+    assert client.check_availability() == (False, "ASF IPC вернул неожиданный HTTP-статус.")
+    assert calls[0][1]["allow_redirects"] is False
+    response.json.assert_not_called()
+
+
+def test_read_only_asf_bot_status_preserves_legacy_outer_whitespace_normalization():
+    client_type = getattr(steam_asf, "AsfReadOnlyClient", None)
+    assert client_type is not None, "Добавьте read-only ASF клиент"
+    requests_seen = []
+
+    class Transport:
+        @staticmethod
+        def post(url, **kwargs):
+            requests_seen.append(kwargs["json"]["Command"])
+            return SimpleNamespace(
+                status_code=200,
+                raise_for_status=lambda: None,
+                json=lambda: {"Success": True, "Result": "ok"},
+            )
+
+        @staticmethod
+        def get(*_args, **_kwargs):
+            raise AssertionError("Для проверки статуса GET не ожидается")
+
+    client = client_type(
+        "https://asf.example.test:1242/Api/Command", transport=Transport(),
+    )
+
+    assert client.get_bot_status(" BotTwo ") == (True, "ok")
+    assert requests_seen == ["status BotTwo"]
+
+
 def test_специализированные_команды_asf(monkeypatch):
     команды = []
 
@@ -103,7 +235,19 @@ def test_специализированные_команды_asf(monkeypatch):
         команды.append(команда)
         return True, "ok"
 
+    class ReadOnlyClient:
+        @staticmethod
+        def check_availability():
+            команды.append("status")
+            return True, "ok"
+
+        @staticmethod
+        def get_bot_status(имя):
+            команды.append(f"status {имя}")
+            return True, "ok"
+
     monkeypatch.setattr(steam_asf, "выполнить_команду_asf", выполнить)
+    monkeypatch.setattr(steam_asf, "_создать_read_only_клиент_asf", ReadOnlyClient)
 
     assert steam_asf.проверить_доступность_asf() == (True, "ok")
     assert steam_asf.получить_код_2фа_asf("SteamBot") == (True, "ok")

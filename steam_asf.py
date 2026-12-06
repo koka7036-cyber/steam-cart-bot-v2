@@ -7,11 +7,11 @@ ASF остаётся отдельным внешним компонентом. �
 import ipaddress
 import os
 from typing import Any
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import requests
 
-from services.steam_asf_inventory_adapter import parse_asf_inventory_response
+from services.asf_read_only_client import AsfReadOnlyClient
 from steam_inventory import SteamInventoryPaginationError
 
 
@@ -87,15 +87,28 @@ def выполнить_команду_asf(команда: str) -> tuple[bool, st
 
 def проверить_доступность_asf() -> tuple[bool, str]:
     """Проверить доступность ASF безопасной командой status."""
-    return выполнить_команду_asf("status")
+    try:
+        return _создать_read_only_клиент_asf().check_availability()
+    except ValueError:
+        return False, "Параметры ASF IPC заданы некорректно."
 
 
 def получить_статус_бота_asf(имя_бота: str) -> tuple[bool, str]:
     """Read-only status for one ASF bot; reject command-injection characters."""
-    имя = _нормализовать_имя_бота_asf(имя_бота)
-    if имя is None:
-        return False, "Некорректное имя бота ASF."
-    return выполнить_команду_asf(f"status {имя}")
+    try:
+        return _создать_read_only_клиент_asf().get_bot_status(имя_бота)
+    except ValueError:
+        return False, "Параметры ASF IPC заданы некорректно."
+
+
+def _создать_read_only_клиент_asf() -> AsfReadOnlyClient:
+    """Создать клиент из текущих настроек; секрет остаётся только в памяти."""
+    return AsfReadOnlyClient(
+        АДРЕС_IPC_ASF,
+        ПАРОЛЬ_IPC_ASF,
+        timeout=ТАЙМАУТ_IPC_ASF,
+        transport=requests,
+    )
 
 
 def _нормализовать_имя_бота_asf(имя_бота: str) -> str | None:
@@ -123,114 +136,14 @@ def подтвердить_2фа_asf(имя_бота: str) -> tuple[bool, str]:
 
 def получить_инвентарь_asf(имя_бота: str) -> dict[str, Any]:
     """Прочитать Steam Community 753/6 у одного ASF bot через GET-only IPC."""
-    имя = _нормализовать_имя_бота_asf(имя_бота)
-    if имя is None or имя in {".", ".."} or "/" in имя or "\\" in имя:
-        raise SteamInventoryPaginationError("Некорректное имя бота ASF для Inventory.")
-
-    if not _адрес_ipc_asf_безопасен(АДРЕС_IPC_ASF):
-        raise SteamInventoryPaginationError("Адрес ASF IPC для Inventory небезопасен.")
-    parsed = urlsplit(АДРЕС_IPC_ASF)
-    command_path = parsed.path.rstrip("/")
-    suffix = "/Api/Command"
-    if parsed.query or not command_path.endswith(suffix):
-        raise SteamInventoryPaginationError("Адрес ASF IPC для Inventory задан некорректно.")
-
-    prefix = command_path[:-len(suffix)]
-    path = f"{prefix}/Api/Bot/{quote(имя, safe='')}/Inventory/753/6"
-    inventory_url = urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
-    headers = {"Authentication": ПАРОЛЬ_IPC_ASF} if ПАРОЛЬ_IPC_ASF else None
-
     try:
-        response = requests.get(
-            inventory_url,
-            headers=headers,
-            timeout=ТАЙМАУТ_IPC_ASF,
-            allow_redirects=False,
-        )
-        status_code = getattr(response, "status_code", None)
-        if type(status_code) is not int or not 200 <= status_code < 300:
-            raise SteamInventoryPaginationError(
-                "ASF Inventory IPC вернул неожиданный HTTP-статус; результат не обновлён."
-            )
-        response.raise_for_status()
-        payload = response.json()
-    except SteamInventoryPaginationError:
-        raise
-    except requests.RequestException as exc:
-        raise SteamInventoryPaginationError(
-            f"Не удалось прочитать ASF Inventory: {type(exc).__name__}."
-        ) from None
+        return _создать_read_only_клиент_asf().get_inventory(имя_бота)
     except ValueError:
-        raise SteamInventoryPaginationError("ASF Inventory IPC вернул некорректный JSON.") from None
-    except Exception as exc:
-        raise SteamInventoryPaginationError(
-            f"Ошибка чтения ASF Inventory: {type(exc).__name__}."
-        ) from None
-
-    return parse_asf_inventory_response(payload, имя)
+        raise SteamInventoryPaginationError("Параметры ASF IPC заданы некорректно.") from None
 
 
 def проверить_привязку_steamid_asf(имя_бота: str, ожидаемый_steam_id: str) -> dict[str, Any]:
     """Сверить профиль с активным ASF-ботом через один безопасный GET."""
-    имя = _нормализовать_имя_бота_asf(имя_бота)
-    if имя is None or имя in {".", ".."} or "/" in имя or "\\" in имя:
-        raise ValueError("Некорректное имя бота ASF для проверки профиля.")
-    if (
-        not isinstance(ожидаемый_steam_id, str)
-        or len(ожидаемый_steam_id) != 17
-        or not ожидаемый_steam_id.isascii()
-        or not ожидаемый_steam_id.isdigit()
-    ):
-        raise ValueError("Настроенный SteamID64 задан некорректно.")
-    if not _адрес_ipc_asf_безопасен(АДРЕС_IPC_ASF):
-        raise ValueError("Адрес ASF IPC для проверки профиля небезопасен.")
-
-    parsed = urlsplit(АДРЕС_IPC_ASF)
-    command_path = parsed.path.rstrip("/")
-    suffix = "/Api/Command"
-    if parsed.query or not command_path.endswith(suffix):
-        raise ValueError("Адрес ASF IPC для проверки профиля задан некорректно.")
-    prefix = command_path[:-len(suffix)]
-    path = f"{prefix}/Api/Bot/{quote(имя, safe='')}"
-    url = urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
-    headers = {"Authentication": ПАРОЛЬ_IPC_ASF} if ПАРОЛЬ_IPC_ASF else None
-
-    try:
-        response = requests.get(
-            url, headers=headers, timeout=ТАЙМАУТ_IPC_ASF, allow_redirects=False,
-        )
-        status_code = getattr(response, "status_code", None)
-        if type(status_code) is not int or not 200 <= status_code < 300:
-            raise ValueError("ASF IPC вернул неожиданный HTTP-статус.")
-        response.raise_for_status()
-        payload = response.json()
-    except ValueError:
-        raise
-    except requests.RequestException as exc:
-        raise ValueError(f"Не удалось проверить профиль ASF: {type(exc).__name__}.") from None
-    except Exception as exc:
-        raise ValueError(f"Ошибка проверки профиля ASF: {type(exc).__name__}.") from None
-
-    result = payload.get("Result") if isinstance(payload, dict) and payload.get("Success") is True else None
-    if not isinstance(result, dict) or set(result) != {имя}:
-        raise ValueError("ASF IPC вернул неожиданный формат профиля.")
-    bot = result[имя]
-    if not isinstance(bot, dict) or type(bot.get("IsConnectedAndLoggedOn")) is not bool:
-        raise ValueError("ASF IPC вернул некорректное состояние профиля.")
-    if not bot["IsConnectedAndLoggedOn"]:
-        return {"состояние": "не_подключен", "подключено": False, "совпадает": None}
-
-    steam_id = bot.get("s_SteamID")
-    if (
-        not isinstance(steam_id, str)
-        or len(steam_id) != 17
-        or not steam_id.isascii()
-        or not steam_id.isdigit()
-    ):
-        raise ValueError("ASF IPC не предоставил корректный SteamID64.")
-    совпадает = steam_id == ожидаемый_steam_id
-    return {
-        "состояние": "подтверждено" if совпадает else "не_совпадает",
-        "подключено": True,
-        "совпадает": совпадает,
-    }
+    return _создать_read_only_клиент_asf().check_steam_id_binding(
+        имя_бота, ожидаемый_steam_id,
+    )
