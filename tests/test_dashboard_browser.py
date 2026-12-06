@@ -1,6 +1,7 @@
-"""Browser acceptance check for the isolated manager demo."""
+"""Browser acceptance checks for the isolated manager dashboard."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -12,6 +13,9 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
+from dashboard_local import создать_локальный_сервер
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.trading_core import ТорговоеСобытие
 from web_dashboard import _HTML
 
 
@@ -786,6 +790,60 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
+    database_path = tmp_path / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.принять_событие(ТорговоеСобытие(
+        "Playerok", "private-event-id", "DEAL_STATUS_CHANGED:paid",
+        "Playerok:private-event-id", "private-order-id",
+    ))
+    original_database = hashlib.sha256(database_path.read_bytes()).digest()
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-queue-browser-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page.locator("#режим-режима")).to_have_text("Локально · только чтение")
+
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Playerok", exact=True).click()
+
+            expect(page.locator("#сводка-playerok")).to_contain_text(
+                "готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
+            )
+            expect(page.locator("#сводка-очереди")).to_contain_text(
+                "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
+                "ручная проверка 0, завершено 0."
+            )
+            expect(page.locator("body")).not_to_contain_text("private-event-id")
+            expect(page.locator("body")).not_to_contain_text("private-order-id")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-local-playerok-queue.png"),
+                full_page=True,
+            )
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
 
 
 def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
