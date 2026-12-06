@@ -6,6 +6,7 @@ import errno
 import os
 import shutil
 import subprocess
+import tempfile
 import webbrowser
 from pathlib import Path
 
@@ -25,19 +26,18 @@ def _найти_edge() -> str | None:
     return next((путь for путь in варианты if путь and Path(путь).is_file()), None)
 
 
-def _открыть_окно_edge(url: str) -> bool:
-    """Открыть Dashboard в отдельном Edge app-окне с гостевым профилем."""
+def _открыть_окно_edge(url: str, профиль: Path) -> subprocess.Popen | None:
+    """Открыть Dashboard в отдельном Edge app-окне с временным гостевым профилем."""
     edge = _найти_edge()
     if edge is None:
-        return False
+        return None
     try:
-        subprocess.Popen(
-            [edge, f"--app={url}", "--guest", "--no-first-run"],
+        return subprocess.Popen(
+            [edge, f"--app={url}", "--guest", f"--user-data-dir={профиль}", "--no-first-run"],
             close_fds=True,
         )
     except OSError:
-        return False
-    return True
+        return None
 
 
 def _создать_сервер_с_резервным_портом(создатель, *аргументы, порт: int):
@@ -83,16 +83,26 @@ def main() -> int:
     print("Бот, ASF, площадки и внешние операции не запускаются.")
     print(f"Откройте {url} и введите временный токен: {token}")
     print("Для остановки нажмите Ctrl+C.")
-    if args.app_window:
-        if _открыть_окно_edge(url):
-            print("Панель открыта в отдельном окне Edge с гостевым профилем.")
-        else:
-            print("Edge недоступен; панель откроется в обычном браузере.")
-            webbrowser.open(url)
-    else:
-        webbrowser.open(url)
     try:
-        server.serve_forever()
+        if args.app_window:
+            with tempfile.TemporaryDirectory(prefix="steam-cart-dashboard-") as временный_профиль:
+                процесс_edge = _открыть_окно_edge(url, Path(временный_профиль))
+                if процесс_edge is not None:
+                    print("Панель открыта в отдельном окне Edge с гостевым профилем.")
+                    server.timeout = 0.25
+                    try:
+                        while процесс_edge.poll() is None:
+                            server.handle_request()
+                    except KeyboardInterrupt:
+                        процесс_edge.terminate()
+                        процесс_edge.wait()
+                else:
+                    print("Edge недоступен; панель откроется в обычном браузере.")
+                    webbrowser.open(url)
+                    server.serve_forever()
+        else:
+            webbrowser.open(url)
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

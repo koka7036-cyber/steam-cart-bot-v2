@@ -1,4 +1,5 @@
 import errno
+from pathlib import Path
 
 import pytest
 
@@ -7,15 +8,20 @@ import run_dashboard
 
 class _FakeServer:
     server_port = 54321
+    timeout = None
 
     def __init__(self):
         self.closed = False
+        self.requests = 0
 
     def serve_forever(self):
         raise KeyboardInterrupt
 
     def server_close(self):
         self.closed = True
+
+    def handle_request(self):
+        self.requests += 1
 
 
 @pytest.mark.parametrize("mode", ["demo", "local"])
@@ -71,21 +77,45 @@ def test_app_window_opens_edge_in_guest_mode(monkeypatch, capsys):
     server = _FakeServer()
     opened = []
     processes = []
+    profile_paths = []
+
+    class _FakeProcess:
+        def __init__(self):
+            self.poll_count = 0
+
+        def poll(self):
+            self.poll_count += 1
+            return None if self.poll_count == 1 else 0
+
     monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
     monkeypatch.setattr(run_dashboard, "_найти_edge", lambda: r"C:\Edge\msedge.exe", raising=False)
-    monkeypatch.setattr(run_dashboard.subprocess, "Popen", lambda args, **kwargs: processes.append((args, kwargs)))
+
+    def запуск_edge(args, **kwargs):
+        процессы = (args, kwargs)
+        processes.append(процессы)
+        путь_профиля = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--user-data-dir="))
+        profile_paths.append(путь_профиля)
+        assert Path(путь_профиля).is_dir()
+        return _FakeProcess()
+
+    monkeypatch.setattr(run_dashboard.subprocess, "Popen", запуск_edge)
     monkeypatch.setattr(run_dashboard.webbrowser, "open", opened.append)
     monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--app-window", "--port", "0"])
 
     assert run_dashboard.main() == 0
     output = capsys.readouterr().out
 
-    assert processes == [(
-        [r"C:\Edge\msedge.exe", "--app=http://127.0.0.1:54321/", "--guest", "--no-first-run"],
-        {"close_fds": True},
-    )]
+    assert len(processes) == 1
+    arguments, options = processes[0]
+    assert arguments[:3] == [r"C:\Edge\msedge.exe", "--app=http://127.0.0.1:54321/", "--guest"]
+    assert arguments[3].startswith("--user-data-dir=")
+    assert arguments[4] == "--no-first-run"
+    assert options == {"close_fds": True}
+    assert profile_paths and not Path(profile_paths[0]).exists()
     assert opened == []
     assert "окне Edge" in output
+    assert server.requests == 1
+    assert server.timeout == 0.25
     assert server.closed
 
 
