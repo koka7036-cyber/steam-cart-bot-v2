@@ -20,6 +20,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
 
         status = get("/api/status")
         orders = get("/api/orders")
+        order_summary = get("/api/orders/summary")
         catalog = get("/api/catalog")
         inventory = get("/api/inventory")
         warehouse_history = get("/api/inventory/history")
@@ -43,6 +44,13 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "ручная_проверка": 1,
     }
     assert len(orders["заказы"]) == 2
+    assert order_summary == {
+        "доступна": True,
+        "источник": "ядро",
+        "в_работе": 0,
+        "ручная_проверка": 1,
+        "выдача_не_подтверждена": 1,
+    }
     assert {row["площадка"] for row in orders["заказы"]} == {
         "FunPay (демо)", "Playerok (демо)"
     }

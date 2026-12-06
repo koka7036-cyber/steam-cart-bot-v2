@@ -553,6 +553,7 @@ _HTML = """<!doctype html>
         </section>
         <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
           <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
+          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Сводка заказов ядра не загружена.</p>
           <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
           <div class="таблица-прокрутка"><table>
             <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
@@ -1057,6 +1058,7 @@ const overviewServices = document.querySelector('#обзор-площадки');
 const overviewWarnings = document.querySelector('#обзор-предупреждения');
 const overviewOrders = document.querySelector('#обзор-заказы-строки');
 const overviewOrdersStatus = document.querySelector('#обзор-заказы-статус');
+const overviewCoreOrders = document.querySelector('#обзор-сводка-заказов-ядра');
 const overviewFinanceDetails = document.querySelector('#обзор-выручка-детали');
 const overviewProfitDetails = document.querySelector('#обзор-прибыль-детали');
 const overviewQueueDetails = document.querySelector('#обзор-очередь-детали');
@@ -1399,10 +1401,22 @@ async function loadHomeOverview(token, snapshot) {
     ? `Снимок: ${snapshot.обновлено}`
     : 'Последний локальный снимок';
 
-  const [finance, orderSnapshot] = await Promise.all([
+  const [finance, orderSnapshot, coreOrderSummary] = await Promise.all([
     получитьJsonТолькоЧтение(`/api/finance?period=${encodeURIComponent(period)}`, token),
     получитьJsonТолькоЧтение('/api/orders?limit=5', token),
+    получитьJsonТолькоЧтение('/api/orders/summary', token),
   ]);
+  const summaryKeys = ['в_работе', 'ручная_проверка', 'выдача_не_подтверждена'];
+  if (coreOrderSummary?.доступна === true && coreOrderSummary.источник === 'ядро'
+    && summaryKeys.every((key) => Number.isSafeInteger(coreOrderSummary[key]) && coreOrderSummary[key] >= 0)) {
+    overviewCoreOrders.textContent = `Заказы ядра в работе: ${coreOrderSummary.в_работе} · `
+      + `ручная проверка: ${coreOrderSummary.ручная_проверка} · `
+      + `выдача не подтверждена: ${coreOrderSummary.выдача_не_подтверждена}. `
+      + 'Учитываются только заказы SQLite ядра; legacy-журналы площадок не входят.';
+  } else {
+    overviewCoreOrders.textContent = 'Сводка заказов ядра не подтверждена; это не ноль. '
+      + 'Legacy-журналы площадок в сводку не входят.';
+  }
   if (finance === null) {
     overviewFinance.textContent = 'Недоступно';
     overviewProfit.textContent = 'Недоступно';
@@ -2675,6 +2689,7 @@ def создать_сервер(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
@@ -2711,6 +2726,8 @@ def создать_сервер(
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
         raise ValueError("Источник списка заказов должен быть вызываемым")
+    if поставщик_сводки_заказов is not None and not callable(поставщик_сводки_заказов):
+        raise ValueError("Источник сводки заказов должен быть вызываемым")
     if поставщик_истории_заказа is not None and not callable(поставщик_истории_заказа):
         raise ValueError("Источник истории заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
@@ -2889,6 +2906,40 @@ def создать_сервер(
                         "Сравнение поставщиков временно недоступно".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/orders/summary":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры сводки заказов не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_сводки_заказов is None:
+                    self._ответ(503, "Сводка заказов временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    summary = поставщик_сводки_заказов()
+                    if summary is None:
+                        payload = {"доступна": False, "источник": "ядро"}
+                    else:
+                        keys = {"в_работе", "ручная_проверка", "выдача_не_подтверждена"}
+                        if (
+                            not isinstance(summary, dict)
+                            or set(summary) != keys
+                            or any(
+                                isinstance(value, bool)
+                                or not isinstance(value, int)
+                                or not 0 <= value <= 9_007_199_254_740_991
+                                for value in summary.values()
+                            )
+                        ):
+                            raise ValueError("Недопустимый агрегат заказов")
+                        payload = {"доступна": True, "источник": "ядро", **summary}
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Сводка заказов временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
