@@ -172,6 +172,39 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize("viewport", [
+    {"width": 1440, "height": 900},
+    {"width": 390, "height": 844},
+])
+def test_first_keyboard_tab_offers_skip_link_to_main_content(viewport):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport=viewport)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            page.keyboard.press("Tab")
+            skip_link = page.get_by_role("link", name="К содержимому")
+            expect(skip_link).to_be_focused()
+            expect(skip_link).to_be_visible()
+            page.wait_for_function("""() => {
+              const rect = document.querySelector('.пропустить-к-содержимому').getBoundingClientRect();
+              return rect.top >= 0 && rect.bottom <= window.innerHeight;
+            }""")
+
+            page.keyboard.press("Enter")
+            expect(page.locator("#основное-содержимое")).to_be_focused()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_navigation_icons_are_consistent_and_accessible(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

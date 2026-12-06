@@ -139,6 +139,15 @@ _HTML = """<!doctype html>
       --акцент: #91b7ff;
     }
     * { box-sizing: border-box; }
+    .пропустить-к-содержимому {
+      position: fixed; top: 8px; left: 260px; z-index: 20;
+      transform: translateY(calc(-100% - 16px));
+      padding: 10px 14px; border: 2px solid var(--акцент); border-radius: 10px;
+      background: var(--фон-карточки); color: inherit; font-weight: 700;
+      box-shadow: 0 8px 24px rgb(0 0 0 / 28%); text-decoration: none;
+      transition: transform .16s ease;
+    }
+    .пропустить-к-содержимому:focus-visible { transform: translateY(0); outline: 3px solid var(--акцент); outline-offset: 2px; }
     body {
       min-height: 100vh;
       max-width: 1600px;
@@ -423,6 +432,7 @@ _HTML = """<!doctype html>
       .обзор-заказы { grid-column:auto; }
     }
     @media (max-width: 760px) {
+      .пропустить-к-содержимому { left: 8px; }
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
       nav[aria-label="Основная навигация"], body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] {
         position:relative; top:auto; z-index:3; display:flex; flex-direction:row; width:100%; height:auto; max-height:none;
@@ -454,6 +464,7 @@ _HTML = """<!doctype html>
   </style>
 </head>
 <body>
+  <a class="пропустить-к-содержимому" href="#основное-содержимое">К содержимому</a>
   <nav aria-label="Основная навигация" hidden>
     <div class="бренд"><span class="значок-бренда">SC</span><span class="бренд-текст">Steam Cart<br>Manager</span></div>
     <section class="группа" aria-label="Главное"><p class="группа-заголовок">Главное</p>
@@ -497,7 +508,7 @@ _HTML = """<!doctype html>
       <button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button>
     </div>
   </header>
-  <main class="рабочая-область">
+  <main id="основное-содержимое" class="рабочая-область" tabindex="-1">
   <h1 id="заголовок-страницы">Обзор магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
