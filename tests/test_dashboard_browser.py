@@ -29,7 +29,8 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_text("Демо режим", exact=True).wait_for()
+            expect(page.locator("#режим-режима")).to_have_text("Демо режим")
+            page.get_by_role("link", name="Склад", exact=True).click()
             page.get_by_role("button", name="Загрузить историю").click()
             expect(page.locator("#статус-истории-склада")).to_have_text("Показано операций: 1.")
             expect(page.locator("#строки-истории-склада tr").first).to_contain_text(
@@ -70,12 +71,13 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 "Доступные Steam-сеты: 12."
             )
 
+            page.get_by_role("link", name="Заказы", exact=True).click()
             page.locator("#строки-заказов tr").first.wait_for()
             expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
-            expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
+            expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
                 "Статусы площадки и выдачи"
             )
-            expect(page.locator("#раздел-заказы + div table thead")).to_contain_text(
+            expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
                 "Причина / пояснение"
             )
             expect(page.locator("#строки-заказов tr").first).to_contain_text(
@@ -90,15 +92,22 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
             page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
             expect(page.locator(".строка-истории-заказа")).to_have_count(0)
-            orders_scroller = page.locator("#раздел-заказы + div .таблица-прокрутка")
+            page.locator("#токен").fill("")
+            page.evaluate("document.activeElement?.blur()")
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(path=str(screenshot_dir / "dashboard-orders.png"))
+            orders_scroller = page.locator("[data-page='раздел-заказы'] .таблица-прокрутка")
             orders_scroller.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
             expect(page.locator("#строки-заказов tr").first.locator("td").nth(6)).to_have_text(
                 "Получатель Steam не подтверждён"
             )
             orders_scroller.screenshot(path=str(screenshot_dir / "dashboard-orders-reasons.png"))
             orders_scroller.evaluate("element => { element.scrollLeft = 0; document.activeElement?.blur(); }")
+            page.get_by_role("link", name="Каталог", exact=True).click()
             page.locator("#строки-каталога tr").first.wait_for()
+            page.get_by_role("link", name="Склад", exact=True).click()
             page.locator("#строки-остатков-склада tr").first.wait_for()
+            page.get_by_role("link", name="Финансы", exact=True).click()
             page.locator("#строки-финансов tr").first.wait_for()
             page.locator("#финансовая-диаграмма svg").wait_for(timeout=2000)
             assert page.locator("#финансовая-диаграмма svg").get_attribute("aria-label") == (
@@ -107,6 +116,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert page.locator("#финансовая-диаграмма svg text").all_text_contents()[-1] == (
                 "25 RUB"
             )
+            page.get_by_role("link", name="Поставщики", exact=True).click()
             page.get_by_text("ДЕМО: поставщик А", exact=False).wait_for()
 
             desktop = page.evaluate("""() => ({
@@ -123,14 +133,18 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
                 exact=True,
             )).to_be_visible()
+            page.get_by_role("link", name="Главная", exact=True).click()
+            page.locator("#токен").fill("")
+            page.evaluate("document.activeElement?.blur()")
             page.evaluate("window.scrollTo(0, 0)")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
-                "aria-current", "location"
+                "aria-current", "page"
             )
             page.screenshot(path=str(screenshot_dir / "dashboard-desktop.png"), full_page=True)
 
             page.set_viewport_size({"width": 390, "height": 844})
             page.evaluate("window.scrollTo(0, 0)")
+            expect(page.get_by_role("link", name="Главная", exact=True)).to_be_visible()
             mobile = page.evaluate("""() => ({
               overflow: document.documentElement.scrollWidth > window.innerWidth,
               navigationDisplay: getComputedStyle(document.querySelector('nav')).display,
@@ -139,6 +153,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["overflow"] is False
             assert mobile["navigationDisplay"] == "flex"
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
+            page.screenshot(path=str(screenshot_dir / "dashboard-mobile-viewport.png"))
             expect(page.get_by_text(
                 "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
                 exact=True,
@@ -152,7 +167,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
-def test_navigation_marks_the_current_section_after_click_and_scroll():
+def test_navigation_switches_independent_pages_without_scrolling():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -164,18 +179,59 @@ def test_navigation_marks_the_current_section_after_click_and_scroll():
             settings_link = page.get_by_role("link", name="Настройки", exact=True)
             page.locator("#сводка").wait_for(state="visible")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
-                "aria-current", "location"
+                "aria-current", "page"
             )
             settings_link.click()
-            expect(settings_link).to_have_attribute("aria-current", "location")
-
-            page.evaluate("""() => {
-              const target = document.querySelector('#раздел-заказы');
-              window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - 80);
-            }""")
+            expect(settings_link).to_have_attribute("aria-current", "page")
+            expect(page.locator("#раздел-настройки").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
             orders_link = page.get_by_role("link", name="Заказы", exact=True)
-            expect(orders_link).to_have_attribute("aria-current", "location")
-            assert page.locator('nav a[aria-current="location"]').count() == 1
+            orders_link.click()
+            expect(orders_link).to_have_attribute("aria-current", "page")
+            expect(page.locator("#раздел-заказы").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
+            expect(page.locator("#раздел-настройки").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_hidden()
+            assert page.locator('nav a[aria-current="page"]').count() == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            orders_link = page.get_by_role("link", name="Заказы", exact=True)
+            orders_link.click()
+            expect(page.locator("#раздел-заказы").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
+            expect(page.locator("#раздел-каталог").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_hidden()
+            expect(orders_link).to_have_attribute("aria-current", "page")
+
+            theme_button = page.get_by_role("button", name="Светлая тема")
+            theme_button.click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            page.reload()
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            expect(page.locator("#раздел-заказы").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
+
+            collapse_button = page.get_by_role("button", name="Свернуть меню")
+            collapse_button.click()
+            expect(page.locator("body")).to_have_attribute("data-sidebar", "collapsed")
+            expect(page.get_by_role("link", name="Заказы", exact=True)).to_be_visible()
+            page.reload()
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("body")).to_have_attribute("data-sidebar", "collapsed")
+            for viewport in ({"width": 1920, "height": 1080}, {"width": 2560, "height": 1440}):
+                page.set_viewport_size(viewport)
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             browser.close()
     finally:
         server.shutdown()
@@ -331,6 +387,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             page.route("**/api/finance", вернуть_финансовый_срез)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Финансы", exact=True).click()
             button = page.locator("#загрузить-финансы")
             chart = page.locator("#финансовая-диаграмма svg")
             chart.wait_for(timeout=2000)

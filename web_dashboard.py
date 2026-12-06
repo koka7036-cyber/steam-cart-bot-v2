@@ -221,27 +221,130 @@ _HTML = """<!doctype html>
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
     }
+    :root {
+      color-scheme: dark;
+      --фон-приложения: #17191c;
+      --фон-боковой-панели: #111315;
+      --фон-карточки: #202327;
+      --фон-поля: #17191c;
+      --граница: #34383d;
+      --текст-вторичный: #a4a9b0;
+      --акцент: #ef7c38;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --фон-приложения: #f3f4f6;
+      --фон-боковой-панели: #fff;
+      --фон-карточки: #fff;
+      --фон-поля: #fff;
+      --граница: #dce0e5;
+      --текст-вторичный: #626a74;
+      --акцент: #d96827;
+    }
+    body {
+      width: 100%; max-width: none; min-height: 100vh; margin: 0; padding: 0;
+      display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 0;
+      background: var(--фон-приложения); color: #eceef0;
+    }
+    :root[data-theme="light"] body { color: #202328; }
+    nav[aria-label="Основная навигация"] {
+      position: sticky; top: 0; grid-column: 1; grid-row: 1; align-self: start;
+      display: block; width: 252px; height: 100vh; max-height: 100vh; overflow-y: auto;
+      margin: 0; padding: 18px 12px; border: 0; border-right: 1px solid var(--граница);
+      border-radius: 0; background: var(--фон-боковой-панели); box-shadow: none;
+    }
+    nav .бренд { display:flex; gap:11px; align-items:center; padding:7px 10px 20px; font-size:1rem; font-weight:750; color:inherit; }
+    nav .значок-бренда { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; background:var(--акцент); color:#17191c; }
+    nav .группа { margin: 7px 0 15px; }
+    nav .группа-заголовок { padding: 8px 11px 5px; margin:0; color:var(--текст-вторичный); font-size:.72rem; text-transform:uppercase; letter-spacing:.09em; }
+    nav a { min-height:38px; padding:8px 11px; gap:9px; color:var(--текст-вторичный); font-size:.9rem; }
+    nav a::before { content:none; }
+    nav a:hover, nav a[aria-current="page"] { color:inherit; background:color-mix(in srgb, var(--акцент) 16%, transparent); }
+    nav a[aria-current="page"] { box-shadow:inset 3px 0 var(--акцент); }
+    .оболочка { grid-column:2; min-width:0; min-height:100vh; display:flex; flex-direction:column; }
+    .верхняя-панель { position:sticky; top:0; z-index:4; display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px; padding:0 clamp(20px,3vw,48px); border-bottom:1px solid var(--граница); background:color-mix(in srgb,var(--фон-приложения) 92%,transparent); backdrop-filter:blur(16px); }
+    .верхняя-панель strong { font-size:.95rem; }
+    .верхняя-панель .статус-режима { color:var(--текст-вторичный); font-size:.84rem; }
+    .кнопки-панели { display:flex; align-items:center; gap:8px; }
+    .кнопки-панели button { min-height:36px; margin:0; padding:7px 11px; border-color:var(--граница); background:var(--фон-карточки); color:inherit; font-size:.83rem; }
+    .рабочая-область { width:100%; max-width:1780px; margin:0 auto; padding:22px clamp(20px,3vw,48px) 48px; min-width:0; }
+    .рабочая-область > h1 { margin:8px 0 6px; font-size:clamp(1.7rem,2.4vw,2.2rem); }
+    .рабочая-область > p { margin:0 0 9px; }
+    .рабочая-область > #сообщение { min-height:1.5rem; }
+    .рабочая-область form { margin-top:16px; }
+    #сводка { min-width:0; }
+    .страница { min-width:0; }
+    .страница > h2 { margin:22px 0 14px; padding-bottom:12px; border-bottom:1px solid var(--граница); font-size:1.22rem; }
+    .страница > .card { margin:12px 0 18px; }
+    form, .card { box-shadow:0 8px 24px rgb(0 0 0 / 8%); }
+    button { background:var(--акцент); }
+    h1,h2,h3 { color:inherit; }
+    th { background:color-mix(in srgb,var(--фон-карточки) 75%,var(--акцент) 5%); color:inherit; }
+    .финансовая-диаграмма { background:var(--фон-карточки); }
+    body[data-sidebar="collapsed"] { grid-template-columns:76px minmax(0,1fr); }
+    body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] { width:76px; padding-inline:8px; }
+    body[data-sidebar="collapsed"] nav .бренд-текст,
+    body[data-sidebar="collapsed"] nav .группа-заголовок,
+    body[data-sidebar="collapsed"] nav a .название-ссылки {
+      position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden;
+      clip:rect(0,0,0,0); white-space:nowrap; border:0;
+    }
+    body[data-sidebar="collapsed"] nav .бренд { justify-content:center; padding-inline:0; }
+    body[data-sidebar="collapsed"] nav a { justify-content:center; padding-inline:4px; font-size:0; }
+    @media (max-width: 760px) {
+      body, body[data-sidebar="collapsed"] { display:block; padding:0; }
+      nav[aria-label="Основная навигация"], body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] {
+        position:relative; top:auto; z-index:3; display:flex; flex-direction:row; width:100%; height:auto; max-height:none;
+        gap:5px; padding:8px 12px; overflow-x:auto; border-right:0; border-bottom:1px solid var(--граница);
+      }
+      nav .бренд, nav .группа-заголовок { display:none; }
+      nav .группа { display:contents; }
+      nav a { flex:0 0 auto; min-height:38px; font-size:.86rem !important; }
+      nav a .название-ссылки {
+        display:inline !important; position:static; width:auto; height:auto; margin:0; padding:0;
+        overflow:visible; clip:auto; white-space:normal; border:0;
+      }
+      .оболочка { min-height:calc(100vh - 68px); }
+      .верхняя-панель { min-height:60px; padding:0 14px; }
+      .рабочая-область { padding:18px 14px 32px; }
+      .кнопки-панели button { font-size:0; }
+      .кнопки-панели button span { font-size:.8rem; }
+    }
   </style>
 </head>
 <body>
   <nav aria-label="Основная навигация" hidden>
-    <a href="#сводка">Главная</a>
-    <a href="#раздел-система">Система</a>
-    <a href="#раздел-funpay">FunPay</a>
-    <a href="#раздел-playerok">Playerok</a>
-    <a href="#раздел-steam">Steam</a>
-    <a href="#раздел-заказы">Заказы</a>
-    <a href="#раздел-каталог">Каталог</a>
-    <a href="#раздел-склад">Склад</a>
-    <a href="#раздел-рынок">Рынок</a>
-    <a href="#раздел-цены">Цены</a>
-    <a href="#раздел-аналитика">Аналитика</a>
-    <a href="#раздел-финансы">Финансы</a>
-    <a href="#раздел-поставщики">Поставщики</a>
-    <a href="#раздел-модули">Модули</a>
-    <a href="#раздел-настройки">Настройки</a>
-    <a href="#раздел-журналы">Журналы</a>
+    <div class="бренд"><span class="значок-бренда">SC</span><span class="бренд-текст">Steam Cart<br>Manager</span></div>
+    <section class="группа" aria-label="Главное"><p class="группа-заголовок">Главное</p>
+      <a href="#сводка"><span aria-hidden="true">⌂</span><span class="название-ссылки">Главная</span></a>
+      <a href="#раздел-система"><span aria-hidden="true">◈</span><span class="название-ссылки">Система</span></a>
+      <a href="#раздел-заказы"><span aria-hidden="true">▤</span><span class="название-ссылки">Заказы</span></a>
+      <a href="#раздел-каталог"><span aria-hidden="true">▦</span><span class="название-ссылки">Каталог</span></a>
+      <a href="#раздел-склад"><span aria-hidden="true">▣</span><span class="название-ссылки">Склад</span></a>
+    </section>
+    <section class="группа" aria-label="Площадки"><p class="группа-заголовок">Площадки</p>
+      <a href="#раздел-funpay"><span aria-hidden="true">F</span><span class="название-ссылки">FunPay</span></a>
+      <a href="#раздел-playerok"><span aria-hidden="true">P</span><span class="название-ссылки">Playerok</span></a>
+      <a href="#раздел-рынок"><span aria-hidden="true">◉</span><span class="название-ссылки">Рынок</span></a>
+    </section>
+    <section class="группа" aria-label="Steam и ASF"><p class="группа-заголовок">Steam и ASF</p>
+      <a href="#раздел-steam"><span aria-hidden="true">S</span><span class="название-ссылки">Steam</span></a>
+    </section>
+    <section class="группа" aria-label="Финансы и модули"><p class="группа-заголовок">Финансы и модули</p>
+      <a href="#раздел-цены"><span aria-hidden="true">₽</span><span class="название-ссылки">Цены</span></a>
+      <a href="#раздел-аналитика"><span aria-hidden="true">⌁</span><span class="название-ссылки">Аналитика</span></a>
+      <a href="#раздел-финансы"><span aria-hidden="true">◫</span><span class="название-ссылки">Финансы</span></a>
+      <a href="#раздел-поставщики"><span aria-hidden="true">⇄</span><span class="название-ссылки">Поставщики</span></a>
+      <a href="#раздел-модули"><span aria-hidden="true">⊞</span><span class="название-ссылки">Модули</span></a>
+    </section>
+    <section class="группа" aria-label="Настройки"><p class="группа-заголовок">Настройки</p>
+      <a href="#раздел-настройки"><span aria-hidden="true">⚙</span><span class="название-ссылки">Настройки</span></a>
+      <a href="#раздел-журналы"><span aria-hidden="true">≡</span><span class="название-ссылки">Журналы</span></a>
+    </section>
   </nav>
+  <div class="оболочка">
+  <header class="верхняя-панель"><strong>Управление магазином</strong><div class="кнопки-панели"><span id="режим-режима" class="статус-режима">Локально · только чтение</span><button id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button><button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button></div></header>
+  <main class="рабочая-область">
   <h1>Состояние магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
@@ -252,6 +355,11 @@ _HTML = """<!doctype html>
   </form>
   <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
+    <section class="страница" data-page="главная" hidden>
+      <h2>Главная</h2>
+      <div class="card"><p><strong>Локальная панель управления</strong></p><p>Используйте разделы слева для просмотра заказов, каталога, склада и состояния подключённых площадок.</p><p>Доступны только чтение и безопасный предпросмотр. Торговые операции и автовыдача отключены.</p></div>
+    </section>
+    <section class="страница" data-page="раздел-система" hidden>
     <h2 id="раздел-система">Система</h2>
     <div class="card">
       <p>Общий статус: <strong id="общий-статус"></strong></p>
@@ -263,6 +371,8 @@ _HTML = """<!doctype html>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-funpay" hidden>
     <h2 id="раздел-funpay">FunPay</h2>
     <div class="card">
       <p>Показан последний локальный снимок состояния; внешние проверки не выполняются.</p>
@@ -270,6 +380,8 @@ _HTML = """<!doctype html>
       <p id="сводка-funpay">Записи журнала заказов: не подтверждено.</p>
       <p id="подробности-funpay"></p>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-playerok" hidden>
     <h2 id="раздел-playerok">Playerok</h2>
     <div class="card">
       <p>Показан последний локальный снимок состояния; listener не запускается и не опрашивается.</p>
@@ -277,6 +389,8 @@ _HTML = """<!doctype html>
       <p id="сводка-playerok">Сводка очереди не подтверждена.</p>
       <p id="подробности-playerok"></p>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-steam" hidden>
     <h2 id="раздел-steam">Steam</h2>
     <div class="card">
       <p>Показан последний локальный снимок; Steam и ASF не запускаются.</p>
@@ -284,6 +398,8 @@ _HTML = """<!doctype html>
       <p id="сводка-steam">Доступные Steam-сеты: не подтверждено.</p>
       <p id="подробности-steam"></p>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
     <div class="card">
       <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и trade URL не отображаются.</p>
@@ -321,6 +437,8 @@ _HTML = """<!doctype html>
         <button id="следующая-страница-заказов" type="button" disabled>Вперёд</button>
       </div>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-каталог" hidden>
     <h2 id="раздел-каталог">Каталог товаров</h2>
     <div class="card">
       <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
@@ -340,6 +458,8 @@ _HTML = """<!doctype html>
         <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
       </div>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-склад" hidden>
     <h2 id="раздел-склад">Остатки склада торгового ядра</h2>
     <div class="card">
       <p>Агрегаты по товарам из SQLite торгового ядра: доступно, зарезервировано, использовано и ручная проверка. Идентификаторы отдельных единиц не показываются; данные читаются без записи.</p>
@@ -369,6 +489,8 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-рынок" hidden>
     <h2 id="раздел-рынок">Рыночные снимки</h2>
     <div class="card">
       <p>Только сохранённые локальные снимки: они могут устареть. Текущий сетевой скан не выполняется; цены и лоты не изменяются.</p>
@@ -381,6 +503,8 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-цены" hidden>
     <h2 id="раздел-цены">Предпросмотр цены — DRY RUN</h2>
     <div class="card">
       <p>Сценарные параметры действуют только для этого запроса и не сохраняются. Комиссия поставщика — сумма на единицу; маржа и комиссия продажи — доли от цены. В конкурентном режиме используются только сохранённые снимки, которые могут устареть. Расчёт ничего не публикует.</p>
@@ -403,7 +527,12 @@ _HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-аналитика" hidden>
     <h2 id="раздел-аналитика">Аналитика</h2>
+      <div class="card"><p>Сводные показатели доступны в разделе «Финансы» после загрузки отчёта.</p></div>
+    </section>
+    <section class="страница" data-page="раздел-финансы" hidden>
     <h2 id="раздел-финансы">Финансы</h2>
     <div class="card">
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
@@ -443,12 +572,16 @@ _HTML = """<!doctype html>
       <p id="статус-финансов-поставщики" role="status" aria-live="polite"></p>
       <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-модули" hidden>
     <h2 id="раздел-модули">Установленные модули</h2>
     <div class="card">
       <p>Только чтение; включённое состояние не запускает код.</p>
       <p id="статус-установленных-модулей">Список не загружен.</p>
       <ul id="установленные-модули"></ul>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-поставщики" hidden>
     <h2 id="раздел-поставщики">Поставщики</h2>
     <div class="card">
       <p>Сравнение цен и наличия в режиме DRY RUN. Закупки и импорт не выполняются.</p>
@@ -460,12 +593,16 @@ _HTML = """<!doctype html>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-настройки" hidden>
     <h2 id="раздел-настройки">Настройки</h2>
     <div class="card">
       <p>Параметры режима доступны только для просмотра. Изменение настроек и конфигурации магазина из Dashboard отключено.</p>
       <p id="статус-настроек" role="status" aria-live="polite">Настройки режима ещё не загружены.</p>
       <ul id="настройки-режима"></ul>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-журналы" hidden>
     <h2 id="раздел-журналы">Системные журналы</h2>
     <div class="card">
       <p>Только чтение. Показывается ограниченный хвост разрешённых журналов; секреты маскируются.</p>
@@ -473,7 +610,10 @@ _HTML = """<!doctype html>
       <p id="статус-журналов" role="status" aria-live="polite">Журналы ещё не загружены.</p>
       <div id="список-журналов"></div>
     </div>
+    </section>
   </section>
+  </main>
+  </div>
   <script src="/app.js" defer></script>
 </body>
 </html>
@@ -485,40 +625,64 @@ const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
-let navigationFrame = null;
-const setCurrentNavigationLink = (activeLink) => {
-  for (const link of navigationLinks) {
-    if (link === activeLink) {
-      link.setAttribute('aria-current', 'location');
-    } else {
-      link.removeAttribute('aria-current');
-    }
+const dashboardPages = Array.from(summary.querySelectorAll('.страница[data-page]'));
+const themeButton = document.querySelector('#переключить-тему');
+const sidebarButton = document.querySelector('#переключить-меню');
+const readPreference = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+const writePreference = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Хранилище браузера может быть отключено. */ } };
+const savedTheme = readPreference('steam-cart-theme');
+document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
+const setTheme = (theme) => {
+  const isLight = theme === 'light';
+  document.documentElement.dataset.theme = isLight ? 'light' : 'dark';
+  themeButton.setAttribute('aria-label', isLight ? 'Тёмная тема' : 'Светлая тема');
+  writePreference('steam-cart-theme', isLight ? 'light' : 'dark');
+};
+setTheme(document.documentElement.dataset.theme);
+const setSidebarCollapsed = (collapsed) => {
+  document.body.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
+  sidebarButton.setAttribute('aria-label', collapsed ? 'Развернуть меню' : 'Свернуть меню');
+  writePreference('steam-cart-sidebar', collapsed ? 'collapsed' : 'expanded');
+};
+setSidebarCollapsed(readPreference('steam-cart-sidebar') === 'collapsed');
+const activateDashboardPage = (pageName, updateLocation = false) => {
+  const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
+  if (!page) return;
+  for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
+  const link = navigationLinks.find((candidate) => {
+    if (page.dataset.page === 'главная') return candidate.getAttribute('href') === '#сводка';
+    return candidate.getAttribute('href') === `#${page.dataset.page}`;
+  });
+  for (const candidate of navigationLinks) {
+    if (candidate === link) candidate.setAttribute('aria-current', 'page');
+    else candidate.removeAttribute('aria-current');
+  }
+  writePreference('steam-cart-page', page.dataset.page);
+  if (updateLocation) {
+    const target = page.dataset.page === 'главная' ? 'сводка' : page.dataset.page;
+    history.replaceState(null, '', `#${target}`);
   }
 };
-const updateCurrentNavigationLink = () => {
-  if (navigation.hidden) return;
-  const marker = 160;
-  let activeLink = null;
-  for (const link of navigationLinks) {
-    if (link.getAttribute('href') === '#сводка') continue;
-    const target = document.querySelector(link.getAttribute('href'));
-    if (target && target.getBoundingClientRect().top <= marker) activeLink = link;
+const pageFromLocation = () => {
+  const hashTarget = decodeURIComponent(window.location.hash.slice(1));
+  if (hashTarget === 'сводка') return 'главная';
+  if (hashTarget && document.getElementById(hashTarget)?.closest('.страница')) {
+    return document.getElementById(hashTarget).closest('.страница').dataset.page;
   }
-  setCurrentNavigationLink(
-    activeLink || navigationLinks.find((link) => link.getAttribute('href') === '#сводка')
-  );
+  return readPreference('steam-cart-page') || 'главная';
 };
 navigation.addEventListener('click', (event) => {
   const link = event.target.closest('a[href^="#"]');
-  if (link) setCurrentNavigationLink(link);
+  if (!link) return;
+  event.preventDefault();
+  const pageName = link.getAttribute('href') === '#сводка'
+    ? 'главная'
+    : document.getElementById(decodeURIComponent(link.hash.slice(1)))?.closest('.страница')?.dataset.page;
+  activateDashboardPage(pageName || 'главная', true);
 });
-window.addEventListener('scroll', () => {
-  if (navigationFrame !== null || navigation.hidden) return;
-  navigationFrame = window.requestAnimationFrame(() => {
-    navigationFrame = null;
-    updateCurrentNavigationLink();
-  });
-}, { passive: true });
+themeButton.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
+sidebarButton.addEventListener('click', () => setSidebarCollapsed(document.body.dataset.sidebar !== 'collapsed'));
+window.addEventListener('hashchange', () => activateDashboardPage(pageFromLocation()));
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
 const logsButton = document.querySelector('#обновить-журналы');
@@ -557,6 +721,9 @@ const pricingButton = document.querySelector('#рассчитать-цену');
 const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
+document.querySelector('#режим-режима').textContent = demoAutoLoad
+  ? 'Демо режим'
+  : 'Локально · только чтение';
 tokenInput.value = demoAutoLoad ? tokenInput.value : sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
 const renderPlatformStatus = (targetId, component, facts) => {
@@ -1501,7 +1668,7 @@ form.addEventListener('submit', async (event) => {
     }
     summary.hidden = false;
     navigation.hidden = false;
-    updateCurrentNavigationLink();
+    activateDashboardPage(pageFromLocation());
     void loadSettings(token);
     message.textContent = 'Состояние получено.';
     await loadLogs(token);
