@@ -1044,6 +1044,8 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable) {
     for (const component of snapshot.компоненты) {
       if (component?.состояние === 'ошибка' && typeof component.имя === 'string') {
         warnings.push(`${component.имя}: ошибка в локальном снимке.`);
+      } else if (component?.состояние === 'предупреждение' && typeof component.имя === 'string') {
+        warnings.push(`${component.имя}: состояние требует внимания.`);
       }
     }
   }

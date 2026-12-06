@@ -411,6 +411,49 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
         thread.join(timeout=2)
 
 
+def test_dashboard_home_surfaces_component_warnings_without_local_details():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.route("**/api/status", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "состояние": "предупреждение",
+                    "очередь": None,
+                    "ошибки": None,
+                    "сводка_очереди": None,
+                    "доступные_сеты": None,
+                    "записи_заказов_funpay": None,
+                    "сводка_склада_ядра": None,
+                    "компоненты": [{
+                        "имя": "Резервная копия",
+                        "состояние": "предупреждение",
+                        "задержка_мс": None,
+                        "подробности": "Локальный путь: C:/CardBot/private-backup.scbkp",
+                    }],
+                }, ensure_ascii=False),
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            expect(page.locator("#обзор-предупреждения")).to_contain_text(
+                "Резервная копия: состояние требует внимания."
+            )
+            expect(page.locator("#обзор-предупреждения")).not_to_contain_text(
+                "C:/CardBot/private-backup.scbkp"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -472,11 +515,14 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
 
             notifications = page.get_by_role("button", name="Открыть уведомления")
             expect(notifications).to_have_attribute("aria-expanded", "false")
-            expect(page.locator("#счётчик-уведомлений")).to_have_text("1")
+            expect(page.locator("#счётчик-уведомлений")).to_have_text("2")
             notifications.click()
             expect(page.locator("#центр-уведомлений")).to_be_visible()
             expect(page.locator("#список-уведомлений")).to_contain_text(
                 "В очереди Playerok ручная проверка: 1."
+            )
+            expect(page.locator("#список-уведомлений")).to_contain_text(
+                "Демо режим: состояние требует внимания."
             )
             expect(notifications).to_have_attribute("aria-expanded", "true")
 
