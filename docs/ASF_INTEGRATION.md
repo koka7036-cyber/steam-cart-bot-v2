@@ -1,5 +1,11 @@
 # Интеграция ArchiSteamFarm
 
+## Точный ASF из установки BotForge без плагинов — 2026-12-06
+
+Для отдельного smoke-теста скопирован `ArchiSteamFarm.exe` из `C:\Users\Koka7\AppData\Local\Programs\appwin\resources\asf`; SHA-256 исходного и тестового файлов совпал: `F2EFFEB44AC7FAD18F8FE440CA71FF20A35DB1D70C9C296200B517396CD11F05`. В свежем профиле `%TEMP%` без ботов и плагинов, с `IPC=false`, `AutoRestart=false`, `UpdateChannel=0` и `UpdatePeriod=0`, ASF 7.0.1.0 под .NET 11.0.0 прошёл инициализацию и достиг `RegisterBots()`, где ожидаемо сообщил об отсутствии настроенных ботов. Код завершения процесса — 0; `ASF.crash` содержит один обычный запуск.
+
+Это подтверждает запуск самого установленного бинарника в чистом профиле, но не работоспособность установленного набора плагинов: активные плагины в этот тест не копировались, а ранее зафиксированная ошибка `ASFEnhance 2.3.15.2` при `InitPlugins()` остаётся. Установка BotForge, плагины, настройки, аккаунты, автозапуск и Steam-сессии не менялись; торговые действия не выполнялись.
+
 ## Повторная сборка ASFFreeGames на .NET 11 — 2026-12-06
 
 В отдельной временной копии официального commit `f817536e4d0cda8d7ba5f98de5c5f1e7227c2336` под ASF 7.0.0.11 выполнена сборка `dotnet build ASFFreeGames/ASFFreeGames.csproj --configuration Release`. Только в этой копии target framework был изменён с `net9.0` на `net11.0`, добавлена центральная версия `JetBrains.Annotations` и обновлена версия NLog для восстановления пакетов. Restore прошёл и проект ASF собрался как `net11.0`, но ASFFreeGames завершился с 23 ошибками компиляции: в том числе отсутствуют/изменены `IBotCommand2`, `EAccess` и методы lifecycle интерфейсов ASF; также возникли ошибки ссылок OpenAPI source generator. DLL не получена, runtime smoke не проводился.
