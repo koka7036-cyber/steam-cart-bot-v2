@@ -68,6 +68,27 @@ jobs:
           python -m pip_audit -r requirements-lock.txt
           python -m pip_audit -r requirements-runtime-lock.txt
           python -m pip_audit -r requirements-supplier-azure-lock.txt
+          python -m pip_audit -r requirements-desktop.lock.txt
+
+  windows-desktop-build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build and smoke-check native demo app
+        shell: pwsh
+        run: .\scripts\build_windows_app.ps1
+      - name: Upload Windows demo build
+        uses: actions/upload-artifact@v7
+        with:
+          name: steam-cart-manager-windows-demo
+          path: dist/windows/SteamCartManager/
+          if-no-files-found: error
+          retention-days: 14
 
   dashboard-browser:
     runs-on: ubuntu-latest
@@ -108,7 +129,7 @@ jobs:
       - name: Parse Windows deployment scripts
         shell: pwsh
         run: |
-          $files = @('update_bot.ps1', 'run_bot.ps1', 'configure_playerok.ps1', 'install_autostart.ps1', 'toggle_autostart_task.ps1', 'tests/test_update_bot_credential_manager.ps1', 'tests/test_update_bot_integrity.ps1')
+          $files = @('update_bot.ps1', 'run_bot.ps1', 'configure_playerok.ps1', 'install_autostart.ps1', 'toggle_autostart_task.ps1', 'scripts/create_windows_icon.ps1', 'scripts/build_windows_app.ps1', 'scripts/install_windows_app.ps1', 'tests/test_update_bot_credential_manager.ps1', 'tests/test_update_bot_integrity.ps1')
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null

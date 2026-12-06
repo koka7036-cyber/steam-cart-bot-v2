@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Steam Cart Manager">
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="#1c2026"/>
+  <rect x="43" y="103" width="164" height="105" rx="20" fill="#2a2e36" stroke="#f28c28" stroke-width="10"/>
+  <rect x="59" y="48" width="150" height="112" rx="20" fill="#f28c28"/>
+  <path d="M86 81h96M86 111h60" fill="none" stroke="#1c2026" stroke-linecap="round" stroke-width="12"/>
+  <circle cx="84" cy="182" r="9" fill="#f28c28"/>
+  <circle cx="169" cy="182" r="9" fill="#f28c28"/>
+</svg>

@@ -14,6 +14,10 @@ FunPay → заказ → резерв → Steam-обмен → журнал о�
 
 Актуальные live-доказательства находятся в [docs/EVIDENCE](docs/EVIDENCE/), текущее состояние — в [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md).
 
+### Windows-приложение Dashboard
+
+Готовый ярлык «Steam Cart Manager — демо» открывает самостоятельное read-only demo приложение. Чтобы пересобрать и установить его для текущего пользователя, выполните в PowerShell из корня репозитория `.\scripts\build_windows_app.ps1`, затем `.\scripts\install_windows_app.ps1`. Требуются Python 3.12, WebView2 Runtime и .NET Desktop Runtime. Установленную версию можно запустить командой `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`. Сборка и установка описаны в [руководстве по развёртыванию](docs/DEPLOYMENT.md#отдельное-windows-приложение).
+
 ## Что умеет бот
 
 - принимает и сопоставляет заказы FunPay;

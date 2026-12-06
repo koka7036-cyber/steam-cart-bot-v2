@@ -1,0 +1,163 @@
+import importlib
+import importlib.util
+import json
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def desktop_app():
+    assert importlib.util.find_spec("desktop_app") is not None, "Windows-приложению нужен отдельный entrypoint"
+    return importlib.import_module("desktop_app")
+
+
+class _Событие:
+    def __init__(self):
+        self.обработчики = []
+
+    def __iadd__(self, обработчик):
+        self.обработчики.append(обработчик)
+        return self
+
+    def вызвать(self, *аргументы):
+        for обработчик in self.обработчики:
+            обработчик(*аргументы)
+
+
+class _Сервер:
+    server_port = 43210
+
+    def __init__(self):
+        self.timeout = None
+        self.остановлен = threading.Event()
+        self.закрыт = False
+        self.запросов = 0
+
+    def handle_request(self):
+        self.запросов += 1
+        self.остановлен.wait(0.01)
+
+    def shutdown(self):
+        self.остановлен.set()
+
+    def server_close(self):
+        self.закрыт = True
+
+
+class _Окно:
+    def __init__(self):
+        self.width = 1440
+        self.height = 900
+        self.events = type("События", (), {"closed": _Событие(), "resized": _Событие(), "loaded": _Событие()})()
+        self.js_calls = []
+
+    def evaluate_js(self, code):
+        self.js_calls.append(code)
+
+
+class _Webview:
+    def __init__(self):
+        self.options = None
+        self.window = _Окно()
+        self.start_options = None
+
+    def create_window(self, title, url, **options):
+        self.options = (title, url, options)
+        return self.window
+
+    def start(self, **options):
+        self.start_options = options
+        self.window.events.loaded.вызвать()
+        self.window.events.resized.вызвать(1600, 1000)
+        self.window.events.closed.вызвать()
+
+
+def test_window_size_load_accepts_only_bounded_integers(desktop_app, tmp_path):
+    state = tmp_path / "window.json"
+    state.write_text(json.dumps({"width": 1600, "height": 1000}), encoding="utf-8")
+    assert desktop_app._прочитать_размер_окна(state) == (1600, 1000)
+
+    state.write_text(json.dumps({"width": True, "height": 1000}), encoding="utf-8")
+    assert desktop_app._прочитать_размер_окна(state) == (1440, 900)
+
+    state.write_text("повреждённые настройки", encoding="utf-8")
+    assert desktop_app._прочитать_размер_окна(state) == (1440, 900)
+
+
+def test_window_size_is_saved_atomically_without_unbounded_values(desktop_app, tmp_path):
+    state = tmp_path / "settings" / "window.json"
+    desktop_app._сохранить_размер_окна(state, 1600, 1000)
+    assert json.loads(state.read_text(encoding="utf-8")) == {"width": 1600, "height": 1000}
+
+    desktop_app._сохранить_размер_окна(state, 1_000_000, 1_000_000)
+    assert json.loads(state.read_text(encoding="utf-8")) == {"width": 1600, "height": 1000}
+    assert not state.with_suffix(".json.tmp").exists()
+
+
+def test_demo_app_closes_loopback_server_when_native_window_closes(desktop_app, monkeypatch, tmp_path):
+    server = _Сервер()
+    view = _Webview()
+    monkeypatch.setattr(desktop_app, "создать_демо_сервер", lambda *, порт: server)
+    monkeypatch.setattr(desktop_app, "_путь_данных_приложения", lambda: tmp_path / "appdata")
+    monkeypatch.setitem(sys.modules, "webview", view)
+
+    assert desktop_app.main([]) == 0
+
+    title, url, options = view.options
+    assert title == "Steam Cart Manager — демо"
+    assert url == "http://127.0.0.1:43210/"
+    assert options["width"] == 1440
+    assert options["height"] == 900
+    assert options["min_size"] == (960, 640)
+    assert options["resizable"] is True
+    assert "js_api" not in options
+    assert view.start_options["private_mode"] is False
+    assert view.start_options["storage_path"] == str(tmp_path / "appdata" / "webview")
+    assert server.timeout == 0.25
+    assert server.закрыт
+    assert json.loads((tmp_path / "appdata" / "window.json").read_text(encoding="utf-8")) == {
+        "width": 1600,
+        "height": 1000,
+    }
+
+
+def test_local_read_only_mode_enters_ephemeral_token_only_into_own_page(desktop_app, monkeypatch, tmp_path):
+    server = _Сервер()
+    view = _Webview()
+    token = "fake-local-token-for-desktop-test-0001"
+    monkeypatch.setattr(desktop_app, "создать_локальный_сервер", lambda *_args, порт: (server, token))
+    monkeypatch.setattr(desktop_app, "_путь_данных_приложения", lambda: tmp_path / "appdata")
+    monkeypatch.setitem(sys.modules, "webview", view)
+
+    assert desktop_app.main(["--local", "--data-dir", str(tmp_path / "shop")]) == 0
+
+    assert len(view.window.js_calls) == 1
+    assert token in view.window.js_calls[0]
+    assert "requestSubmit" in view.window.js_calls[0]
+    assert "js_api" not in view.options[2]
+    assert server.закрыт
+
+
+def test_native_window_startup_error_closes_server_and_shows_safe_message(
+    desktop_app, monkeypatch, tmp_path
+):
+    server = _Сервер()
+    messages = []
+
+    class _BrokenWebview(_Webview):
+        def create_window(self, *_args, **_options):
+            raise RuntimeError("случайный секрет не должен попасть в сообщение")
+
+    monkeypatch.setattr(desktop_app, "создать_демо_сервер", lambda *, порт: server)
+    monkeypatch.setattr(desktop_app, "_путь_данных_приложения", lambda: tmp_path / "appdata")
+    monkeypatch.setattr(desktop_app, "_показать_ошибку", messages.append)
+    monkeypatch.setitem(sys.modules, "webview", _BrokenWebview())
+
+    assert desktop_app.main([]) == 1
+    assert server.закрыт
+    assert len(messages) == 1
+    assert "случайный секрет" not in messages[0]
+    assert "desktop.log" in messages[0]
