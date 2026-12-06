@@ -12,7 +12,7 @@ py -3.12 -m pytest -q tests/test_dashboard_orders.py::test_dashboard_maps_funpay
 py -3.12 -m pytest -q tests/test_dashboard_browser.py tests/test_dashboard_demo.py tests/test_web_dashboard_status.py tests/test_dashboard_local.py
 ```
 
-Результат текущей реализации главной страницы: **97 passed**. Дополнительно `tests/test_desktop_app.py`: **5 passed**; Windows-сборка и EXE `--smoke-check` прошли. Chromium проверяет подтверждённые demo показатели, очередь ручной проверки, склад, последние заказы, desktop/mobile ширины, ошибки загрузки финансов и отсутствие вымышленной динамики. Установленный ярлык проверен на точный путь EXE и пустую строку аргументов; приложение после проверки закрыто. Остальные тесты проверяют demo/API/local snapshots. Для этого изменения пока нет результата CI.
+Результат текущей реализации главной страницы: **97 passed**. Дополнительно `tests/test_desktop_app.py`: **5 passed**; Windows-сборка и EXE `--smoke-check` прошли. Chromium проверяет подтверждённые demo показатели, очередь ручной проверки, склад, последние заказы, desktop/mobile ширины, ошибки загрузки финансов и отсутствие вымышленной динамики. Установленный ярлык проверен на точный путь EXE и пустую строку аргументов; приложение после проверки закрыто. Остальные тесты проверяют demo/API/local snapshots. Все PR проверки для PR #395 прошли; post-merge проверки `main` выполнялись отдельно.
 
 ## Браузерная проверка Web Dashboard
 
