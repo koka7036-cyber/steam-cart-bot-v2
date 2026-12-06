@@ -878,4 +878,19 @@ py -3.12 -m pytest -q tests/test_steam_asf_inventory_summary.py tests/test_steam
 # 119 passed
 ```
 
-Профиль проверяет pure summary parser, авторизованный endpoint с allowlist, что локальная панель не вызывает ASF до явного POST и что браузер demo не запрашивает снимок до клика. ASF Inventory тестируется только через fixture и fake callback. Не запускайте live IPC ради этих тестов.\n
+Профиль проверяет pure summary parser, авторизованный endpoint с allowlist, что локальная панель не вызывает ASF до явного POST и что браузер demo не запрашивает снимок до клика. ASF Inventory тестируется только через fixture и fake callback. Не запускайте live IPC ради этих тестов.
+
+## Проверка ручного статуса ASF — 2026-12-06
+
+Команды, выполненные на Python 3.12:
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py -k steam_asf_status
+py -3.12 -m pytest -q tests/test_dashboard_local.py -k asf_status_only_after_manual_click
+py -3.12 -m pytest -q tests/test_dashboard_demo.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py -k steam_asf_status
+```
+
+Результат: соответственно **3 passed**, **1 passed**, **1 passed**, **1 passed**. Browser test подтвердил ручной запрос и безопасный вывод текста, похожего на HTML. Использованы fake provider и синтетический demo; реальный ASF IPC не вызывался.
+
+\r\n

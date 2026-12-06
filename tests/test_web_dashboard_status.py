@@ -1577,3 +1577,71 @@ def test_steam_inventory_calls_provider_only_for_named_profile_and_allowlists_ou
     assert "MUST-NOT-LEAK" not in json.dumps(payload)
     assert payload["связь_steamid64"] == "не подтверждена"
     assert payload["карточки"] == [{"игра": "Игра", "карточка": "Карточка", "количество": 1}]
+
+
+def _serve_steam_asf_status(provider):
+    server = создать_сервер(
+        lambda: собрать_снимок([]), ТОКЕН,
+        поставщик_статуса_asf=provider, порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}/api/steam/asf-status"
+
+
+def test_steam_asf_status_requires_auth_before_calling_provider():
+    calls = []
+    server, thread, endpoint = _serve_steam_asf_status(lambda profile: calls.append(profile))
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 401
+    assert calls == []
+
+
+def test_steam_asf_status_returns_bounded_allowlisted_text_only():
+    calls = []
+    server, thread, endpoint = _serve_steam_asf_status(
+        lambda profile: calls.append(profile) or (True, "MainBot: работает")
+    )
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert calls == ["main"]
+    assert payload == {"сообщение_asf": "MainBot: работает", "связь_steamid64": "не подтверждена"}
+
+
+def test_steam_asf_status_hides_provider_errors():
+    server, thread, endpoint = _serve_steam_asf_status(
+        lambda _profile: (False, "steam_password=PRIVATE-SECRET")
+    )
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        response_body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 503
+    assert "PRIVATE-SECRET" not in response_body

@@ -25,6 +25,13 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         warehouse_history = get("/api/inventory/history")
         logs = get("/api/logs")
         settings = get("/api/settings")
+        status_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/asf-status",
+            data=json.dumps({"профиль": "demo-primary"}).encode("utf-8"), method="POST",
+            headers={"Authorization": f"Bearer {_ДЕМО_ТОКЕН}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(status_request, timeout=2) as response:
+            asf_status = json.loads(response.read().decode("utf-8"))
     finally:
         server.shutdown()
         server.server_close()
@@ -61,3 +68,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "изменение_цен_и_лотов": False,
     }
     assert "внешние подключения" in logs["журналы"][0]["строки"][1]
+    assert asf_status == {
+        "сообщение_asf": "ДЕМО: DemoPrimary работает (синтетический ответ).",
+        "связь_steamid64": "не подтверждена",
+    }

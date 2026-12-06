@@ -518,6 +518,8 @@ _HTML = """<!doctype html>
         <p>Связь SteamID64 с ASF профилем не подтверждена. Снимок будет показан только здесь и не изменит общий склад.</p>
         <label for="выбор-профиля-инвентаря-steam">Профиль для ручного просмотра</label>
         <select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select>
+        <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
+        <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
         <button id="снять-снимок-инвентаря-steam" type="button" disabled>Получить read-only снимок ASF Inventory</button>
         <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
         <div class="таблица-прокрутка">
@@ -865,6 +867,8 @@ const steamInventoryProfile = document.querySelector('#выбор-профиля
 const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
 const steamInventoryBody = document.querySelector('#строки-инвентаря-steam');
+const steamAsfStatusButton = document.querySelector('#проверить-статус-asf');
+const steamAsfStatus = document.querySelector('#статус-asf');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
@@ -2075,6 +2079,7 @@ steamAccountsButton.addEventListener('click', async () => {
   steamInventoryProfile.replaceChildren();
   steamInventoryProfile.disabled = true;
   steamInventoryButton.disabled = true;
+  steamAsfStatusButton.disabled = true;
   try {
     const response = await fetch('/api/steam/accounts', {
       headers: { Authorization: `Bearer ${token}` },
@@ -2124,11 +2129,44 @@ steamAccountsButton.addEventListener('click', async () => {
       : 'Профили не прошли проверку формата.';
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
     steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
+    steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     if (steamAccountsBody.children.length) {
       steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового read-only запроса.';
+      steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
     }
   } catch {
     steamAccountsStatus.textContent = 'Не удалось получить профили Steam.';
+  }
+});
+steamAsfStatusButton.addEventListener('click', async () => {
+  const profile = steamInventoryProfile.value;
+  if (!profile) return;
+  steamAsfStatus.textContent = 'Запрашиваю статус ASF…';
+  try {
+    const response = await fetch('/api/steam/asf-status', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenInput.value.trim()}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({профиль: profile}),
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamAsfStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние.'
+        : 'Статус ASF временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    if (typeof data.сообщение_asf !== 'string' || data.сообщение_asf.length > 4000
+      || data.связь_steamid64 !== 'не подтверждена') {
+      steamAsfStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
+      return;
+    }
+    steamAsfStatus.textContent = `Ответ ASF (связь со SteamID64 не подтверждена): ${data.сообщение_asf}`;
+  } catch {
+    steamAsfStatus.textContent = 'Не удалось получить статус ASF.';
   }
 });
 steamInventoryButton.addEventListener('click', async () => {
@@ -2195,6 +2233,7 @@ def создать_сервер(
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -2239,6 +2278,8 @@ def создать_сервер(
         raise ValueError("Источник профилей Steam должен быть вызываемым")
     if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
+    if поставщик_статуса_asf is not None and not callable(поставщик_статуса_asf):
+        raise ValueError("Источник статуса ASF должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -3140,7 +3181,8 @@ def создать_сервер(
             if not self._локальный_host():
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
-            if urlsplit(self.path).path != "/api/steam/inventory":
+            path = urlsplit(self.path).path
+            if path not in {"/api/steam/inventory", "/api/steam/asf-status"}:
                 self._метод_запрещён()
                 return
             if not self._авторизован():
@@ -3148,6 +3190,49 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры снимка не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/steam/asf-status":
+                if поставщик_статуса_asf is None:
+                    self._ответ(503, "Статус ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                raw_length = self.headers.get("Content-Length", "")
+                if content_type != "application/json" or not raw_length.isascii() or not raw_length.isdigit():
+                    self._ответ(400, "Некорректный запрос статуса ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                length = int(raw_length)
+                if not 1 <= length <= 1024:
+                    self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    profile_name = request_data.get("профиль") if isinstance(request_data, dict) else None
+                    if (
+                        not isinstance(request_data, dict)
+                        or set(request_data) != {"профиль"}
+                        or not isinstance(profile_name, str)
+                        or not profile_name
+                        or len(profile_name) > 80
+                        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
+                    ):
+                        raise ValueError("Некорректный профиль")
+                    result = поставщик_статуса_asf(profile_name)
+                    if (
+                        not isinstance(result, tuple) or len(result) != 2 or result[0] is not True
+                        or not isinstance(result[1], str) or not result[1]
+                        or len(result[1]) > 4000
+                        or any(ord(char) < 32 and char not in "\r\n\t" for char in result[1])
+                        or any(127 <= ord(char) <= 159 for char in result[1])
+                    ):
+                        raise ValueError("Некорректный ответ ASF")
+                    body = json.dumps(
+                        {"сообщение_asf": result[1], "связь_steamid64": "не подтверждена"},
+                        ensure_ascii=False, separators=(",", ":"),
+                    ).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Статус ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if поставщик_инвентаря_steam is None:
                 self._ответ(503, "Снимок ASF Inventory временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")

@@ -209,6 +209,52 @@ def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request
         thread.join(timeout=2)
 
 
+def test_local_dashboard_requests_asf_status_only_after_manual_click(tmp_path, monkeypatch):
+    import steam_asf
+
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "active": "main", "accounts": {"main": {
+            "display_name": "Основной", "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        steam_asf, "получить_статус_бота_asf",
+        lambda bot: calls.append(bot) or (True, "primary-asf: работает"),
+    )
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="steam-status-read-only-test-token",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert calls == []
+        profile_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/accounts",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(profile_request, timeout=2) as response:
+            profiles = json.loads(response.read().decode("utf-8"))
+        assert profiles["связь"] == "не проверена"
+        assert calls == []
+
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/asf-status",
+            data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            status = json.loads(response.read().decode("utf-8"))
+        assert calls == ["primary-asf"]
+        assert status["сообщение_asf"] == "primary-asf: работает"
+        assert status["связь_steamid64"] == "не подтверждена"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path):
     funpay_path = tmp_path / "funpay_orders.json"
     playerok_path = tmp_path / "playerok_orders.json"
