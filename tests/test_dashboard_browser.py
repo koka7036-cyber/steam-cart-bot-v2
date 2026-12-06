@@ -740,6 +740,54 @@ def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
         thread.join(timeout=2)
 
 
+def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            navigation = page.locator('nav[aria-label="Основная навигация"] a[href^="#"]')
+            routes = [navigation.nth(index).get_attribute("href") for index in range(navigation.count())]
+            target_ids = page.locator("[id]").evaluate_all(
+                "elements => elements.map(element => `#${element.id}`)"
+            )
+            assert set(routes) <= set(target_ids)
+
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                for href in routes:
+                    link = page.locator(f'nav[aria-label="Основная навигация"] a[href="{href}"]')
+                    link.click()
+                    expect(link).to_have_attribute("aria-current", "page")
+                    expect(page.locator(f'[id="{href[1:]}"]')).to_be_visible()
+                    assert page.evaluate(
+                        "document.documentElement.scrollWidth <= window.innerWidth"
+                    ), f"Горизонтальное переполнение при {width} px, раздел {href}"
+
+                    if href == "#сводка":
+                        page.screenshot(
+                            path=str(screenshot_dir / f"dashboard-overview-{width}.png"),
+                            full_page=True,
+                        )
+
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
