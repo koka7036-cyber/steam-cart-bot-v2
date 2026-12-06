@@ -1180,7 +1180,7 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 - [x] Добавить явно вызываемый Windows Credential Manager backend, строгую загрузку списка версий и безопасный provisioning уже существующего ключа через скрытый ввод; ключи не создаются и не подключаются к runtime.
 - [ ] Проверить отдельную резервную копию ключей и реальное восстановление из неё; не считать Credential Manager backup.
 - [ ] Подготовить согласованный Windows deployment runbook и безопасно подключить loader к vault только после восстановления/миграции проверки.
-- [x] Добавить изолированный read-only systemd credentials loader для Linux VPS с явным selector, отказом без fallback и лимитами на файл; проверить fake/локальные тесты и Linux CI до принятия.
+- [x] Добавить изолированный read-only systemd credentials loader для Linux VPS с явным selector, отказом без fallback и лимитами на файл; fake/локальные тесты и Linux CI прошли, PR #437 объединён в `main` коммитом `2badcd6`.
 - [ ] Проверить реальный deployment и восстановление credential на целевой VPS; не подключать vault к runtime до отдельной миграции/восстановления. Получить подтверждённый LittleFox multi-unit контракт.
 ## Web Dashboard — read-only каталог
 
