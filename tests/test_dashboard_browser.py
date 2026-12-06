@@ -447,6 +447,40 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
+def test_dashboard_fits_minimum_native_window_width(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 960, "height": 640})
+                page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+                page.locator("#обзор-выручка").wait_for(state="visible")
+                screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+                screenshot_dir.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=screenshot_dir / "dashboard-minimum-window.png", full_page=True)
+                for width in (960, 1150, 1280, 1350, 1366, 1440):
+                    page.set_viewport_size({"width": width, "height": 640})
+                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
+                        f"Панель выходит за ширину окна {width}px"
+                    )
+                    minimum_service_width = page.locator(".обзор-сервис").evaluate_all(
+                        "tiles => Math.min(...tiles.map(tile => tile.getBoundingClientRect().width))"
+                    )
+                    assert minimum_service_width >= 200, (
+                        f"Карточки состояния сервисов слишком узкие при ширине {width}px: "
+                        f"{minimum_service_width:.0f}px"
+                    )
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_log_viewer_inserts_untrusted_lines_as_text():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
