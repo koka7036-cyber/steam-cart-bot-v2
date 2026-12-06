@@ -312,6 +312,7 @@ _HTML = """<!doctype html>
     nav .группа { margin: 7px 0 15px; }
     nav .группа-заголовок { padding: 8px 11px 5px; margin:0; color:var(--текст-вторичный); font-size:.72rem; text-transform:uppercase; letter-spacing:.09em; }
     nav a { min-height:38px; padding:8px 11px; gap:9px; color:var(--текст-вторичный); font-size:.9rem; }
+    .иконка-навигации { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
     nav a::before { content:none; }
     nav a:hover, nav a[aria-current="page"] { color:inherit; background:color-mix(in srgb, var(--акцент) 16%, transparent); }
     nav a[aria-current="page"] { box-shadow:inset 3px 0 var(--акцент); }
@@ -456,31 +457,31 @@ _HTML = """<!doctype html>
   <nav aria-label="Основная навигация" hidden>
     <div class="бренд"><span class="значок-бренда">SC</span><span class="бренд-текст">Steam Cart<br>Manager</span></div>
     <section class="группа" aria-label="Главное"><p class="группа-заголовок">Главное</p>
-      <a href="#сводка"><span aria-hidden="true">⌂</span><span class="название-ссылки">Главная</span></a>
-      <a href="#раздел-система"><span aria-hidden="true">◈</span><span class="название-ссылки">Система</span></a>
-      <a href="#раздел-заказы"><span aria-hidden="true">▤</span><span class="название-ссылки">Заказы</span></a>
-      <a href="#раздел-каталог"><span aria-hidden="true">▦</span><span class="название-ссылки">Каталог</span></a>
-      <a href="#раздел-склад"><span aria-hidden="true">▣</span><span class="название-ссылки">Склад</span></a>
+      <a href="#сводка" aria-label="Главная" title="Главная"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3.5 10 8.5-7 8.5 7"/><path d="M5.5 9v11h5v-6h3v6h5V9"/></svg><span class="название-ссылки">Главная</span></a>
+      <a href="#раздел-система" aria-label="Система" title="Система"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span class="название-ссылки">Система</span></a>
+      <a href="#раздел-заказы" aria-label="Заказы" title="Заказы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3.5h8l4 4V20H7z"/><path d="M15 3.5V8h4M10 12h6M10 16h6"/></svg><span class="название-ссылки">Заказы</span></a>
+      <a href="#раздел-каталог" aria-label="Каталог" title="Каталог"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg><span class="название-ссылки">Каталог</span></a>
+      <a href="#раздел-склад" aria-label="Склад" title="Склад"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span class="название-ссылки">Склад</span></a>
     </section>
     <section class="группа" aria-label="Площадки"><p class="группа-заголовок">Площадки</p>
-      <a href="#раздел-funpay"><span aria-hidden="true">F</span><span class="название-ссылки">FunPay</span></a>
-      <a href="#раздел-playerok"><span aria-hidden="true">P</span><span class="название-ссылки">Playerok</span></a>
-      <a href="#раздел-рынок"><span aria-hidden="true">◉</span><span class="название-ссылки">Рынок</span></a>
+      <a href="#раздел-funpay" aria-label="FunPay" title="FunPay"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10h16l-1.5-5h-13L4 10Z"/><path d="M5 10v10h14V10M9 20v-6h6v6M4 10c0 2 3 2 3 0 0 2 3 2 3 0 0 2 4 2 4 0 0 2 3 2 3 0"/></svg><span class="название-ссылки">FunPay</span></a>
+      <a href="#раздел-playerok" aria-label="Playerok" title="Playerok"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 16V8h4a2.5 2.5 0 0 1 0 5h-4"/></svg><span class="название-ссылки">Playerok</span></a>
+      <a href="#раздел-рынок" aria-label="Рынок" title="Рынок"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 2 5-6"/></svg><span class="название-ссылки">Рынок</span></a>
     </section>
     <section class="группа" aria-label="Steam и ASF"><p class="группа-заголовок">Steam и ASF</p>
-      <a href="#раздел-steam"><span aria-hidden="true">S</span><span class="название-ссылки">Steam</span></a>
-      <a href="#раздел-steam-аккаунты"><span aria-hidden="true">◎</span><span class="название-ссылки">Профили Steam</span></a>
+      <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
+      <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
     </section>
     <section class="группа" aria-label="Финансы и модули"><p class="группа-заголовок">Финансы и модули</p>
-      <a href="#раздел-цены"><span aria-hidden="true">₽</span><span class="название-ссылки">Цены</span></a>
-      <a href="#раздел-аналитика"><span aria-hidden="true">⌁</span><span class="название-ссылки">Аналитика</span></a>
-      <a href="#раздел-финансы"><span aria-hidden="true">◫</span><span class="название-ссылки">Финансы</span></a>
-      <a href="#раздел-поставщики"><span aria-hidden="true">⇄</span><span class="название-ссылки">Поставщики</span></a>
-      <a href="#раздел-модули"><span aria-hidden="true">⊞</span><span class="название-ссылки">Модули</span></a>
+      <a href="#раздел-цены" aria-label="Цены" title="Цены"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 13 12 21l-9-9V4h8l9 9Z"/><circle cx="7.5" cy="8" r="1"/></svg><span class="название-ссылки">Цены</span></a>
+      <a href="#раздел-аналитика" aria-label="Аналитика" title="Аналитика"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><rect x="7" y="12" width="3" height="5" rx=".5"/><rect x="12" y="9" width="3" height="8" rx=".5"/><rect x="17" y="6" width="3" height="11" rx=".5"/></svg><span class="название-ссылки">Аналитика</span></a>
+      <a href="#раздел-финансы" aria-label="Финансы" title="Финансы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V4h12v2"/></svg><span class="название-ссылки">Финансы</span></a>
+      <a href="#раздел-поставщики" aria-label="Поставщики" title="Поставщики"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg><span class="название-ссылки">Поставщики</span></a>
+      <a href="#раздел-модули" aria-label="Модули" title="Модули"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span class="название-ссылки">Модули</span></a>
     </section>
     <section class="группа" aria-label="Настройки"><p class="группа-заголовок">Настройки</p>
-      <a href="#раздел-настройки"><span aria-hidden="true">⚙</span><span class="название-ссылки">Настройки</span></a>
-      <a href="#раздел-журналы"><span aria-hidden="true">≡</span><span class="название-ссылки">Журналы</span></a>
+      <a href="#раздел-настройки" aria-label="Настройки" title="Настройки"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Настройки</span></a>
+      <a href="#раздел-журналы" aria-label="Журналы" title="Журналы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4h13v17H7zM4 7v14M10 9h7M10 13h7M10 17h4"/></svg><span class="название-ссылки">Журналы</span></a>
     </section>
   </nav>
   <div class="оболочка">
