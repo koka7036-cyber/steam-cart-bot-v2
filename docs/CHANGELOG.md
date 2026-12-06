@@ -1,5 +1,6 @@
 # 2026-12-06
 
+- Мобильная навигация Dashboard теперь показывает стрелку, когда пункты скрыты за правым краем; после прокрутки в конец стрелка исчезает. Chromium — **19 passed**, полный набор — **2869 passed, 3 skipped**. Windows demo обновлён, smoke-check — код 0; хеш и backup записаны в `docs/CURRENT_STATE.md`.
 - Добавлена доступная клавиатурная ссылка «К содержимому» на Web Dashboard. Тест браузера проверяет видимость после Tab и перевод фокуса на основной раздел; desktop/mobile профиль — **19 passed**, полный набор — **2869 passed, 3 skipped**. Windows demo обновлён, smoke-check — код 0; хеш и backup записаны в `docs/CURRENT_STATE.md`.
 - Сборочный smoke-check Windows GUI теперь ждёт процесс и проверяет его реальный `ExitCode`; добавлен regression contract, подтверждённый код 0 и совпадение хешей собранной и установленной demo-версии.
 - В боковом меню Web Dashboard заменены разнородные текстовые символы на единый набор встроенных SVG-иконок; добавлены русские доступные имена и подсказки. Визуальный скриншот: `artifacts/dashboard-preview/dashboard-navigation-collapsed.png`; Chromium — **17 passed**.
