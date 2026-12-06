@@ -18,6 +18,66 @@ from services.playerok_inbox_consumer import PlayerokInboxConsumer
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
+def _install_lifecycle_sdk(monkeypatch, lifecycle):
+    class Router:
+        def __getattr__(self, name):
+            if not name.startswith("on_"):
+                raise AttributeError(name)
+            return lambda: (lambda handler: handler)
+
+    class AccountClient:
+        def __init__(self, *, token, user_agent):
+            assert token == "test-token"
+            assert user_agent
+
+        @property
+        def me(self):
+            async def load_profile():
+                return types.SimpleNamespace(username="seller-test", id="seller-id")
+            return load_profile()
+
+        async def get_deals(self, *, count, statuses, direction, after_cursor):
+            assert count == 24
+            assert statuses is None
+            assert direction
+            assert after_cursor is None
+            return types.SimpleNamespace(
+                deals=[],
+                total_count=0,
+                page_info=types.SimpleNamespace(has_next_page=False, end_cursor=None),
+            )
+
+    class Listener:
+        def __init__(self, account):
+            self.router = Router()
+            self.account = account
+
+        async def start(self):
+            lifecycle["starts"] += 1
+
+        async def stop(self):
+            lifecycle["stops"] += 1
+            if lifecycle.get("stop_error"):
+                raise RuntimeError("synthetic stop failure")
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = AccountClient
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = Listener
+    types_package = types.ModuleType("PyPlayerokAPI.types")
+    types_package.__path__ = []
+    enums_module = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums_module.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums_module.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types", types_package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums_module)
+
+
 class StopAfterListenerStart(Exception):
     """Stops the adapter test after proving the async listener was started."""
 
@@ -104,6 +164,9 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
                 await self._router.handlers["on_new_message"](self.account, event)
             raise StopAfterListenerStart()
 
+        async def stop(self):
+            state["stopped"] = True
+
     package = types.ModuleType("PyPlayerokAPI")
     package.__path__ = []
     account_module = types.ModuleType("PyPlayerokAPI.account")
@@ -165,6 +228,47 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert [event["has_trade_url"] for event in state["events"][2:]] == [False, True]
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
+
+
+def test_monitor_stop_closes_listener_and_allows_restart(monkeypatch):
+    lifecycle = {"starts": 0, "stops": 0}
+    _install_lifecycle_sdk(monkeypatch, lifecycle)
+    listening = threading.Event()
+    monitor = PlayerokMonitor(
+        token="test-token",
+        on_status=lambda state: listening.set() if state["state"] == "listening" else None,
+    )
+
+    assert monitor.start() is True
+    assert listening.wait(timeout=3)
+    assert monitor.stop(timeout=3) is True
+    assert lifecycle == {"starts": 1, "stops": 1}
+    assert monitor.status()["state"] == "stopped"
+
+    listening.clear()
+    assert monitor.start() is True
+    assert listening.wait(timeout=3)
+    assert monitor.stop(timeout=3) is True
+    assert lifecycle == {"starts": 2, "stops": 2}
+    assert monitor.status()["state"] == "stopped"
+
+
+def test_monitor_reports_listener_cleanup_failure(monkeypatch):
+    lifecycle = {"starts": 0, "stops": 0, "stop_error": True}
+    _install_lifecycle_sdk(monkeypatch, lifecycle)
+    listening = threading.Event()
+    monitor = PlayerokMonitor(
+        token="test-token",
+        on_status=lambda state: listening.set() if state["state"] == "listening" else None,
+    )
+
+    assert monitor.start() is True
+    assert listening.wait(timeout=3)
+    assert monitor.stop(timeout=3) is True
+    status = monitor.status()
+    assert lifecycle["stops"] == 1
+    assert status["state"] == "error"
+    assert status["last_error"] == "RuntimeError"
 
 
 @pytest.mark.parametrize("page, expected", [

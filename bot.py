@@ -4218,6 +4218,20 @@ def start_playerok_monitor():
     else:
         logging.info("Playerok monitor not configured; no Playerok account was accessed.")
 
+
+def stop_playerok_monitor():
+    monitor = playerok_monitor
+    if monitor is None:
+        return
+    try:
+        if not monitor.stop(timeout=10):
+            logging.warning("Не удалось штатно дождаться остановки Playerok monitor за 10 секунд.")
+    except Exception as exc:
+        logging.warning(
+            "Не удалось штатно остановить Playerok monitor (%s).",
+            type(exc).__name__,
+        )
+
 ADMIN_MAIN_MENU = "🏠 Главное меню"
 ADMIN_BACK_MENU = "⬅️ Назад"
 admin_menu_state = {}
@@ -8397,6 +8411,7 @@ def run_bot():
             raise SystemExit(43 if update_restart_requested else 42)
     finally:
         stop_supplier_health_monitor()
+        stop_playerok_monitor()
         _stop_playerok_core_inbox_worker()
         if dashboard_server is not None:
             try:
