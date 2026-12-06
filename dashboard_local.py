@@ -87,6 +87,21 @@ def создать_локальный_сервер(
 
         return получить_статус_бота_asf(str(account["asf_bot"]))
 
+    def check_asf_steam_identity(profile_name: str):
+        # Реальный GET выполняется только по отдельному явному запросу панели.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import проверить_привязку_steamid_asf
+
+        return проверить_привязку_steamid_asf(
+            str(account["asf_bot"]), str(account["steam_id"]),
+        )
+
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(
             trading_db, лимит=100, площадка=None, состояние=None
@@ -177,6 +192,7 @@ def создать_локальный_сервер(
         поставщик_аккаунтов_steam=load_steam_accounts,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_статуса_asf=read_asf_status,
+        поставщик_проверки_steamid_asf=check_asf_steam_identity,
         режим_панели="local_read_only",
         порт=порт,
     )

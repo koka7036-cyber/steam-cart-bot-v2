@@ -1,3 +1,11 @@
+## Ручная проверка привязки SteamID64 к ASF
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_asf_identity.py tests/test_dashboard_local.py::test_local_dashboard_checks_asf_identity_only_after_manual_request tests/test_dashboard_browser.py::test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id
+```
+
+Проверяются ASF V7 GET `/Api/Bot/{botNames}`, IPC Authentication, отсутствие redirect, совпадение только подключённого бота, offline/mismatch/невалидные ответы, отказ от traversal и вывод без ASF SteamID64. Local provider вызывается только авторизованным явным запросом; Chromium проверяет отсутствие запроса до нажатия и синтетическую маркировку demo. Реальные ASF IPC, Steam, бот и торговые действия не используются.
+
 ## Верхняя панель Web Dashboard — 2026-12-06
 
 ```powershell

@@ -215,6 +215,50 @@ def test_steam_account_page_has_explicit_read_only_inventory_action():
     assert "Связь SteamID64 с ASF профилем не подтверждена" in _HTML
 
 
+def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            browser_errors = []
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.route("**/api/steam/asf-identity-check", lambda route: (
+                requests.append(route.request.post_data_json)
+                or route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "состояние": "демо",
+                        "подключено": False,
+                        "совпадает": None,
+                    }, ensure_ascii=False),
+                )
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            assert requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            button = page.get_by_role("button", name="Проверить привязку SteamID64")
+            expect(button).to_be_enabled()
+            assert requests == []
+            button.click()
+            expect(page.locator("#статус-привязки-steam-asf")).to_contain_text(
+                "Демо режим: реальная привязка не проверялась."
+            )
+            assert requests == [{"профиль": "demo-primary"}], browser_errors
+            assert "76561198000000001" not in page.locator("#статус-привязки-steam-asf").inner_text()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
