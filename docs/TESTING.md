@@ -893,4 +893,6 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py -k steam_asf_status
 
 Результат: соответственно **3 passed**, **1 passed**, **1 passed**, **1 passed**. Browser test подтвердил ручной запрос и безопасный вывод текста, похожего на HTML. Использованы fake provider и синтетический demo; реальный ASF IPC не вызывался.
 
+После слияния PR #399 Windows demo собрана через `scripts/build_windows_app.ps1`, smoke-check сборки завершился кодом 0, затем приложение установлено через `scripts/install_windows_app.ps1`. Проверен установленный EXE командой `Start-Process -FilePath $app -ArgumentList '--smoke-check' -WindowStyle Hidden -Wait -PassThru` (код 0), SHA256 записан в `docs/CURRENT_STATE.md`. Визуальный Chromium-check синтетического demo сохранил скриншот в `%LOCALAPPDATA%\Temp\steam-cart-asf-status-demo.png`.
+
 \r\n
