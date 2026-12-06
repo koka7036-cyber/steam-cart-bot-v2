@@ -14,6 +14,14 @@
 
 # ДОРОЖНАЯ КАРТА РАЗРАБОТКИ — Steam Cart Bot v2
 
+## 2026-12-07 — ASF read-only IPC для нескольких экземпляров
+
+- [x] Выделить независимый `AsfReadOnlyClient` на endpoint с изолированным in-memory паролем; дать только status, Inventory и identity-read методы.
+- [x] Сохранить старые функции `steam_asf.py` совместимыми и добавить новый модуль в манифест `update_bot.ps1`.
+- [x] Проверить fake-транспорт и регрессию: ASF **52 passed**, updater+ASF **68 passed**, весь набор **2891 passed, 3 skipped**.
+- [ ] Добавить защищённую конфигурацию/выбор нескольких IPC-профилей в Dashboard; не хранить пароли в обычном JSON.
+- [ ] Не считать появление клиентского SDK подтверждением совместимости установленного набора ASF-плагинов или live-торговой готовности.
+
 ## 2026-12-07 — установка сводки заказов в Windows demo
 
 - [x] Слить PR #431 в `main`; PR и post-merge CI для Python 3.11/3.12, CodeQL, Dependency Review, Chromium, Windows build, PowerShell и Playerok SDK smoke завершились успешно.
