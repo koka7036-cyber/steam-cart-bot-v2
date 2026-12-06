@@ -168,6 +168,44 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/steam/asf-status", lambda route: (
+                requests.append(route.request.post_data_json)
+                or route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "сообщение_asf": "DemoPrimary: <img src=x onerror=alert(1)>",
+                        "связь_steamid64": "не подтверждена",
+                    }, ensure_ascii=False),
+                )
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            assert requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.locator("#загрузить-профили-steam").click()
+            page.locator("#проверить-статус-asf").click()
+            expect(page.locator("#статус-asf")).to_contain_text(
+                "DemoPrimary: <img src=x onerror=alert(1)>"
+            )
+            assert requests == [{"профиль": "demo-primary"}]
+            assert page.locator("#статус-asf img").count() == 0
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_account_page_has_explicit_read_only_inventory_action():
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML
     assert "Связь SteamID64 с ASF профилем не подтверждена" in _HTML
