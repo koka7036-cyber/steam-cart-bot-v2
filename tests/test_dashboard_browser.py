@@ -421,7 +421,8 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
 
 def test_steam_account_page_has_explicit_read_only_inventory_action():
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML
-    assert "Связь SteamID64 с ASF профилем не подтверждена" in _HTML
+    assert "Снимок не меняет общий склад" in _HTML
+    assert "Результат ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
 def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
@@ -453,7 +454,7 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
-            button = page.get_by_role("button", name="Проверить привязку SteamID64")
+            button = page.get_by_role("button", name="Проверить SteamID64")
             expect(button).to_be_enabled()
             assert requests == []
             button.click()
@@ -495,7 +496,7 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
             expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
             assert inventory_requests == []
-            page.get_by_role("button", name="Получить read-only снимок ASF Inventory").click()
+            page.get_by_role("button", name="Снимок инвентаря (только чтение)").click()
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             assert len(inventory_requests) == 1
@@ -581,7 +582,67 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
         thread.join(timeout=2)
 
 
-def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_path):
+def test_demo_steam_account_search_filters_configured_profiles():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
+
+            search = page.get_by_role("searchbox", name="Поиск профилей Steam")
+            search.fill("DEMO-STEAM-002")
+
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-002")
+            expect(page.locator("#строки-профилей-steam tr:visible")).not_to_contain_text("DEMO-STEAM-001")
+            expect(page.locator("#статус-профилей-steam")).to_contain_text("Найдено: 1 из 2")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_account_table_distinguishes_unavailable_fields_from_empty_values(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+
+            header = page.locator(".профили-таблица thead")
+            expect(header).to_contain_text("SteamID64")
+            expect(header).to_contain_text("Фарм и уровень")
+            expect(header).to_contain_text("Группа и роль")
+            expect(header).to_contain_text("Инвентарь")
+            expect(page.locator("#строки-профилей-steam tr:first-child")).to_contain_text(
+                "Группа и роль не заданы"
+            )
+            expect(page.locator(".пояснение-неполных-данных")).to_contain_text(
+                "прочерк не означают нулевой остаток"
+            )
+            page.screenshot(path=str(tmp_path / "steam-profiles-desktop.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.screenshot(path=str(tmp_path / "steam-profiles-mobile.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -589,14 +650,17 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             expect(page.locator("#заголовок-страницы")).to_have_text("Обзор магазина")
+            expect(page.locator("#период-обзора")).to_have_value("7d")
+            expect(page.locator("#метка-синтетических-данных")).to_be_visible()
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
             expect(page.locator("#обзор-очередь")).to_have_text("1")
             expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
-            expect(page.locator("#период-обзора")).to_have_value("all")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
@@ -608,17 +672,13 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
                 "Учитываются только заказы SQLite ядра"
             )
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
-            expect(page.locator("#обзор-динамика")).to_contain_text(
-                "Выберите период, чтобы увидеть финансовую динамику по дням."
-            )
-            requests = []
-            page.on("request", lambda request: requests.append(request.url))
-            page.locator("#период-обзора").select_option("7d")
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
+            expect(page.locator("#метка-синтетических-данных")).to_contain_text("синтетические")
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-период-статус")).to_have_text(
                 "Период: последние 7 дней."
             )
-            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(1)
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
             assert any("/api/finance?period=7d" in url for url in requests)
             page.screenshot(path=str(tmp_path / "dashboard-home-overview.png"), full_page=True)
