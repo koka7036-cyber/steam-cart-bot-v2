@@ -1,0 +1,203 @@
+"""Нативное окно Steam Cart Manager поверх WebView2 и существующего Dashboard."""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import importlib
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import sys
+import threading
+from typing import Any
+
+from dashboard_demo import создать_демо_сервер
+from dashboard_local import создать_локальный_сервер
+
+
+_РАЗМЕР_ПО_УМОЛЧАНИЮ = (1440, 900)
+_МИНИМАЛЬНЫЙ_РАЗМЕР = (960, 640)
+_МАКСИМАЛЬНЫЙ_РАЗМЕР = (3840, 2160)
+_ТАЙМАУТ_СЕРВЕРА = 0.25
+
+
+def _путь_данных_приложения() -> Path:
+    корень = os.environ.get("LOCALAPPDATA")
+    if корень:
+        return Path(корень) / "SteamCartManager"
+    return Path.home() / "AppData" / "Local" / "SteamCartManager"
+
+
+def _путь_ресурса(имя: str) -> Path:
+    каталог = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return каталог / имя
+
+
+def _размер_допустим(ширина: Any, высота: Any) -> bool:
+    return (
+        type(ширина) is int
+        and type(высота) is int
+        and _МИНИМАЛЬНЫЙ_РАЗМЕР[0] <= ширина <= _МАКСИМАЛЬНЫЙ_РАЗМЕР[0]
+        and _МИНИМАЛЬНЫЙ_РАЗМЕР[1] <= высота <= _МАКСИМАЛЬНЫЙ_РАЗМЕР[1]
+    )
+
+
+def _прочитать_размер_окна(путь: Path) -> tuple[int, int]:
+    try:
+        состояние = json.loads(путь.read_text(encoding="utf-8"))
+        ширина = состояние.get("width")
+        высота = состояние.get("height")
+        if _размер_допустим(ширина, высота):
+            return ширина, высота
+    except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+        pass
+    return _РАЗМЕР_ПО_УМОЛЧАНИЮ
+
+
+def _сохранить_размер_окна(путь: Path, ширина: int, высота: int) -> None:
+    if not _размер_допустим(ширина, высота):
+        return
+    временный_путь = путь.with_suffix(путь.suffix + ".tmp")
+    try:
+        путь.parent.mkdir(parents=True, exist_ok=True)
+        временный_путь.write_text(
+            json.dumps({"width": ширина, "height": высота}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(временный_путь, путь)
+    except OSError:
+        try:
+            временный_путь.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _настроить_журнал(каталог: Path) -> logging.Logger:
+    журнал = logging.getLogger("steam_cart_manager.desktop")
+    if журнал.handlers:
+        return журнал
+    папка_журнала = каталог / "logs"
+    папка_журнала.mkdir(parents=True, exist_ok=True)
+    обработчик = RotatingFileHandler(
+        папка_журнала / "desktop.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+    )
+    обработчик.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    журнал.addHandler(обработчик)
+    журнал.setLevel(logging.INFO)
+    журнал.propagate = False
+    return журнал
+
+
+def _показать_ошибку(сообщение: str) -> None:
+    if os.name == "nt":
+        ctypes.windll.user32.MessageBoxW(None, сообщение, "Steam Cart Manager", 0x10)
+    else:
+        print(сообщение, file=sys.stderr)
+
+
+def _создать_аргументы() -> argparse.ArgumentParser:
+    разборщик = argparse.ArgumentParser(description="Steam Cart Manager для Windows")
+    разборщик.add_argument("--local", action="store_true", help="открыть локальные данные только для чтения")
+    разборщик.add_argument("--data-dir", default=r"C:\CardBot", help="каталог разрешённых данных магазина")
+    разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
+    return разборщик
+
+
+def main(argv: list[str] | None = None) -> int:
+    аргументы = _создать_аргументы().parse_args(argv)
+    сервер = None
+    поток_сервера = None
+    остановка = None
+    журнал = None
+    try:
+        webview = importlib.import_module("webview")
+        if аргументы.smoke_check:
+            importlib.import_module("webview.platforms.edgechromium")
+            return 0
+
+        каталог_приложения = _путь_данных_приложения()
+        каталог_приложения.mkdir(parents=True, exist_ok=True)
+        журнал = _настроить_журнал(каталог_приложения)
+        путь_окна = каталог_приложения / "window.json"
+        ширина, высота = _прочитать_размер_окна(путь_окна)
+
+        if аргументы.local:
+            сервер, токен = создать_локальный_сервер(Path(аргументы.data_dir), порт=0)
+            заголовок = "Steam Cart Manager — только чтение"
+        else:
+            сервер = создать_демо_сервер(порт=0)
+            токен = None
+            заголовок = "Steam Cart Manager — демо"
+
+        путь_иконки = _путь_ресурса("assets/steam_cart_manager.ico")
+        адрес = f"http://127.0.0.1:{сервер.server_port}/"
+        окно = webview.create_window(
+            заголовок,
+            адрес,
+            width=ширина,
+            height=высота,
+            min_size=_МИНИМАЛЬНЫЙ_РАЗМЕР,
+            resizable=True,
+            text_select=True,
+            confirm_close=False,
+        )
+        размер_окна = [ширина, высота]
+        окно.events.resized += lambda новая_ширина, новая_высота: размер_окна.__setitem__(
+            slice(None), [новая_ширина, новая_высота]
+        )
+        окно.events.closed += lambda: _сохранить_размер_окна(
+            путь_окна, размер_окна[0], размер_окна[1]
+        )
+
+        if токен is not None:
+            заполнение_токена = (
+                "(() => { const input = document.querySelector('#токен'); "
+                "const form = document.querySelector('#форма'); "
+                f"if (input && form) {{ input.value = {json.dumps(токен)}; form.requestSubmit(); }} }})()"
+            )
+            окно.events.loaded += lambda: окно.evaluate_js(заполнение_токена)
+
+        остановка = threading.Event()
+        сервер.timeout = _ТАЙМАУТ_СЕРВЕРА
+
+        def обслуживать_сервер() -> None:
+            while not остановка.is_set():
+                сервер.handle_request()
+
+        поток_сервера = threading.Thread(
+            target=обслуживать_сервер, name="SteamCartManager-Dashboard", daemon=True
+        )
+        поток_сервера.start()
+        журнал.info("Запуск локального окна режима %s", "только чтение" if токен else "демо")
+        webview.start(
+            gui="edgechromium",
+            private_mode=False,
+            storage_path=str(каталог_приложения / "webview"),
+            icon=str(путь_иконки),
+        )
+        return 0
+    except Exception as exc:
+        try:
+            if журнал is not None:
+                журнал.exception("Не удалось запустить Windows-приложение")
+        except Exception:
+            pass
+        _показать_ошибку(
+            "Steam Cart Manager не удалось запустить. "
+            "Проверьте журнал в %LOCALAPPDATA%\\SteamCartManager\\logs\\desktop.log "
+            f"(тип ошибки: {type(exc).__name__})."
+        )
+        return 1
+    finally:
+        if остановка is not None:
+            остановка.set()
+        if поток_сервера is not None:
+            поток_сервера.join(timeout=3)
+        if сервер is not None:
+            сервер.server_close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
