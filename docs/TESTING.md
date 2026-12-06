@@ -6,6 +6,14 @@ py -3.12 -m pytest -q tests/test_dashboard_orders.py::test_dashboard_maps_funpay
 
 Проверяется, что известный `manual_review_reason` показывается в состоянии проверки, но не остаётся текущей причиной после перевода того же заказа в `completed`. Тест использует только временный синтетический ledger. Профиль `tests/test_dashboard_orders.py` — **12 passed**; полная регрессия после исправления — **2764 passed, 3 skipped**. Запуск не изменяет реальные журналы, бот, ASF и внешние сервисы.
 
+## Обзор магазина Dashboard — 2026-12-06
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py tests/test_dashboard_demo.py tests/test_web_dashboard_status.py tests/test_dashboard_local.py
+```
+
+Результат текущей реализации главной страницы: **97 passed**. Дополнительно `tests/test_desktop_app.py`: **5 passed**; Windows-сборка и EXE `--smoke-check` прошли. Chromium проверяет подтверждённые demo показатели, очередь ручной проверки, склад, последние заказы, desktop/mobile ширины, ошибки загрузки финансов и отсутствие вымышленной динамики. Установленный ярлык проверен на точный путь EXE и пустую строку аргументов; приложение после проверки закрыто. Остальные тесты проверяют demo/API/local snapshots. Для этого изменения пока нет результата CI.
+
 ## Браузерная проверка Web Dashboard
 
 GitHub Actions запускает отдельную Chromium-проверку только на изолированном демо-сервере. Тест авторизуется демонстрационным токеном, загружает синтетические заказы, каталог, склад и финансы, проверяет Desktop/Mobile ширины и отсутствие ошибок JavaScript, разделы FunPay/Playerok/Steam из единого статуса и график прибыли по площадкам. Fixture-проверки охватывают отсутствующее состояние и сводки, безопасный вывод текста, положительные/нулевые/отрицательные значения прибыли, предел в 10 площадок, пустые данные и переполнение числового диапазона. Затем сохраняются полноразмерные снимки `dashboard-desktop.png` и `dashboard-mobile.png` в artifact `dashboard-screenshots` на 14 дней. Рабочие данные, бот, ASF и внешние API не используются.
@@ -852,3 +860,14 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 `py -3.12 -m pytest -q tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py` проверяет запрет восстановления без точного boolean-подтверждения остановки старого процесса, порядок `sending → unknown` до восстановления claims, сортировку пространств, повторный безопасный вызов и fake-магазин после падения транспорта. Профиль — **51 passed**; полная Python 3.12 регрессия — **2796 passed, 3 skipped**. `py_compile`, pyflakes и `git diff --check` прошли. Внешние адаптеры, бот, ASF и реальные операции не используются.
 
 Запуск Recovery Manager из `bot.py` проверяется командой `py -3.12 -m pytest -q tests/test_trading_recovery_startup.py tests/test_telegram_update_handoff.py tests/test_playerok_inbox_worker.py tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py`. Fake профиль подтверждает пропуск при отсутствующей базе, восстановление только `Playerok`, безопасный отказ при ошибке и порядок: singleton/deployment guards → recovery → фоновые workers. Сам bot polling не вызывается. Профиль — **108 passed**; deploy manifest — **20 passed**; полная регрессия — **2800 passed, 3 skipped**.
+## Read-only список Steam-профилей в Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py -k steam_accounts
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_reads_only_validated_steam_profiles
+py -3.12 -m pytest -q tests/test_dashboard_browser.py -k demo_steam_account_page
+```
+
+Тесты проверяют Bearer-доступ, отсутствие вызова источника при отказе авторизации, allowlist без паролей и других секретов, отказ от query-параметров, безопасную ошибку провайдера, различие отсутствующей и повреждённой локальной конфигурации, неизменность файла, синтетические demo-профили, безопасный текстовый рендер и адаптацию к ширине 390 px. Они не запускают ASF, Steam-сессию или торговые операции.
+
+\n

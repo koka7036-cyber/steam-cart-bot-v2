@@ -1,5 +1,8 @@
 # 2026-12-06
 
+- Главная страница Dashboard теперь показывает проверяемые показатели магазина, статусы сервисов, предупреждения и последние доступные заказы; данные берутся из существующих read-only API. История не имитируется.
+- Связанные браузерные и локальные demo/API тесты: **97 passed**, desktop launcher — **5 passed**; Windows EXE собран, установлен, прошёл smoke-check, хеш сборки записан в `docs/CURRENT_STATE.md`. Ярлык запуска очищается от прежних Python-аргументов. Скриншоты desktop/mobile сохранены в `%TEMP%`. GitHub Actions для этой итерации ожидается после push.
+
 - Добавлена нативная Windows-оболочка демо Dashboard на pywebview/WebView2, повторяемая PyInstaller-сборка и пользовательская установка с резервом предыдущей версии и ярлыка.
 - Окно сохраняет размер и локальные настройки, пишет ограниченный диагностический журнал и закрывает собственный loopback сервер при выходе. Торговые действия, бот и ASF не запускаются.
 - Windows CI собирает приложение и запускает smoke-check; desktop-зависимости добавлены в `pip-audit`.
@@ -1067,3 +1070,8 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-06 — запускать Recovery Manager под startup guards
 
 `bot.py` теперь восстанавливает существующую SQLite-базу после telegram singleton/deployment guards и до запуска фоновых workers. Список ограничен текущей runtime-очередью `Playerok`; если база отсутствует, новая не создаётся. Ошибка восстановления блокирует workers и логирует только тип ошибки. `update_bot.ps1` включает новый модуль в deployment manifest. Fake-профиль — **108 passed**, deployment manifest — **20 passed**, полный набор — **2800 passed, 3 skipped**. В PR #386 прошли Python 3.11/3.12, Dashboard browser, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review; слияние в `main` ожидается. Бот, ASF, внешние API и торговые операции не запускались. Откат — revert PR #386; standalone Recovery Manager оставить.
+## 2026-12-06 — read-only список профилей Steam в Dashboard
+
+Добавлены bearer-защищённый `/api/steam/accounts` и отдельная страница «Профили Steam». Локальный источник проходит через текущий валидатор `steam_accounts.json`; demo показывает только синтетические записи. Отдаются только имя, отображаемое имя, SteamID64 и имя ASF-профиля (до 100 записей). Повреждённая конфигурация не маскируется под пустой список; интерфейс не утверждает, что Steam/ASF подключены. Связанные API/local/demo/browser тесты — **96 passed**; `py_compile` и `git diff --check` прошли. CI для кода `59d2992` прошёл по Python 3.11/3.12, Chromium, Windows build, CodeQL, PowerShell, Dependency Review и Playerok SDK smoke в Draft PR #395. Windows demo пересобран, smoke-check пройден, установленный файл совпадает с артефактом по SHA256; предыдущая сборка сохранена для отката. Бот, ASF, Steam и торговые операции не запускались. Откат — восстановить сохранённую установщиком предыдущую папку приложения; откат кода — убрать provider/endpoint, страницу, тесты и связанные записи из `CURRENT_STATE.md`, `ROADMAP.md`, `TESTING.md` и этой записи.
+
+\n

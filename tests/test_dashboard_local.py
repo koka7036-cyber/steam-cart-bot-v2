@@ -105,6 +105,66 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance
 
 
+def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
+    import urllib.error
+
+    from steam_accounts import загрузить_аккаунты
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="steam-profile-read-only-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def get_accounts():
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/accounts", headers=headers,
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        missing = get_accounts()
+        assert missing["состояние"] == "файл не найден"
+
+        path = tmp_path / "steam_accounts.json"
+        path.write_text(json.dumps({
+            "active": "main",
+            "accounts": {"main": {
+                "display_name": "Основной",
+                "steam_id": "76561198000000001",
+                "asf_bot": "primary-asf",
+                "password": "never expose",
+            }},
+        }), encoding="utf-8")
+        original = hashlib.sha256(path.read_bytes()).digest()
+        configured = get_accounts()
+        assert configured["состояние"] == "настроено"
+        assert configured["связь"] == "не проверена"
+        assert configured["аккаунты"] == [{
+            "имя": "main", "отображаемое_имя": "Основной",
+            "steam_id": "76561198000000001", "asf_bot": "primary-asf",
+        }]
+        assert "never expose" not in json.dumps(configured)
+        assert hashlib.sha256(path.read_bytes()).digest() == original
+
+        path.write_text("{broken", encoding="utf-8")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/accounts", headers=headers,
+        )
+        try:
+            urllib.request.urlopen(request, timeout=2)
+            raise AssertionError("Повреждённая конфигурация должна возвращать 503")
+        except urllib.error.HTTPError as error:
+            assert error.code == 503
+            assert b"steam_accounts.json" not in error.read()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path):
     funpay_path = tmp_path / "funpay_orders.json"
     playerok_path = tmp_path / "playerok_orders.json"

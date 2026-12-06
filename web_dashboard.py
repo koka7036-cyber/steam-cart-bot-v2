@@ -32,6 +32,7 @@ _MAX_SUPPLIER_COMPARISON_CHARS = 3500
 _MAX_ORDERS_PER_RESPONSE = 100
 _MAX_INVENTORY_PRODUCTS_PER_RESPONSE = 100
 _MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
+_MAX_STEAM_ACCOUNTS_PER_RESPONSE = 100
 _MARKET_ROW_FIELDS = {
     "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
     "минимальная_цена", "валюта_рынка", "предложений", "доступно",
@@ -74,6 +75,49 @@ def _только_текст(value: str) -> str:
     parser.feed(value)
     parser.close()
     return "".join(parser.parts)
+
+
+def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, Any]:
+    if config is None:
+        return {
+            "состояние": "файл не найден",
+            "режим": mode,
+            "связь": "не проверена",
+            "аккаунты": [],
+        }
+    if not isinstance(config, dict):
+        raise ValueError("Источник профилей вернул неподдерживаемый тип")
+    accounts = config.get("accounts")
+    if not isinstance(accounts, dict) or len(accounts) > _MAX_STEAM_ACCOUNTS_PER_RESPONSE:
+        raise ValueError("Источник профилей вернул недопустимое количество записей")
+
+    result: list[dict[str, str]] = []
+    for name, account in accounts.items():
+        if not isinstance(name, str) or not isinstance(account, dict):
+            raise ValueError("Источник профилей вернул некорректную запись")
+        values = {
+            "имя": name,
+            "отображаемое_имя": account.get("display_name"),
+            "steam_id": account.get("steam_id"),
+            "asf_bot": account.get("asf_bot"),
+        }
+        for field_name, value in values.items():
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or len(value) > 80
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            ):
+                raise ValueError(f"Источник профилей вернул некорректное поле {field_name}")
+            values[field_name] = value.strip()
+        result.append(values)
+
+    return {
+        "состояние": "настроено" if result else "допустимые профили не найдены",
+        "режим": mode,
+        "связь": "не проверена",
+        "аккаунты": result,
+    }
 
 
 _HTML = """<!doctype html>
@@ -274,8 +318,32 @@ _HTML = """<!doctype html>
     .рабочая-область form { margin-top:16px; }
     #сводка { min-width:0; }
     .страница { min-width:0; }
-    .страница > h2 { margin:22px 0 14px; padding-bottom:12px; border-bottom:1px solid var(--граница); font-size:1.22rem; }
+    .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
+    .обзор-пояснение { margin:0 0 18px; color:var(--текст-вторичный); }
+    .обзор-метрики { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:16px 0; }
+    .обзор-метрика { display:flex; flex-direction:column; gap:9px; min-width:0; padding:17px 18px; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:12px; background:var(--фон-карточки); box-shadow:0 8px 24px rgb(0 0 0 / 8%); }
+    .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; }
+    .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.25rem,2vw,1.8rem); line-height:1.2; }
+    .обзор-метрика small { color:var(--текст-вторичный); font-size:.76rem; }
+    .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+    .обзор-блок { min-width:0; margin:0; padding:17px; }
+    .обзор-заголовок { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+    .обзор-заголовок h3 { margin:0; font-size:1rem; }
+    .обзор-заголовок > span,.обзор-заголовок > a { color:var(--текст-вторичный); font-size:.78rem; }
+    .обзор-не-live { margin:0 0 12px; color:var(--текст-вторичный); font-size:.82rem; }
+    .обзор-сервисы { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .обзор-сервис { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); }
+    .обзор-сервис span { overflow-wrap:anywhere; }
+    .обзор-сервис strong { flex:0 0 auto; }
+    .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
+    .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
+    .обзор-заказы { grid-column:1 / -1; }
+    .обзор-заказы .таблица-прокрутка { max-height:250px; }
+    .обзор-заказы table { min-width:520px; }
+    .обзор-быстрые-ссылки { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
+    .обзор-быстрые-ссылки a { display:inline-flex; align-items:center; min-height:36px; padding:7px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font-size:.84rem; text-decoration:none; }
+    .обзор-быстрые-ссылки a:hover { border-color:var(--акцент); }
     form, .card { box-shadow:0 8px 24px rgb(0 0 0 / 8%); }
     button { background:var(--акцент); }
     h1,h2,h3 { color:inherit; }
@@ -291,6 +359,9 @@ _HTML = """<!doctype html>
     }
     body[data-sidebar="collapsed"] nav .бренд { justify-content:center; padding-inline:0; }
     body[data-sidebar="collapsed"] nav a { justify-content:center; padding-inline:4px; font-size:0; }
+    @media (max-width: 1150px) {
+      .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
     @media (max-width: 760px) {
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
       nav[aria-label="Основная навигация"], body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] {
@@ -309,6 +380,10 @@ _HTML = """<!doctype html>
       .рабочая-область { padding:18px 14px 32px; }
       .кнопки-панели button { font-size:0; }
       .кнопки-панели button span { font-size:.8rem; }
+      .обзор-сетка { grid-template-columns:minmax(0,1fr); }
+      .обзор-заказы { grid-column:auto; }
+      .обзор-сервисы { grid-template-columns:minmax(0,1fr); }
+      .обзор-заголовок { align-items:flex-start; }
     }
   </style>
 </head>
@@ -329,6 +404,7 @@ _HTML = """<!doctype html>
     </section>
     <section class="группа" aria-label="Steam и ASF"><p class="группа-заголовок">Steam и ASF</p>
       <a href="#раздел-steam"><span aria-hidden="true">S</span><span class="название-ссылки">Steam</span></a>
+      <a href="#раздел-steam-аккаунты"><span aria-hidden="true">◎</span><span class="название-ссылки">Профили Steam</span></a>
     </section>
     <section class="группа" aria-label="Финансы и модули"><p class="группа-заголовок">Финансы и модули</p>
       <a href="#раздел-цены"><span aria-hidden="true">₽</span><span class="название-ссылки">Цены</span></a>
@@ -345,7 +421,7 @@ _HTML = """<!doctype html>
   <div class="оболочка">
   <header class="верхняя-панель"><strong>Управление магазином</strong><div class="кнопки-панели"><span id="режим-режима" class="статус-режима">Локально · только чтение</span><button id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button><button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button></div></header>
   <main class="рабочая-область">
-  <h1>Состояние магазина</h1>
+  <h1 id="заголовок-страницы">Обзор магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
   <form id="форма">
@@ -356,8 +432,41 @@ _HTML = """<!doctype html>
   <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
-      <h2>Главная</h2>
-      <div class="card"><p><strong>Локальная панель управления</strong></p><p>Используйте разделы слева для просмотра заказов, каталога, склада и состояния подключённых площадок.</p><p>Доступны только чтение и безопасный предпросмотр. Торговые операции и автовыдача отключены.</p></div>
+      <h2>Обзор магазина</h2>
+      <p class="обзор-пояснение">Сводка основана на подтверждённых локальных снимках. Сеть и торговые действия не запускаются.</p>
+      <div class="обзор-метрики" aria-label="Основные показатели магазина">
+        <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
+        <article class="обзор-метрика"><span>Чистая прибыль</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
+        <article class="обзор-метрика"><span>Очередь Playerok · ручная проверка</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
+        <article class="обзор-метрика"><span>Свободно на складе ядра</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
+      </div>
+      <div class="обзор-сетка">
+        <section class="card обзор-блок">
+          <div class="обзор-заголовок"><h3>Состояние сервисов</h3><span id="обзор-снимок">Ожидает загрузки</span></div>
+          <p class="обзор-не-live">Последний локальный снимок; доступность площадок в сети отдельно не проверялась.</p>
+          <div id="обзор-площадки" class="обзор-сервисы"></div>
+        </section>
+        <section class="card обзор-блок">
+          <div class="обзор-заголовок"><h3>Требуют внимания</h3><a href="#раздел-система">Открыть систему</a></div>
+          <ul id="обзор-предупреждения" class="обзор-предупреждения"><li>Состояние не загружено.</li></ul>
+        </section>
+        <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
+          <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
+          <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
+          <div class="таблица-прокрутка"><table>
+            <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
+            <tbody id="обзор-заказы-строки"></tbody>
+          </table></div>
+        </section>
+        <section class="card обзор-блок">
+          <div class="обзор-заголовок"><h3>Динамика</h3><a href="#раздел-финансы" aria-label="Динамика: открыть финансы">Финансы</a></div>
+          <p id="обзор-динамика" class="обзор-не-live">Временная история недоступна; график не строится.</p>
+        </section>
+      </div>
+      <div class="обзор-быстрые-ссылки" aria-label="Быстрый переход">
+        <a href="#раздел-заказы" aria-label="Быстрый переход: Заказы">Заказы</a><a href="#раздел-каталог" aria-label="Быстрый переход: Каталог">Каталог</a>
+        <a href="#раздел-склад" aria-label="Быстрый переход: Склад">Склад</a><a href="#раздел-steam-аккаунты" aria-label="Быстрый переход: Профили Steam">Профили Steam</a>
+      </div>
     </section>
     <section class="страница" data-page="раздел-система" hidden>
     <h2 id="раздел-система">Система</h2>
@@ -398,6 +507,21 @@ _HTML = """<!doctype html>
       <p id="сводка-steam">Доступные Steam-сеты: не подтверждено.</p>
       <p id="подробности-steam"></p>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-steam-аккаунты" hidden>
+      <h2 id="раздел-steam-аккаунты">Профили Steam</h2>
+      <div class="card">
+        <p>Показаны только профили из локальной конфигурации. Steam и ASF не запускаются.</p>
+        <p id="связь-профилей-steam">Связь со Steam и ASF не проверена.</p>
+        <button id="загрузить-профили-steam" type="button">Загрузить профили</button>
+        <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
+        <div class="таблица-прокрутка">
+          <table>
+            <thead><tr><th>Название</th><th>SteamID64</th><th>Профиль ASF</th><th>Состояние проверки</th></tr></thead>
+            <tbody id="строки-профилей-steam"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
@@ -649,6 +773,9 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
+  const pageHeading = page.querySelector('h2');
+  document.querySelector('#заголовок-страницы').textContent = pageHeading?.textContent.trim()
+    || 'Обзор магазина';
   const link = navigationLinks.find((candidate) => {
     if (page.dataset.page === 'главная') return candidate.getAttribute('href') === '#сводка';
     return candidate.getAttribute('href') === `#${page.dataset.page}`;
@@ -720,6 +847,9 @@ const marketBody = document.querySelector('#строки-рынка');
 const pricingButton = document.querySelector('#рассчитать-цену');
 const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
+const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
+const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
+const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
@@ -737,6 +867,172 @@ const renderPlatformStatus = (targetId, component, facts) => {
   details.textContent = component?.подробности || '';
   summaryLine.textContent = facts;
 };
+const overviewFinance = document.querySelector('#обзор-выручка');
+const overviewProfit = document.querySelector('#обзор-прибыль');
+const overviewQueue = document.querySelector('#обзор-очередь');
+const overviewWarehouse = document.querySelector('#обзор-склад-доступно');
+const overviewServices = document.querySelector('#обзор-площадки');
+const overviewWarnings = document.querySelector('#обзор-предупреждения');
+const overviewOrders = document.querySelector('#обзор-заказы-строки');
+const overviewOrdersStatus = document.querySelector('#обзор-заказы-статус');
+const overviewFinanceDetails = document.querySelector('#обзор-выручка-детали');
+const overviewProfitDetails = document.querySelector('#обзор-прибыль-детали');
+const overviewQueueDetails = document.querySelector('#обзор-очередь-детали');
+const overviewWarehouseDetails = document.querySelector('#обзор-склад-детали');
+const overviewSnapshot = document.querySelector('#обзор-снимок');
+const обзорСтатусов = {
+  ок: ['ok', 'Есть в снимке'],
+  предупреждение: ['предупреждение', 'Предупреждение'],
+  ошибка: ['ошибка', 'Ошибка'],
+  неизвестно: ['неизвестно', 'Не проверено'],
+};
+const получитьJsonТолькоЧтение = async (path, token) => {
+  try {
+    const response = await fetch(path, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+};
+function renderOverviewServices(snapshot) {
+  overviewServices.replaceChildren();
+  const components = Array.isArray(snapshot.компоненты) ? snapshot.компоненты : [];
+  const selected = components.filter(component =>
+    component && typeof component.имя === 'string' &&
+    /^(FunPay|Playerok|Steam|API поставщика)/.test(component.имя)
+  );
+  if (selected.length === 0) {
+    const empty = document.createElement('p');
+    empty.textContent = 'Состояния сервисов не подтверждены.';
+    overviewServices.append(empty);
+    return;
+  }
+  for (const component of selected.slice(0, 8)) {
+    const tile = document.createElement('div');
+    tile.className = 'обзор-сервис';
+    const name = document.createElement('span');
+    const state = document.createElement('strong');
+    const [className, label] = обзорСтатусов[component.состояние] || обзорСтатусов.неизвестно;
+    name.textContent = component.имя;
+    state.textContent = label;
+    state.className = className;
+    tile.title = 'Последний локальный снимок; сетевое соединение не проверялось.';
+    tile.append(name, state);
+    overviewServices.append(tile);
+  }
+  if (selected.length > 8) {
+    const more = document.createElement('p');
+    more.textContent = `Других компонентов в снимке: ${selected.length - 8}.`;
+    overviewServices.append(more);
+  }
+}
+function renderOverviewWarnings(snapshot, finance, ordersAvailable) {
+  overviewWarnings.replaceChildren();
+  const warnings = [];
+  if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
+    warnings.push(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
+  }
+  const queue = snapshot.сводка_очереди;
+  if (queue && Number.isInteger(queue.ручная_проверка) && queue.ручная_проверка > 0) {
+    warnings.push(`В очереди Playerok ручная проверка: ${queue.ручная_проверка}.`);
+  }
+  if (Array.isArray(snapshot.компоненты)) {
+    for (const component of snapshot.компоненты) {
+      if (component?.состояние === 'ошибка' && typeof component.имя === 'string') {
+        warnings.push(`${component.имя}: ошибка в локальном снимке.`);
+      }
+    }
+  }
+  if (finance === null) warnings.push('Финансовая сводка временно недоступна.');
+  else if (finance.статус === 'нужна_проверка') warnings.push('Финансовые итоги требуют сверки.');
+  if (!ordersAvailable) warnings.push('Снимки заказов временно недоступны.');
+  if (warnings.length === 0) warnings.push('Критических проблем в доступном локальном снимке нет.');
+  for (const warning of warnings.slice(0, 8)) {
+    const item = document.createElement('li');
+    item.textContent = warning;
+    overviewWarnings.append(item);
+  }
+}
+function renderOverviewOrders(data) {
+  overviewOrders.replaceChildren();
+  const orders = Array.isArray(data?.заказы) ? data.заказы : [];
+  for (const order of orders.slice(0, 5)) {
+    if (!order || typeof order.площадка !== 'string' || typeof order.заказ_id !== 'string') continue;
+    const row = document.createElement('tr');
+    const values = [
+      order.площадка,
+      order.заказ_id,
+      orderStates[order.состояние] || 'Состояние не подтверждено',
+      Number.isInteger(order.количество) ? String(order.количество) : '—',
+    ];
+    for (const value of values) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    overviewOrders.append(row);
+  }
+  overviewOrdersStatus.textContent = orders.length
+    ? `Показано доступных снимков: ${overviewOrders.children.length}. Список ограничен пятью записями.`
+    : 'В доступных локальных снимках заказов нет.';
+  return true;
+}
+async function loadHomeOverview(token, snapshot) {
+  const queue = snapshot.сводка_очереди;
+  overviewQueue.textContent = queue ? renderCount(queue.ручная_проверка) : '—';
+  overviewQueueDetails.textContent = queue
+    ? `На ручной проверке; всего в очереди Playerok: ${renderCount(
+      [queue.готово, queue.отложено, queue.обрабатывается, queue.ручная_проверка].every(Number.isInteger)
+        ? queue.готово + queue.отложено + queue.обрабатывается + queue.ручная_проверка
+        : null
+    )}.`
+    : 'Сводка очереди Playerok не подтверждена.';
+  const warehouse = snapshot.сводка_склада_ядра;
+  overviewWarehouse.textContent = warehouse ? renderCount(warehouse.доступно) : '—';
+  overviewWarehouseDetails.textContent = warehouse
+    ? `Зарезервировано: ${renderCount(warehouse.зарезервировано)} · ручная проверка: ${renderCount(warehouse.ручная_проверка)}.`
+    : 'Свободный остаток склада ядра не подтверждён.';
+  renderOverviewServices(snapshot);
+  overviewSnapshot.textContent = typeof snapshot.обновлено === 'string'
+    ? `Снимок: ${snapshot.обновлено}`
+    : 'Последний локальный снимок';
+
+  const [finance, orderSnapshot] = await Promise.all([
+    получитьJsonТолькоЧтение('/api/finance', token),
+    получитьJsonТолькоЧтение('/api/orders?limit=5', token),
+  ]);
+  if (finance === null) {
+    overviewFinance.textContent = 'Недоступно';
+    overviewProfit.textContent = 'Недоступно';
+    overviewFinanceDetails.textContent = 'Финансовая сводка не получена.';
+    overviewProfitDetails.textContent = 'Попробуйте обновить панель позже.';
+  } else if (finance.статус === 'готово' && typeof finance.валюта === 'string') {
+    overviewFinance.textContent = `${finance.выручка} ${finance.валюта}`;
+    overviewProfit.textContent = `${finance.прибыль} ${finance.валюта}`;
+    overviewFinanceDetails.textContent = `Подтверждённых записей: ${renderCount(finance.заказов)}.`;
+    overviewProfitDetails.textContent = `После себестоимости и комиссий · маржа ${finance.маржа_процентов ?? '—'}%.`;
+  } else if (finance.статус === 'пусто') {
+    overviewFinance.textContent = 'Нет данных';
+    overviewProfit.textContent = 'Нет данных';
+    overviewFinanceDetails.textContent = 'Подтверждённых финансовых записей нет.';
+    overviewProfitDetails.textContent = 'Итог не рассчитывался.';
+  } else {
+    overviewFinance.textContent = 'Нужна сверка';
+    overviewProfit.textContent = 'Нужна сверка';
+    overviewFinanceDetails.textContent = finance?.причина || 'Подтверждённые суммы недоступны.';
+    overviewProfitDetails.textContent = 'Панель не показывает неподтверждённый итог.';
+  }
+  const ordersAvailable = orderSnapshot !== null && Array.isArray(orderSnapshot.заказы);
+  if (ordersAvailable) renderOverviewOrders(orderSnapshot);
+  else {
+    overviewOrders.replaceChildren();
+    overviewOrdersStatus.textContent = 'Снимки заказов временно недоступны.';
+  }
+  renderOverviewWarnings(snapshot, finance, ordersAvailable);
+}
 const inventoryPageSize = 10;
 let inventoryRows = [];
 let inventoryPage = 1;
@@ -1670,6 +1966,7 @@ form.addEventListener('submit', async (event) => {
     navigation.hidden = false;
     activateDashboardPage(pageFromLocation());
     void loadSettings(token);
+    await loadHomeOverview(token, data);
     message.textContent = 'Состояние получено.';
     await loadLogs(token);
     if (demoAutoLoad) {
@@ -1755,6 +2052,58 @@ comparisonButton.addEventListener('click', async () => {
     comparison.textContent = 'Не удалось получить сравнение поставщиков.';
   }
 });
+
+steamAccountsButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  steamAccountsStatus.textContent = 'Загружаю профили…';
+  steamAccountsBody.replaceChildren();
+  try {
+    const response = await fetch('/api/steam/accounts', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamAccountsStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние.'
+        : 'Список профилей временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    if (data.связь !== 'не проверена') {
+      steamAccountsStatus.textContent = 'Ответ профилей не прошёл проверку формата.';
+      return;
+    }
+    const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
+    if (accounts.length === 0) {
+      steamAccountsStatus.textContent = data.состояние === 'файл не найден'
+        ? 'Файл steam_accounts.json не найден.'
+        : 'Настроенных профилей нет.';
+      return;
+    }
+    for (const account of accounts) {
+      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot'].some(
+        (key) => typeof account[key] !== 'string'
+      )) continue;
+      const row = document.createElement('tr');
+      for (const value of [
+        account.отображаемое_имя || account.имя,
+        account.steam_id,
+        account.asf_bot,
+        'Связь не проверена',
+      ]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      steamAccountsBody.append(row);
+    }
+    steamAccountsStatus.textContent = steamAccountsBody.children.length
+      ? `Показано профилей: ${steamAccountsBody.children.length}.`
+      : 'Профили не прошли проверку формата.';
+  } catch {
+    steamAccountsStatus.textContent = 'Не удалось получить профили Steam.';
+  }
+});
 if (demoAutoLoad) form.requestSubmit();
 """
 
@@ -1775,6 +2124,7 @@ def создать_сервер(
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
+    поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -1815,6 +2165,8 @@ def создать_сервер(
         raise ValueError("Источник установленных модулей должен быть вызываемым")
     if поставщик_журналов is not None and not callable(поставщик_журналов):
         raise ValueError("Источник журналов должен быть вызываемым")
+    if поставщик_аккаунтов_steam is not None and not callable(поставщик_аккаунтов_steam):
+        raise ValueError("Источник профилей Steam должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -1885,6 +2237,36 @@ def создать_сервер(
                 return
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path == "/api/steam/accounts":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры списка профилей не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_аккаунтов_steam is None:
+                    self._ответ(
+                        503,
+                        "Профили Steam временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    payload = _снимок_профилей_steam(
+                        поставщик_аккаунтов_steam(), режим_панели,
+                    )
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError("Снимок профилей превышает размер ответа")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Профили Steam временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/logs":
                 if not self._авторизован():
@@ -2714,6 +3096,7 @@ def запустить_если_включена(
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
+    поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -2741,6 +3124,7 @@ def запустить_если_включена(
         поставщик_финансовых_записей=поставщик_финансовых_записей,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
+        поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,
         адрес="127.0.0.1",
         порт=port,
     )
