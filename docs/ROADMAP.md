@@ -1090,7 +1090,7 @@ GitHub Security: Secret Scanning, push protection и Dependabot security updates
 
 Текущий readiness — **NO-GO** по незакрытым доказательным и операционным gate:
 
-- FunPay order-to-lot identity не подтверждён: открытый issue [#133](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/133) фиксирует, что поддерживаемое событие содержит `OrderShortcut`, а кандидат lot ID выводится upstream из описания. Отдельно прочитанная модель полного заказа тоже не предоставляет подтверждённого lot ID; сырой payload и официальная схема endpoint не доступны для проверки. Нельзя связывать оплаченный заказ с товаром по тексту, подкатегории или Trade URL.
+- FunPay order-to-lot identity не подтверждён: повторная проверка upstream HEAD `d813d29a0f2a6ca3476c682945c4070a8aceef50` (2026-12-07) показала, что `setup_event_attributes_handler` по-прежнему выводит candidate из `e.order.description`. Полный parser читает поля `type_data`, но не извлекает seller lot ID; сырой payload и официальная схема endpoint всё ещё недоступны. Локальный delivery-size gate остаётся fail-closed, candidate доступен только read-only preview. Issue [#133](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/133) остаётся BLOCKED. Нельзя связывать оплаченный заказ с товаром по тексту, подкатегории или Trade URL.
 - Известный Steam recipient mismatch остаётся на ручной проверке. Текущие safeguards блокируют выдачу при отсутствующем/несовпадающем recipient, но исторический исход нельзя установить по более позднему heartbeat.
 - Production migration/cutover не готов: preflight читает только явно заданные копии, SQLite core изолировано, а production backup/restore и источник истины для incident ledger не подтверждены.
 
