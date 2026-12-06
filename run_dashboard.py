@@ -3,11 +3,41 @@ from __future__ import annotations
 
 import argparse
 import errno
+import os
+import shutil
+import subprocess
 import webbrowser
 from pathlib import Path
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 from dashboard_local import создать_локальный_сервер
+
+
+def _найти_edge() -> str | None:
+    """Найти установленный Edge без запуска через shell."""
+    if os.name != "nt":
+        return None
+    варианты = [shutil.which("msedge")]
+    for переменная in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        корень = os.environ.get(переменная)
+        if корень:
+            варианты.append(str(Path(корень) / "Microsoft" / "Edge" / "Application" / "msedge.exe"))
+    return next((путь for путь in варианты if путь and Path(путь).is_file()), None)
+
+
+def _открыть_окно_edge(url: str) -> bool:
+    """Открыть Dashboard в отдельном Edge app-окне с гостевым профилем."""
+    edge = _найти_edge()
+    if edge is None:
+        return False
+    try:
+        subprocess.Popen(
+            [edge, f"--app={url}", "--guest", "--no-first-run"],
+            close_fds=True,
+        )
+    except OSError:
+        return False
+    return True
 
 
 def _создать_сервер_с_резервным_портом(создатель, *аргументы, порт: int):
@@ -30,6 +60,7 @@ def main() -> int:
     parser.add_argument("--local", action="store_true", help="подключить явные read-only файлы магазина")
     parser.add_argument("--data-dir", default=r"C:\CardBot", help="каталог локальных данных (по умолчанию C:\\CardBot)")
     parser.add_argument("--port", type=int, default=8765, help="локальный порт панели")
+    parser.add_argument("--app-window", action="store_true", help="открыть Dashboard отдельным окном Edge, если он установлен")
     args = parser.parse_args()
     if args.demo == args.local:
         parser.error("выберите один режим: --demo или --local")
@@ -52,7 +83,14 @@ def main() -> int:
     print("Бот, ASF, площадки и внешние операции не запускаются.")
     print(f"Откройте {url} и введите временный токен: {token}")
     print("Для остановки нажмите Ctrl+C.")
-    webbrowser.open(url)
+    if args.app_window:
+        if _открыть_окно_edge(url):
+            print("Панель открыта в отдельном окне Edge с гостевым профилем.")
+        else:
+            print("Edge недоступен; панель откроется в обычном браузере.")
+            webbrowser.open(url)
+    else:
+        webbrowser.open(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
