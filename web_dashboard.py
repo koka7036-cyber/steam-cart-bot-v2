@@ -441,6 +441,13 @@ _HTML = """<!doctype html>
       nav .бренд, nav .группа-заголовок { display:none; }
       nav .группа { display:contents; }
       nav a { flex:0 0 auto; min-height:38px; font-size:.86rem !important; }
+      nav .подсказка-прокрутки-навигации {
+        position:sticky; right:0; z-index:4; flex:0 0 32px; align-self:stretch;
+        display:grid; place-items:center; margin-left:-32px; color:var(--акцент);
+        background:linear-gradient(90deg, transparent, var(--фон-боковой-панели) 42%);
+        font-size:1.55rem; font-weight:800; pointer-events:none;
+      }
+      nav .подсказка-прокрутки-навигации[hidden] { display:none; }
       nav a .название-ссылки {
         display:inline !important; position:static; width:auto; height:auto; margin:0; padding:0;
         overflow:visible; clip:auto; white-space:normal; border:0;
@@ -494,6 +501,7 @@ _HTML = """<!doctype html>
       <a href="#раздел-настройки" aria-label="Настройки" title="Настройки"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Настройки</span></a>
       <a href="#раздел-журналы" aria-label="Журналы" title="Журналы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4h13v17H7zM4 7v14M10 9h7M10 13h7M10 17h4"/></svg><span class="название-ссылки">Журналы</span></a>
     </section>
+    <span class="подсказка-прокрутки-навигации" aria-hidden="true" hidden>›</span>
   </nav>
   <div class="оболочка">
   <header class="верхняя-панель">
@@ -857,6 +865,15 @@ const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
+const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
+const updateNavigationScrollCue = () => {
+  const isMobile = window.matchMedia('(max-width: 760px)').matches;
+  const overflows = navigation.scrollWidth > navigation.clientWidth + 1;
+  const isAtEnd = navigation.scrollLeft + navigation.clientWidth >= navigation.scrollWidth - 1;
+  navigationScrollCue.hidden = !isMobile || !overflows || isAtEnd;
+};
+navigation.addEventListener('scroll', updateNavigationScrollCue, {passive: true});
+window.addEventListener('resize', updateNavigationScrollCue);
 const dashboardPages = Array.from(summary.querySelectorAll('.страница[data-page]'));
 const themeButton = document.querySelector('#переключить-тему');
 const sidebarButton = document.querySelector('#переключить-меню');
@@ -2343,6 +2360,7 @@ form.addEventListener('submit', async (event) => {
     }
     summary.hidden = false;
     navigation.hidden = false;
+    updateNavigationScrollCue();
     activateDashboardPage(pageFromLocation());
     void loadSettings(token);
     lastOverviewToken = token;

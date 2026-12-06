@@ -158,6 +158,14 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["overflow"] is False
             assert mobile["navigationDisplay"] == "flex"
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
+            navigation = page.locator('nav[aria-label="Основная навигация"]')
+            scroll_cue = navigation.locator(".подсказка-прокрутки-навигации")
+            expect(scroll_cue).to_be_visible()
+            navigation.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
+            expect(scroll_cue).to_be_hidden()
+            expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
+            navigation.evaluate("element => { element.scrollLeft = 0; }")
+            expect(scroll_cue).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile-viewport.png"))
             expect(page.get_by_text(
                 "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
