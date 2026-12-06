@@ -817,6 +817,10 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 
 Проверяются русские поля поиска и кнопки страниц для заказов и каталога. Площадка и состояние заказов остаются отдельными фильтрами API; текстовый поиск выполняется по уже загруженным строкам. UI запрашивает не больше 100 записей на список. Фокусный профиль — **77 passed**.
 
+## Остановка и повторный запуск Playerok monitor
+
+`py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py tests/test_playerok_event_adapter.py tests/test_playerok_inbox_consumer.py tests/test_playerok_inbox_worker.py` проверяет остановку SDK listener, restart монитора, сохранение ошибки при сбое cleanup и порядок остановки monitor перед inbox worker. Профиль: **185 passed**. Используются fake SDK и синтетические данные; бот, Playerok API, Steam, ASF и торговые операции не запускаются.
+
 # Дополнение — история операций заказа (2026-12-06)
 
 - `py -3.12 -m pytest tests/test_sqlite_trading_read_model.py tests/test_dashboard_local.py tests/test_web_dashboard_status.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py -q`: **111 passed**.
