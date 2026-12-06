@@ -424,6 +424,99 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
         thread.join(timeout=2)
 
 
+def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.route(
+                "**/api/finance?period=7d",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "статус": "готово",
+                        "период": "7d",
+                        "заказов": 3,
+                        "валюта": "RUB",
+                        "выручка": "270",
+                        "себестоимость": "200",
+                        "комиссия": "40",
+                        "прибыль": "30",
+                        "маржа_процентов": "11.11",
+                        "товары": [],
+                        "площадки": [],
+                        "поставщики": [],
+                        "группы_обрезаны": False,
+                        "причина": None,
+                        "динамика": [
+                            {"дата": "2026-12-01", "заказов": 1, "выручка": "100", "прибыль": "30"},
+                            {"дата": "2026-12-03", "заказов": 1, "выручка": "70", "прибыль": "-20"},
+                            {"дата": "2026-12-06", "заказов": 1, "выручка": "100", "прибыль": "20"},
+                        ],
+                    }, ensure_ascii=False),
+                ),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.locator("#период-обзора").select_option("7d")
+
+            chart = page.locator("#обзор-динамика svg")
+            chart.wait_for(timeout=2000)
+            assert chart.get_attribute("role") == "img"
+            assert chart.get_attribute("aria-label") == "Выручка и прибыль по дням (RUB)"
+            assert page.locator("#обзор-динамика .столбец-выручки").count() == 3
+            assert page.locator("#обзор-динамика .столбец-прибыли").count() == 3
+            assert page.locator("#обзор-динамика .отрицательная-прибыль").count() == 1
+            assert page.locator("#обзор-динамика tbody tr").count() == 3
+            assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
+            expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
+
+            page.route(
+                "**/api/finance?period=30d",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "статус": "готово",
+                        "период": "30d",
+                        "заказов": 1,
+                        "валюта": "RUB",
+                        "выручка": "100",
+                        "себестоимость": "60",
+                        "комиссия": "10",
+                        "прибыль": "30",
+                        "маржа_процентов": "30",
+                        "товары": [],
+                        "площадки": [],
+                        "поставщики": [],
+                        "группы_обрезаны": False,
+                        "причина": None,
+                        "динамика": [
+                            {"дата": "2026-99-99", "заказов": 1, "выручка": "100", "прибыль": "30"},
+                        ],
+                    }, ensure_ascii=False),
+                ),
+            )
+            page.locator("#период-обзора").select_option("30d")
+            expect(page.locator("#обзор-динамика svg")).to_have_count(0)
+            expect(page.locator("#обзор-динамика")).to_contain_text(
+                "значения периода требуют сверки"
+            )
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_home_surfaces_component_warnings_without_local_details():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
