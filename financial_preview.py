@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -16,6 +17,7 @@ MAX_FINANCIAL_GROUP_ROWS = 3
 MAX_FINANCIAL_GROUP_LABEL_CHARS = 48
 MAX_FINANCIAL_DASHBOARD_GROUP_ROWS = 100
 _CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$", re.ASCII)
+_FINANCIAL_PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 
 
 def load_financial_records(path: str | Path) -> tuple[dict, ...]:
@@ -205,3 +207,97 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
         "группы_обрезаны": product_truncated or platform_truncated or supplier_truncated,
         "причина": None,
     }
+
+
+def build_financial_dashboard_period_snapshot(
+    records: tuple[dict, ...] | list[dict],
+    period: str,
+    *,
+    now: datetime | None = None,
+) -> dict:
+    """Aggregate a confirmed period only when every confirmed record has a valid event time.
+
+    ``occurred_at`` must be an ISO-8601 timestamp with an explicit UTC offset.
+    Legacy all-time summaries remain available without timestamps.
+    """
+    if not isinstance(period, str) or period not in {"all", *_FINANCIAL_PERIOD_DAYS}:
+        raise ValueError("unsupported financial period")
+    if period == "all":
+        result = build_financial_dashboard_snapshot(records)
+        result["период"] = period
+        result["динамика"] = []
+        return result
+
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("financial period reference time must be timezone-aware")
+    reference = now.astimezone(timezone.utc)
+
+    if (
+        not isinstance(records, (tuple, list))
+        or len(records) > MAX_FINANCIAL_RECORDS
+        or any(not isinstance(row, dict) for row in records)
+    ):
+        raise ValueError("financial records are unavailable or invalid")
+
+    confirmed = [row for row in records if row.get("confirmed") is True]
+    selected: list[dict] = []
+    daily_records: dict[str, list[dict]] = {}
+    lower_bound = reference - timedelta(days=_FINANCIAL_PERIOD_DAYS[period])
+    for row in confirmed:
+        value = row.get("occurred_at")
+        if not isinstance(value, str):
+            return _financial_period_needs_review(period, len(confirmed))
+        try:
+            occurred_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return _financial_period_needs_review(period, len(confirmed))
+        if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            return _financial_period_needs_review(period, len(confirmed))
+        try:
+            occurred_at = occurred_at.astimezone(timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return _financial_period_needs_review(period, len(confirmed))
+        if occurred_at > reference:
+            return _financial_period_needs_review(period, len(confirmed))
+        if occurred_at >= lower_bound:
+            selected.append(row)
+            day = occurred_at.date().isoformat()
+            daily_records.setdefault(day, []).append(row)
+
+    result = build_financial_dashboard_snapshot(selected)
+    result["период"] = period
+    result["динамика"] = []
+    if result["статус"] == "готово":
+        for day in sorted(daily_records):
+            daily = build_financial_dashboard_snapshot(daily_records[day])
+            if daily["статус"] != "готово":
+                result["динамика"] = []
+                break
+            result["динамика"].append({
+                "дата": day,
+                "заказов": daily["заказов"],
+                "выручка": daily["выручка"],
+                "прибыль": daily["прибыль"],
+            })
+    return result
+
+
+def _financial_period_needs_review(period: str, confirmed_count: int) -> dict:
+    result = build_financial_dashboard_snapshot([])
+    result.update({
+        "статус": "нужна_проверка",
+        "заказов": confirmed_count,
+        "выручка": None,
+        "себестоимость": None,
+        "комиссии": None,
+        "прибыль": None,
+        "маржа_процентов": None,
+        "средний_чек": None,
+        "группы": {"товары": [], "площадки": [], "поставщики": []},
+        "причина": "Не удалось подтвердить даты всех финансовых записей для выбранного периода.",
+        "период": period,
+        "динамика": [],
+    })
+    return result

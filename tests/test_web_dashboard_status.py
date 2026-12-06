@@ -2,6 +2,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -239,6 +240,9 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "Кол-во в каталоге" in page
     assert "Финансы" in page
     assert 'id="загрузить-финансы"' in page
+    assert 'id="период-обзора"' in page
+    assert 'id="обзор-период-статус"' in page
+    assert 'id="обзор-динамика"' in page
     assert "fetch('/api/finance'" in script
     assert "financeCell.textContent = value" in script
     assert "Рыночные снимки" in page
@@ -1085,6 +1089,7 @@ def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_re
 
     assert payload == {
         "статус": "готово",
+        "период": "all",
         "заказов": 2,
         "валюта": "RUB",
         "выручка": "300",
@@ -1100,6 +1105,7 @@ def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_re
         },
         "группы_обрезаны": False,
         "причина": None,
+        "динамика": [],
     }
     serialized = json.dumps(payload)
     assert "private-order-id" not in serialized
@@ -1149,7 +1155,11 @@ def test_finance_endpoint_hides_totals_when_currency_or_financial_values_are_amb
     assert payload["причина"]
 
 
-def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
+@pytest.mark.parametrize(
+    "query",
+    ("unexpected=1", "period=5d", "period=", "period=7d&period=30d", "period=7d&unexpected=1"),
+)
+def test_finance_endpoint_rejects_invalid_query_parameters_without_calling_provider(query):
     snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
     calls = []
     server = создать_сервер(
@@ -1161,7 +1171,7 @@ def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     request = urllib.request.Request(
-        f"http://127.0.0.1:{server.server_port}/api/finance?unexpected=1",
+        f"http://127.0.0.1:{server.server_port}/api/finance?{query}",
         headers={"Authorization": f"Bearer {ТОКЕН}"},
     )
     try:
@@ -1176,6 +1186,44 @@ def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
     assert error.value.code == 400
     assert "параметры" in body.lower()
     assert calls == []
+
+
+def test_finance_endpoint_accepts_period_and_filters_by_explicit_event_time():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    now = datetime.now(timezone.utc)
+    recent = (now - timedelta(days=3)).isoformat()
+    old = (now - timedelta(days=60)).isoformat()
+    records = (
+        {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10",
+         "currency": "RUB", "occurred_at": recent},
+        {"confirmed": True, "revenue": "200", "cost": "100", "commission": "20",
+         "currency": "RUB", "occurred_at": old},
+    )
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: records,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/finance?period=30d",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["период"] == "30d"
+    assert payload["статус"] == "готово"
+    assert payload["заказов"] == 1
+    assert payload["выручка"] == "100"
+    assert payload["прибыль"] == "30"
 
 
 def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():

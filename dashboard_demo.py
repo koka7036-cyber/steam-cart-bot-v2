@@ -1,6 +1,7 @@
 """Изолированные синтетические данные для демонстрации Web Dashboard."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from dashboard_logs import synthetic_demo_logs
@@ -60,6 +61,7 @@ def создать_демо_сервер(*, порт: int = 0):
         "confirmed": True, "revenue": "100.00", "cost": "70.00",
         "commission": "5.00", "currency": "RUB", "supplier": "ДЕМО",
         "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)",
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
     },)
     return создать_сервер(
         lambda: snapshot,
