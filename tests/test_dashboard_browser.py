@@ -1,6 +1,7 @@
-"""Browser acceptance check for the isolated manager demo."""
+"""Browser acceptance checks for the isolated manager dashboard."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -12,6 +13,10 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
+from dashboard_local import создать_локальный_сервер
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.trading_core import ТорговоеСобытие
+from web_dashboard import _HTML
 
 
 def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
@@ -92,7 +97,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
             page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
             expect(page.locator(".строка-истории-заказа")).to_have_count(0)
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
+            page.locator("#форма-доступа").evaluate("element => element.open = false")
             page.evaluate("document.activeElement?.blur()")
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=str(screenshot_dir / "dashboard-orders.png"))
@@ -134,7 +141,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 exact=True,
             )).to_be_visible()
             page.get_by_role("link", name="Главная", exact=True).click()
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
+            page.locator("#форма-доступа").evaluate("element => element.open = false")
             page.evaluate("document.activeElement?.blur()")
             page.evaluate("window.scrollTo(0, 0)")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
@@ -153,6 +162,14 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert mobile["overflow"] is False
             assert mobile["navigationDisplay"] == "flex"
             assert mobile["navigationOverflow"] in {"auto", "scroll"}
+            navigation = page.locator('nav[aria-label="Основная навигация"]')
+            scroll_cue = navigation.locator(".подсказка-прокрутки-навигации")
+            expect(scroll_cue).to_be_visible()
+            navigation.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
+            expect(scroll_cue).to_be_hidden()
+            expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
+            navigation.evaluate("element => { element.scrollLeft = 0; }")
+            expect(scroll_cue).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile-viewport.png"))
             expect(page.get_by_text(
                 "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
@@ -160,6 +177,256 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_mobile_navigation_restores_selected_section_into_view():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.add_init_script("localStorage.setItem('steam-cart-page', 'раздел-журналы')")
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            navigation = page.locator('nav[aria-label="Основная навигация"]')
+            active_link = page.get_by_role("link", name="Журналы", exact=True)
+            expect(active_link).to_have_attribute("aria-current", "page")
+            expect(navigation.locator(".подсказка-прокрутки-навигации")).to_be_hidden()
+            menu_geometry = navigation.evaluate("""element => {
+              const link = element.querySelector('[aria-current="page"]');
+              const menu = element.getBoundingClientRect().toJSON();
+              const item = link.getBoundingClientRect().toJSON();
+              const cue = element.querySelector('.подсказка-прокрутки-навигации');
+              return {
+                menu,
+                item,
+                scrollLeft: element.scrollLeft,
+                scrollWidth: element.scrollWidth,
+                clientWidth: element.clientWidth,
+                cueHidden: cue.hidden,
+                viewportWidth: window.innerWidth,
+              };
+            }""")
+            assert (
+                menu_geometry["item"]["left"] >= menu_geometry["menu"]["left"]
+                and menu_geometry["item"]["right"] <= menu_geometry["menu"]["right"]
+            ), menu_geometry
+            assert navigation.evaluate("element => element.scrollLeft > 0") is True
+            assert page.evaluate("window.scrollY") == 0
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("viewport", [
+    {"width": 1440, "height": 900},
+    {"width": 390, "height": 844},
+])
+def test_first_keyboard_tab_offers_skip_link_to_main_content(viewport):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport=viewport)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            page.keyboard.press("Tab")
+            skip_link = page.get_by_role("link", name="К содержимому")
+            expect(skip_link).to_be_focused()
+            expect(skip_link).to_be_visible()
+            page.wait_for_function("""() => {
+              const rect = document.querySelector('.пропустить-к-содержимому').getBoundingClientRect();
+              return rect.top >= 0 && rect.bottom <= window.innerHeight;
+            }""")
+
+            page.keyboard.press("Enter")
+            expect(page.locator("#основное-содержимое")).to_be_focused()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_navigation_icons_are_consistent_and_accessible(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("nav[aria-label='Основная навигация']").wait_for(state="visible")
+
+            navigation = page.locator("nav[aria-label='Основная навигация']")
+            links = navigation.locator("a")
+            count = links.count()
+            assert count > 0
+            for index in range(count):
+                link = links.nth(index)
+                name = link.locator(".название-ссылки").inner_text()
+                assert link.get_attribute("aria-label") == name
+                assert link.get_attribute("title") == name
+                icon = link.locator("svg")
+                assert icon.get_attribute("viewBox") == "0 0 24 24"
+                assert icon.get_attribute("aria-hidden") == "true"
+                assert icon.locator("path, circle, rect, line, polyline, polygon").count() > 0
+
+            page.get_by_role("button", name="Свернуть меню").click()
+            collapsed = page.evaluate("""() => ({
+              state: document.body.dataset.sidebar,
+              labels: [...document.querySelectorAll('nav a')].map(link => link.getAttribute('aria-label')),
+              namesVisuallyHidden: [...document.querySelectorAll('nav a .название-ссылки')]
+                .every(name => getComputedStyle(name).position === 'absolute'
+                  && getComputedStyle(name).width === '1px'),
+            })""")
+            assert collapsed["state"] == "collapsed"
+            assert collapsed["labels"] == [
+                links.nth(index).locator(".название-ссылки").inner_text() for index in range(count)
+            ]
+            assert collapsed["namesVisuallyHidden"] is True
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-navigation-collapsed.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/steam/asf-status", lambda route: (
+                requests.append(route.request.post_data_json)
+                or route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "сообщение_asf": "DemoPrimary: <img src=x onerror=alert(1)>",
+                        "связь_steamid64": "не подтверждена",
+                    }, ensure_ascii=False),
+                )
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            assert requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.locator("#загрузить-профили-steam").click()
+            page.locator("#проверить-статус-asf").click()
+            expect(page.locator("#статус-asf")).to_contain_text(
+                "DemoPrimary: <img src=x onerror=alert(1)>"
+            )
+            assert requests == [{"профиль": "demo-primary"}]
+            assert page.locator("#статус-asf img").count() == 0
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_account_page_has_explicit_read_only_inventory_action():
+    assert 'id="снять-снимок-инвентаря-steam"' in _HTML
+    assert "Связь SteamID64 с ASF профилем не подтверждена" in _HTML
+
+
+def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            browser_errors = []
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.route("**/api/steam/asf-identity-check", lambda route: (
+                requests.append(route.request.post_data_json)
+                or route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "состояние": "демо",
+                        "подключено": False,
+                        "совпадает": None,
+                    }, ensure_ascii=False),
+                )
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            assert requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            button = page.get_by_role("button", name="Проверить привязку SteamID64")
+            expect(button).to_be_enabled()
+            assert requests == []
+            button.click()
+            expect(page.locator("#статус-привязки-steam-asf")).to_contain_text(
+                "Демо режим: реальная привязка не проверялась."
+            )
+            expect(page.locator("#строки-профилей-steam tr:nth-child(2) td:last-child")).to_have_text(
+                "Демо: привязка не проверялась"
+            )
+            expect(page.locator("#строки-профилей-steam tr:first-child td:last-child")).to_have_text(
+                "Связь не проверена"
+            )
+            assert requests == [{"профиль": "demo-secondary"}], browser_errors
+            assert "76561198000000001" not in page.locator("#статус-привязки-steam-asf").inner_text()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page()
+            inventory_requests = []
+            page.on("request", lambda request: inventory_requests.append(request.url)
+                    if request.url.endswith("/api/steam/inventory") else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#статус-профилей-steam")).to_have_text("Список не загружен.")
+            assert inventory_requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
+            assert inventory_requests == []
+            page.get_by_role("button", name="Получить read-only снимок ASF Inventory").click()
+            expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
+            expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
+            assert len(inventory_requests) == 1
             browser.close()
     finally:
         server.shutdown()
@@ -190,6 +457,250 @@ def test_navigation_switches_independent_pages_without_scrolling():
             expect(page.locator("#раздел-заказы").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
             expect(page.locator("#раздел-настройки").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_hidden()
             assert page.locator('nav a[aria-current="page"]').count() == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            browser_errors: list[str] = []
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            expect(page.locator("#связь-профилей-steam")).to_have_text("Связь со Steam и ASF не проверена.")
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
+            page.screenshot(path=str(tmp_path / "dashboard-steam-accounts.png"))
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основной профиль")
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-001")
+            page.route("**/api/steam/accounts", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "состояние": "настроено", "режим": "demo", "связь": "не проверена",
+                    "аккаунты": [{
+                        "имя": "hostile", "отображаемое_имя": "<img src=x onerror=alert(1)>",
+                        "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                    }],
+                }),
+            ))
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam")).to_contain_text(
+                "<img src=x onerror=alert(1)>"
+            )
+            expect(page.locator("#строки-профилей-steam img")).to_have_count(0)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#заголовок-страницы")).to_have_text("Обзор магазина")
+            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
+            expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-очередь")).to_have_text("1")
+            expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
+            expect(page.locator("#период-обзора")).to_have_value("all")
+            expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
+            expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
+            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
+            expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "Заказы ядра в работе: 0 · ручная проверка: 1 · выдача не подтверждена: 1."
+            )
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "Учитываются только заказы SQLite ядра"
+            )
+            expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
+            expect(page.locator("#обзор-динамика")).to_contain_text(
+                "Выберите период, чтобы увидеть финансовую динамику по дням."
+            )
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            page.locator("#период-обзора").select_option("7d")
+            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
+            expect(page.locator("#обзор-период-статус")).to_have_text(
+                "Период: последние 7 дней."
+            )
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(1)
+            expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
+            assert any("/api/finance?period=7d" in url for url in requests)
+            page.screenshot(path=str(tmp_path / "dashboard-home-overview.png"), full_page=True)
+            for width in (1920, 2560, 390):
+                page.set_viewport_size({"width": width, "height": 1000})
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(tmp_path / "dashboard-home-overview-mobile.png"), full_page=True)
+            page.route("**/api/finance*", lambda route: route.abort())
+            page.get_by_role("button", name="Обновить снимок").click()
+            expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
+            expect(page.locator("#обзор-предупреждения")).to_contain_text(
+                "Финансовая сводка временно недоступна."
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.route(
+                "**/api/finance?period=7d",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "статус": "готово",
+                        "период": "7d",
+                        "заказов": 3,
+                        "валюта": "RUB",
+                        "выручка": "270",
+                        "себестоимость": "200",
+                        "комиссия": "40",
+                        "прибыль": "30",
+                        "маржа_процентов": "11.11",
+                        "товары": [],
+                        "площадки": [],
+                        "поставщики": [],
+                        "группы_обрезаны": False,
+                        "причина": None,
+                        "динамика": [
+                            {"дата": "2026-12-01", "заказов": 1, "выручка": "100", "прибыль": "30"},
+                            {"дата": "2026-12-03", "заказов": 1, "выручка": "70", "прибыль": "-20"},
+                            {"дата": "2026-12-06", "заказов": 1, "выручка": "100", "прибыль": "20"},
+                        ],
+                    }, ensure_ascii=False),
+                ),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.locator("#период-обзора").select_option("7d")
+
+            chart = page.locator("#обзор-динамика svg")
+            chart.wait_for(timeout=2000)
+            assert chart.get_attribute("role") == "img"
+            assert chart.get_attribute("aria-label") == "Выручка и прибыль по дням (RUB)"
+            assert page.locator("#обзор-динамика .столбец-выручки").count() == 3
+            assert page.locator("#обзор-динамика .столбец-прибыли").count() == 3
+            assert page.locator("#обзор-динамика .отрицательная-прибыль").count() == 1
+            assert page.locator("#обзор-динамика tbody tr").count() == 3
+            assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
+            expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
+            card_widths = page.evaluate("""() => ({
+              orders: document.querySelector('#обзор-заказы').getBoundingClientRect().width,
+              trend: document.querySelector('#обзор-динамика').closest('section').getBoundingClientRect().width
+            })""")
+            assert card_widths["trend"] >= card_widths["orders"] * 0.95
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
+
+            page.route(
+                "**/api/finance?period=30d",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "статус": "готово",
+                        "период": "30d",
+                        "заказов": 1,
+                        "валюта": "RUB",
+                        "выручка": "100",
+                        "себестоимость": "60",
+                        "комиссия": "10",
+                        "прибыль": "30",
+                        "маржа_процентов": "30",
+                        "товары": [],
+                        "площадки": [],
+                        "поставщики": [],
+                        "группы_обрезаны": False,
+                        "причина": None,
+                        "динамика": [
+                            {"дата": "2026-99-99", "заказов": 1, "выручка": "100", "прибыль": "30"},
+                        ],
+                    }, ensure_ascii=False),
+                ),
+            )
+            page.locator("#период-обзора").select_option("30d")
+            expect(page.locator("#обзор-динамика svg")).to_have_count(0)
+            expect(page.locator("#обзор-динамика")).to_contain_text(
+                "значения периода требуют сверки"
+            )
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_home_surfaces_component_warnings_without_local_details():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.route("**/api/status", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "состояние": "предупреждение",
+                    "очередь": None,
+                    "ошибки": None,
+                    "сводка_очереди": None,
+                    "доступные_сеты": None,
+                    "записи_заказов_funpay": None,
+                    "сводка_склада_ядра": None,
+                    "компоненты": [{
+                        "имя": "Резервная копия",
+                        "состояние": "предупреждение",
+                        "задержка_мс": None,
+                        "подробности": "Локальный путь: C:/CardBot/private-backup.scbkp",
+                    }],
+                }, ensure_ascii=False),
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            expect(page.locator("#обзор-предупреждения")).to_contain_text(
+                "Резервная копия: состояние требует внимания."
+            )
+            expect(page.locator("#обзор-предупреждения")).not_to_contain_text(
+                "C:/CardBot/private-backup.scbkp"
+            )
             browser.close()
     finally:
         server.shutdown()
@@ -239,6 +750,190 @@ def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
         thread.join(timeout=2)
 
 
+def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            navigation = page.locator('nav[aria-label="Основная навигация"] a[href^="#"]')
+            routes = [navigation.nth(index).get_attribute("href") for index in range(navigation.count())]
+            target_ids = page.locator("[id]").evaluate_all(
+                "elements => elements.map(element => `#${element.id}`)"
+            )
+            assert set(routes) <= set(target_ids)
+
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                for href in routes:
+                    link = page.locator(f'nav[aria-label="Основная навигация"] a[href="{href}"]')
+                    link.click()
+                    expect(link).to_have_attribute("aria-current", "page")
+                    expect(page.locator(f'[id="{href[1:]}"]')).to_be_visible()
+                    assert page.evaluate(
+                        "document.documentElement.scrollWidth <= window.innerWidth"
+                    ), f"Горизонтальное переполнение при {width} px, раздел {href}"
+
+                    if href == "#сводка":
+                        page.screenshot(
+                            path=str(screenshot_dir / f"dashboard-overview-{width}.png"),
+                            full_page=True,
+                        )
+
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
+    database_path = tmp_path / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.принять_событие(ТорговоеСобытие(
+        "Playerok", "private-event-id", "DEAL_STATUS_CHANGED:paid",
+        "Playerok:private-event-id", "private-order-id",
+    ))
+    original_database = hashlib.sha256(database_path.read_bytes()).digest()
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-queue-browser-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page.locator("#режим-режима")).to_have_text("Локально · только чтение")
+
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Playerok", exact=True).click()
+
+            expect(page.locator("#сводка-playerok")).to_contain_text(
+                "готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
+            )
+            expect(page.locator("#сводка-очереди")).to_contain_text(
+                "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
+                "ручная проверка 0, завершено 0."
+            )
+            expect(page.locator("body")).not_to_contain_text("private-event-id")
+            expect(page.locator("body")).not_to_contain_text("private-order-id")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-local-playerok-queue.png"),
+                full_page=True,
+            )
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
+
+
+def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            expect(page.locator("#название-приложения")).to_have_text("Steam Cart Manager")
+            expect(page.locator("#версия-приложения")).to_have_text("3.0")
+            expect(page.locator("#состояние-снимка")).to_have_text("Снимок получен")
+            expect(page.locator("#режим-режима")).to_have_text("Демо режим")
+            expect(page.locator("#форма")).to_be_hidden()
+
+            notifications = page.get_by_role("button", name="Открыть уведомления")
+            expect(notifications).to_have_attribute("aria-expanded", "false")
+            expect(page.locator("#счётчик-уведомлений")).to_have_text("2")
+            notifications.click()
+            expect(page.locator("#центр-уведомлений")).to_be_visible()
+            expect(page.locator("#список-уведомлений")).to_contain_text(
+                "В очереди Playerok ручная проверка: 1."
+            )
+            expect(page.locator("#список-уведомлений")).to_contain_text(
+                "Демо режим: состояние требует внимания."
+            )
+            expect(notifications).to_have_attribute("aria-expanded", "true")
+
+            page.locator("#форма-доступа > summary").click()
+            expect(page.locator("#форма")).to_be_visible()
+            page.locator("#токен").fill("invalid-demo-token")
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#состояние-снимка")).to_have_text("Доступ не подтверждён")
+            expect(page.locator("#форма-доступа")).to_have_attribute("open", "")
+            page.locator("#форма-доступа").evaluate("element => element.open = false")
+            page.locator("#токен").evaluate("element => element.value = ''")
+            page.locator("#обновить-снимок").click()
+            expect(page.locator("#форма-доступа")).to_have_attribute("open", "")
+            expect(page.locator("#токен")).to_be_focused()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_fits_minimum_native_window_width(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 960, "height": 640})
+                page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+                page.locator("#обзор-выручка").wait_for(state="visible")
+                screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+                screenshot_dir.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=screenshot_dir / "dashboard-minimum-window.png", full_page=True)
+                for width in (960, 1150, 1280, 1350, 1366, 1440):
+                    page.set_viewport_size({"width": width, "height": 640})
+                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
+                        f"Панель выходит за ширину окна {width}px"
+                    )
+                    minimum_service_width = page.locator(".обзор-сервис").evaluate_all(
+                        "tiles => Math.min(...tiles.map(tile => tile.getBoundingClientRect().width))"
+                    )
+                    assert minimum_service_width >= 200, (
+                        f"Карточки состояния сервисов слишком узкие при ширине {width}px: "
+                        f"{minimum_service_width:.0f}px"
+                    )
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_log_viewer_inserts_untrusted_lines_as_text():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -260,6 +955,7 @@ def test_log_viewer_inserts_untrusted_lines_as_text():
                 ),
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа > summary").click()
             page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
             page.get_by_role("button", name="Обновить состояние").click()
             expect(page.locator("#статус-журналов")).to_have_text(
@@ -286,6 +982,7 @@ def test_marketplace_status_sections_fail_closed_when_components_missing():
             page = browser.new_page(viewport={"width": 390, "height": 844})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.route("**/api/status", lambda route: _подменить_статус_без_части_данных(route))
+            page.locator("#форма-доступа > summary").click()
             page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
             page.get_by_role("button", name="Обновить состояние").click()
 
@@ -376,7 +1073,14 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 390, "height": 844})
 
+            первый_запрос_обзора = True
+
             def вернуть_финансовый_срез(route):
+                nonlocal первый_запрос_обзора
+                if первый_запрос_обзора:
+                    первый_запрос_обзора = False
+                    route.fulfill(status=503, content_type="application/json", body="{}")
+                    return
                 payload = responses.pop(0)
                 route.fulfill(
                     status=200,
@@ -384,7 +1088,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
                     body=json.dumps(payload, ensure_ascii=False),
                 )
 
-            page.route("**/api/finance", вернуть_финансовый_срез)
+            page.route("**/api/finance*", вернуть_финансовый_срез)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Финансы", exact=True).click()

@@ -8,6 +8,8 @@ from services.sqlite_trading_read_model import (
     прочитать_историю_операций_склада,
     прочитать_историю_заказа,
     прочитать_снимки_заказов,
+    прочитать_сводку_очереди,
+    прочитать_сводку_заказов,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа
@@ -53,6 +55,66 @@ def test_orders_read_model_distinguishes_missing_database_from_empty_database(tm
     empty_path = tmp_path / "empty.sqlite3"
     SQLiteТорговоеХранилище(empty_path)
     assert прочитать_снимки_заказов(empty_path) == ()
+
+
+def test_queue_read_model_does_not_create_missing_database_and_rejects_unknown_source(tmp_path):
+    path = tmp_path / "missing-queue.sqlite3"
+
+    assert прочитать_сводку_очереди(path) is None
+    assert not path.exists()
+    with pytest.raises(ValueError, match="Источник очереди"):
+        прочитать_сводку_очереди(path, [])
+    assert not path.exists()
+
+
+def test_order_summary_counts_only_in_progress_core_states_and_is_read_only(tmp_path):
+    path = tmp_path / "core-order-summary.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    states = (
+        СостояниеЗаказа.НОВЫЙ,
+        СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ,
+        СостояниеЗаказа.ОПЛАЧЕН,
+        СостояниеЗаказа.В_ОБРАБОТКЕ,
+        СостояниеЗаказа.РЕЗЕРВ_СОЗДАН,
+        СостояниеЗаказа.ВЫДАЁТСЯ,
+        СостояниеЗаказа.ВЫДАН,
+        СостояниеЗаказа.ЗАВЕРШЁН,
+        СостояниеЗаказа.ОТМЕНЁН,
+        СостояниеЗаказа.ВОЗВРАТ,
+        СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА,
+        СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА,
+    )
+    for index, state in enumerate(states):
+        assert store.сохранить_снимок_заказа(
+            _заказ("Playerok", f"private-order-{index}", "private-product", state),
+            ожидаемая_ревизия=None,
+        )
+    before = path.read_bytes()
+
+    summary = прочитать_сводку_заказов(path)
+
+    assert summary == {
+        "в_работе": 4,
+        "ручная_проверка": 1,
+        "выдача_не_подтверждена": 1,
+    }
+    assert "private-order" not in repr(summary)
+    assert "private-product" not in repr(summary)
+    assert path.read_bytes() == before
+
+
+def test_order_summary_distinguishes_missing_from_empty_database(tmp_path):
+    missing = tmp_path / "missing-order-summary.sqlite3"
+    assert прочитать_сводку_заказов(missing) is None
+    assert not missing.exists()
+
+    empty = tmp_path / "empty-order-summary.sqlite3"
+    SQLiteТорговоеХранилище(empty)
+    assert прочитать_сводку_заказов(empty) == {
+        "в_работе": 0,
+        "ручная_проверка": 0,
+        "выдача_не_подтверждена": 0,
+    }
 
 
 def test_read_only_order_history_is_exact_bounded_and_excludes_audit_details(tmp_path):

@@ -8,22 +8,28 @@ from pathlib import Path
 from financial_preview import load_financial_records
 from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
+from plugin_manager import прочитать_состояние_модулей
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
+from steam_accounts import загрузить_аккаунты
+from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from local_system_status import (
     компонент_состояния_heartbeat,
     компоненты_локальной_инфраструктуры,
 )
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
+    ОшибкаЧтенияСводкиОчереди,
     прочитать_остатки_склада,
     прочитать_историю_операций_склада,
     прочитать_историю_заказа,
     прочитать_снимки_заказов,
+    прочитать_сводку_заказов,
     прочитать_сводку_склада,
+    прочитать_сводку_очереди,
 )
 from services.dashboard_order_read_model import собрать_заказы_панели
-from system_status import КомпонентСостояния, Состояние, собрать_снимок
+from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
 
 
@@ -42,8 +48,64 @@ def создать_локальный_сервер(
     finance_path = root / "financial_records.json"
     market_path = root / "market_history.json"
     trading_db = root / "trading_core.sqlite3"
+    plugin_manager_db = root / "plugin_manager.sqlite3"
     funpay_orders_path = root / "funpay_orders.json"
     playerok_orders_path = root / "playerok_orders.json"
+    steam_accounts_path = root / "steam_accounts.json"
+
+    def load_steam_accounts():
+        if not steam_accounts_path.is_file():
+            return None
+        return загрузить_аккаунты(steam_accounts_path)
+
+    def read_steam_inventory(profile_name: str):
+        # Импорт и сетевой GET происходят только после явного нажатия кнопки.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import получить_инвентарь_asf
+
+        bot_name = str(account["asf_bot"])
+        page = получить_инвентарь_asf(bot_name)
+        return summarize_asf_inventory(
+            page,
+            profile_name=profile_name,
+            display_name=str(account["display_name"]),
+            configured_steam_id=str(account["steam_id"]),
+            bot_name=bot_name,
+        )
+
+    def read_asf_status(profile_name: str):
+        # Команда ASF status выполняется только по отдельному явному запросу панели.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            return False, "Профили Steam недоступны."
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            return False, "Профиль Steam не найден."
+        from steam_asf import получить_статус_бота_asf
+
+        return получить_статус_бота_asf(str(account["asf_bot"]))
+
+    def check_asf_steam_identity(profile_name: str):
+        # Реальный GET выполняется только по отдельному явному запросу панели.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import проверить_привязку_steamid_asf
+
+        return проверить_привязку_steamid_asf(
+            str(account["asf_bot"]), str(account["steam_id"]),
+        )
 
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(
@@ -69,6 +131,12 @@ def создать_локальный_сервер(
         except ОшибкаЧтенияСводкиСклада:
             warehouse = None
             warehouse_error = True
+        try:
+            queue_counts = прочитать_сводку_очереди(trading_db, "Playerok")
+            queue_error = False
+        except ОшибкаЧтенияСводкиОчереди:
+            queue_counts = None
+            queue_error = True
         components = [
             КомпонентСостояния(
                 "Режим панели", Состояние.ПРЕДУПРЕЖДЕНИЕ,
@@ -99,14 +167,32 @@ def создать_локальный_сервер(
                 ошибка="Read-only сводка склада недоступна." if warehouse_error else "",
                 подробности="Агрегированные остатки; идентификаторы складских единиц не показываются.",
             ),
+            КомпонентСостояния(
+                "Очередь событий Playerok",
+                Состояние.ОШИБКА if queue_error else (
+                    Состояние.ПРЕДУПРЕЖДЕНИЕ
+                    if queue_counts is not None and queue_counts["ручная_проверка"] > 0
+                    else Состояние.ОК if queue_counts is not None else Состояние.НЕИЗВЕСТНО
+                ),
+                ошибка="Сводка очереди только для чтения недоступна." if queue_error else "",
+                подробности=(
+                    "Агрегаты SQLite; идентификаторы и содержимое событий не показываются."
+                ),
+            ),
             backup_component,
         ]
-        return собрать_снимок(components, сводка_склада_ядра=warehouse)
+        queue_summary = СводкаОчереди(**queue_counts) if queue_counts is not None else None
+        return собрать_снимок(
+            components,
+            сводка_склада_ядра=warehouse,
+            сводка_очереди=queue_summary,
+        )
 
     server = создать_сервер(
         snapshot,
         access_token,
         поставщик_заказов=load_dashboard_orders,
+        поставщик_сводки_заказов=lambda: прочитать_сводку_заказов(trading_db),
         поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
             trading_db, platform, order_id, лимит=limit
         ),
@@ -132,6 +218,13 @@ def создать_локальный_сервер(
             limit=limit,
         ),
         поставщик_журналов=lambda: read_local_logs(root),
+        поставщик_аккаунтов_steam=load_steam_accounts,
+        поставщик_инвентаря_steam=read_steam_inventory,
+        поставщик_статуса_asf=read_asf_status,
+        поставщик_проверки_steamid_asf=check_asf_steam_identity,
+        поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
+            plugin_manager_db
+        ),
         режим_панели="local_read_only",
         порт=порт,
     )

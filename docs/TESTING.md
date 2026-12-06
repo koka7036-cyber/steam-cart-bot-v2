@@ -1,3 +1,36 @@
+## Локальная read-only сводка очереди Playerok — 2026-12-06
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_sqlite_trading_read_model.py tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Профиль Dashboard/read-model/API/Chromium: **169 passed**. Полный набор: **2872 passed, 3 skipped**. Проверяется агрегирование Playerok из существующей SQLite без ID событий и заказов в ответе, неизменность файла БД после чтения, отсутствие создания отсутствующей БД и совместимость состояния системы/API. Вызовы площадок, worker, бот, ASF и выдача не используются.
+
+## Ручная проверка привязки SteamID64 к ASF
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_asf_identity.py tests/test_dashboard_local.py::test_local_dashboard_checks_asf_identity_only_after_manual_request tests/test_dashboard_browser.py::test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id
+```
+
+Проверяются ASF V7 GET `/Api/Bot/{botNames}`, IPC Authentication, отсутствие redirect, совпадение только подключённого бота, offline/mismatch/невалидные ответы, отказ от traversal и вывод без ASF SteamID64. Local provider вызывается только авторизованным явным запросом; Chromium проверяет отсутствие запроса до нажатия и синтетическую маркировку demo. Реальные ASF IPC, Steam, бот и торговые действия не используются.
+
+## Верхняя панель Web Dashboard — 2026-12-06
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+```
+
+Результат: **21 passed**. Chromium проверяет название и версию, состояние снимка после demo-загрузки, безопасный список уведомлений из предупреждений снимка, свёрнутое локальное поле доступа и его раскрытие. Первая клавиша Tab фокусирует ссылку «К содержимому», ссылка входит в область экрана на desktop и mobile, Enter переводит фокус к `main`. В mobile-профиле стрелка у края меню показывается только пока последняя ссылка скрыта справа; восстановление выбранного раздела прокручивает меню по горизонтали к активной ссылке, не сдвигая страницу по вертикали. Регрессия минимального размера окна проверяет отсутствие горизонтального переполнения и минимальную ширину карточек сервисов при ширине 960, 1150, 1280, 1350, 1366 и 1440 px. Отдельный сценарий открывает все 16 ссылок навигации при 1920×1080 и 2560×1440, проверяет активный раздел и отсутствие горизонтального переполнения документа; для обоих размеров сохраняется снимок главной страницы. В тот же профиль входят существующие сценарии desktop/mobile и ошибок API. Скриншоты создаются в `artifacts/dashboard-preview/` при запуске с `$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'`. Проверка использует только синтетические данные; бот, ASF и торговые операции не запускались.
+
+## Изолированная диагностика ASF — 2026-12-06
+
+Дополнительные прогоны расширили проверку до набора ASFEnhance 3.0.0.4 + ASFFreeGames 1.9.0.0 + ASFAchievementManager 1.1.0.0: ASF завершилась при `InitPlugins()` с `ReflectionTypeLoadException`/`TypeLoadException`, до `RegisterBots()`. Отдельный профиль с ASFEnhance 3.0.0.4 и ASFAchievementManager 1.1.0.0 дал такую же ошибку, назвав AchievementManager. Официальный пакет ASFFreeGames 1.9.0 совпадает с установленной DLL по SHA-256; подтверждённый официальный релиз v1.11.0/V7-пакет не найден. Архив официального ASFAchievementManager 1.1.0.0 имел SHA-256 `f4a8dbd2526482df53bf2ea320de1f4023f018a06d1fe9ee5aef3ce798a0a5c9`. Всё выполнялось в новых `%TEMP%` профилях без аккаунтов и IPC; оба процесса завершились с ошибкой и не дошли до регистрации ботов.
+
+Пробная сборка официальных исходников ASFFreeGames не дала DLL: первый restore завершился `NU1010` (`JetBrains.Annotations`); после временной правки клона компилятор надолго завис без результата, точные процессы MSBuild/Roslyn остановлены. Это незавершённая попытка, а не результат теста плагина. Производственные файлы ASF и плагины не менялись; процессы завершены. Эти проверки ручные диагностические, не pytest и не подтверждение совместимости функциональности.
+
+Проверены копии установленного `ArchiSteamFarm.exe` в отдельном `%TEMP%` с `--path` на отдельный каталог данных, без Steam-аккаунтов и IPC, с `AutoRestart=false` и `UpdatePeriod=0`. Без DLL плагинов процесс успешно дошёл до `RegisterBots()` с ожидаемым сообщением, что ботов нет. Единственный установленный `ASFEnhance.dll` 2.3.15.2 воспроизводит `ReflectionTypeLoadException`/`TypeLoadException` в `InitPlugins()` и код завершения 1. Отдельно проверен официальный ASFEnhance 3.0.0.4: SHA-256 архива `8c128f84088cf053be744b5964fa749082eb0c25f7e69d566ae38015b209a37b`; DLL `96C3AA6EB8958AFAF766E147147F4A67DDE89E2EE924117499E701FD2DF68CB3`; лицензия AGPL-3.0. В корректном пустом профиле 3.0.0.4 успешно загрузился, ASF дошла до `RegisterBots()`, `TypeLoadException` не было; фоновый процесс остановлен через 55 секунд. Первый прогон из-за ошибки PowerShell использовал профиль Windows как `--path`; его тестовые файлы были точечно удалены, повторная проверка выполнена в уникальном `%TEMP%`, где PID завершён по таймауту. Аккаунтов, IPC, Steam-конфигов и торговых операций не было. Это ручная диагностическая проверка загрузки плагина, не pytest и не доказательство полной совместимости/работы функций. Рабочая ASF и её плагины не менялись.
+
 ## Устаревшая причина ручной проверки у завершённого FunPay-заказа
 
 ```powershell
@@ -6,9 +39,27 @@ py -3.12 -m pytest -q tests/test_dashboard_orders.py::test_dashboard_maps_funpay
 
 Проверяется, что известный `manual_review_reason` показывается в состоянии проверки, но не остаётся текущей причиной после перевода того же заказа в `completed`. Тест использует только временный синтетический ledger. Профиль `tests/test_dashboard_orders.py` — **12 passed**; полная регрессия после исправления — **2764 passed, 3 skipped**. Запуск не изменяет реальные журналы, бот, ASF и внешние сервисы.
 
+## Обзор магазина Dashboard — 2026-12-06
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py tests/test_dashboard_demo.py tests/test_web_dashboard_status.py tests/test_dashboard_local.py
+```
+
+Результат текущей реализации главной страницы: **97 passed**. Дополнительно `tests/test_desktop_app.py`: **5 passed**; Windows-сборка и EXE `--smoke-check` прошли. Chromium проверяет подтверждённые demo показатели, очередь ручной проверки, склад, последние заказы, desktop/mobile ширины, ошибки загрузки финансов и отсутствие вымышленной динамики. Установленный ярлык проверен на точный путь EXE и пустую строку аргументов; приложение после проверки закрыто. Остальные тесты проверяют demo/API/local snapshots. Все PR проверки для PR #395 прошли; post-merge проверки `main` выполнялись отдельно.
+
+## Периодная финансовая сводка и динамика
+
+```powershell
+py -3.12 -m pytest -q tests/test_financial_preview.py tests/test_web_dashboard_status.py tests/test_dashboard_browser.py
+```
+
+Профиль API и браузера: **146 passed**; полный `py -3.12 -m pytest -q`: **2865 passed, 3 skipped**. Проверяются фильтры «за всё время»/7/30/90 дней, строгая валидация API параметра, UTC-границы, группировка выручки и прибыли по дате, отказ при отсутствующей/неверной/будущей дате, календарная проверка дат графика, отсутствие интерполяции пропущенных дней, русская таблица и SVG-график на главной, полноширинная desktop-карточка, отрицательная прибыль и мобильная ширина. Только синтетические записи и Chromium demo; рабочие финансовые файлы не читаются. Для периода конечной длины каждой подтверждённой записи требуется `occurred_at`; legacy записи без него доступны только в сводке «за всё время».
+
 ## Браузерная проверка Web Dashboard
 
 GitHub Actions запускает отдельную Chromium-проверку только на изолированном демо-сервере. Тест авторизуется демонстрационным токеном, загружает синтетические заказы, каталог, склад и финансы, проверяет Desktop/Mobile ширины и отсутствие ошибок JavaScript, разделы FunPay/Playerok/Steam из единого статуса и график прибыли по площадкам. Fixture-проверки охватывают отсутствующее состояние и сводки, безопасный вывод текста, положительные/нулевые/отрицательные значения прибыли, предел в 10 площадок, пустые данные и переполнение числового диапазона. Затем сохраняются полноразмерные снимки `dashboard-desktop.png` и `dashboard-mobile.png` в artifact `dashboard-screenshots` на 14 дней. Рабочие данные, бот, ASF и внешние API не используются.
+
+Дополнительная регрессия меню проверяет единый набор встроенных SVG-иконок, русские доступные подписи и подсказки, а также сохранение имён ссылок в свёрнутом меню. Результат профильного прогона 2026-12-06: **17 passed**; снимок свёрнутого меню — `artifacts/dashboard-preview/dashboard-navigation-collapsed.png`.
 
 Локальный запуск на Windows при установленном Chromium:
 
@@ -629,12 +680,14 @@ SQLite торгового ядра изолирован и не подключё
 Профиль manager/UI/deployment:
 
 ```powershell
-py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py tests/test_dashboard_local.py
 ```
 
 Профиль использует временные SQLite-файлы, synthetic package bytes и fake callbacks. Проверяет lifecycle, повторы, зависимости/циклы, fail-closed права и источник, ограничения размера, неизвестную схему, восстановление после повторного открытия, отсутствие содержимого пакета в сводке/аудите, read-only доступ, hash-проверку и отображение в Telegram/Web без изменений состояния. Ни один пакет не запускается; production-файлы и внешние API не используются.
 
 Фактические результаты на интеграционной голове `d2edbec`, Python 3.12: профиль manager/UI/deployment — **141 passed**; полный набор — **2362 passed, 2 skipped**; базовый plugin manager/registry/preview профиль — **41 passed**; `compileall` и `git diff --check` прошли. Целевой pyflakes для `plugin_manager.py`, `plugin_preview.py` и `web_dashboard.py` чистый. Проверка всего `bot.py` показывает два прежних предупреждения вне изменённых строк (`heartbeat.записать_heartbeat`, `expected_assets`). GitHub Actions для головы `aaad6ab` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
+
+Обновление 2026-12-07: standalone `local_read_only` Dashboard читает `plugin_manager.sqlite3` только в `mode=ro` и возвращает ограниченные метаданные без package/source/permissions. Профиль `tests/test_dashboard_local.py tests/test_plugin_manager.py tests/test_plugin_preview.py` — **37 passed**; полный набор — **2879 passed, 3 skipped** за 210,77 с. SHA-256 базы до/после совпадает; при отсутствующей базе файл не создаётся. Runtime, код плагина и production данные не затрагиваются.
 
 ## Общая панель Playerok — повторная проверка
 
@@ -773,9 +826,9 @@ py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inv
 py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_trade_transport.py tests/test_local_shop.py
 ```
 
-Транспорт должен отклонять форму до вызова HTTP callable, если SteamID64 поля `partner` не соответствует единственному `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
+Account-scoped транспорт требует независимый `expected_recipient_steamid64` и до HTTP callable сверяет его с SteamID64 поля `partner` и единственным `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Невалидный или несовпадающий ожидаемый ID блокируется до запроса. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
 
-После правок профильные тесты дали **60 passed**; полный `py -3.12 -m pytest -q` — **2688 passed, 3 skipped** за 140,67 с.
+Исторический результат до добавления независимого ожидаемого SteamID64: **60 passed**; полный `py -3.12 -m pytest -q` тогда дал **2688 passed, 3 skipped** за 140,67 с. Последняя проверка этой границы: `py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_local_shop.py` — **66 passed**; полный Python 3.12 набор — **2878 passed, 3 skipped** за 214,31 с.
 
 GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) завершились успешно.
 ## Steam: токен формы и Referer
@@ -783,6 +836,7 @@ GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887
 Фокусные fake-тесты проверяют блокировку до HTTP-вызова для отсутствующего, повреждённого и несовпадающего `trade_offer_access_token`. Проверка использует синтетические значения и не отправляет реальные Steam Trade Offers.
 
 Результат после изменения: **64 passed** для профильного transport/adapter/fake shop; полный `py -3.12 -m pytest -q` — **2692 passed, 3 skipped** за 136,03 с.
+
 Профильный транспорт также передаёт `allow_redirects=False`; проверка выполняется точным сравнением аргументов fake callable. После изменения полный `py -3.12 -m pytest -q`: **2692 passed, 3 skipped** за 136,15 с.
 
 ## Runtime Steam POST без HTTP-перенаправлений
@@ -856,3 +910,48 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 `py -3.12 -m pytest -q tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py` проверяет запрет восстановления без точного boolean-подтверждения остановки старого процесса, порядок `sending → unknown` до восстановления claims, сортировку пространств, повторный безопасный вызов и fake-магазин после падения транспорта. Профиль — **51 passed**; полная Python 3.12 регрессия — **2796 passed, 3 skipped**. `py_compile`, pyflakes и `git diff --check` прошли. Внешние адаптеры, бот, ASF и реальные операции не используются.
 
 Запуск Recovery Manager из `bot.py` проверяется командой `py -3.12 -m pytest -q tests/test_trading_recovery_startup.py tests/test_telegram_update_handoff.py tests/test_playerok_inbox_worker.py tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py`. Fake профиль подтверждает пропуск при отсутствующей базе, восстановление только `Playerok`, безопасный отказ при ошибке и порядок: singleton/deployment guards → recovery → фоновые workers. Сам bot polling не вызывается. Профиль — **108 passed**; deploy manifest — **20 passed**; полная регрессия — **2800 passed, 3 skipped**.
+## Read-only список Steam-профилей в Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py -k steam_accounts
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_reads_only_validated_steam_profiles
+py -3.12 -m pytest -q tests/test_dashboard_browser.py -k demo_steam_account_page
+```
+
+Тесты проверяют Bearer-доступ, отсутствие вызова источника при отказе авторизации, allowlist без паролей и других секретов, отказ от query-параметров, безопасную ошибку провайдера, различие отсутствующей и повреждённой локальной конфигурации, неизменность файла, синтетические demo-профили, безопасный текстовый рендер и адаптацию к ширине 390 px. Они не запускают ASF, Steam-сессию или торговые операции.
+
+\n
+# Ручной просмотр ASF Inventory в Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_asf_inventory_summary.py tests/test_steam_asf_inventory_adapter.py tests/test_web_dashboard_status.py tests/test_dashboard_local.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+# 119 passed
+```
+
+Профиль проверяет pure summary parser, авторизованный endpoint с allowlist, что локальная панель не вызывает ASF до явного POST и что браузер demo не запрашивает снимок до клика. ASF Inventory тестируется только через fixture и fake callback. Не запускайте live IPC ради этих тестов.
+
+## Проверка ручного статуса ASF — 2026-12-06
+
+Команды, выполненные на Python 3.12:
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py -k steam_asf_status
+py -3.12 -m pytest -q tests/test_dashboard_local.py -k asf_status_only_after_manual_click
+py -3.12 -m pytest -q tests/test_dashboard_demo.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py -k steam_asf_status
+```
+
+Результат: соответственно **3 passed**, **1 passed**, **1 passed**, **1 passed**. Browser test подтвердил ручной запрос и безопасный вывод текста, похожего на HTML. Использованы fake provider и синтетический demo; реальный ASF IPC не вызывался.
+
+После слияния PR #399 Windows demo собрана через `scripts/build_windows_app.ps1`, smoke-check сборки завершился кодом 0, затем приложение установлено через `scripts/install_windows_app.ps1`. Проверен установленный EXE командой `Start-Process -FilePath $app -ArgumentList '--smoke-check' -WindowStyle Hidden -Wait -PassThru` (код 0), SHA256 записан в `docs/CURRENT_STATE.md`. Визуальный Chromium-check синтетического demo сохранил скриншот в `%LOCALAPPDATA%\Temp\steam-cart-asf-status-demo.png`.
+
+\r\n
+## Chromium-проверка локальной очереди Playerok — 2026-12-06
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = "$env:TEMP\steam-cart-local-queue-ui"
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Браузерный профиль: **22 passed**. Полный Python 3.12 набор: **2874 passed, 3 skipped**. Тест использует только временную SQLite с синтетическим событием, явно вводимый локальный токен и loopback-сервер. Проверяются видимые счётчики очереди в разделе Playerok, отсутствие ID в тексте страницы, отсутствие JS-ошибок и переполнения, а также неизменность файла БД. Бот, ASF, внешние API и операции магазина не запускаются.

@@ -8393,6 +8393,7 @@ def run_bot():
                     max_change_percent=предел_изменения,
                     limit=лимит,
                 ),
+                поставщик_аккаунтов_steam=lambda: загрузить_аккаунты(STEAM_ACCOUNTS_FILE),
             )
             if dashboard_server is not None:
                 dashboard_thread = запустить_в_потоке(dashboard_server)

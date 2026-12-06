@@ -35,7 +35,12 @@ $executable = Join-Path $root 'dist\windows\SteamCartManager\SteamCartManager.ex
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw 'PyInstaller не создал ожидаемый SteamCartManager.exe.'
 }
-& $executable --smoke-check
-if ($LASTEXITCODE -ne 0) { throw 'Собранное приложение не прошло проверку запуска и WebView2 backend.' }
+$smokeCheck = Start-Process `
+    -FilePath $executable `
+    -ArgumentList '--smoke-check' `
+    -Wait `
+    -PassThru `
+    -WindowStyle Hidden
+if ($smokeCheck.ExitCode -ne 0) { throw 'Собранное приложение не прошло проверку запуска и WebView2 backend.' }
 
 Write-Host "Приложение собрано и прошло smoke-check: $executable"

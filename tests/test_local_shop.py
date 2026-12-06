@@ -259,6 +259,7 @@ def test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once
                 SteamProfileTradeTransport(fake_post, sessions)
             ).create_offer_for_account(
                 steamid64=route.steamid64,
+                expected_recipient_steamid64="76561197960265851",
                 data={
                     "sessionid": session_id,
                     "partner": "76561197960265851",

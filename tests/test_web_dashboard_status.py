@@ -2,6 +2,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -239,6 +240,9 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "Кол-во в каталоге" in page
     assert "Финансы" in page
     assert 'id="загрузить-финансы"' in page
+    assert 'id="период-обзора"' in page
+    assert 'id="обзор-период-статус"' in page
+    assert 'id="обзор-динамика"' in page
     assert "fetch('/api/finance'" in script
     assert "financeCell.textContent = value" in script
     assert "Рыночные снимки" in page
@@ -685,6 +689,78 @@ def test_orders_endpoint_requires_auth_and_returns_bounded_core_read_model():
     assert headers["Cache-Control"] == "no-store"
 
 
+def test_core_order_summary_endpoint_is_authenticated_aggregated_and_read_only():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+
+    def summary_provider():
+        calls.append(True)
+        return {
+            "в_работе": 4,
+            "ручная_проверка": 2,
+            "выдача_не_подтверждена": 1,
+        }
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_сводки_заказов=summary_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/orders/summary"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "доступна": True,
+        "источник": "ядро",
+        "в_работе": 4,
+        "ручная_проверка": 2,
+        "выдача_не_подтверждена": 1,
+    }
+    assert calls == [True]
+    assert "заказ_id" not in payload and "товар_id" not in payload
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_core_order_summary_endpoint_reports_missing_data_as_unavailable_not_zero():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_сводки_заказов=lambda: None,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/orders/summary",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {"доступна": False, "источник": "ядро"}
+
+
 @pytest.mark.parametrize("query", [
     "limit=0", "limit=101", "limit=3&limit=4", "platform=Playerok&platform=FunPay",
     "state=unknown", "extra=value", "limit=+1",
@@ -1085,6 +1161,7 @@ def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_re
 
     assert payload == {
         "статус": "готово",
+        "период": "all",
         "заказов": 2,
         "валюта": "RUB",
         "выручка": "300",
@@ -1100,6 +1177,7 @@ def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_re
         },
         "группы_обрезаны": False,
         "причина": None,
+        "динамика": [],
     }
     serialized = json.dumps(payload)
     assert "private-order-id" not in serialized
@@ -1149,7 +1227,11 @@ def test_finance_endpoint_hides_totals_when_currency_or_financial_values_are_amb
     assert payload["причина"]
 
 
-def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
+@pytest.mark.parametrize(
+    "query",
+    ("unexpected=1", "period=5d", "period=", "period=7d&period=30d", "period=7d&unexpected=1"),
+)
+def test_finance_endpoint_rejects_invalid_query_parameters_without_calling_provider(query):
     snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
     calls = []
     server = создать_сервер(
@@ -1161,7 +1243,7 @@ def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     request = urllib.request.Request(
-        f"http://127.0.0.1:{server.server_port}/api/finance?unexpected=1",
+        f"http://127.0.0.1:{server.server_port}/api/finance?{query}",
         headers={"Authorization": f"Bearer {ТОКЕН}"},
     )
     try:
@@ -1176,6 +1258,44 @@ def test_finance_endpoint_rejects_query_parameters_without_calling_provider():
     assert error.value.code == 400
     assert "параметры" in body.lower()
     assert calls == []
+
+
+def test_finance_endpoint_accepts_period_and_filters_by_explicit_event_time():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    now = datetime.now(timezone.utc)
+    recent = (now - timedelta(days=3)).isoformat()
+    old = (now - timedelta(days=60)).isoformat()
+    records = (
+        {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10",
+         "currency": "RUB", "occurred_at": recent},
+        {"confirmed": True, "revenue": "200", "cost": "100", "commission": "20",
+         "currency": "RUB", "occurred_at": old},
+    )
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_финансовых_записей=lambda: records,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/finance?period=30d",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["период"] == "30d"
+    assert payload["статус"] == "готово"
+    assert payload["заказов"] == 1
+    assert payload["выручка"] == "100"
+    assert payload["прибыль"] == "30"
 
 
 def test_dashboard_keeps_store_status_available_when_plugin_file_is_unreadable():
@@ -1405,3 +1525,243 @@ def test_dashboard_factory_rejects_unknown_settings_mode():
             режим_панели="production",
             порт=0,
         )
+
+
+def _serve_steam_accounts(provider):
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        ТОКЕН,
+        поставщик_аккаунтов_steam=provider,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}/api/steam/accounts"
+
+
+def test_steam_accounts_endpoint_requires_bearer_and_does_not_read_provider():
+    provider_calls = []
+    server, thread, endpoint = _serve_steam_accounts(
+        lambda: provider_calls.append(True) or {"active": None, "accounts": {}}
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(endpoint, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 401
+    assert provider_calls == []
+
+
+def test_steam_accounts_endpoint_returns_allowlisted_fields_only():
+    provider = lambda: {
+        "active": "main",
+        "accounts": {
+            "main": {
+                "display_name": "Основной профиль",
+                "steam_id": "76561198000000000",
+                "asf_bot": "MainBot",
+                "cookie": "PRIVATE-STEAM-COOKIE",
+                "steam_password": "PRIVATE-STEAM-PASSWORD",
+            },
+        },
+    }
+    server, thread, endpoint = _serve_steam_accounts(provider)
+    request = urllib.request.Request(endpoint, headers={"Authorization": f"Bearer {ТОКЕН}"})
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "состояние": "настроено",
+        "режим": "local_read_only",
+        "связь": "не проверена",
+        "аккаунты": [{
+            "имя": "main",
+            "отображаемое_имя": "Основной профиль",
+            "steam_id": "76561198000000000",
+            "asf_bot": "MainBot",
+        }],
+    }
+    assert "PRIVATE-STEAM-COOKIE" not in json.dumps(payload)
+    assert "PRIVATE-STEAM-PASSWORD" not in json.dumps(payload)
+
+
+def test_steam_accounts_endpoint_rejects_query_without_reading_provider():
+    provider_calls = []
+    server, thread, endpoint = _serve_steam_accounts(
+        lambda: provider_calls.append(True) or {"active": None, "accounts": {}}
+    )
+    request = urllib.request.Request(
+        endpoint + "?steam_id=76561198000000000",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert provider_calls == []
+
+
+def test_steam_accounts_endpoint_returns_generic_unavailable_on_provider_error():
+    def broken_provider():
+        raise RuntimeError("steam_password=PRIVATE-STEAM-PASSWORD")
+
+    server, thread, endpoint = _serve_steam_accounts(broken_provider)
+    request = urllib.request.Request(endpoint, headers={"Authorization": f"Bearer {ТОКЕН}"})
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        response_body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "Профили Steam временно недоступны" in response_body
+    assert "PRIVATE-STEAM-PASSWORD" not in response_body
+
+
+def _serve_steam_inventory(provider):
+    server = создать_сервер(
+        lambda: собрать_снимок([]), ТОКЕН,
+        поставщик_инвентаря_steam=provider, порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}/api/steam/inventory"
+
+
+def test_steam_inventory_requires_auth_before_calling_provider():
+    calls = []
+    server, thread, endpoint = _serve_steam_inventory(lambda profile: calls.append(profile))
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 401
+    assert calls == []
+
+
+def test_steam_inventory_calls_provider_only_for_named_profile_and_allowlists_output():
+    calls = []
+    def provider(profile):
+        calls.append(profile)
+        return {
+            "профиль": profile,
+            "отображаемое_имя": "Основной",
+            "steam_id_из_конфигурации": "76561198000000000",
+            "профиль_asf": "MainBot",
+            "связь_steamid64": "не подтверждена",
+            "количество_карточек": 1,
+            "полные_наборы": None,
+            "доступность_наборов": "не подтверждена",
+            "список_обрезан": False,
+            "карточки": [{"игра": "Игра", "карточка": "Карточка", "количество": 1}],
+            "asset_id": "MUST-NOT-LEAK",
+        }
+    server, thread, endpoint = _serve_steam_inventory(provider)
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert calls == ["main"]
+    assert "asset_id" not in payload
+    assert "MUST-NOT-LEAK" not in json.dumps(payload)
+    assert payload["связь_steamid64"] == "не подтверждена"
+    assert payload["карточки"] == [{"игра": "Игра", "карточка": "Карточка", "количество": 1}]
+
+
+def _serve_steam_asf_status(provider):
+    server = создать_сервер(
+        lambda: собрать_снимок([]), ТОКЕН,
+        поставщик_статуса_asf=provider, порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}/api/steam/asf-status"
+
+
+def test_steam_asf_status_requires_auth_before_calling_provider():
+    calls = []
+    server, thread, endpoint = _serve_steam_asf_status(lambda profile: calls.append(profile))
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 401
+    assert calls == []
+
+
+def test_steam_asf_status_returns_bounded_allowlisted_text_only():
+    calls = []
+    server, thread, endpoint = _serve_steam_asf_status(
+        lambda profile: calls.append(profile) or (True, "MainBot: работает")
+    )
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert calls == ["main"]
+    assert payload == {"сообщение_asf": "MainBot: работает", "связь_steamid64": "не подтверждена"}
+
+
+def test_steam_asf_status_hides_provider_errors():
+    server, thread, endpoint = _serve_steam_asf_status(
+        lambda _profile: (False, "steam_password=PRIVATE-SECRET")
+    )
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        response_body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 503
+    assert "PRIVATE-SECRET" not in response_body

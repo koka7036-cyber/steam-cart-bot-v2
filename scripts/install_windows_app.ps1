@@ -52,6 +52,7 @@ if (Test-Path -LiteralPath $shortcut) {
 $shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut($shortcut)
 $link.TargetPath = Join-Path $target 'SteamCartManager.exe'
+$link.Arguments = ''
 $link.WorkingDirectory = $target
 $link.IconLocation = (Join-Path $target 'SteamCartManager.exe') + ',0'
 $link.Description = 'Демонстрационная панель Steam Cart Manager; торговые сервисы не запускаются.'
