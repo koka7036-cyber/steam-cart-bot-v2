@@ -67,5 +67,5 @@
 
 - [x] Document exact tested behavior, demo/local data sources, unverified identity state, and rollback.
 - [x] Run focused API/browser tests (**96 passed**), `py_compile`, and `git diff --check`.
-- [ ] Review the complete diff for accidental write paths, secrets, and ASF/Steam network calls.
-- [ ] Commit, push to a `codex/` branch, create Draft PR, and verify current-head CI; do not merge.
+- [x] Review the complete diff for accidental write paths, secrets, and ASF/Steam network calls.
+- [x] Commit `59d2992`, push `codex/dashboard-steam-accounts`, create Draft PR #395; all CI checks for the code commit passed. Do not merge.
