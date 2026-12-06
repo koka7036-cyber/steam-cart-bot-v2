@@ -65,3 +65,40 @@ def test_custom_port_conflict_is_not_silently_changed(monkeypatch):
         run_dashboard.main()
 
     assert attempted_ports == [9123]
+
+
+def test_app_window_opens_edge_in_guest_mode(monkeypatch, capsys):
+    server = _FakeServer()
+    opened = []
+    processes = []
+    monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
+    monkeypatch.setattr(run_dashboard, "_найти_edge", lambda: r"C:\Edge\msedge.exe", raising=False)
+    monkeypatch.setattr(run_dashboard.subprocess, "Popen", lambda args, **kwargs: processes.append((args, kwargs)))
+    monkeypatch.setattr(run_dashboard.webbrowser, "open", opened.append)
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--app-window", "--port", "0"])
+
+    assert run_dashboard.main() == 0
+    output = capsys.readouterr().out
+
+    assert processes == [(
+        [r"C:\Edge\msedge.exe", "--app=http://127.0.0.1:54321/", "--guest", "--no-first-run"],
+        {"close_fds": True},
+    )]
+    assert opened == []
+    assert "окне Edge" in output
+    assert server.closed
+
+
+def test_app_window_falls_back_to_default_browser_without_edge(monkeypatch, capsys):
+    server = _FakeServer()
+    opened = []
+    monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
+    monkeypatch.setattr(run_dashboard, "_найти_edge", lambda: None, raising=False)
+    monkeypatch.setattr(run_dashboard.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("Edge не найден"))
+    monkeypatch.setattr(run_dashboard.webbrowser, "open", opened.append)
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--app-window", "--port", "0"])
+
+    assert run_dashboard.main() == 0
+    assert opened == ["http://127.0.0.1:54321/"]
+    assert "обычном браузере" in capsys.readouterr().out
+    assert server.closed
