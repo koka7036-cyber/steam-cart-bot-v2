@@ -337,30 +337,42 @@ def test_sync_requests_and_accepts_all_known_seller_statuses(monkeypatch):
     assert {event["deal_id"]: event["status"] for event in events} == expected
 
 
-def test_sync_continues_beyond_five_pages(monkeypatch):
+def test_sync_paginates_all_121_deals_in_24_item_pages(monkeypatch):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
     cursors = []
+    events = []
+    total = 121
 
     class Account:
         async def get_deals(self, **kwargs):
             cursors.append(kwargs["after_cursor"])
-            page_number = int(kwargs["after_cursor"] or 0) + 1
+            offset = int(kwargs["after_cursor"] or 0)
+            assert kwargs["count"] == 24
+            assert kwargs["statuses"] is None
+            assert kwargs["direction"] == "OUT"
+            deals = [
+                types.SimpleNamespace(id=f"deal-{index}", direction="OUT", status="PAID")
+                for index in range(offset, min(offset + 24, total))
+            ]
+            next_offset = offset + len(deals)
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(
-                    id=f"deal-{page_number}", direction="OUT", status="PAID",
-                )],
-                total_count=7,
+                deals=deals,
+                total_count=total,
                 page_info=types.SimpleNamespace(
-                    has_next_page=page_number < 7,
-                    end_cursor=str(page_number) if page_number < 7 else None,
+                    has_next_page=next_offset < total,
+                    end_cursor=str(next_offset) if next_offset < total else None,
                 )
             )
 
-    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (7, None)
-    assert cursors == [None, "1", "2", "3", "4", "5", "6"]
+    assert asyncio.run(
+        PlayerokMonitor(token="test", on_event=events.append)._sync_open_deals(Account())
+    ) == (total, None)
+    assert cursors == [None, "24", "48", "72", "96", "120"]
+    assert len(events) == total
+    assert [event["deal_id"] for event in events] == [f"deal-{index}" for index in range(total)]
 
 
 def test_sync_rejects_total_count_change_between_pages(monkeypatch):
