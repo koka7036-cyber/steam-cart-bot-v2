@@ -116,3 +116,27 @@ def test_asf_identity_check_rejects_redirect_without_following_it(monkeypatch):
         _checker()("test_bot", _STEAM_ID)
 
     assert calls[0][1]["allow_redirects"] is False
+
+
+def test_asf_identity_check_hides_remote_json_decode_error(monkeypatch):
+    secret_body = "synthetic-private-asf-response-body"
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+        @staticmethod
+        def json():
+            raise ValueError(secret_body)
+
+    monkeypatch.setattr(steam_asf.requests, "get", lambda *_args, **_kwargs: Response())
+    monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "https://asf.example.test:1242/Api/Command")
+
+    with pytest.raises(ValueError) as error:
+        _checker()("test_bot", _STEAM_ID)
+
+    assert secret_body not in str(error.value)
+    assert str(error.value) == "ASF IPC вернул некорректный JSON."
