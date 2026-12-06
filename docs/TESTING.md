@@ -1,3 +1,22 @@
+## Палитра тем Web Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_colors_follow_selected_theme
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Точечная проверка — **1 passed**; браузерный профиль — **24 passed**; полный набор — **2885 passed, 3 skipped** за 204,28 с. Тест проверяет через Chromium вычисленные цвета подписи, рамки и placeholder поля, заголовка таблицы, поверхности и подписей финансовой диаграммы, осей, фоновых полос и рядов прибыли/убытка при обеих темах. Снимки `dashboard-theme-dark.png` и `dashboard-theme-light.png` сохранены в `%LOCALAPPDATA%\Temp\pytest-of-Koka7\pytest-3166\test_dashboard_colors_follow_s0` и визуально просмотрены. Windows-сборка и установленный EXE прошли `--smoke-check` (код 0), SHA-256 совпадает. Запуск теста использует изолированный demo и синтетические данные; бот, ASF, рабочие данные и торговые API не запускаются.
+
+## Сворачиваемые группы меню Web Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Chromium-профиль: **23 passed**; полный набор: **2884 passed, 3 skipped**. Проверяются клавиатурное сворачивание групп, `aria-expanded`, сохранение предпочтения, автоматическое раскрытие группы глубокой ссылки, свёрнутая боковая панель и переход между desktop и mobile. На мобильном экране активная ссылка должна целиком оставаться в видимой области и не попадать под стрелку прокрутки; горизонтального переполнения документа нет. Используется только изолированный demo-сервер и синтетические данные, бот, ASF, рабочие данные и внешние торговые API не запускаются.
+
 ## Локальная read-only сводка очереди Playerok — 2026-12-06
 
 ```powershell

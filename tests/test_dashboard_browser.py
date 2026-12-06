@@ -228,6 +228,78 @@ def test_mobile_navigation_restores_selected_section_into_view():
         thread.join(timeout=2)
 
 
+def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            group_toggle = page.get_by_role(
+                "button", name="Свернуть группу Площадки", exact=True
+            )
+            expect(group_toggle).to_have_attribute("aria-expanded", "true")
+            group_links = page.locator("#содержимое-группы-площадки")
+            expect(group_links.get_by_role("link", name="FunPay", exact=True)).to_be_visible()
+
+            group_toggle.focus()
+            page.keyboard.press("Enter")
+            expect(page.get_by_role(
+                "button", name="Развернуть группу Площадки", exact=True
+            )).to_have_attribute("aria-expanded", "false")
+            expect(group_links).to_be_hidden()
+
+            page.reload(wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.get_by_role(
+                "button", name="Развернуть группу Площадки", exact=True
+            )).to_have_attribute("aria-expanded", "false")
+
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-funpay",
+                wait_until="domcontentloaded",
+            )
+            expect(page.get_by_role("link", name="FunPay", exact=True)).to_have_attribute(
+                "aria-current", "page"
+            )
+            expect(page.get_by_role(
+                "button", name="Свернуть группу Площадки", exact=True
+            )).to_have_attribute("aria-expanded", "true")
+
+            page.get_by_role("button", name="Свернуть меню").click()
+            expect(page.get_by_role(
+                "button", name="Свернуть группу Площадки", exact=True
+            )).to_be_visible()
+            page.screenshot(path=str(tmp_path / "dashboard-navigation-groups.png"))
+            page.set_viewport_size({"width": 390, "height": 844})
+            funpay_link = page.get_by_role("link", name="FunPay", exact=True)
+            expect(funpay_link).to_be_visible()
+            expect(funpay_link.locator(".название-ссылки")).to_have_css("position", "static")
+            expect(page.locator(
+                ".группа-переключатель[aria-label='Свернуть группу Площадки'] .группа-заголовок"
+            )).to_have_css("position", "static")
+            active_link_is_in_view = funpay_link.evaluate("""link => {
+              const linkBounds = link.getBoundingClientRect();
+              const menu = link.closest('nav');
+              const menuBounds = menu.getBoundingClientRect();
+              const cue = menu.querySelector('.подсказка-прокрутки-навигации');
+              const cueWidth = !cue.hidden ? cue.getBoundingClientRect().width : 0;
+              return linkBounds.left >= menuBounds.left && linkBounds.right <= menuBounds.right - cueWidth;
+            }""")
+            assert active_link_is_in_view
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(tmp_path / "dashboard-navigation-groups-mobile.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 @pytest.mark.parametrize("viewport", [
     {"width": 1440, "height": 900},
     {"width": 390, "height": 844},
@@ -743,6 +815,85 @@ def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
             for viewport in ({"width": 1920, "height": 1080}, {"width": 2560, "height": 1440}):
                 page.set_viewport_size(viewport)
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_colors_follow_selected_theme(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.locator("#финансовая-диаграмма").evaluate(
+                "element => element.innerHTML = '<svg><text id=\"пример-текста\"></text>' + "
+                "'<line id=\"пример-оси\" class=\"ось-прибыли\"></line>' + "
+                "'<rect id=\"пример-полосы\" class=\"полоса-фона\"></rect>' + "
+                "'<rect id=\"пример-прибыли\" class=\"положительная-прибыль\"></rect>' + "
+                "'<rect id=\"пример-убытка\" class=\"отрицательная-прибыль\"></rect></svg>'"
+            )
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+            for theme in ("dark", "light"):
+                if theme == "light":
+                    page.get_by_role("button", name="Светлая тема").click()
+                colors = page.evaluate(
+                    """() => {
+                      const color = selector => getComputedStyle(document.querySelector(selector)).color;
+                      const background = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+                      const border = selector => getComputedStyle(document.querySelector(selector)).borderTopColor;
+                      const tokenColor = (name, property = 'color') => {
+                        const probe = document.createElement('span');
+                        probe.style[property] = `var(${name})`;
+                        document.body.append(probe);
+                        const value = getComputedStyle(probe)[property];
+                        probe.remove();
+                        return value;
+                      };
+                      return {
+                        actualLabel: color('label[for="поиск-финансов-товары"]'),
+                        primary: getComputedStyle(document.body).color,
+                        inputBorder: border('#поиск-финансов-товары'),
+                        tokenBorder: tokenColor('--граница', 'borderColor'),
+                        placeholder: getComputedStyle(document.querySelector('#поиск-финансов-товары'), '::placeholder').color,
+                        tokenSecondary: tokenColor('--текст-вторичный'),
+                        header: color('th'),
+                        tokenPrimary: tokenColor('--текст-основной'),
+                        chartBackground: background('.финансовая-диаграмма'),
+                        cardBackground: tokenColor('--фон-карточки', 'backgroundColor'),
+                        chartText: getComputedStyle(document.querySelector('#пример-текста')).fill,
+                        chartTextToken: tokenColor('--цвет-текста-графика', 'fill'),
+                        chartAxis: getComputedStyle(document.querySelector('#пример-оси')).stroke,
+                        gridToken: tokenColor('--цвет-сетки-графика', 'stroke'),
+                        chartStripe: getComputedStyle(document.querySelector('#пример-полосы')).fill,
+                        stripeToken: tokenColor('--цвет-полосы-графика', 'fill'),
+                        profitBar: getComputedStyle(document.querySelector('#пример-прибыли')).fill,
+                        profitToken: tokenColor('--цвет-прибыли', 'fill'),
+                        lossBar: getComputedStyle(document.querySelector('#пример-убытка')).fill,
+                        lossToken: tokenColor('--цвет-убытка', 'fill'),
+                      };
+                    }"""
+                )
+                assert colors["actualLabel"] == colors["primary"], (theme, colors)
+                assert colors["inputBorder"] == colors["tokenBorder"], (theme, colors)
+                assert colors["placeholder"] == colors["tokenSecondary"], (theme, colors)
+                assert colors["header"] == colors["tokenPrimary"], (theme, colors)
+                assert colors["chartBackground"] == colors["cardBackground"], (theme, colors)
+                assert colors["chartText"] == colors["chartTextToken"], (theme, colors)
+                assert colors["chartAxis"] == colors["gridToken"], (theme, colors)
+                assert colors["chartStripe"] == colors["stripeToken"], (theme, colors)
+                assert colors["profitBar"] == colors["profitToken"], (theme, colors)
+                assert colors["lossBar"] == colors["lossToken"], (theme, colors)
+                assert colors["chartTextToken"] != colors["chartBackground"], (theme, colors)
+                page.screenshot(path=str(screenshot_dir / f"dashboard-theme-{theme}.png"), full_page=True)
             browser.close()
     finally:
         server.shutdown()
