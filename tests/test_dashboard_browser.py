@@ -243,6 +243,7 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
             assert requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
+            page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             button = page.get_by_role("button", name="Проверить привязку SteamID64")
             expect(button).to_be_enabled()
             assert requests == []
@@ -250,7 +251,13 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
             expect(page.locator("#статус-привязки-steam-asf")).to_contain_text(
                 "Демо режим: реальная привязка не проверялась."
             )
-            assert requests == [{"профиль": "demo-primary"}], browser_errors
+            expect(page.locator("#строки-профилей-steam tr:nth-child(2) td:last-child")).to_have_text(
+                "Демо: привязка не проверялась"
+            )
+            expect(page.locator("#строки-профилей-steam tr:first-child td:last-child")).to_have_text(
+                "Связь не проверена"
+            )
+            assert requests == [{"профиль": "demo-secondary"}], browser_errors
             assert "76561198000000001" not in page.locator("#статус-привязки-steam-asf").inner_text()
             browser.close()
     finally:

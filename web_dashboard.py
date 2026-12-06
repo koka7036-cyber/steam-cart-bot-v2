@@ -942,6 +942,7 @@ const pricingBody = document.querySelector('#строки-цен');
 const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
+const steamAccountStatusCells = new Map();
 const steamInventoryProfile = document.querySelector('#выбор-профиля-инвентаря-steam');
 const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
@@ -2189,10 +2190,12 @@ steamAccountsButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   steamAccountsStatus.textContent = 'Загружаю профили…';
   steamAccountsBody.replaceChildren();
+  steamAccountStatusCells.clear();
   steamInventoryProfile.replaceChildren();
   steamInventoryProfile.disabled = true;
   steamInventoryButton.disabled = true;
   steamAsfStatusButton.disabled = true;
+  steamIdentityCheckButton.disabled = true;
   try {
     const response = await fetch('/api/steam/accounts', {
       headers: { Authorization: `Bearer ${token}` },
@@ -2225,12 +2228,15 @@ steamAccountsButton.addEventListener('click', async () => {
         account.отображаемое_имя || account.имя,
         account.steam_id,
         account.asf_bot,
-        'Связь не проверена',
       ]) {
         const cell = document.createElement('td');
         cell.textContent = value;
         row.append(cell);
       }
+      const statusCell = document.createElement('td');
+      statusCell.textContent = 'Связь не проверена';
+      row.append(statusCell);
+      steamAccountStatusCells.set(account.имя, statusCell);
       steamAccountsBody.append(row);
       const option = document.createElement('option');
       option.value = account.имя;
@@ -2286,7 +2292,15 @@ steamIdentityCheckButton.addEventListener('click', async () => {
       не_подключен: 'Профиль ASF не подключён; привязка не подтверждена.',
       демо: 'Демо режим: реальная привязка не проверялась.'
     };
+    const tableMessages = {
+      подтверждено: 'Подтверждена',
+      не_совпадает: 'Не совпадает',
+      не_подключен: 'ASF не подключён',
+      демо: 'Демо: привязка не проверялась'
+    };
     steamIdentityCheckStatus.textContent = messages[data.состояние];
+    const statusCell = steamAccountStatusCells.get(profile);
+    if (statusCell) statusCell.textContent = tableMessages[data.состояние];
   } catch {
     steamIdentityCheckStatus.textContent = 'Не удалось проверить привязку ASF.';
   }
