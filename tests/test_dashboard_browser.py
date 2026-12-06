@@ -474,6 +474,11 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.locator("#обзор-динамика tbody tr").count() == 3
             assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
             expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
+            card_widths = page.evaluate("""() => ({
+              orders: document.querySelector('#обзор-заказы').getBoundingClientRect().width,
+              trend: document.querySelector('#обзор-динамика').closest('section').getBoundingClientRect().width
+            })""")
+            assert card_widths["trend"] >= card_widths["orders"] * 0.95
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
 
