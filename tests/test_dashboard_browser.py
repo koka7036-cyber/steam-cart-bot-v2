@@ -93,7 +93,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
             page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
             expect(page.locator(".строка-истории-заказа")).to_have_count(0)
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
+            page.locator("#форма-доступа").evaluate("element => element.open = false")
             page.evaluate("document.activeElement?.blur()")
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=str(screenshot_dir / "dashboard-orders.png"))
@@ -135,7 +137,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 exact=True,
             )).to_be_visible()
             page.get_by_role("link", name="Главная", exact=True).click()
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
+            page.locator("#форма-доступа").evaluate("element => element.open = false")
             page.evaluate("document.activeElement?.blur()")
             page.evaluate("window.scrollTo(0, 0)")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
@@ -344,7 +348,7 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(tmp_path / "dashboard-home-overview-mobile.png"), full_page=True)
             page.route("**/api/finance", lambda route: route.abort())
-            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
             expect(page.locator("#обзор-предупреждения")).to_contain_text(
                 "Финансовая сводка временно недоступна."
@@ -398,6 +402,51 @@ def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
         thread.join(timeout=2)
 
 
+def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            expect(page.locator("#название-приложения")).to_have_text("Steam Cart Manager")
+            expect(page.locator("#версия-приложения")).to_have_text("3.0")
+            expect(page.locator("#состояние-снимка")).to_have_text("Снимок получен")
+            expect(page.locator("#режим-режима")).to_have_text("Демо режим")
+            expect(page.locator("#форма")).to_be_hidden()
+
+            notifications = page.get_by_role("button", name="Открыть уведомления")
+            expect(notifications).to_have_attribute("aria-expanded", "false")
+            expect(page.locator("#счётчик-уведомлений")).to_have_text("1")
+            notifications.click()
+            expect(page.locator("#центр-уведомлений")).to_be_visible()
+            expect(page.locator("#список-уведомлений")).to_contain_text(
+                "В очереди Playerok ручная проверка: 1."
+            )
+            expect(notifications).to_have_attribute("aria-expanded", "true")
+
+            page.locator("#форма-доступа > summary").click()
+            expect(page.locator("#форма")).to_be_visible()
+            page.locator("#токен").fill("invalid-demo-token")
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#состояние-снимка")).to_have_text("Доступ не подтверждён")
+            expect(page.locator("#форма-доступа")).to_have_attribute("open", "")
+            page.locator("#форма-доступа").evaluate("element => element.open = false")
+            page.locator("#токен").evaluate("element => element.value = ''")
+            page.locator("#обновить-снимок").click()
+            expect(page.locator("#форма-доступа")).to_have_attribute("open", "")
+            expect(page.locator("#токен")).to_be_focused()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_log_viewer_inserts_untrusted_lines_as_text():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -419,6 +468,7 @@ def test_log_viewer_inserts_untrusted_lines_as_text():
                 ),
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа > summary").click()
             page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
             page.get_by_role("button", name="Обновить состояние").click()
             expect(page.locator("#статус-журналов")).to_have_text(
@@ -445,6 +495,7 @@ def test_marketplace_status_sections_fail_closed_when_components_missing():
             page = browser.new_page(viewport={"width": 390, "height": 844})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.route("**/api/status", lambda route: _подменить_статус_без_части_данных(route))
+            page.locator("#форма-доступа > summary").click()
             page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
             page.get_by_role("button", name="Обновить состояние").click()
 

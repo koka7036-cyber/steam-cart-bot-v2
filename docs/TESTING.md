@@ -1,3 +1,11 @@
+## Верхняя панель Web Dashboard — 2026-12-06
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+```
+
+Результат: **12 passed**. Chromium проверяет название и версию, состояние снимка после demo-загрузки, безопасный список уведомлений из предупреждений снимка, свёрнутое локальное поле доступа и его раскрытие. В тот же профиль входят существующие сценарии desktop/mobile, навигации и ошибок API. Скриншоты создаются в `artifacts/dashboard-preview/` при запуске с `$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'`. Проверка использует только синтетические данные; бот, ASF и торговые операции не запускались.
+
 ## Изолированная диагностика ASF — 2026-12-06
 
 Дополнительные прогоны расширили проверку до набора ASFEnhance 3.0.0.4 + ASFFreeGames 1.9.0.0 + ASFAchievementManager 1.1.0.0: ASF завершилась при `InitPlugins()` с `ReflectionTypeLoadException`/`TypeLoadException`, до `RegisterBots()`. Отдельный профиль с ASFEnhance 3.0.0.4 и ASFAchievementManager 1.1.0.0 дал такую же ошибку, назвав AchievementManager. Официальный пакет ASFFreeGames 1.9.0 совпадает с установленной DLL по SHA-256; подтверждённый официальный релиз v1.11.0/V7-пакет не найден. Архив официального ASFAchievementManager 1.1.0.0 имел SHA-256 `f4a8dbd2526482df53bf2ea320de1f4023f018a06d1fe9ee5aef3ce798a0a5c9`. Всё выполнялось в новых `%TEMP%` профилях без аккаунтов и IPC; оба процесса завершились с ошибкой и не дошли до регистрации ботов.

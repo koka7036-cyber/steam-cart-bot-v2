@@ -307,10 +307,34 @@ _HTML = """<!doctype html>
     nav a[aria-current="page"] { box-shadow:inset 3px 0 var(--акцент); }
     .оболочка { grid-column:2; min-width:0; min-height:100vh; display:flex; flex-direction:column; }
     .верхняя-панель { position:sticky; top:0; z-index:4; display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px; padding:0 clamp(20px,3vw,48px); border-bottom:1px solid var(--граница); background:color-mix(in srgb,var(--фон-приложения) 92%,transparent); backdrop-filter:blur(16px); }
-    .верхняя-панель strong { font-size:.95rem; }
-    .верхняя-панель .статус-режима { color:var(--текст-вторичный); font-size:.84rem; }
+    .бренд-приложения { display:flex; align-items:center; gap:10px; min-width:0; }
+    .значок-приложения { display:grid; place-items:center; flex:0 0 34px; width:34px; height:34px; border-radius:10px; background:var(--акцент); color:#17191c; font-size:.78rem; font-weight:800; }
+    .название-приложения { font-size:.96rem; font-weight:760; white-space:nowrap; }
+    .версия-приложения { padding:3px 7px; border:1px solid var(--граница); border-radius:999px; color:var(--текст-вторичный); font-size:.7rem; font-weight:650; }
     .кнопки-панели { display:flex; align-items:center; gap:8px; }
-    .кнопки-панели button { min-height:36px; margin:0; padding:7px 11px; border-color:var(--граница); background:var(--фон-карточки); color:inherit; font-size:.83rem; }
+    .кнопки-панели button, #форма-доступа > summary { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; margin:0; padding:7px 11px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-карточки); color:inherit; font:inherit; font-size:.82rem; cursor:pointer; }
+    .кнопки-панели button:hover, #форма-доступа > summary:hover { border-color:color-mix(in srgb,var(--акцент) 60%,var(--граница)); }
+    .кнопки-панели .кнопка-обновления { border-color:transparent; background:var(--акцент); color:#17191c; font-weight:700; }
+    #режим-режима, #состояние-снимка { display:inline-flex; align-items:center; gap:7px; min-height:30px; padding:5px 9px; border:1px solid var(--граница); border-radius:999px; color:var(--текст-вторичный); font-size:.76rem; white-space:nowrap; }
+    #состояние-снимка::before { content:""; width:7px; height:7px; border-radius:50%; background:#818891; }
+    #состояние-снимка[data-state="ok"]::before { background:#49c98b; }
+    #состояние-снимка[data-state="error"]::before { background:#f27878; }
+    #состояние-снимка[data-state="loading"]::before { background:#f0a94a; }
+    #форма-доступа, .контейнер-уведомлений { position:relative; }
+    #форма-доступа { list-style:none; }
+    #форма-доступа > summary { list-style:none; }
+    #форма-доступа > summary::-webkit-details-marker { display:none; }
+    #форма-доступа > form { position:absolute; top:calc(100% + 10px); right:0; z-index:12; width:min(500px,calc(100vw - 28px)); margin:0; padding:18px; border:1px solid var(--граница); background:var(--фон-карточки); box-shadow:0 20px 56px rgb(0 0 0 / 36%); }
+    #форма-доступа > form label { grid-column:1 / -1; }
+    #форма-доступа > form input { width:100%; }
+    #центр-уведомлений { position:absolute; top:calc(100% + 10px); right:0; z-index:12; width:min(370px,calc(100vw - 28px)); padding:16px; border:1px solid var(--граница); border-radius:14px; background:var(--фон-карточки); box-shadow:0 20px 56px rgb(0 0 0 / 36%); }
+    #центр-уведомлений[hidden] { display:none; }
+    #центр-уведомлений h2 { margin:0 0 10px; font-size:.98rem; }
+    #список-уведомлений { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
+    #список-уведомлений li { display:block; padding:10px 11px; border:1px solid var(--граница); border-left:3px solid var(--акцент); border-radius:8px; color:inherit; line-height:1.4; }
+    #счётчик-уведомлений { display:inline-grid; place-items:center; min-width:19px; height:19px; padding:0 5px; border-radius:999px; background:var(--акцент); color:#17191c; font-size:.7rem; font-weight:750; }
+    #счётчик-уведомлений[hidden] { display:none; }
+    .кнопки-панели svg { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
     .рабочая-область { width:100%; max-width:1780px; margin:0 auto; padding:22px clamp(20px,3vw,48px) 48px; min-width:0; }
     .рабочая-область > h1 { margin:8px 0 6px; font-size:clamp(1.7rem,2.4vw,2.2rem); }
     .рабочая-область > p { margin:0 0 9px; }
@@ -376,7 +400,13 @@ _HTML = """<!doctype html>
         overflow:visible; clip:auto; white-space:normal; border:0;
       }
       .оболочка { min-height:calc(100vh - 68px); }
-      .верхняя-панель { min-height:60px; padding:0 14px; }
+      .верхняя-панель { min-height:60px; flex-wrap:wrap; gap:8px; padding:8px 14px; }
+      .бренд-приложения { width:100%; }
+      .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
+      .кнопки-панели button, #форма-доступа > summary { min-width:36px; padding:7px 8px; }
+      .название-приложения { font-size:.9rem; }
+      #режим-режима, #состояние-снимка { min-height:28px; padding:4px 7px; font-size:.68rem; }
+      #центр-уведомлений, #форма-доступа > form { right:0; }
       .рабочая-область { padding:18px 14px 32px; }
       .кнопки-панели button { font-size:0; }
       .кнопки-панели button span { font-size:.8rem; }
@@ -419,16 +449,22 @@ _HTML = """<!doctype html>
     </section>
   </nav>
   <div class="оболочка">
-  <header class="верхняя-панель"><strong>Управление магазином</strong><div class="кнопки-панели"><span id="режим-режима" class="статус-режима">Локально · только чтение</span><button id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button><button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button></div></header>
+  <header class="верхняя-панель">
+    <div class="бренд-приложения"><span class="значок-приложения" aria-hidden="true">SC</span><strong id="название-приложения" class="название-приложения">Steam Cart Manager</strong><span id="версия-приложения" class="версия-приложения">3.0</span></div>
+    <div class="кнопки-панели">
+      <span id="режим-режима">Локально · только чтение</span>
+      <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
+      <button id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
+      <details id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
+      <div class="контейнер-уведомлений"><button id="кнопка-уведомлений" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="центр-уведомлений"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Уведомления</span><span id="счётчик-уведомлений" aria-live="polite" hidden>0</span></button><section id="центр-уведомлений" role="region" aria-label="Уведомления" hidden><h2>Требуют внимания</h2><ul id="список-уведомлений"></ul></section></div>
+      <button id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button>
+      <button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button>
+    </div>
+  </header>
   <main class="рабочая-область">
   <h1 id="заголовок-страницы">Обзор магазина</h1>
   <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
-  <form id="форма">
-    <label for="токен">Локальный токен доступа</label>
-    <input id="токен" type="password" autocomplete="current-password" required>
-    <button type="submit">Обновить состояние</button>
-  </form>
   <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
@@ -765,6 +801,13 @@ const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
 const dashboardPages = Array.from(summary.querySelectorAll('.страница[data-page]'));
 const themeButton = document.querySelector('#переключить-тему');
 const sidebarButton = document.querySelector('#переключить-меню');
+const accessDetails = document.querySelector('#форма-доступа');
+const refreshButton = document.querySelector('#обновить-снимок');
+const snapshotStatus = document.querySelector('#состояние-снимка');
+const notificationButton = document.querySelector('#кнопка-уведомлений');
+const notificationCenter = document.querySelector('#центр-уведомлений');
+const notificationList = document.querySelector('#список-уведомлений');
+const notificationCount = document.querySelector('#счётчик-уведомлений');
 const readPreference = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const writePreference = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Хранилище браузера может быть отключено. */ } };
 const savedTheme = readPreference('steam-cart-theme');
@@ -822,6 +865,33 @@ navigation.addEventListener('click', (event) => {
 });
 themeButton.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
 sidebarButton.addEventListener('click', () => setSidebarCollapsed(document.body.dataset.sidebar !== 'collapsed'));
+const setNotificationCenterOpen = (open) => {
+  notificationCenter.hidden = !open;
+  notificationButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+};
+notificationButton.addEventListener('click', () => {
+  setNotificationCenterOpen(notificationCenter.hidden);
+});
+document.addEventListener('click', (event) => {
+  if (!notificationCenter.hidden && !event.target.closest('.контейнер-уведомлений')) {
+    setNotificationCenterOpen(false);
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !notificationCenter.hidden) {
+    setNotificationCenterOpen(false);
+    notificationButton.focus();
+  }
+});
+refreshButton.addEventListener('click', () => {
+  if (!tokenInput.value.trim()) {
+    accessDetails.open = true;
+    tokenInput.focus();
+    message.textContent = 'Укажите локальный токен доступа, чтобы получить снимок.';
+    return;
+  }
+  form.requestSubmit();
+});
 window.addEventListener('hashchange', () => activateDashboardPage(pageFromLocation()));
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
@@ -974,6 +1044,28 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable) {
     item.textContent = warning;
     overviewWarnings.append(item);
   }
+  renderNotificationCenter(warnings);
+}
+function renderNotificationCenter(warnings) {
+  const actionable = warnings.filter((warning) =>
+    warning !== 'Критических проблем в доступном локальном снимке нет.'
+  ).slice(0, 8);
+  notificationList.replaceChildren();
+  for (const warning of actionable) {
+    const item = document.createElement('li');
+    item.textContent = warning;
+    notificationList.append(item);
+  }
+  if (actionable.length === 0) {
+    const empty = document.createElement('li');
+    empty.textContent = 'Сейчас нет уведомлений, требующих внимания.';
+    notificationList.append(empty);
+  }
+  notificationCount.textContent = String(actionable.length);
+  notificationCount.hidden = actionable.length === 0;
+  notificationButton.setAttribute('aria-label', actionable.length
+    ? `Открыть уведомления, количество: ${actionable.length}`
+    : 'Открыть уведомления');
 }
 function renderOverviewOrders(data) {
   overviewOrders.replaceChildren();
@@ -1869,16 +1961,21 @@ form.addEventListener('submit', async (event) => {
   const token = tokenInput.value.trim();
   sessionStorage.setItem('dashboard-token', token);
   message.textContent = 'Получаю состояние…';
+  snapshotStatus.textContent = 'Обновляю снимок';
+  snapshotStatus.dataset.state = 'loading';
   try {
     const response = await fetch('/api/status', {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
     if (!response.ok) {
+      snapshotStatus.textContent = response.status === 401 ? 'Доступ не подтверждён' : 'Снимок недоступен';
+      snapshotStatus.dataset.state = 'error';
       message.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Состояние временно недоступно.';
       summary.hidden = true;
+      if (response.status === 401) accessDetails.open = true;
       return;
     }
     const data = await response.json();
@@ -1987,6 +2084,9 @@ form.addEventListener('submit', async (event) => {
     void loadSettings(token);
     await loadHomeOverview(token, data);
     message.textContent = 'Состояние получено.';
+    snapshotStatus.textContent = 'Снимок получен';
+    snapshotStatus.dataset.state = 'ok';
+    accessDetails.open = false;
     await loadLogs(token);
     if (demoAutoLoad) {
       const demoSections = [
@@ -2001,6 +2101,8 @@ form.addEventListener('submit', async (event) => {
     summary.hidden = true;
     navigation.hidden = true;
     message.textContent = 'Не удалось подключиться к локальной панели.';
+    snapshotStatus.textContent = 'Снимок недоступен';
+    snapshotStatus.dataset.state = 'error';
   }
 });
 
