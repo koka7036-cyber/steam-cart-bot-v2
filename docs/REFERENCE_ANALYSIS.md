@@ -16,7 +16,13 @@
 
 Дата последней проверки текущей документации: 2026-12-04; API-запросы и покупки не выполнялись. Контракт OpenAPI закреплён fixture `tests/contracts/littlefox_delivery_contract_v1_2_1.json` и тестом `tests/test_supplier_littlefox_contract.py`. Из-за отсутствия multi-unit схемы decoder остаётся ограничен одной единицей на заказ. Внешние проекты используются только как источники публичной информации. Код, секреты и данные пользователей не копировались.
 
-Повторная проверка исходников FunPayCardinal выполнена на upstream commit `ca8faf3c4464b55bbb56aab5c9ab79fc1ee72bf8`.
+## FunPay order-to-lot identity: повторная проверка — 2026-12-07
+
+Проверен текущий HEAD публичного [`sidor0912/FunPayCardinal`](https://github.com/sidor0912/FunPayCardinal/commit/d813d29a0f2a6ca3476c682945c4070a8aceef50), commit `d813d29a0f2a6ca3476c682945c4070a8aceef50` от 2026-12-06. В `handlers.py::setup_event_attributes_handler` обработчик всё ещё ищет текст, собранный из `server`, `side` и `description` профиля, внутри `e.order.description`; затем присваивает найденный `lot.id` полю `event.lot_id`. Следовательно, это вычисленный из описания кандидат, а не идентификатор, прочитанный из заказа.
+
+В той же ревизии `OrderShortcut` описывает описание заказа, покупателя, статус, дату и подкатегорию, но не lot ID. Парсер полного заказа `FunPayAPI/account.py::__parse_order` читает `order_uid`, `section.local_id` как ID подкатегории и `type_data` (amount, player, secrets, server, side, fields); seller lot ID он не извлекает и модель `Order` его не хранит. `ChatShortcut.lot_id` относится только к ссылке открытого лота и не связывает заказ с лотом. Это подтверждает отсутствие источника в проверенных моделях и обработчике на указанном commit, но не доказывает отсутствие поля в необработанном ответе FunPay: официальная схема/raw fixture для него не найдена.
+
+Локальный gate остаётся закрытым: `mapped_sets_for_order()` всегда возвращает отказ, а candidate допускается только в read-only preview. Существующие regression-тесты покрывают отсутствие кандидата, неподтверждённое совпадение описания, конфликтующие ID и неизменность read-only пути. Код и тесты не менялись, потому что новый первичный источник или воспроизводимый дефект gate не обнаружен; реальные обращения и торговые операции не выполнялись. Issue [#133](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/133) остаётся **BLOCKED** до появления официальной схемы или безопасной обезличенной fixture сырого ответа, подтверждающей стабильную связь order-to-lot.
 
 ## G-Engine API v2.1: разрешённость доступа
 
