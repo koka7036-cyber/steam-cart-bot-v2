@@ -529,6 +529,12 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "Заказы ядра в работе: 0 · ручная проверка: 1 · выдача не подтверждена: 1."
+            )
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "Учитываются только заказы SQLite ядра"
+            )
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
             expect(page.locator("#обзор-динамика")).to_contain_text(
                 "Выберите период, чтобы увидеть финансовую динамику по дням."

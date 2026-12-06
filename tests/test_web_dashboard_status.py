@@ -689,6 +689,78 @@ def test_orders_endpoint_requires_auth_and_returns_bounded_core_read_model():
     assert headers["Cache-Control"] == "no-store"
 
 
+def test_core_order_summary_endpoint_is_authenticated_aggregated_and_read_only():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    calls = []
+
+    def summary_provider():
+        calls.append(True)
+        return {
+            "в_работе": 4,
+            "ручная_проверка": 2,
+            "выдача_не_подтверждена": 1,
+        }
+
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_сводки_заказов=summary_provider,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/orders/summary"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {ТОКЕН}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            headers = response.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "доступна": True,
+        "источник": "ядро",
+        "в_работе": 4,
+        "ручная_проверка": 2,
+        "выдача_не_подтверждена": 1,
+    }
+    assert calls == [True]
+    assert "заказ_id" not in payload and "товар_id" not in payload
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_core_order_summary_endpoint_reports_missing_data_as_unavailable_not_zero():
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        порт=0,
+        поставщик_сводки_заказов=lambda: None,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/orders/summary",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {"доступна": False, "источник": "ядро"}
+
+
 @pytest.mark.parametrize("query", [
     "limit=0", "limit=101", "limit=3&limit=4", "platform=Playerok&platform=FunPay",
     "state=unknown", "extra=value", "limit=+1",

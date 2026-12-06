@@ -26,6 +26,10 @@ class ОшибкаЧтенияСводкиОчереди(RuntimeError):
     """Локальная сводка очереди недоступна или её схема не подтверждена."""
 
 
+class ОшибкаЧтенияСводкиЗаказов(RuntimeError):
+    """Локальная сводка заказов недоступна или её схема не подтверждена."""
+
+
 @dataclass(frozen=True)
 class СводкаСкладаЯдра:
     доступно: int
@@ -468,6 +472,94 @@ def прочитать_сводку_очереди(
         raise
     except (OSError, sqlite3.Error, TypeError, ValueError):
         raise ОшибкаЧтенияСводкиОчереди(
+            "Локальная база торгового ядра недоступна или повреждена"
+        ) from None
+
+
+def прочитать_сводку_заказов(путь: str | Path) -> dict[str, int] | None:
+    """Прочитать только подтверждённые агрегаты статусов заказов ядра."""
+    в_работе = {
+        СостояниеЗаказа.ОПЛАЧЕН.value,
+        СостояниеЗаказа.В_ОБРАБОТКЕ.value,
+        СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value,
+        СостояниеЗаказа.ВЫДАЁТСЯ.value,
+    }
+    ручная_проверка = СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value
+    выдача_не_подтверждена = СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value
+
+    try:
+        database_path = Path(путь).expanduser()
+        if not database_path.exists():
+            return None
+        if database_path.is_symlink() or not database_path.is_file():
+            raise ОшибкаЧтенияСводкиЗаказов(
+                "Путь базы торгового ядра не является обычным файлом"
+            )
+        uri = f"{database_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 1000")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиЗаказов(
+                    "Версия схемы торгового ядра не подтверждена"
+                )
+            integrity = connection.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise ОшибкаЧтенияСводкиЗаказов(
+                    "Проверка локальной базы торгового ядра не пройдена"
+                )
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиЗаказов(
+                    "Связи локальной базы торгового ядра повреждены"
+                )
+            columns = {
+                row["name"] for row in connection.execute(
+                    "PRAGMA table_info(marketplace_order_snapshots)"
+                ).fetchall()
+            }
+            if not {"platform", "order_id", "state"}.issubset(columns):
+                raise ОшибкаЧтенияСводкиЗаказов(
+                    "Схема снимков заказов не подтверждена"
+                )
+
+            allowed = {
+                state.value for state in СостояниеЗаказа
+            }
+            invalid = connection.execute(
+                "SELECT 1 FROM marketplace_order_snapshots "
+                "WHERE state NOT IN (" + ",".join("?" for _ in allowed) + ") LIMIT 1",
+                tuple(sorted(allowed)),
+            ).fetchone()
+            if invalid is not None:
+                raise ОшибкаЧтенияСводкиЗаказов(
+                    "Состояния локальных заказов не подтверждены"
+                )
+            rows = connection.execute(
+                "SELECT state, COUNT(*) AS quantity "
+                "FROM marketplace_order_snapshots GROUP BY state"
+            ).fetchall()
+            counts = {row["state"]: row["quantity"] for row in rows}
+            if any(
+                not isinstance(state, str)
+                or state not in allowed
+                or type(quantity) is not int
+                or quantity < 0
+                for state, quantity in counts.items()
+            ):
+                raise ОшибкаЧтенияСводкиЗаказов(
+                    "Счётчики локальных заказов не подтверждены"
+                )
+            return {
+                "в_работе": sum(counts.get(state, 0) for state in в_работе),
+                "ручная_проверка": counts.get(ручная_проверка, 0),
+                "выдача_не_подтверждена": counts.get(выдача_не_подтверждена, 0),
+            }
+    except ОшибкаЧтенияСводкиЗаказов:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиЗаказов(
             "Локальная база торгового ядра недоступна или повреждена"
         ) from None
 

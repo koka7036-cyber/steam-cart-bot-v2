@@ -438,6 +438,12 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
         )
         with urllib.request.urlopen(request, timeout=2) as response:
             payload = json.loads(response.read().decode("utf-8"))
+        summary_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/orders/summary",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(summary_request, timeout=2) as response:
+            summary_payload = json.loads(response.read().decode("utf-8"))
         filtered_request = urllib.request.Request(
             f"http://127.0.0.1:{server.server_port}/api/orders?limit=10&platform=Playerok&state=manual_review",
             headers={"Authorization": f"Bearer {token}"},
@@ -475,6 +481,13 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
     assert orders["deal-456"]["состояние_выдачи"] == "sent"
     assert orders["deal-456"]["источник"] == "sqlite_core+playerok_ledger"
     assert orders["deal-456"]["состояние"] == "manual_review"
+    assert summary_payload == {
+        "доступна": True,
+        "источник": "ядро",
+        "в_работе": 1,
+        "ручная_проверка": 0,
+        "выдача_не_подтверждена": 0,
+    }
     assert orders["deal-456"]["товар_id"] == "STEAM-SET"
     assert orders["deal-456"]["количество"] == 5
     for private_value in (
