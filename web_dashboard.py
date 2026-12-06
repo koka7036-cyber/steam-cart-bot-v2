@@ -1169,6 +1169,11 @@ function renderOverviewTrend(finance, period) {
     overviewTrend.append(status);
     return;
   }
+  const isCalendarDate = value => {
+    if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
   const chartRows = points.map(point => {
     const revenueText = typeof point?.выручка === 'string' ? point.выручка : '';
     const profitText = typeof point?.прибыль === 'string' ? point.прибыль : '';
@@ -1182,8 +1187,7 @@ function renderOverviewTrend(finance, period) {
     };
   });
   const chartIsValid = chartRows.every(({ point, revenue, profit }) =>
-    typeof point?.дата === 'string'
-    && /^\\d{4}-\\d{2}-\\d{2}$/.test(point.дата)
+    isCalendarDate(point?.дата)
     && Number.isFinite(revenue) && Number.isFinite(profit)
     && revenue >= 0
     && Math.abs(revenue) <= Number.MAX_SAFE_INTEGER

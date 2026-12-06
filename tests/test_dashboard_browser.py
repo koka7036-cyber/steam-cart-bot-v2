@@ -454,8 +454,8 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
                         "причина": None,
                         "динамика": [
                             {"дата": "2026-12-01", "заказов": 1, "выручка": "100", "прибыль": "30"},
-                            {"дата": "2026-12-02", "заказов": 1, "выручка": "70", "прибыль": "-20"},
-                            {"дата": "2026-12-03", "заказов": 1, "выручка": "100", "прибыль": "20"},
+                            {"дата": "2026-12-03", "заказов": 1, "выручка": "70", "прибыль": "-20"},
+                            {"дата": "2026-12-06", "заказов": 1, "выручка": "100", "прибыль": "20"},
                         ],
                     }, ensure_ascii=False),
                 ),
@@ -472,9 +472,42 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.locator("#обзор-динамика .столбец-прибыли").count() == 3
             assert page.locator("#обзор-динамика .отрицательная-прибыль").count() == 1
             assert page.locator("#обзор-динамика tbody tr").count() == 3
+            assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
             expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
+
+            page.route(
+                "**/api/finance?period=30d",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "статус": "готово",
+                        "период": "30d",
+                        "заказов": 1,
+                        "валюта": "RUB",
+                        "выручка": "100",
+                        "себестоимость": "60",
+                        "комиссия": "10",
+                        "прибыль": "30",
+                        "маржа_процентов": "30",
+                        "товары": [],
+                        "площадки": [],
+                        "поставщики": [],
+                        "группы_обрезаны": False,
+                        "причина": None,
+                        "динамика": [
+                            {"дата": "2026-99-99", "заказов": 1, "выручка": "100", "прибыль": "30"},
+                        ],
+                    }, ensure_ascii=False),
+                ),
+            )
+            page.locator("#период-обзора").select_option("30d")
+            expect(page.locator("#обзор-динамика svg")).to_have_count(0)
+            expect(page.locator("#обзор-динамика")).to_contain_text(
+                "значения периода требуют сверки"
+            )
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             browser.close()
