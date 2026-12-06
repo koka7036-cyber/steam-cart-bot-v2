@@ -56,4 +56,4 @@
 **Файлы:** `docs/CURRENT_STATE.md`, `docs/ROADMAP.md`, этот план и спецификация.
 
 - [x] Описать границы клиента, тесты, оставшуюся задачу UI-конфигурации и откат.
-- [ ] Создать коммит и отправить отдельную ветку; открыть Draft PR в `main` и проверить GitHub Actions.
+- [x] Создать коммит и отправить отдельную ветку; открыть Draft PR #439 в `main`. GitHub Actions прошли для Python 3.11/3.12, CodeQL, Dashboard browser, Windows build, PowerShell syntax, Playerok smoke и Dependency Review.

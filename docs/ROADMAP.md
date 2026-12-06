@@ -19,6 +19,7 @@
 - [x] Выделить независимый `AsfReadOnlyClient` на endpoint с изолированным in-memory паролем; дать только status, Inventory и identity-read методы.
 - [x] Сохранить старые функции `steam_asf.py` совместимыми и добавить новый модуль в манифест `update_bot.ps1`.
 - [x] Проверить fake-транспорт и регрессию: ASF **52 passed**, updater+ASF **68 passed**, весь набор **2891 passed, 3 skipped**.
+- [x] Отправить ветку и открыть Draft PR #439; GitHub Actions для Python 3.11/3.12, CodeQL, Dashboard browser, Windows build, PowerShell, Playerok SDK и Dependency Review прошли.
 - [ ] Добавить защищённую конфигурацию/выбор нескольких IPC-профилей в Dashboard; не хранить пароли в обычном JSON.
 - [ ] Не считать появление клиентского SDK подтверждением совместимости установленного набора ASF-плагинов или live-торговой готовности.
 
