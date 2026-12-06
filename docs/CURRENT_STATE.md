@@ -1,3 +1,7 @@
+## 2026-12-06 — остановка demo-сервера после закрытия окна Dashboard
+
+Launcher `--app-window` открывает Edge с отдельным временным профилем, ждёт завершения процесса окна и затем закрывает локальный HTTP-сервер и временный профиль. Это предотвращает повторное использование существующего Edge-процесса и оставшийся сервер после закрытия приложения. Если Edge недоступен, fallback в обычный браузер сохраняет ручную остановку через `Ctrl+C`. `tests/test_run_dashboard.py` — **5 passed**; post-merge CI для предыдущего Dashboard среза прошёл Python 3.11/3.12, Chromium, PowerShell, Playerok smoke и CodeQL. Новый lifecycle fix ещё требует PR CI. Реальные данные, бот, ASF и торговые операции не запускались.
+
 ## 2026-12-06 — app-окно Dashboard для Windows
 
 Добавлен необязательный `--app-window` launcher-флаг: он открывает панель через установленный Microsoft Edge как отдельное app-окно с гостевым профилем; если Edge недоступен, используется браузер по умолчанию. Обычный launcher не изменён. Связанный профиль browser/API/launcher — **95 passed**; Edge process и сервер проверялись через безопасные тестовые подмены. Сам Edge app UI в этом подэтапе отдельно не запускался. Все PR проверки для [#390](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/390) прошли: Python 3.11/3.12, Chromium, CodeQL, PowerShell, Playerok smoke и Dependency Review. Ярлык «Steam Cart Manager — демо» переключён на `--app-window`, использует только синтетический demo и эту рабочую копию. Сервер не оставлен работающим.
