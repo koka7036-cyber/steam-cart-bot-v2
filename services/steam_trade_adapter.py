@@ -61,6 +61,7 @@ class SteamTradeAdapter:
         self,
         *,
         steamid64: str,
+        expected_recipient_steamid64: str,
         data: dict[str, Any],
         headers: dict[str, str],
     ) -> РезультатОтветаSteam:
@@ -71,7 +72,10 @@ class SteamTradeAdapter:
         """
         try:
             response = self._transport.send_offer_form_for_account(
-                steamid64=steamid64, data=data, headers=headers
+                steamid64=steamid64,
+                expected_recipient_steamid64=expected_recipient_steamid64,
+                data=data,
+                headers=headers,
             )
             return self._classify_response(response)
         except Exception:
