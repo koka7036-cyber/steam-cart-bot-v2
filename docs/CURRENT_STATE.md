@@ -1,6 +1,6 @@
 ## 2026-12-06 — остановка Playerok monitor при завершении бота
 
-`PlayerokMonitor.stop()` отменяет listener task на его event loop, ожидает завершения фонового потока и вызывает cleanup SDK. `run_bot()` сначала останавливает monitor, затем inbox worker. Повторный запуск monitor поддержан; ошибка SDK cleanup сохраняет состояние `error`, а не маскируется как успешная остановка. Профиль Playerok — **185 passed**. Используются fake SDK и синтетические данные; бот, внешняя площадка, реальные заказы и выдача не запускались. Draft PR будет создан по Issue [#82](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/82); merge запрещён условиями задачи.
+`PlayerokMonitor.stop()` отменяет listener task на его event loop, ожидает завершения фонового потока и вызывает cleanup SDK. `run_bot()` сначала останавливает monitor, затем inbox worker. Повторный запуск monitor поддержан; ошибка SDK cleanup сохраняет состояние `error`, а не маскируется как успешная остановка. Профиль Playerok — **185 passed**. Draft PR [#394](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/394) создан по Issue [#82](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/82); PR CI для кода прошёл на Python 3.11/3.12, Windows build, Dashboard Chromium, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review. Бот, внешняя площадка, реальные заказы и выдача не запускались. Merge запрещён условиями задачи.
 
 ## 2026-12-06 — нативная Windows-сборка Dashboard
 

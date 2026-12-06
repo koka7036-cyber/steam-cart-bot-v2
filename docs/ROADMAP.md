@@ -6,7 +6,7 @@
 - [x] Гарантировать вызов SDK `listener.stop()` и сохранять ошибку очистки как состояние `error`.
 - [x] Останавливать monitor перед Playerok inbox worker; проверить безопасный повторный запуск.
 - [x] Fake-профиль Playerok — **185 passed**; внешние сервисы и торговые операции не запускались.
-- [ ] Создать Draft PR по Issue #82 и дождаться CI; merge не выполнять.
+- [x] Создать Draft PR [#394](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/394) по Issue #82; PR CI Python 3.11/3.12 и все смежные проверки прошли. Merge не выполнять.
 
 ## 2026-12-06 — нативная Windows-оболочка Dashboard
 
