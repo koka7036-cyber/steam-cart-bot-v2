@@ -637,6 +637,9 @@ _HTML = """<!doctype html>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
         <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
         <article class="обзор-метрика"><span>Чистая прибыль</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
+        <article class="обзор-метрика"><span>Заказы ядра · в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только SQLite-ядро</small></article>
+        <article class="обзор-метрика"><span>Заказы ядра · ручная проверка</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только SQLite-ядро</small></article>
+        <article class="обзор-метрика"><span>Заказы ядра · выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только SQLite-ядро</small></article>
         <article class="обзор-метрика"><span>Очередь Playerok · ручная проверка</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
         <article class="обзор-метрика"><span>Свободно на складе ядра</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
       </div>
@@ -652,7 +655,7 @@ _HTML = """<!doctype html>
         </section>
         <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
           <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
-          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Сводка заказов ядра не загружена.</p>
+          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Учитываются только заказы SQLite ядра; legacy-журналы площадок не входят.</p>
           <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
           <div class="таблица-прокрутка"><table>
             <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
@@ -1238,6 +1241,16 @@ const overviewWarnings = document.querySelector('#обзор-предупреж�
 const overviewOrders = document.querySelector('#обзор-заказы-строки');
 const overviewOrdersStatus = document.querySelector('#обзор-заказы-статус');
 const overviewCoreOrders = document.querySelector('#обзор-сводка-заказов-ядра');
+const overviewCoreOrderMetrics = [
+  document.querySelector('#обзор-заказы-в-работе'),
+  document.querySelector('#обзор-заказы-ручная-проверка'),
+  document.querySelector('#обзор-выдача-не-подтверждена'),
+];
+const overviewCoreOrderMetricDetails = [
+  document.querySelector('#обзор-заказы-в-работе-детали'),
+  document.querySelector('#обзор-заказы-ручная-проверка-детали'),
+  document.querySelector('#обзор-выдача-не-подтверждена-детали'),
+];
 const overviewFinanceDetails = document.querySelector('#обзор-выручка-детали');
 const overviewProfitDetails = document.querySelector('#обзор-прибыль-детали');
 const overviewQueueDetails = document.querySelector('#обзор-очередь-детали');
@@ -1588,11 +1601,16 @@ async function loadHomeOverview(token, snapshot) {
   const summaryKeys = ['в_работе', 'ручная_проверка', 'выдача_не_подтверждена'];
   if (coreOrderSummary?.доступна === true && coreOrderSummary.источник === 'ядро'
     && summaryKeys.every((key) => Number.isSafeInteger(coreOrderSummary[key]) && coreOrderSummary[key] >= 0)) {
-    overviewCoreOrders.textContent = `Заказы ядра в работе: ${coreOrderSummary.в_работе} · `
-      + `ручная проверка: ${coreOrderSummary.ручная_проверка} · `
-      + `выдача не подтверждена: ${coreOrderSummary.выдача_не_подтверждена}. `
-      + 'Учитываются только заказы SQLite ядра; legacy-журналы площадок не входят.';
+    for (const [index, key] of summaryKeys.entries()) {
+      overviewCoreOrderMetrics[index].textContent = renderCount(coreOrderSummary[key]);
+      overviewCoreOrderMetricDetails[index].textContent = 'Только SQLite-ядро · без журналов площадок.';
+    }
+    overviewCoreOrders.textContent = 'Счётчики выше учитывают только заказы SQLite ядра; legacy-журналы площадок не входят.';
   } else {
+    for (let index = 0; index < overviewCoreOrderMetrics.length; index += 1) {
+      overviewCoreOrderMetrics[index].textContent = 'Неизвестно';
+      overviewCoreOrderMetricDetails[index].textContent = 'Источник временно недоступен; ноль не подтверждён.';
+    }
     overviewCoreOrders.textContent = 'Сводка заказов ядра не подтверждена; это не ноль. '
       + 'Legacy-журналы площадок в сводку не входят.';
   }

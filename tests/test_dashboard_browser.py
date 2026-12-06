@@ -659,6 +659,9 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#метка-синтетических-данных")).to_be_visible()
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
+            expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
+            expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
             expect(page.locator("#обзор-очередь")).to_have_text("1")
             expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
@@ -666,10 +669,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "Заказы ядра в работе: 0 · ручная проверка: 1 · выдача не подтверждена: 1."
-            )
-            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "Учитываются только заказы SQLite ядра"
+                "Счётчики выше учитывают только заказы SQLite ядра"
             )
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
             expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
@@ -691,6 +691,18 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
             expect(page.locator("#обзор-предупреждения")).to_contain_text(
                 "Финансовая сводка временно недоступна."
+            )
+            page.unroute("**/api/finance*")
+            page.route("**/api/orders/summary", lambda route: route.abort())
+            page.get_by_role("button", name="Обновить снимок").click()
+            for metric in (
+                "#обзор-заказы-в-работе",
+                "#обзор-заказы-ручная-проверка",
+                "#обзор-выдача-не-подтверждена",
+            ):
+                expect(page.locator(metric)).to_have_text("Неизвестно")
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "это не ноль"
             )
             browser.close()
     finally:
