@@ -383,8 +383,15 @@ _HTML = """<!doctype html>
     }
     body[data-sidebar="collapsed"] nav .бренд { justify-content:center; padding-inline:0; }
     body[data-sidebar="collapsed"] nav a { justify-content:center; padding-inline:4px; font-size:0; }
+    @media (min-width: 761px) and (max-width: 1350px) {
+      .верхняя-панель { flex-wrap:wrap; justify-content:flex-start; gap:8px; padding:8px clamp(16px,2vw,28px); }
+      .бренд-приложения { width:100%; }
+      .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
+    }
     @media (max-width: 1150px) {
       .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .обзор-сетка { grid-template-columns:minmax(0,1fr); }
+      .обзор-заказы { grid-column:auto; }
     }
     @media (max-width: 760px) {
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
