@@ -319,7 +319,13 @@ _HTML = """<!doctype html>
     nav .бренд { display:flex; gap:11px; align-items:center; padding:7px 10px 20px; font-size:1rem; font-weight:750; color:inherit; }
     nav .значок-бренда { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; background:var(--акцент); color:#17191c; }
     nav .группа { margin: 7px 0 15px; }
-    nav .группа-заголовок { padding: 8px 11px 5px; margin:0; color:var(--текст-вторичный); font-size:.72rem; text-transform:uppercase; letter-spacing:.09em; }
+    nav .группа-переключатель { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:32px; padding:0 8px 0 0; border:0; border-radius:7px; background:transparent; color:var(--текст-вторичный); cursor:pointer; }
+    nav .группа-переключатель:hover { color:inherit; background:color-mix(in srgb,var(--акцент) 8%,transparent); }
+    nav .группа-заголовок { padding: 8px 11px 5px; margin:0; color:inherit; font-size:.72rem; text-transform:uppercase; letter-spacing:.09em; }
+    nav .стрелка-группы { width:13px; height:13px; flex:0 0 13px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; transition:transform .16s ease; }
+    nav .группа-переключатель[aria-expanded="true"] .стрелка-группы { transform:rotate(90deg); }
+    nav .группа-ссылки { display:grid; }
+    nav .группа-ссылки[hidden] { display:none; }
     nav a { min-height:38px; padding:8px 11px; gap:9px; color:var(--текст-вторичный); font-size:.9rem; }
     .иконка-навигации { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
     nav a::before { content:none; }
@@ -420,6 +426,8 @@ _HTML = """<!doctype html>
       clip:rect(0,0,0,0); white-space:nowrap; border:0;
     }
     body[data-sidebar="collapsed"] nav .бренд { justify-content:center; padding-inline:0; }
+    body[data-sidebar="collapsed"] nav .группа-переключатель { justify-content:center; min-height:30px; padding:0; }
+    body[data-sidebar="collapsed"] nav .группа-заголовок { padding:0; }
     body[data-sidebar="collapsed"] nav a { justify-content:center; padding-inline:4px; font-size:0; }
     @media (min-width: 761px) and (max-width: 1350px) {
       .верхняя-панель { flex-wrap:wrap; justify-content:flex-start; gap:8px; padding:8px clamp(16px,2vw,28px); }
@@ -438,8 +446,18 @@ _HTML = """<!doctype html>
         position:relative; top:auto; z-index:3; display:flex; flex-direction:row; width:100%; height:auto; max-height:none;
         gap:5px; padding:8px 12px; overflow-x:auto; border-right:0; border-bottom:1px solid var(--граница);
       }
-      nav .бренд, nav .группа-заголовок { display:none; }
+      nav .бренд { display:none; }
       nav .группа { display:contents; }
+      nav .группа-переключатель { display:inline-flex; flex:0 0 auto; width:auto; min-height:38px; gap:6px; padding:7px 9px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:var(--текст-вторичный); }
+      nav .группа-заголовок { display:inline; padding:0; font-size:.72rem; }
+      nav .группа-ссылки { display:contents; }
+      nav .группа-ссылки[hidden] { display:none; }
+      body[data-sidebar="collapsed"] nav .группа-переключатель { justify-content:space-between; min-height:38px; padding:7px 9px; }
+      body[data-sidebar="collapsed"] nav .группа-заголовок,
+      body[data-sidebar="collapsed"] nav a .название-ссылки {
+        position:static; width:auto; height:auto; padding:0; margin:0; overflow:visible;
+        clip:auto; white-space:normal; border:0;
+      }
       nav a { flex:0 0 auto; min-height:38px; font-size:.86rem !important; }
       nav .подсказка-прокрутки-навигации {
         position:sticky; right:0; z-index:4; flex:0 0 32px; align-self:stretch;
@@ -474,32 +492,47 @@ _HTML = """<!doctype html>
   <a class="пропустить-к-содержимому" href="#основное-содержимое">К содержимому</a>
   <nav aria-label="Основная навигация" hidden>
     <div class="бренд"><span class="значок-бренда">SC</span><span class="бренд-текст">Steam Cart<br>Manager</span></div>
-    <section class="группа" aria-label="Главное"><p class="группа-заголовок">Главное</p>
+    <section class="группа" data-nav-group="основное" data-group-label="Главное" aria-label="Главное">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-основное" aria-label="Свернуть группу Главное"><span class="группа-заголовок">Главное</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-основное">
       <a href="#сводка" aria-label="Главная" title="Главная"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3.5 10 8.5-7 8.5 7"/><path d="M5.5 9v11h5v-6h3v6h5V9"/></svg><span class="название-ссылки">Главная</span></a>
       <a href="#раздел-система" aria-label="Система" title="Система"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span class="название-ссылки">Система</span></a>
       <a href="#раздел-заказы" aria-label="Заказы" title="Заказы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3.5h8l4 4V20H7z"/><path d="M15 3.5V8h4M10 12h6M10 16h6"/></svg><span class="название-ссылки">Заказы</span></a>
       <a href="#раздел-каталог" aria-label="Каталог" title="Каталог"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg><span class="название-ссылки">Каталог</span></a>
       <a href="#раздел-склад" aria-label="Склад" title="Склад"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span class="название-ссылки">Склад</span></a>
+      </div>
     </section>
-    <section class="группа" aria-label="Площадки"><p class="группа-заголовок">Площадки</p>
+    <section class="группа" data-nav-group="площадки" data-group-label="Площадки" aria-label="Площадки">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-площадки" aria-label="Свернуть группу Площадки"><span class="группа-заголовок">Площадки</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-площадки">
       <a href="#раздел-funpay" aria-label="FunPay" title="FunPay"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10h16l-1.5-5h-13L4 10Z"/><path d="M5 10v10h14V10M9 20v-6h6v6M4 10c0 2 3 2 3 0 0 2 3 2 3 0 0 2 4 2 4 0 0 2 3 2 3 0"/></svg><span class="название-ссылки">FunPay</span></a>
       <a href="#раздел-playerok" aria-label="Playerok" title="Playerok"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 16V8h4a2.5 2.5 0 0 1 0 5h-4"/></svg><span class="название-ссылки">Playerok</span></a>
       <a href="#раздел-рынок" aria-label="Рынок" title="Рынок"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 2 5-6"/></svg><span class="название-ссылки">Рынок</span></a>
+      </div>
     </section>
-    <section class="группа" aria-label="Steam и ASF"><p class="группа-заголовок">Steam и ASF</p>
+    <section class="группа" data-nav-group="steam-asf" data-group-label="Steam и ASF" aria-label="Steam и ASF">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-steam-asf" aria-label="Свернуть группу Steam и ASF"><span class="группа-заголовок">Steam и ASF</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-steam-asf">
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
+      </div>
     </section>
-    <section class="группа" aria-label="Финансы и модули"><p class="группа-заголовок">Финансы и модули</p>
+    <section class="группа" data-nav-group="финансы-модули" data-group-label="Финансы и модули" aria-label="Финансы и модули">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-финансы-модули" aria-label="Свернуть группу Финансы и модули"><span class="группа-заголовок">Финансы и модули</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-финансы-модули">
       <a href="#раздел-цены" aria-label="Цены" title="Цены"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 13 12 21l-9-9V4h8l9 9Z"/><circle cx="7.5" cy="8" r="1"/></svg><span class="название-ссылки">Цены</span></a>
       <a href="#раздел-аналитика" aria-label="Аналитика" title="Аналитика"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><rect x="7" y="12" width="3" height="5" rx=".5"/><rect x="12" y="9" width="3" height="8" rx=".5"/><rect x="17" y="6" width="3" height="11" rx=".5"/></svg><span class="название-ссылки">Аналитика</span></a>
       <a href="#раздел-финансы" aria-label="Финансы" title="Финансы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V4h12v2"/></svg><span class="название-ссылки">Финансы</span></a>
       <a href="#раздел-поставщики" aria-label="Поставщики" title="Поставщики"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg><span class="название-ссылки">Поставщики</span></a>
       <a href="#раздел-модули" aria-label="Модули" title="Модули"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span class="название-ссылки">Модули</span></a>
+      </div>
     </section>
-    <section class="группа" aria-label="Настройки"><p class="группа-заголовок">Настройки</p>
+    <section class="группа" data-nav-group="настройки" data-group-label="Настройки" aria-label="Настройки">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-настройки" aria-label="Свернуть группу Настройки"><span class="группа-заголовок">Настройки</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-настройки">
       <a href="#раздел-настройки" aria-label="Настройки" title="Настройки"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Настройки</span></a>
       <a href="#раздел-журналы" aria-label="Журналы" title="Журналы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4h13v17H7zM4 7v14M10 9h7M10 13h7M10 17h4"/></svg><span class="название-ссылки">Журналы</span></a>
+      </div>
     </section>
     <span class="подсказка-прокрутки-навигации" aria-hidden="true" hidden>›</span>
   </nav>
@@ -866,17 +899,47 @@ const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
+const navigationGroups = Array.from(navigation.querySelectorAll('.группа[data-nav-group]'));
 const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
 const updateNavigationScrollCue = () => {
   const isMobile = window.matchMedia('(max-width: 760px)').matches;
-  const lastLink = navigationLinks[navigationLinks.length - 1];
+  const visibleItems = Array.from(navigation.querySelectorAll(
+    '.группа-переключатель, .группа-ссылки a[href^="#"]',
+  )).filter((item) => item.getClientRects().length > 0);
+  const lastItem = visibleItems[visibleItems.length - 1];
   const menuBounds = navigation.getBoundingClientRect();
-  const hasHiddenLinksToRight = lastLink
-    && lastLink.getBoundingClientRect().right > menuBounds.right + 1;
-  navigationScrollCue.hidden = !isMobile || !hasHiddenLinksToRight;
+  const hasHiddenItemsToRight = lastItem
+    && lastItem.getBoundingClientRect().right > menuBounds.right + 1;
+  navigationScrollCue.hidden = !isMobile || !hasHiddenItemsToRight;
+};
+const revealActiveNavigationLink = () => {
+  if (!window.matchMedia('(max-width: 760px)').matches) {
+    updateNavigationScrollCue();
+    return;
+  }
+  const activeLink = navigation.querySelector('a[aria-current="page"]');
+  if (!activeLink) return;
+  updateNavigationScrollCue();
+  const menuBounds = navigation.getBoundingClientRect();
+  const linkBounds = activeLink.getBoundingClientRect();
+  const cueWidth = navigationScrollCue.hidden
+    ? 0
+    : navigationScrollCue.getBoundingClientRect().width;
+  const visibleRight = menuBounds.right - cueWidth;
+  let scrollDelta = 0;
+  if (linkBounds.left < menuBounds.left) {
+    scrollDelta = linkBounds.left - menuBounds.left;
+  } else if (linkBounds.right > visibleRight) {
+    scrollDelta = linkBounds.right - visibleRight;
+  }
+  if (scrollDelta) navigation.scrollLeft += Math.sign(scrollDelta) * Math.ceil(Math.abs(scrollDelta));
+  updateNavigationScrollCue();
 };
 navigation.addEventListener('scroll', updateNavigationScrollCue, {passive: true});
-window.addEventListener('resize', updateNavigationScrollCue);
+window.addEventListener('resize', () => {
+  updateNavigationScrollCue();
+  window.requestAnimationFrame(revealActiveNavigationLink);
+});
 const dashboardPages = Array.from(summary.querySelectorAll('.страница[data-page]'));
 const themeButton = document.querySelector('#переключить-тему');
 const sidebarButton = document.querySelector('#переключить-меню');
@@ -889,6 +952,32 @@ const notificationList = document.querySelector('#список-уведомле�
 const notificationCount = document.querySelector('#счётчик-уведомлений');
 const readPreference = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const writePreference = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Хранилище браузера может быть отключено. */ } };
+const setNavigationGroupExpanded = (group, expanded, persist = true) => {
+  const toggle = group.querySelector('.группа-переключатель');
+  const content = group.querySelector('.группа-ссылки');
+  if (!toggle || !content) return;
+  toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  toggle.setAttribute(
+    'aria-label',
+    `${expanded ? 'Свернуть' : 'Развернуть'} группу ${group.dataset.groupLabel}`,
+  );
+  content.hidden = !expanded;
+  if (persist) {
+    writePreference(
+      `steam-cart-navigation-${group.dataset.navGroup}`,
+      expanded ? 'expanded' : 'collapsed',
+    );
+  }
+  updateNavigationScrollCue();
+};
+for (const group of navigationGroups) {
+  const collapsed = readPreference(`steam-cart-navigation-${group.dataset.navGroup}`) === 'collapsed';
+  setNavigationGroupExpanded(group, !collapsed, false);
+  group.querySelector('.группа-переключатель')?.addEventListener('click', () => {
+    const expanded = group.querySelector('.группа-переключатель')?.getAttribute('aria-expanded') === 'true';
+    setNavigationGroupExpanded(group, !expanded);
+  });
+}
 const savedTheme = readPreference('steam-cart-theme');
 document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
 const setTheme = (theme) => {
@@ -915,22 +1004,13 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
     if (page.dataset.page === 'главная') return candidate.getAttribute('href') === '#сводка';
     return candidate.getAttribute('href') === `#${page.dataset.page}`;
   });
+  const activeGroup = link?.closest('.группа[data-nav-group]');
+  if (activeGroup) setNavigationGroupExpanded(activeGroup, true);
   for (const candidate of navigationLinks) {
     if (candidate === link) candidate.setAttribute('aria-current', 'page');
     else candidate.removeAttribute('aria-current');
   }
-  if (link && window.matchMedia('(max-width: 760px)').matches) {
-    const menuBounds = navigation.getBoundingClientRect();
-    const linkBounds = link.getBoundingClientRect();
-    let scrollDelta = 0;
-    if (linkBounds.left < menuBounds.left) {
-      scrollDelta = linkBounds.left - menuBounds.left;
-    } else if (linkBounds.right > menuBounds.right) {
-      scrollDelta = linkBounds.right - menuBounds.right;
-    }
-    if (scrollDelta) navigation.scrollLeft += Math.sign(scrollDelta) * Math.ceil(Math.abs(scrollDelta));
-    updateNavigationScrollCue();
-  }
+  if (link) revealActiveNavigationLink();
   writePreference('steam-cart-page', page.dataset.page);
   if (updateLocation) {
     const target = page.dataset.page === 'главная' ? 'сводка' : page.dataset.page;
