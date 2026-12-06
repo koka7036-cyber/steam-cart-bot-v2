@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.supplier_azure_key_vault import настройка_keyring_из_azure_key_vault
+from services.supplier_systemd_credentials import настройка_keyring_из_systemd_credentials
 from services.supplier_delivery_vault import (
     ЗашифрованноеХранилищеВыдачи,
     ОшибкаКонфигурацииКлючей,
@@ -28,8 +29,9 @@ def создать_runtime_vault(
 
     По умолчанию не читает keyring и не создаёт/изменяет хранилище. Источник
     по умолчанию — Windows Credential Manager; Azure Key Vault включается
-    только отдельным селектором и использует Managed Identity. Отсутствие
-    любой версии ключа приводит к безопасному отказу.
+    отдельным селектором и использует Managed Identity; Linux VPS может явно
+    выбрать systemd credentials. Отсутствие любой версии ключа приводит к
+    безопасному отказу.
     """
     if environment is None:
         environment = os.environ
@@ -57,6 +59,8 @@ def создать_runtime_vault(
         keyring = настройка_keyring_из_windows_credential_manager(environment)
     elif source == "azure_key_vault":
         keyring = настройка_keyring_из_azure_key_vault(environment)
+    elif source == "systemd_credentials":
+        keyring = настройка_keyring_из_systemd_credentials(environment)
     else:
         raise ОшибкаКонфигурацииКлючей("Источник ключей Supplier Vault не поддерживается")
     return ЗашифрованноеХранилищеВыдачи(

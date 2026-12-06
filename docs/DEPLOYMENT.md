@@ -20,6 +20,21 @@
 
 Официальные интерфейсы: [Azure Key Vault Secrets SDK](https://learn.microsoft.com/en-us/python/api/overview/azure/keyvault-secrets-readme?view=azure-python), [`ManagedIdentityCredential`](https://learn.microsoft.com/en-us/azure/developer/python/sdk/authentication/user-assigned-managed-identity) и [разрешение `get_secret`](https://learn.microsoft.com/en-us/python/api/azure-keyvault-secrets/azure.keyvault.secrets.secretclient?view=azure-python). Тесты используют fake SDK client и не подключаются к Azure.
 
+#### systemd credentials на Linux VPS
+
+Фабрика поддерживает отдельный read-only источник `systemd_credentials`. Это только транспорт уже созданного JSON keyring через каталог credentials службы: приложение открывает фиксированный файл `steam-cart-supplier-vault-keyring` и передаёт содержимое существующему строгому parser-у в памяти. Каталог credentials и файл должны предоставляться systemd, а не задаваться пользователем как произвольный путь.
+
+Пример drop-in для службы `steam-cart-bot.service` (исходный credential файл заранее и безопасно подготовлен администратором, права доступа проверены):
+
+```ini
+[Service]
+LoadCredential=steam-cart-supplier-vault-keyring:/etc/steam-cart/supplier-vault-keyring.json
+Environment=STEAM_CART_SUPPLIER_VAULT_ENABLED=1
+Environment=STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE=systemd_credentials
+```
+
+Содержимое credential — тот же JSON-формат, который принимает `STEAM_CART_SUPPLIER_VAULT_KEYRING`; сами ключи нельзя задавать в unit-файле или environment. Секреты должны поступать из root-only источника, резервироваться отдельно и не попадать в Git/логи. Загрузчик Linux-only, ограничивает размер 64 КиБ, отклоняет symlink/необычные файлы и не использует fallback на другой backend. Фабрика требует точный opt-in и доступную политику доступа. Бот и импорт поставок пока фабрику не вызывают: этот пример сам по себе не подключает vault к runtime, не активирует закупку и не включает выдачу. Реальный VPS deployment и восстановление credential ещё не проверялись; Linux CI должен подтвердить изолированные проверки loader-а.
+
 ## Runtime и торговое ядро
 
 Текущие FunPay/Playerok журналы остаются отдельными runtime-источниками истины. Новое SQLite-ядро не является заменой этих журналов. До изменения runtime-маршрута потребуются проверенная резервная копия с восстановлением, dry run миграции, сверка записей, согласованный план отката и отдельная приёмка окружения. Каждая транзакция уже открытого экземпляра ядра сверяет `PRAGMA user_version` под SQLite-транзакцией и отказывает, если схема изменилась после открытия. Это защита stale instance, но она не заменяет остановку всех старых процессов до миграции: миграции inbox v4→v5→v6 требуют остановить все writers, способные работать кодом v4 или v5. Процедура описана в [RECOVERY.md](RECOVERY.md).
