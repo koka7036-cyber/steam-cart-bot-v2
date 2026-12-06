@@ -5,13 +5,74 @@ import time
 import urllib.error
 import urllib.request
 from decimal import Decimal
+from hashlib import sha256
 
 from product_catalog import save_catalog
 from product_model import Product
 from dashboard_local import создать_локальный_сервер
 from heartbeat import записать_heartbeat
+from plugin_manager import МенеджерМодулей, прочитать_состояние_модулей
+from plugin_registry import МанифестМодуля
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
+
+
+def test_local_dashboard_reads_installed_plugins_without_exposing_or_changing_packages(tmp_path):
+    package = b"synthetic-private-plugin-payload"
+    plugin_db = tmp_path / "plugin_manager.sqlite3"
+    manager = МенеджерМодулей(
+        plugin_db,
+        authorize=lambda *_args: True,
+        verify_source=lambda *_args: True,
+        clock=lambda: 1_800_000_000.0,
+    )
+    manager.установить(
+        МанифестМодуля(
+            название="Тестовый модуль",
+            версия="1.2.3",
+            автор_источник="private-source-sentinel",
+            контрольная_сумма=sha256(package).hexdigest(),
+            права=("catalog.read",),
+            зависимости=(),
+            совместимая_версия_проекта=">=3.0",
+            лицензия="MIT",
+        ),
+        package,
+        actor_id=7,
+    )
+    digest_before = hashlib.sha256(plugin_db.read_bytes()).digest()
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="plugin-dashboard-test-token-000001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    catalog = payload["установленные_модули"]
+    assert catalog["доступность"] == "доступна"
+    assert catalog["модули"] == [{
+        "название": "Тестовый модуль",
+        "версия": "1.2.3",
+        "включён": False,
+        "код_исполняется": False,
+        "целостность": "проверена",
+    }]
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert package.decode() not in serialized
+    assert "private-source-sentinel" not in serialized
+    assert "catalog.read" not in serialized
+    assert hashlib.sha256(plugin_db.read_bytes()).digest() == digest_before
+    assert прочитать_состояние_модулей(plugin_db)["модули"][0]["код_исполняется"] is False
 
 
 def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path, monkeypatch):
@@ -81,6 +142,10 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     assert "unit-1" not in json.dumps(warehouse_history)
     assert finance["прибыль"] == "5"
     assert any(item["имя"] == "Режим панели" for item in status["компоненты"])
+    assert status["установленные_модули"] == {
+        "доступность": "не настроена", "модули": [], "скрыто": 0,
+    }
+    assert not (tmp_path / "plugin_manager.sqlite3").exists()
     backup_status = next(item for item in status["компоненты"] if item["имя"] == "Резервная копия")
     assert backup_status["подробности"].endswith("содержимое не проверено.")
     assert "private-archive-name" not in backup_status["подробности"]
