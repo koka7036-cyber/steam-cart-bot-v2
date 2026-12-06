@@ -939,3 +939,12 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py -k steam_asf_status
 После слияния PR #399 Windows demo собрана через `scripts/build_windows_app.ps1`, smoke-check сборки завершился кодом 0, затем приложение установлено через `scripts/install_windows_app.ps1`. Проверен установленный EXE командой `Start-Process -FilePath $app -ArgumentList '--smoke-check' -WindowStyle Hidden -Wait -PassThru` (код 0), SHA256 записан в `docs/CURRENT_STATE.md`. Визуальный Chromium-check синтетического demo сохранил скриншот в `%LOCALAPPDATA%\Temp\steam-cart-asf-status-demo.png`.
 
 \r\n
+## Chromium-проверка локальной очереди Playerok — 2026-12-06
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = "$env:TEMP\steam-cart-local-queue-ui"
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Браузерный профиль: **22 passed**. Полный Python 3.12 набор: **2874 passed, 3 skipped**. Тест использует только временную SQLite с синтетическим событием, явно вводимый локальный токен и loopback-сервер. Проверяются видимые счётчики очереди в разделе Playerok, отсутствие ID в тексте страницы, отсутствие JS-ошибок и переполнения, а также неизменность файла БД. Бот, ASF, внешние API и операции магазина не запускаются.
