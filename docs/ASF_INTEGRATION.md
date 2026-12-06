@@ -1,5 +1,14 @@
 # Интеграция ArchiSteamFarm
 
+## Повторная сверка официальных релизов и исходников — 2026-12-06
+
+- [ASFEnhance 3.0.0.4](https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.4) — последний опубликованный релиз; его страница указывает ASF 7.0.0.x. Изолированная загрузка этой версии на ASF 7.0.1.0 прошла, но полный набор с ней не прошёл.
+- [ASFEnhance 3.0.0.1](https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.1) — prerelease с явной пометкой ASF 7.x.x.x/.NET 11. Эта более старая prerelease отдельно не запускалась; она не заменяет проверку используемой версии и полного набора.
+- Последний опубликованный [ASFFreeGames v1.9.0](https://github.com/maxisoft/ASFFreeGames/releases/tag/v1.9.0) по-прежнему датирован 2025-03-06; опубликованная сборка не заявлена как ASF 7/.NET 11. Текущий официальный [`main` csproj](https://github.com/maxisoft/ASFFreeGames/blob/main/ASFFreeGames/ASFFreeGames.csproj) задаёт `net9.0`, а [.gitmodules](https://github.com/maxisoft/ASFFreeGames/blob/main/.gitmodules) указывает ASF 7.0.0.11. Зафиксирован официальный commit `f817536e4d0cda8d7ba5f98de5c5f1e7227c2336` от 2026-12-02. Временный локальный checkout совпадает с ним; предыдущая сборка этой версии исходников не выдала DLL и зависла в компиляторе. Не повторять тот же запуск без изменения исходников или инструментальной среды.
+- Последний опубликованный [ASFAchievementManager 1.1.0.0](https://github.com/CatPoweredPlugins/ASFAchievementManager/releases/tag/1.1.0.0) не содержит явного утверждения о поддержке ASF 7.0.1.0; его DLL уже не прошла отдельный изолированный smoke до `RegisterBots()` в ранее описанной комбинации. Проект заявляет Apache-2.0. Лицензия ASFFreeGames в просмотренных официальных release/repository страницах однозначно не установлена.
+
+Вывод: на 2026-12-06 опубликованного и подтверждённого полного набора для ASF 7.0.1.0/.NET 11 нет. Production ASF и плагины не менялись; не запускались аккаунты, IPC и торговые действия. Следующий шаг — дождаться официальных совместимых сборок либо использовать новый исходный commit только в отдельной копии после подтверждённой успешной сборки и smoke.
+
 ## Проверка полного набора плагинов — 2026-12-06
 
 Продолжение smoke-проверки выполнено только в новых профилях `%TEMP%` без Steam-конфигов, аккаунтов и IPC; в ASF 7.0.1.0 использовались `AutoRestart=false` и `UpdatePeriod=0`. Кандидатный набор состоял из ASFEnhance 3.0.0.4, ASFFreeGames 1.9.0.0 и ASFAchievementManager 1.1.0.0. ASF остановилась на `InitPlugins()` с `ReflectionTypeLoadException`/`TypeLoadException`, назвав ASFFreeGames; до `RegisterBots()` не дошла. В отдельном профиле ASFEnhance 3.0.0.4 вместе с одним ASFAchievementManager 1.1.0.0 также завершились ошибкой загрузки ASFAchievementManager до `RegisterBots()`. Таким образом, успешная одиночная загрузка ASFEnhance 3.0.0.4 не подтверждает совместимость набора.
