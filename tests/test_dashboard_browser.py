@@ -172,6 +172,54 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+def test_dashboard_navigation_icons_are_consistent_and_accessible(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("nav[aria-label='Основная навигация']").wait_for(state="visible")
+
+            navigation = page.locator("nav[aria-label='Основная навигация']")
+            links = navigation.locator("a")
+            count = links.count()
+            assert count > 0
+            for index in range(count):
+                link = links.nth(index)
+                name = link.locator(".название-ссылки").inner_text()
+                assert link.get_attribute("aria-label") == name
+                assert link.get_attribute("title") == name
+                icon = link.locator("svg")
+                assert icon.get_attribute("viewBox") == "0 0 24 24"
+                assert icon.get_attribute("aria-hidden") == "true"
+                assert icon.locator("path, circle, rect, line, polyline, polygon").count() > 0
+
+            page.get_by_role("button", name="Свернуть меню").click()
+            collapsed = page.evaluate("""() => ({
+              state: document.body.dataset.sidebar,
+              labels: [...document.querySelectorAll('nav a')].map(link => link.getAttribute('aria-label')),
+              namesVisuallyHidden: [...document.querySelectorAll('nav a .название-ссылки')]
+                .every(name => getComputedStyle(name).position === 'absolute'
+                  && getComputedStyle(name).width === '1px'),
+            })""")
+            assert collapsed["state"] == "collapsed"
+            assert collapsed["labels"] == [
+                links.nth(index).locator(".название-ссылки").inner_text() for index in range(count)
+            ]
+            assert collapsed["namesVisuallyHidden"] is True
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-navigation-collapsed.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
