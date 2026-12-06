@@ -56,6 +56,7 @@ def test_adapter_binds_request_cookie_to_exact_selected_profile_once():
     headers = {"Referer": f"https://steamcommunity.com/tradeoffer/new/?partner={recipient_account_id}&token=fake"}
     result = adapter_type(transport_type(fake_post, _registry())).create_offer_for_account(
         steamid64=STEAM_B,
+        expected_recipient_steamid64=STEAM_B,
         data=data,
         headers=headers,
     )
@@ -92,6 +93,7 @@ def test_transport_rejects_recipient_mismatch_before_post(partner, referer):
     with pytest.raises(ValueError, match="получател"):
         transport.send_offer_form_for_account(
             steamid64=STEAM_A,
+            expected_recipient_steamid64=STEAM_B,
             data={"sessionid": "a" * 24, "partner": partner},
             headers={"Referer": referer},
         )
@@ -107,6 +109,7 @@ def test_transport_rejects_missing_partner_reference_before_post():
     with pytest.raises(ValueError, match="получател"):
         transport.send_offer_form_for_account(
             steamid64=STEAM_A,
+            expected_recipient_steamid64=STEAM_B,
             data={"sessionid": "a" * 24, "partner": STEAM_B},
             headers={"Referer": "https://steamcommunity.com/tradeoffer/new/?token=fake"},
         )
@@ -132,6 +135,7 @@ def test_transport_rejects_inconsistent_trade_token_before_post(create_params):
     with pytest.raises(ValueError):
         transport.send_offer_form_for_account(
             steamid64=STEAM_A,
+            expected_recipient_steamid64=STEAM_B,
             data={
                 "sessionid": "a" * 24,
                 "partner": STEAM_B,
@@ -173,10 +177,12 @@ def test_adapter_refuses_missing_or_invalid_profile_without_fallback_or_post():
         )
     }
     result = adapter.create_offer_for_account(
-        steamid64=STEAM_B, data=valid_data, headers=valid_headers,
+        steamid64=STEAM_B, expected_recipient_steamid64=STEAM_B,
+        data=valid_data, headers=valid_headers,
     )
     invalid = adapter.create_offer_for_account(
-        steamid64="not-a-steamid", data=valid_data, headers=valid_headers,
+        steamid64="not-a-steamid", expected_recipient_steamid64=STEAM_B,
+        data=valid_data, headers=valid_headers,
     )
 
     assert result.исход == invalid.исход == "unknown"
@@ -193,6 +199,7 @@ def test_transport_rejects_invalid_session_id_before_post(sessionid):
     with pytest.raises(ValueError):
         transport.send_offer_form_for_account(
             steamid64=STEAM_A,
+            expected_recipient_steamid64=STEAM_B,
             data={"sessionid": sessionid},
             headers={},
         )
@@ -211,6 +218,7 @@ def test_transport_timeout_is_sent_once_and_adapter_returns_unknown_without_secr
 
     result = adapter_type(transport_type(fake_post, _registry())).create_offer_for_account(
         steamid64=STEAM_B,
+        expected_recipient_steamid64=STEAM_B,
         data={
             "sessionid": "b" * 24,
             "partner": STEAM_B,
@@ -227,3 +235,46 @@ def test_transport_timeout_is_sent_once_and_adapter_returns_unknown_without_secr
     assert result.исход == "unknown"
     assert COOKIE_B not in result.сообщение
     assert calls == ["post"]
+
+
+def test_transport_rejects_expected_recipient_mismatch_before_post():
+    transport_type, _adapter_type = _types()
+    calls = []
+    transport = transport_type(lambda *args, **kwargs: calls.append((args, kwargs)), _registry())
+    recipient_account_id = str(int(STEAM_B) - 76561197960265728)
+
+    with pytest.raises(ValueError, match="ожидаемым получателем"):
+        transport.send_offer_form_for_account(
+            steamid64=STEAM_A,
+            expected_recipient_steamid64=STEAM_A,
+            data={
+                "sessionid": "a" * 24,
+                "partner": STEAM_B,
+                "trade_offer_create_params": '{"trade_offer_access_token":"fake"}',
+            },
+            headers={
+                "Referer": (
+                    "https://steamcommunity.com/tradeoffer/new/?partner="
+                    f"{recipient_account_id}&token=fake"
+                )
+            },
+        )
+
+    assert calls == []
+
+
+@pytest.mark.parametrize("expected_recipient", ("", "not-a-steamid", "76561197960265728"))
+def test_transport_rejects_invalid_expected_recipient_before_post(expected_recipient):
+    transport_type, _adapter_type = _types()
+    calls = []
+    transport = transport_type(lambda *args, **kwargs: calls.append((args, kwargs)), _registry())
+
+    with pytest.raises(ValueError, match="ожидаемый SteamID64"):
+        transport.send_offer_form_for_account(
+            steamid64=STEAM_A,
+            expected_recipient_steamid64=expected_recipient,
+            data={"sessionid": "a" * 24, "partner": STEAM_B},
+            headers={},
+        )
+
+    assert calls == []

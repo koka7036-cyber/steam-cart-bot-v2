@@ -35,6 +35,7 @@ class SteamProfileTradeTransport:
         self,
         *,
         steamid64: str,
+        expected_recipient_steamid64: str,
         data: dict[str, Any],
         headers: dict[str, str],
     ) -> Any:
@@ -44,7 +45,7 @@ class SteamProfileTradeTransport:
         sessionid = data.get("sessionid")
         if not isinstance(sessionid, str) or not _SESSION_ID.fullmatch(sessionid):
             raise ValueError("Форма Trade Offer содержит некорректный session ID")
-        _проверить_получателя(data, headers)
+        _проверить_получателя(data, headers, expected_recipient_steamid64)
 
         session = self._registry.get(steamid64)
         if session is None or session.steamid64 != steamid64:
@@ -62,15 +63,33 @@ class SteamProfileTradeTransport:
         )
 
 
-def _проверить_получателя(data: dict[str, Any], headers: dict[str, str]) -> None:
-    """Сверить SteamID64 формы с account ID в ссылке до сетевого вызова."""
-    raw_partner = data.get("partner")
-    if not isinstance(raw_partner, str) or not raw_partner.isascii() or not raw_partner.isdigit():
-        raise ValueError("Steam: в форме указан некорректный получатель")
-    steamid64 = int(raw_partner)
-    account_id = steamid64 - _STEAM_ID64_BASE
+def _account_id_получателя(steamid64: object, *, поле: str) -> int:
+    if (
+        not isinstance(steamid64, str)
+        or len(steamid64) != 17
+        or not steamid64.isascii()
+        or not steamid64.isdigit()
+    ):
+        raise ValueError(f"Steam: {поле} задан некорректно")
+    account_id = int(steamid64) - _STEAM_ID64_BASE
     if not 0 < account_id <= _STEAM_ACCOUNT_ID_MAX:
-        raise ValueError("Steam: в форме указан некорректный получатель")
+        raise ValueError(f"Steam: {поле} задан некорректно")
+    return account_id
+
+
+def _проверить_получателя(
+    data: dict[str, Any],
+    headers: dict[str, str],
+    expected_recipient_steamid64: str,
+) -> None:
+    """Сверить явного ожидаемого получателя, форму и ссылку до сетевого вызова."""
+    expected_account_id = _account_id_получателя(
+        expected_recipient_steamid64, поле="ожидаемый SteamID64 получателя",
+    )
+    raw_partner = data.get("partner")
+    account_id = _account_id_получателя(raw_partner, поле="SteamID64 получателя в форме")
+    if raw_partner != expected_recipient_steamid64:
+        raise ValueError("Steam: получатель в форме не совпадает с ожидаемым получателем")
 
     referers = [value for key, value in headers.items() if key.lower() == "referer"]
     if len(referers) != 1 or not isinstance(referers[0], str):
@@ -101,7 +120,8 @@ def _проверить_получателя(data: dict[str, Any], headers: dict
         or referer.password is not None
         or referer.path != "/tradeoffer/new/"
         or len(partners) != 1
-        or partners[0] != str(account_id)
+        or account_id != expected_account_id
+        or partners[0] != str(expected_account_id)
         or len(tokens) != 1
         or not tokens[0]
         or not isinstance(access_token, str)

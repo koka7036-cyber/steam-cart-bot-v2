@@ -824,9 +824,9 @@ py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inv
 py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_steam_trade_transport.py tests/test_local_shop.py
 ```
 
-Транспорт должен отклонять форму до вызова HTTP callable, если SteamID64 поля `partner` не соответствует единственному `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
+Account-scoped транспорт требует независимый `expected_recipient_steamid64` и до HTTP callable сверяет его с SteamID64 поля `partner` и единственным `partner` в HTTPS Referer с доменом `steamcommunity.com` и путём `/tradeoffer/new/`. Невалидный или несовпадающий ожидаемый ID блокируется до запроса. Эти тесты используют fake HTTP callable и синтетические данные; они не отправляют Steam Trade Offers и не подтверждают внешнюю авторизацию покупателя.
 
-После правок профильные тесты дали **60 passed**; полный `py -3.12 -m pytest -q` — **2688 passed, 3 skipped** за 140,67 с.
+Исторический результат до добавления независимого ожидаемого SteamID64: **60 passed**; полный `py -3.12 -m pytest -q` тогда дал **2688 passed, 3 skipped** за 140,67 с. Последняя проверка этой границы: `py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_local_shop.py` — **66 passed**; полный Python 3.12 набор — **2878 passed, 3 skipped** за 214,31 с.
 
 GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) завершились успешно.
 ## Steam: токен формы и Referer

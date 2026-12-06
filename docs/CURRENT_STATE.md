@@ -1,3 +1,7 @@
+## 2026-12-07 — независимый получатель для профильного Steam транспорта
+
+Профильный `SteamTradeAdapter`/`SteamProfileTradeTransport` теперь требуют отдельный `expected_recipient_steamid64` и до HTTP-вызова сверяют его с полем `partner` формы и Steam account ID в HTTPS Referer. Некорректный или несовпадающий ID закрывает путь до fake/HTTP callable; попытка не повторяется. Это укрепляет только отдельный account-scoped адаптер и его fake-магазин; live runtime по-прежнему не подключён, историческое расхождение получателя не разрешено, реальные Steam POST не выполнялись. Проверки: связанный профиль — **66 passed**; полный `py -3.12 -m pytest -q` — **2878 passed, 3 skipped** за 214,31 с; `py_compile`, целевой pyflakes и `git diff --check` — успешно. Откат — revert коммита этой правки.
+
 ## 2026-12-06 — PR #426: браузерная проверка локальной сводки Playerok
 
 PR [#426](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/426) объединён в `main` коммитом `9de35fadc39255c008853cf05e3b00453f49deb9`. Post-merge GitHub Actions для Python checks (run `47675825237`) и CodeQL (run `47675825219`) завершились успешно. Browser-профиль — **22 passed**; локальный полный набор до слияния — **2874 passed, 3 skipped**. Тест использует временную SQLite с синтетическим событием, подтверждает агрегаты очереди без event/order ID и неизменность базы после чтения. Реальные данные и внешние сервисы не использовались; бот, ASF и торговые операции не запускались. Откат — revert merge-коммита; он удалит только browser acceptance test и его запись документации.
