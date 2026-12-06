@@ -189,9 +189,9 @@ _HTML = """<!doctype html>
     nav a::before { content: ""; width: 6px; height: 6px; margin-right: 11px; border-radius: 50%; background: #657793; }
     nav a:hover { background: #202e45; color: #fff; }
     nav a[aria-current="location"] { background: #202e45; color: #fff; }
-    nav a[aria-current="location"]::before { background: var(--акцент); box-shadow: 0 0 0 4px rgb(145 183 255 / 14%); }
+    nav a[aria-current="location"]::before { background: var(--акцент); box-shadow: 0 0 0 4px color-mix(in srgb, var(--акцент) 14%, transparent); }
     nav a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
-      outline: 3px solid #9dbdff;
+      outline: 3px solid var(--акцент);
       outline-offset: 2px;
     }
     h1, h2, h3 { color: #f3f6fc; }
@@ -209,18 +209,18 @@ _HTML = """<!doctype html>
     }
     form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px 14px; }
     form label { grid-column: 1 / -1; }
-    label { display: block; margin-bottom: 7px; color: #d7e0ee; font-size: .92rem; font-weight: 600; }
+    label { display: block; margin-bottom: 7px; color: var(--текст-основной); font-size: .92rem; font-weight: 600; }
     input, select {
       min-height: 44px;
       max-width: 100%;
       padding: 10px 12px;
       border-radius: 10px;
-      border: 1px solid #3a4b67;
+      border: 1px solid var(--граница);
       background: var(--фон-поля);
       color: inherit;
     }
     input { width: min(100%, 34rem); }
-    input::placeholder { color: #7889a3; }
+    input::placeholder { color: var(--текст-вторичный); }
     select { margin: 4px 0; }
     button {
       min-height: 42px;
@@ -241,22 +241,22 @@ _HTML = """<!doctype html>
     li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 13px 0; border-bottom: 1px solid var(--граница); }
     li small { flex-basis: 100%; color: var(--текст-вторичный); }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
-    .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: #101a2b; }
+    .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
     .финансовая-диаграмма svg { display: block; width: 100%; min-width: 680px; height: auto; }
-    .финансовая-диаграмма text { fill: #d7e0ee; font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
-    .финансовая-диаграмма .ось-прибыли { stroke: #8b9bb3; stroke-width: 1.5; stroke-dasharray: 4 4; }
-    .финансовая-диаграмма .полоса-фона { fill: #202d42; }
-    .финансовая-диаграмма .положительная-прибыль { fill: #58c987; }
-    .финансовая-диаграмма .отрицательная-прибыль { fill: #ff7777; }
-    .финансовая-диаграмма .нулевая-прибыль { fill: #91a1b8; }
+    .финансовая-диаграмма text { fill: var(--цвет-текста-графика); font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
+    .финансовая-диаграмма .ось-прибыли { stroke: var(--цвет-сетки-графика); stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .финансовая-диаграмма .полоса-фона { fill: var(--цвет-полосы-графика); }
+    .финансовая-диаграмма .положительная-прибыль { fill: var(--цвет-прибыли); }
+    .финансовая-диаграмма .отрицательная-прибыль { fill: var(--цвет-убытка); }
+    .финансовая-диаграмма .нулевая-прибыль { fill: var(--цвет-сетки-графика); }
     .финансовая-диаграмма .значение-прибыли { font-weight: 650; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     th, td { padding: 12px 14px; border-bottom: 1px solid var(--граница); white-space: nowrap; }
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
-    tbody tr:hover { background: rgb(145 183 255 / 5%); }
+    tbody tr:hover { background: color-mix(in srgb, var(--акцент) 7%, transparent); }
     tbody tr:last-child td { border-bottom: 0; }
-    pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: #dce7f7; white-space: pre-wrap; }
-    .ok { color: #8be0ad; } .предупреждение { color: #ffd078; } .ошибка { color: #ff8c8c; } .неизвестно { color: #b7c1d1; }
+    pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: var(--текст-основной); white-space: pre-wrap; }
+    .ok { color: var(--цвет-статус-успех); } .предупреждение { color: var(--цвет-статус-предупреждение); } .ошибка { color: var(--цвет-статус-ошибка); } .неизвестно { color: var(--текст-вторичный); }
     #сообщение { min-height: 1.5rem; }
     .подсказка-таблиц { color: var(--текст-вторичный); margin-top: -6px; }
     @media (max-width: 760px) {
@@ -276,6 +276,7 @@ _HTML = """<!doctype html>
     }
     :root {
       color-scheme: dark;
+      --текст-основной: #eceef0;
       --фон-приложения: #17191c;
       --фон-боковой-панели: #111315;
       --фон-карточки: #202327;
@@ -285,12 +286,17 @@ _HTML = """<!doctype html>
       --акцент: #ef7c38;
       --цвет-сетки-графика: #484c52;
       --цвет-текста-графика: #d7dbe0;
+      --цвет-полосы-графика: #30343a;
       --цвет-выручки: #ef7c38;
       --цвет-прибыли: #58c987;
       --цвет-убытка: #ff7777;
+      --цвет-статус-успех: #8be0ad;
+      --цвет-статус-предупреждение: #ffd078;
+      --цвет-статус-ошибка: #ff8c8c;
     }
     :root[data-theme="light"] {
       color-scheme: light;
+      --текст-основной: #202328;
       --фон-приложения: #f3f4f6;
       --фон-боковой-панели: #fff;
       --фон-карточки: #fff;
@@ -300,16 +306,20 @@ _HTML = """<!doctype html>
       --акцент: #d96827;
       --цвет-сетки-графика: #d5d9de;
       --цвет-текста-графика: #343940;
+      --цвет-полосы-графика: #e4e6e9;
       --цвет-выручки: #d96827;
       --цвет-прибыли: #20804b;
       --цвет-убытка: #c63939;
+      --цвет-статус-успех: #176b3a;
+      --цвет-статус-предупреждение: #805400;
+      --цвет-статус-ошибка: #a52626;
     }
     body {
       width: 100%; max-width: none; min-height: 100vh; margin: 0; padding: 0;
       display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 0;
       background: var(--фон-приложения); color: #eceef0;
     }
-    :root[data-theme="light"] body { color: #202328; }
+    :root[data-theme="light"] body { color: var(--текст-основной); }
     nav[aria-label="Основная навигация"] {
       position: sticky; top: 0; grid-column: 1; grid-row: 1; align-self: start;
       display: block; width: 252px; height: 100vh; max-height: 100vh; overflow-y: auto;

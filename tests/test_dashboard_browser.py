@@ -822,6 +822,85 @@ def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
         thread.join(timeout=2)
 
 
+def test_dashboard_colors_follow_selected_theme(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.locator("#финансовая-диаграмма").evaluate(
+                "element => element.innerHTML = '<svg><text id=\"пример-текста\"></text>' + "
+                "'<line id=\"пример-оси\" class=\"ось-прибыли\"></line>' + "
+                "'<rect id=\"пример-полосы\" class=\"полоса-фона\"></rect>' + "
+                "'<rect id=\"пример-прибыли\" class=\"положительная-прибыль\"></rect>' + "
+                "'<rect id=\"пример-убытка\" class=\"отрицательная-прибыль\"></rect></svg>'"
+            )
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+            for theme in ("dark", "light"):
+                if theme == "light":
+                    page.get_by_role("button", name="Светлая тема").click()
+                colors = page.evaluate(
+                    """() => {
+                      const color = selector => getComputedStyle(document.querySelector(selector)).color;
+                      const background = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+                      const border = selector => getComputedStyle(document.querySelector(selector)).borderTopColor;
+                      const tokenColor = (name, property = 'color') => {
+                        const probe = document.createElement('span');
+                        probe.style[property] = `var(${name})`;
+                        document.body.append(probe);
+                        const value = getComputedStyle(probe)[property];
+                        probe.remove();
+                        return value;
+                      };
+                      return {
+                        actualLabel: color('label[for="поиск-финансов-товары"]'),
+                        primary: getComputedStyle(document.body).color,
+                        inputBorder: border('#поиск-финансов-товары'),
+                        tokenBorder: tokenColor('--граница', 'borderColor'),
+                        placeholder: getComputedStyle(document.querySelector('#поиск-финансов-товары'), '::placeholder').color,
+                        tokenSecondary: tokenColor('--текст-вторичный'),
+                        header: color('th'),
+                        tokenPrimary: tokenColor('--текст-основной'),
+                        chartBackground: background('.финансовая-диаграмма'),
+                        cardBackground: tokenColor('--фон-карточки', 'backgroundColor'),
+                        chartText: getComputedStyle(document.querySelector('#пример-текста')).fill,
+                        chartTextToken: tokenColor('--цвет-текста-графика', 'fill'),
+                        chartAxis: getComputedStyle(document.querySelector('#пример-оси')).stroke,
+                        gridToken: tokenColor('--цвет-сетки-графика', 'stroke'),
+                        chartStripe: getComputedStyle(document.querySelector('#пример-полосы')).fill,
+                        stripeToken: tokenColor('--цвет-полосы-графика', 'fill'),
+                        profitBar: getComputedStyle(document.querySelector('#пример-прибыли')).fill,
+                        profitToken: tokenColor('--цвет-прибыли', 'fill'),
+                        lossBar: getComputedStyle(document.querySelector('#пример-убытка')).fill,
+                        lossToken: tokenColor('--цвет-убытка', 'fill'),
+                      };
+                    }"""
+                )
+                assert colors["actualLabel"] == colors["primary"], (theme, colors)
+                assert colors["inputBorder"] == colors["tokenBorder"], (theme, colors)
+                assert colors["placeholder"] == colors["tokenSecondary"], (theme, colors)
+                assert colors["header"] == colors["tokenPrimary"], (theme, colors)
+                assert colors["chartBackground"] == colors["cardBackground"], (theme, colors)
+                assert colors["chartText"] == colors["chartTextToken"], (theme, colors)
+                assert colors["chartAxis"] == colors["gridToken"], (theme, colors)
+                assert colors["chartStripe"] == colors["stripeToken"], (theme, colors)
+                assert colors["profitBar"] == colors["profitToken"], (theme, colors)
+                assert colors["lossBar"] == colors["lossToken"], (theme, colors)
+                assert colors["chartTextToken"] != colors["chartBackground"], (theme, colors)
+                page.screenshot(path=str(screenshot_dir / f"dashboard-theme-{theme}.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
