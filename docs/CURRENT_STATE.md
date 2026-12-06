@@ -8,6 +8,8 @@ Chromium-профиль `tests/test_dashboard_browser.py`: **26 passed**; пол
 
 Дальше — продолжить визуальную полировку по доступным требованиям и добавлять метрики только после подтверждения их источника. Реальные операции по-прежнему запрещены.
 
+PR [#442](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/442) объединён squash-коммитом `db4f54bed944ef65ebdde1629bc20c70eb5ff786`. На PR прошли Python 3.11/3.12, Dashboard browser, Windows build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. Post-merge Python checks и CodeQL на `main` также завершились успешно.
+
 ## 2026-12-07 — read-only ASF IPC для нескольких экземпляров
 
 Добавлен `services/asf_read_only_client.py`: независимый клиент на один ASF endpoint поддерживает только `status`, статус выбранного бота, GET Inventory и GET сверки SteamID64. Несколько экземпляров могут использовать разные адреса и Authentication headers одновременно; пароль живёт только в памяти клиента и скрыт в `repr`. Удалённый HTTP отклоняется, удалённый HTTPS и локальный loopback HTTP сохраняются; запросы не следуют redirect. Существующие обёртки `steam_asf.py` оставлены совместимыми и строят клиент из прежних env globals; 2FA и произвольная команда не входят в новый read-only API. Новый модуль включён в манифест `update_bot.ps1`.

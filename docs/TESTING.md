@@ -6,7 +6,7 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py
 py -3.12 -m pytest -q
 ```
 
-Chromium-профиль: **26 passed**; полный набор Python 3.12: **2896 passed, 12 skipped**. Браузерный сценарий проверяет значения трёх новых карточек и моделирует недоступность `/api/orders/summary`: все значения становятся «Неизвестно», интерфейс поясняет, что это не ноль. Приложение собрано PyInstaller, установленный EXE и build output имеют одинаковый SHA-256 `58457C01081C58F8BF3CBBBE34B0A48ACBFE3B073F8E05A3104CA11D83BDADDF`; оба smoke-check завершились кодом 0. Установленное окно кратко открывалось для визуальной проверки и затем было закрыто. Все тесты используют изолированный demo; live-площадки, бот, ASF, credentials и торговые действия не запускались. Снимок главной страницы: `artifacts/dashboard-preview/dashboard-core-order-kpis.png`.
+Chromium-профиль: **26 passed**; полный набор Python 3.12: **2896 passed, 12 skipped**. Браузерный сценарий проверяет значения трёх новых карточек и моделирует недоступность `/api/orders/summary`: все значения становятся «Неизвестно», интерфейс поясняет, что это не ноль. Приложение собрано PyInstaller, установленный EXE и build output имеют одинаковый SHA-256 `58457C01081C58F8BF3CBBBE34B0A48ACBFE3B073F8E05A3104CA11D83BDADDF`; оба smoke-check завершились кодом 0. Установленное окно кратко открывалось для визуальной проверки и затем было закрыто. Все тесты используют изолированный demo; live-площадки, бот, ASF, credentials и торговые действия не запускались. Снимок главной страницы: `artifacts/dashboard-preview/dashboard-core-order-kpis.png`. PR #442 и post-merge Python checks/CodeQL на `main` прошли.
 
 ## Палитра тем Web Dashboard — 2026-12-07
 
