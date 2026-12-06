@@ -680,12 +680,14 @@ SQLite торгового ядра изолирован и не подключё
 Профиль manager/UI/deployment:
 
 ```powershell
-py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py
+py -3.12 -m pytest -q tests/test_plugin_manager.py tests/test_plugin_registry.py tests/test_plugin_preview.py tests/test_panel_status_commands.py tests/test_web_dashboard_status.py tests/test_runtime_file_policy.py tests/test_updater_deployment_manifest.py tests/test_dashboard_local.py
 ```
 
 Профиль использует временные SQLite-файлы, synthetic package bytes и fake callbacks. Проверяет lifecycle, повторы, зависимости/циклы, fail-closed права и источник, ограничения размера, неизвестную схему, восстановление после повторного открытия, отсутствие содержимого пакета в сводке/аудите, read-only доступ, hash-проверку и отображение в Telegram/Web без изменений состояния. Ни один пакет не запускается; production-файлы и внешние API не используются.
 
 Фактические результаты на интеграционной голове `d2edbec`, Python 3.12: профиль manager/UI/deployment — **141 passed**; полный набор — **2362 passed, 2 skipped**; базовый plugin manager/registry/preview профиль — **41 passed**; `compileall` и `git diff --check` прошли. Целевой pyflakes для `plugin_manager.py`, `plugin_preview.py` и `web_dashboard.py` чистый. Проверка всего `bot.py` показывает два прежних предупреждения вне изменённых строк (`heartbeat.записать_heartbeat`, `expected_assets`). GitHub Actions для головы `aaad6ab` прошли Python 3.11/3.12, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
+
+Обновление 2026-12-07: standalone `local_read_only` Dashboard читает `plugin_manager.sqlite3` только в `mode=ro` и возвращает ограниченные метаданные без package/source/permissions. Профиль `tests/test_dashboard_local.py tests/test_plugin_manager.py tests/test_plugin_preview.py` — **37 passed**; полный набор — **2879 passed, 3 skipped** за 210,77 с. SHA-256 базы до/после совпадает; при отсутствующей базе файл не создаётся. Runtime, код плагина и production данные не затрагиваются.
 
 ## Общая панель Playerok — повторная проверка
 
@@ -834,6 +836,7 @@ GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887
 Фокусные fake-тесты проверяют блокировку до HTTP-вызова для отсутствующего, повреждённого и несовпадающего `trade_offer_access_token`. Проверка использует синтетические значения и не отправляет реальные Steam Trade Offers.
 
 Результат после изменения: **64 passed** для профильного transport/adapter/fake shop; полный `py -3.12 -m pytest -q` — **2692 passed, 3 skipped** за 136,03 с.
+
 Профильный транспорт также передаёт `allow_redirects=False`; проверка выполняется точным сравнением аргументов fake callable. После изменения полный `py -3.12 -m pytest -q`: **2692 passed, 3 skipped** за 136,15 с.
 
 ## Runtime Steam POST без HTTP-перенаправлений

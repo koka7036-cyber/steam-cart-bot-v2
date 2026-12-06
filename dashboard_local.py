@@ -8,6 +8,7 @@ from pathlib import Path
 from financial_preview import load_financial_records
 from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
+from plugin_manager import прочитать_состояние_модулей
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from steam_accounts import загрузить_аккаунты
@@ -46,6 +47,7 @@ def создать_локальный_сервер(
     finance_path = root / "financial_records.json"
     market_path = root / "market_history.json"
     trading_db = root / "trading_core.sqlite3"
+    plugin_manager_db = root / "plugin_manager.sqlite3"
     funpay_orders_path = root / "funpay_orders.json"
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
@@ -218,6 +220,9 @@ def создать_локальный_сервер(
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
+        поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
+            plugin_manager_db
+        ),
         режим_панели="local_read_only",
         порт=порт,
     )
