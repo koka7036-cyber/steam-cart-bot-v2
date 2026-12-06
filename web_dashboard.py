@@ -868,9 +868,11 @@ const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
 const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
 const updateNavigationScrollCue = () => {
   const isMobile = window.matchMedia('(max-width: 760px)').matches;
-  const overflows = navigation.scrollWidth > navigation.clientWidth + 1;
-  const isAtEnd = navigation.scrollLeft + navigation.clientWidth >= navigation.scrollWidth - 1;
-  navigationScrollCue.hidden = !isMobile || !overflows || isAtEnd;
+  const lastLink = navigationLinks[navigationLinks.length - 1];
+  const menuBounds = navigation.getBoundingClientRect();
+  const hasHiddenLinksToRight = lastLink
+    && lastLink.getBoundingClientRect().right > menuBounds.right + 1;
+  navigationScrollCue.hidden = !isMobile || !hasHiddenLinksToRight;
 };
 navigation.addEventListener('scroll', updateNavigationScrollCue, {passive: true});
 window.addEventListener('resize', updateNavigationScrollCue);
@@ -915,6 +917,16 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   for (const candidate of navigationLinks) {
     if (candidate === link) candidate.setAttribute('aria-current', 'page');
     else candidate.removeAttribute('aria-current');
+  }
+  if (link && window.matchMedia('(max-width: 760px)').matches) {
+    const menuBounds = navigation.getBoundingClientRect();
+    const linkBounds = link.getBoundingClientRect();
+    if (linkBounds.left < menuBounds.left) {
+      navigation.scrollLeft += linkBounds.left - menuBounds.left;
+    } else if (linkBounds.right > menuBounds.right) {
+      navigation.scrollLeft += linkBounds.right - menuBounds.right;
+    }
+    updateNavigationScrollCue();
   }
   writePreference('steam-cart-page', page.dataset.page);
   if (updateLocation) {

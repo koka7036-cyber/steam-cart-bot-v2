@@ -180,6 +180,38 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+def test_mobile_navigation_restores_selected_section_into_view():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.add_init_script("localStorage.setItem('steam-cart-page', 'раздел-журналы')")
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            navigation = page.locator('nav[aria-label="Основная навигация"]')
+            active_link = page.get_by_role("link", name="Журналы", exact=True)
+            expect(active_link).to_have_attribute("aria-current", "page")
+            expect(navigation.locator(".подсказка-прокрутки-навигации")).to_be_hidden()
+            visible_in_menu = navigation.evaluate("""element => {
+              const link = element.querySelector('[aria-current="page"]');
+              const menu = element.getBoundingClientRect();
+              const item = link.getBoundingClientRect();
+              return item.left >= menu.left && item.right <= menu.right;
+            }""")
+            assert visible_in_menu is True
+            assert navigation.evaluate("element => element.scrollLeft > 0") is True
+            assert page.evaluate("window.scrollY") == 0
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 @pytest.mark.parametrize("viewport", [
     {"width": 1440, "height": 900},
     {"width": 390, "height": 844},
