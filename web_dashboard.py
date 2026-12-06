@@ -390,6 +390,7 @@ _HTML = """<!doctype html>
     .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
     .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
     .обзор-заказы { grid-column:1 / -1; }
+    .обзор-тренд { grid-column:1 / -1; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
     .обзор-заказы table { min-width:520px; }
     .обзор-быстрые-ссылки { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
@@ -538,7 +539,7 @@ _HTML = """<!doctype html>
             <tbody id="обзор-заказы-строки"></tbody>
           </table></div>
         </section>
-        <section class="card обзор-блок">
+        <section class="card обзор-блок обзор-тренд">
           <div class="обзор-заголовок"><h3>Динамика</h3><a href="#раздел-финансы" aria-label="Динамика: открыть финансы">Финансы</a></div>
           <div id="обзор-динамика" class="обзор-не-live"><p>Выберите период, чтобы увидеть финансовую динамику по дням.</p></div>
         </section>
