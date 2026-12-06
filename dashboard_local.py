@@ -10,6 +10,7 @@ from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
+from steam_accounts import загрузить_аккаунты
 from local_system_status import (
     компонент_состояния_heartbeat,
     компоненты_локальной_инфраструктуры,
@@ -44,6 +45,12 @@ def создать_локальный_сервер(
     trading_db = root / "trading_core.sqlite3"
     funpay_orders_path = root / "funpay_orders.json"
     playerok_orders_path = root / "playerok_orders.json"
+    steam_accounts_path = root / "steam_accounts.json"
+
+    def load_steam_accounts():
+        if not steam_accounts_path.is_file():
+            return None
+        return загрузить_аккаунты(steam_accounts_path)
 
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(
@@ -132,6 +139,7 @@ def создать_локальный_сервер(
             limit=limit,
         ),
         поставщик_журналов=lambda: read_local_logs(root),
+        поставщик_аккаунтов_steam=load_steam_accounts,
         режим_панели="local_read_only",
         порт=порт,
     )

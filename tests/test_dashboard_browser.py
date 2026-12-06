@@ -197,6 +197,51 @@ def test_navigation_switches_independent_pages_without_scrolling():
         thread.join(timeout=2)
 
 
+def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            browser_errors: list[str] = []
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            expect(page.locator("#связь-профилей-steam")).to_have_text("Связь со Steam и ASF не проверена.")
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
+            page.screenshot(path=str(tmp_path / "dashboard-steam-accounts.png"))
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основной профиль")
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-001")
+            page.route("**/api/steam/accounts", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "состояние": "настроено", "режим": "demo", "связь": "не проверена",
+                    "аккаунты": [{
+                        "имя": "hostile", "отображаемое_имя": "<img src=x onerror=alert(1)>",
+                        "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                    }],
+                }),
+            ))
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam")).to_contain_text(
+                "<img src=x onerror=alert(1)>"
+            )
+            expect(page.locator("#строки-профилей-steam img")).to_have_count(0)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

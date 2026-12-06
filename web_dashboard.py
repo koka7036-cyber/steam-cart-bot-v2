@@ -32,6 +32,7 @@ _MAX_SUPPLIER_COMPARISON_CHARS = 3500
 _MAX_ORDERS_PER_RESPONSE = 100
 _MAX_INVENTORY_PRODUCTS_PER_RESPONSE = 100
 _MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
+_MAX_STEAM_ACCOUNTS_PER_RESPONSE = 100
 _MARKET_ROW_FIELDS = {
     "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
     "минимальная_цена", "валюта_рынка", "предложений", "доступно",
@@ -74,6 +75,49 @@ def _только_текст(value: str) -> str:
     parser.feed(value)
     parser.close()
     return "".join(parser.parts)
+
+
+def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, Any]:
+    if config is None:
+        return {
+            "состояние": "файл не найден",
+            "режим": mode,
+            "связь": "не проверена",
+            "аккаунты": [],
+        }
+    if not isinstance(config, dict):
+        raise ValueError("Источник профилей вернул неподдерживаемый тип")
+    accounts = config.get("accounts")
+    if not isinstance(accounts, dict) or len(accounts) > _MAX_STEAM_ACCOUNTS_PER_RESPONSE:
+        raise ValueError("Источник профилей вернул недопустимое количество записей")
+
+    result: list[dict[str, str]] = []
+    for name, account in accounts.items():
+        if not isinstance(name, str) or not isinstance(account, dict):
+            raise ValueError("Источник профилей вернул некорректную запись")
+        values = {
+            "имя": name,
+            "отображаемое_имя": account.get("display_name"),
+            "steam_id": account.get("steam_id"),
+            "asf_bot": account.get("asf_bot"),
+        }
+        for field_name, value in values.items():
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or len(value) > 80
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            ):
+                raise ValueError(f"Источник профилей вернул некорректное поле {field_name}")
+            values[field_name] = value.strip()
+        result.append(values)
+
+    return {
+        "состояние": "настроено" if result else "допустимые профили не найдены",
+        "режим": mode,
+        "связь": "не проверена",
+        "аккаунты": result,
+    }
 
 
 _HTML = """<!doctype html>
@@ -329,6 +373,7 @@ _HTML = """<!doctype html>
     </section>
     <section class="группа" aria-label="Steam и ASF"><p class="группа-заголовок">Steam и ASF</p>
       <a href="#раздел-steam"><span aria-hidden="true">S</span><span class="название-ссылки">Steam</span></a>
+      <a href="#раздел-steam-аккаунты"><span aria-hidden="true">◎</span><span class="название-ссылки">Профили Steam</span></a>
     </section>
     <section class="группа" aria-label="Финансы и модули"><p class="группа-заголовок">Финансы и модули</p>
       <a href="#раздел-цены"><span aria-hidden="true">₽</span><span class="название-ссылки">Цены</span></a>
@@ -398,6 +443,21 @@ _HTML = """<!doctype html>
       <p id="сводка-steam">Доступные Steam-сеты: не подтверждено.</p>
       <p id="подробности-steam"></p>
     </div>
+    </section>
+    <section class="страница" data-page="раздел-steam-аккаунты" hidden>
+      <h2 id="раздел-steam-аккаунты">Профили Steam</h2>
+      <div class="card">
+        <p>Показаны только профили из локальной конфигурации. Steam и ASF не запускаются.</p>
+        <p id="связь-профилей-steam">Связь со Steam и ASF не проверена.</p>
+        <button id="загрузить-профили-steam" type="button">Загрузить профили</button>
+        <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
+        <div class="таблица-прокрутка">
+          <table>
+            <thead><tr><th>Название</th><th>SteamID64</th><th>Профиль ASF</th><th>Состояние проверки</th></tr></thead>
+            <tbody id="строки-профилей-steam"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
@@ -720,6 +780,9 @@ const marketBody = document.querySelector('#строки-рынка');
 const pricingButton = document.querySelector('#рассчитать-цену');
 const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
+const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
+const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
+const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
@@ -1755,6 +1818,58 @@ comparisonButton.addEventListener('click', async () => {
     comparison.textContent = 'Не удалось получить сравнение поставщиков.';
   }
 });
+
+steamAccountsButton.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  steamAccountsStatus.textContent = 'Загружаю профили…';
+  steamAccountsBody.replaceChildren();
+  try {
+    const response = await fetch('/api/steam/accounts', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamAccountsStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние.'
+        : 'Список профилей временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    if (data.связь !== 'не проверена') {
+      steamAccountsStatus.textContent = 'Ответ профилей не прошёл проверку формата.';
+      return;
+    }
+    const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
+    if (accounts.length === 0) {
+      steamAccountsStatus.textContent = data.состояние === 'файл не найден'
+        ? 'Файл steam_accounts.json не найден.'
+        : 'Настроенных профилей нет.';
+      return;
+    }
+    for (const account of accounts) {
+      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot'].some(
+        (key) => typeof account[key] !== 'string'
+      )) continue;
+      const row = document.createElement('tr');
+      for (const value of [
+        account.отображаемое_имя || account.имя,
+        account.steam_id,
+        account.asf_bot,
+        'Связь не проверена',
+      ]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      steamAccountsBody.append(row);
+    }
+    steamAccountsStatus.textContent = steamAccountsBody.children.length
+      ? `Показано профилей: ${steamAccountsBody.children.length}.`
+      : 'Профили не прошли проверку формата.';
+  } catch {
+    steamAccountsStatus.textContent = 'Не удалось получить профили Steam.';
+  }
+});
 if (demoAutoLoad) form.requestSubmit();
 """
 
@@ -1775,6 +1890,7 @@ def создать_сервер(
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
+    поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -1815,6 +1931,8 @@ def создать_сервер(
         raise ValueError("Источник установленных модулей должен быть вызываемым")
     if поставщик_журналов is not None and not callable(поставщик_журналов):
         raise ValueError("Источник журналов должен быть вызываемым")
+    if поставщик_аккаунтов_steam is not None and not callable(поставщик_аккаунтов_steam):
+        raise ValueError("Источник профилей Steam должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -1885,6 +2003,36 @@ def создать_сервер(
                 return
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path == "/api/steam/accounts":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры списка профилей не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_аккаунтов_steam is None:
+                    self._ответ(
+                        503,
+                        "Профили Steam временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                try:
+                    payload = _снимок_профилей_steam(
+                        поставщик_аккаунтов_steam(), режим_панели,
+                    )
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError("Снимок профилей превышает размер ответа")
+                except Exception:
+                    self._ответ(
+                        503,
+                        "Профили Steam временно недоступны".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/logs":
                 if not self._авторизован():
@@ -2714,6 +2862,7 @@ def запустить_если_включена(
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
+    поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -2741,6 +2890,7 @@ def запустить_если_включена(
         поставщик_финансовых_записей=поставщик_финансовых_записей,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
+        поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,
         адрес="127.0.0.1",
         порт=port,
     )

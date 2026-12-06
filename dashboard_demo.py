@@ -77,6 +77,21 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
         поставщик_журналов=synthetic_demo_logs,
+        поставщик_аккаунтов_steam=lambda: {
+            "active": "demo-primary",
+            "accounts": {
+                "demo-primary": {
+                    "display_name": "ДЕМО: Основной профиль",
+                    "steam_id": "DEMO-STEAM-001",
+                    "asf_bot": "DemoPrimary",
+                },
+                "demo-secondary": {
+                    "display_name": "ДЕМО: Резервный профиль",
+                    "steam_id": "DEMO-STEAM-002",
+                    "asf_bot": "DemoSecondary",
+                },
+            },
+        },
         автозагрузка_демо=True,
         режим_панели="demo",
         адрес="127.0.0.1",

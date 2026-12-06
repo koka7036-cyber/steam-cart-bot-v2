@@ -1067,3 +1067,8 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-06 — запускать Recovery Manager под startup guards
 
 `bot.py` теперь восстанавливает существующую SQLite-базу после telegram singleton/deployment guards и до запуска фоновых workers. Список ограничен текущей runtime-очередью `Playerok`; если база отсутствует, новая не создаётся. Ошибка восстановления блокирует workers и логирует только тип ошибки. `update_bot.ps1` включает новый модуль в deployment manifest. Fake-профиль — **108 passed**, deployment manifest — **20 passed**, полный набор — **2800 passed, 3 skipped**. В PR #386 прошли Python 3.11/3.12, Dashboard browser, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review; слияние в `main` ожидается. Бот, ASF, внешние API и торговые операции не запускались. Откат — revert PR #386; standalone Recovery Manager оставить.
+## 2026-12-06 — read-only список профилей Steam в Dashboard
+
+Добавлены bearer-защищённый `/api/steam/accounts` и отдельная страница «Профили Steam». Локальный источник проходит через текущий валидатор `steam_accounts.json`; demo показывает только синтетические записи. Отдаются только имя, отображаемое имя, SteamID64 и имя ASF-профиля (до 100 записей). Повреждённая конфигурация не маскируется под пустой список; интерфейс не утверждает, что Steam/ASF подключены. API, local fixture и браузерные проверки проходят; проверка опасного HTML подтвердила безопасный вывод через `textContent`. Бот, ASF, Steam и торговые операции не запускались. Откат — убрать provider/endpoint, страницу, тесты и связанное описание из `CURRENT_STATE.md`, `ROADMAP.md`, `TESTING.md` и этой записи.
+
+\n

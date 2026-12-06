@@ -1405,3 +1405,111 @@ def test_dashboard_factory_rejects_unknown_settings_mode():
             режим_панели="production",
             порт=0,
         )
+
+
+def _serve_steam_accounts(provider):
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        ТОКЕН,
+        поставщик_аккаунтов_steam=provider,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}/api/steam/accounts"
+
+
+def test_steam_accounts_endpoint_requires_bearer_and_does_not_read_provider():
+    provider_calls = []
+    server, thread, endpoint = _serve_steam_accounts(
+        lambda: provider_calls.append(True) or {"active": None, "accounts": {}}
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(endpoint, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 401
+    assert provider_calls == []
+
+
+def test_steam_accounts_endpoint_returns_allowlisted_fields_only():
+    provider = lambda: {
+        "active": "main",
+        "accounts": {
+            "main": {
+                "display_name": "Основной профиль",
+                "steam_id": "76561198000000000",
+                "asf_bot": "MainBot",
+                "cookie": "PRIVATE-STEAM-COOKIE",
+                "steam_password": "PRIVATE-STEAM-PASSWORD",
+            },
+        },
+    }
+    server, thread, endpoint = _serve_steam_accounts(provider)
+    request = urllib.request.Request(endpoint, headers={"Authorization": f"Bearer {ТОКЕН}"})
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "состояние": "настроено",
+        "режим": "local_read_only",
+        "связь": "не проверена",
+        "аккаунты": [{
+            "имя": "main",
+            "отображаемое_имя": "Основной профиль",
+            "steam_id": "76561198000000000",
+            "asf_bot": "MainBot",
+        }],
+    }
+    assert "PRIVATE-STEAM-COOKIE" not in json.dumps(payload)
+    assert "PRIVATE-STEAM-PASSWORD" not in json.dumps(payload)
+
+
+def test_steam_accounts_endpoint_rejects_query_without_reading_provider():
+    provider_calls = []
+    server, thread, endpoint = _serve_steam_accounts(
+        lambda: provider_calls.append(True) or {"active": None, "accounts": {}}
+    )
+    request = urllib.request.Request(
+        endpoint + "?steam_id=76561198000000000",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 400
+    assert provider_calls == []
+
+
+def test_steam_accounts_endpoint_returns_generic_unavailable_on_provider_error():
+    def broken_provider():
+        raise RuntimeError("steam_password=PRIVATE-STEAM-PASSWORD")
+
+    server, thread, endpoint = _serve_steam_accounts(broken_provider)
+    request = urllib.request.Request(endpoint, headers={"Authorization": f"Bearer {ТОКЕН}"})
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        response_body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert error.value.code == 503
+    assert "Профили Steam временно недоступны" in response_body
+    assert "PRIVATE-STEAM-PASSWORD" not in response_body

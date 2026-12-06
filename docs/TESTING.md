@@ -852,3 +852,14 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 `py -3.12 -m pytest -q tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py` проверяет запрет восстановления без точного boolean-подтверждения остановки старого процесса, порядок `sending → unknown` до восстановления claims, сортировку пространств, повторный безопасный вызов и fake-магазин после падения транспорта. Профиль — **51 passed**; полная Python 3.12 регрессия — **2796 passed, 3 skipped**. `py_compile`, pyflakes и `git diff --check` прошли. Внешние адаптеры, бот, ASF и реальные операции не используются.
 
 Запуск Recovery Manager из `bot.py` проверяется командой `py -3.12 -m pytest -q tests/test_trading_recovery_startup.py tests/test_telegram_update_handoff.py tests/test_playerok_inbox_worker.py tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py`. Fake профиль подтверждает пропуск при отсутствующей базе, восстановление только `Playerok`, безопасный отказ при ошибке и порядок: singleton/deployment guards → recovery → фоновые workers. Сам bot polling не вызывается. Профиль — **108 passed**; deploy manifest — **20 passed**; полная регрессия — **2800 passed, 3 skipped**.
+## Read-only список Steam-профилей в Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py -k steam_accounts
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_reads_only_validated_steam_profiles
+py -3.12 -m pytest -q tests/test_dashboard_browser.py -k demo_steam_account_page
+```
+
+Тесты проверяют Bearer-доступ, отсутствие вызова источника при отказе авторизации, allowlist без паролей и других секретов, отказ от query-параметров, безопасную ошибку провайдера, различие отсутствующей и повреждённой локальной конфигурации, неизменность файла, синтетические demo-профили, безопасный текстовый рендер и адаптацию к ширине 390 px. Они не запускают ASF, Steam-сессию или торговые операции.
+
+\n
