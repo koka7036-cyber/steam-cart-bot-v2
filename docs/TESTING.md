@@ -871,3 +871,11 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py -k demo_steam_account_page
 Тесты проверяют Bearer-доступ, отсутствие вызова источника при отказе авторизации, allowlist без паролей и других секретов, отказ от query-параметров, безопасную ошибку провайдера, различие отсутствующей и повреждённой локальной конфигурации, неизменность файла, синтетические demo-профили, безопасный текстовый рендер и адаптацию к ширине 390 px. Они не запускают ASF, Steam-сессию или торговые операции.
 
 \n
+# Ручной просмотр ASF Inventory в Web Dashboard
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_asf_inventory_summary.py tests/test_steam_asf_inventory_adapter.py tests/test_web_dashboard_status.py tests/test_dashboard_local.py tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+# 119 passed
+```
+
+Профиль проверяет pure summary parser, авторизованный endpoint с allowlist, что локальная панель не вызывает ASF до явного POST и что браузер demo не запрашивает снимок до клика. ASF Inventory тестируется только через fixture и fake callback. Не запускайте live IPC ради этих тестов.\n

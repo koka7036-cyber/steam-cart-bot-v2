@@ -11,6 +11,7 @@ from market_preview import build_market_dashboard_snapshot
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from steam_accounts import загрузить_аккаунты
+from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from local_system_status import (
     компонент_состояния_heartbeat,
     компоненты_локальной_инфраструктуры,
@@ -51,6 +52,27 @@ def создать_локальный_сервер(
         if not steam_accounts_path.is_file():
             return None
         return загрузить_аккаунты(steam_accounts_path)
+
+    def read_steam_inventory(profile_name: str):
+        # Импорт и сетевой GET происходят только после явного нажатия кнопки.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import получить_инвентарь_asf
+
+        bot_name = str(account["asf_bot"])
+        page = получить_инвентарь_asf(bot_name)
+        return summarize_asf_inventory(
+            page,
+            profile_name=profile_name,
+            display_name=str(account["display_name"]),
+            configured_steam_id=str(account["steam_id"]),
+            bot_name=bot_name,
+        )
 
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(
@@ -140,6 +162,7 @@ def создать_локальный_сервер(
         ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
+        поставщик_инвентаря_steam=read_steam_inventory,
         режим_панели="local_read_only",
         порт=порт,
     )

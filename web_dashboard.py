@@ -515,6 +515,17 @@ _HTML = """<!doctype html>
         <p id="связь-профилей-steam">Связь со Steam и ASF не проверена.</p>
         <button id="загрузить-профили-steam" type="button">Загрузить профили</button>
         <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
+        <p>Связь SteamID64 с ASF профилем не подтверждена. Снимок будет показан только здесь и не изменит общий склад.</p>
+        <label for="выбор-профиля-инвентаря-steam">Профиль для ручного просмотра</label>
+        <select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select>
+        <button id="снять-снимок-инвентаря-steam" type="button" disabled>Получить read-only снимок ASF Inventory</button>
+        <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
+        <div class="таблица-прокрутка">
+          <table>
+            <thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead>
+            <tbody id="строки-инвентаря-steam"></tbody>
+          </table>
+        </div>
         <div class="таблица-прокрутка">
           <table>
             <thead><tr><th>Название</th><th>SteamID64</th><th>Профиль ASF</th><th>Состояние проверки</th></tr></thead>
@@ -850,6 +861,10 @@ const pricingBody = document.querySelector('#строки-цен');
 const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
+const steamInventoryProfile = document.querySelector('#выбор-профиля-инвентаря-steam');
+const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
+const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
+const steamInventoryBody = document.querySelector('#строки-инвентаря-steam');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
@@ -2057,6 +2072,9 @@ steamAccountsButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   steamAccountsStatus.textContent = 'Загружаю профили…';
   steamAccountsBody.replaceChildren();
+  steamInventoryProfile.replaceChildren();
+  steamInventoryProfile.disabled = true;
+  steamInventoryButton.disabled = true;
   try {
     const response = await fetch('/api/steam/accounts', {
       headers: { Authorization: `Bearer ${token}` },
@@ -2096,12 +2114,63 @@ steamAccountsButton.addEventListener('click', async () => {
         row.append(cell);
       }
       steamAccountsBody.append(row);
+      const option = document.createElement('option');
+      option.value = account.имя;
+      option.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
+      steamInventoryProfile.append(option);
     }
     steamAccountsStatus.textContent = steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
       : 'Профили не прошли проверку формата.';
+    steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
+    steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
+    if (steamAccountsBody.children.length) {
+      steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового read-only запроса.';
+    }
   } catch {
     steamAccountsStatus.textContent = 'Не удалось получить профили Steam.';
+  }
+});
+steamInventoryButton.addEventListener('click', async () => {
+  const profile = steamInventoryProfile.value;
+  if (!profile) return;
+  steamInventoryStatus.textContent = 'Запрашиваю ASF Inventory 753/6…';
+  steamInventoryBody.replaceChildren();
+  try {
+    const response = await fetch('/api/steam/inventory', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenInput.value.trim()}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({профиль: profile}),
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamInventoryStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние.'
+        : 'Снимок ASF Inventory временно недоступен.';
+      return;
+    }
+    const data = await response.json();
+    if (data.связь_steamid64 !== 'не подтверждена' || !Array.isArray(data.карточки)) {
+      steamInventoryStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
+      return;
+    }
+    for (const item of data.карточки) {
+      if (!item || typeof item.игра !== 'string' || typeof item.карточка !== 'string'
+        || !Number.isInteger(item.количество)) continue;
+      const row = document.createElement('tr');
+      for (const value of [item.игра, item.карточка, String(item.количество)]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      steamInventoryBody.append(row);
+    }
+    steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Полные наборы и доступность передачи не подтверждены.`;
+  } catch {
+    steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }
 });
 if (demoAutoLoad) form.requestSubmit();
@@ -2125,6 +2194,7 @@ def создать_сервер(
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
+    поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -2167,6 +2237,8 @@ def создать_сервер(
         raise ValueError("Источник журналов должен быть вызываемым")
     if поставщик_аккаунтов_steam is not None and not callable(поставщик_аккаунтов_steam):
         raise ValueError("Источник профилей Steam должен быть вызываемым")
+    if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
+        raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -3064,6 +3136,99 @@ def создать_сервер(
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             self._ответ(200, body, "application/json; charset=utf-8")
 
+        def do_POST(self) -> None:
+            if not self._локальный_host():
+                self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if urlsplit(self.path).path != "/api/steam/inventory":
+                self._метод_запрещён()
+                return
+            if not self._авторизован():
+                self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if urlsplit(self.path).query:
+                self._ответ(400, "Параметры снимка не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if поставщик_инвентаря_steam is None:
+                self._ответ(503, "Снимок ASF Inventory временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            raw_length = self.headers.get("Content-Length", "")
+            if content_type != "application/json" or not raw_length.isascii() or not raw_length.isdigit():
+                self._ответ(400, "Некорректный запрос снимка".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            length = int(raw_length)
+            if not 1 <= length <= 1024:
+                self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            try:
+                request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                profile_name = request_data.get("профиль") if isinstance(request_data, dict) else None
+                if (
+                    not isinstance(request_data, dict)
+                    or set(request_data) != {"профиль"}
+                    or not isinstance(profile_name, str)
+                    or not profile_name
+                    or len(profile_name) > 80
+                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
+                ):
+                    raise ValueError("Некорректное имя профиля")
+                result = поставщик_инвентаря_steam(profile_name)
+                if not isinstance(result, dict):
+                    raise ValueError("Некорректный снимок")
+                cards = result.get("карточки")
+                total = result.get("количество_карточек")
+                display_name = result.get("отображаемое_имя")
+                configured_steam_id = result.get("steam_id_из_конфигурации")
+                bot_name = result.get("профиль_asf")
+                if (
+                    result.get("связь_steamid64") != "не подтверждена"
+                    or result.get("профиль") != profile_name
+                    or not isinstance(display_name, str) or not display_name or len(display_name) > 80
+                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in display_name)
+                    or not isinstance(configured_steam_id, str) or len(configured_steam_id) != 17
+                    or not configured_steam_id.isascii() or not configured_steam_id.isdigit()
+                    or not isinstance(bot_name, str) or not bot_name or len(bot_name) > 128
+                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in bot_name)
+                    or not isinstance(total, int) or isinstance(total, bool) or not 0 <= total <= 1_000_000
+                    or result.get("полные_наборы") is not None
+                    or result.get("доступность_наборов") != "не подтверждена"
+                    or not isinstance(result.get("список_обрезан"), bool)
+                    or not isinstance(cards, list) or len(cards) > 500
+                ):
+                    raise ValueError("Некорректный снимок")
+                safe_cards = []
+                for card in cards:
+                    if (
+                        not isinstance(card, dict)
+                        or set(card) != {"игра", "карточка", "количество"}
+                        or not isinstance(card["игра"], str) or len(card["игра"]) > 256
+                        or not isinstance(card["карточка"], str) or len(card["карточка"]) > 256
+                        or not isinstance(card["количество"], int) or isinstance(card["количество"], bool)
+                        or not 0 <= card["количество"] <= 1_000_000
+                    ):
+                        raise ValueError("Некорректная запись карточки")
+                    safe_cards.append({"игра": card["игра"], "карточка": card["карточка"], "количество": card["количество"]})
+                payload = {
+                    "профиль": profile_name,
+                    "отображаемое_имя": display_name,
+                    "steam_id_из_конфигурации": configured_steam_id,
+                    "профиль_asf": bot_name,
+                    "связь_steamid64": "не подтверждена",
+                    "количество_карточек": total,
+                    "полные_наборы": None,
+                    "доступность_наборов": "не подтверждена",
+                    "список_обрезан": result["список_обрезан"],
+                    "карточки": safe_cards,
+                }
+                body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                if len(body) > 256 * 1024:
+                    raise ValueError("Снимок слишком большой")
+            except Exception:
+                self._ответ(503, "Снимок ASF Inventory временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            self._ответ(200, body, "application/json; charset=utf-8")
+
         def _метод_запрещён(self) -> None:
             self.send_response(405)
             self._заголовки("text/plain; charset=utf-8")
@@ -3073,7 +3238,6 @@ def создать_сервер(
             self.end_headers()
             self.close_connection = True
 
-        do_POST = _метод_запрещён
         do_PUT = _метод_запрещён
         do_PATCH = _метод_запрещён
         do_DELETE = _метод_запрещён
