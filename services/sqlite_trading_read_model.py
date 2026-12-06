@@ -5,8 +5,10 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 import json
+import math
 from pathlib import Path
 import sqlite3
+import time
 
 from services.dashboard_order_read_model import ЗаписьСнимкаЗаказа
 from services.sqlite_trading_store import ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
@@ -18,6 +20,10 @@ _СТАТУСЫ_ЕДИНИЦ = frozenset({"available", "reserved", "consumed", "
 
 class ОшибкаЧтенияСводкиСклада(RuntimeError):
     """Локальная сводка склада недоступна или её схема не подтверждена."""
+
+
+class ОшибкаЧтенияСводкиОчереди(RuntimeError):
+    """Локальная сводка очереди недоступна или её схема не подтверждена."""
 
 
 @dataclass(frozen=True)
@@ -368,6 +374,100 @@ def прочитать_сводку_склада(путь: str | Path) -> Сво
         raise
     except (OSError, sqlite3.Error, TypeError, ValueError):
         raise ОшибкаЧтенияСводкиСклада(
+            "Локальная база торгового ядра недоступна или повреждена"
+        ) from None
+
+
+def прочитать_сводку_очереди(
+    путь: str | Path,
+    источник: str = "Playerok",
+    *,
+    сейчас: float | None = None,
+) -> dict[str, int] | None:
+    """Прочитать безопасные агрегаты очереди, не создавая и не меняя базу."""
+    if not isinstance(источник, str) or источник not in {"Playerok", "FunPay"}:
+        raise ValueError("Источник очереди не поддерживается")
+    now = time.time() if сейчас is None else сейчас
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
+        raise ValueError("Время для сводки очереди задано некорректно")
+
+    try:
+        path = Path(путь).expanduser()
+        if not path.exists():
+            return None
+        if path.is_symlink() or not path.is_file():
+            raise ОшибкаЧтенияСводкиОчереди(
+                "Путь базы торгового ядра не является обычным файлом"
+            )
+        uri = f"{path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 1000")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиОчереди(
+                    "Версия схемы торгового ядра не подтверждена"
+                )
+            integrity = connection.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise ОшибкаЧтенияСводкиОчереди(
+                    "Проверка локальной базы торгового ядра не пройдена"
+                )
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиОчереди(
+                    "Связи локальной базы торгового ядра повреждены"
+                )
+            columns = {
+                row["name"] for row in connection.execute(
+                    "PRAGMA table_info(marketplace_events)"
+                ).fetchall()
+            }
+            if not {"source", "state", "available_at"}.issubset(columns):
+                raise ОшибкаЧтенияСводкиОчереди(
+                    "Схема очереди торгового ядра не подтверждена"
+                )
+
+            invalid = connection.execute(
+                "SELECT 1 FROM marketplace_events "
+                "WHERE source = ? AND (state NOT IN "
+                "('pending', 'processing', 'processed', 'manual_review') "
+                "OR (state = 'pending' AND typeof(available_at) NOT IN ('integer', 'real'))) "
+                "LIMIT 1",
+                (источник,),
+            ).fetchone()
+            if invalid is not None:
+                raise ОшибкаЧтенияСводкиОчереди(
+                    "Состояние локальной очереди не подтверждено"
+                )
+            row = connection.execute(
+                "SELECT "
+                "COALESCE(SUM(CASE WHEN state = 'pending' AND available_at <= ? THEN 1 ELSE 0 END), 0) AS ready, "
+                "COALESCE(SUM(CASE WHEN state = 'pending' AND available_at > ? THEN 1 ELSE 0 END), 0) AS delayed, "
+                "COALESCE(SUM(CASE WHEN state = 'processing' THEN 1 ELSE 0 END), 0) AS processing, "
+                "COALESCE(SUM(CASE WHEN state = 'manual_review' THEN 1 ELSE 0 END), 0) AS manual_review, "
+                "COALESCE(SUM(CASE WHEN state = 'processed' THEN 1 ELSE 0 END), 0) AS done "
+                "FROM marketplace_events WHERE source = ?",
+                (now, now, источник),
+            ).fetchone()
+            counts = tuple(row[name] for name in (
+                "ready", "delayed", "processing", "manual_review", "done",
+            ))
+            if any(type(value) is not int or value < 0 for value in counts):
+                raise ОшибкаЧтенияСводкиОчереди(
+                    "Счётчики локальной очереди не подтверждены"
+                )
+            return {
+                "готово": counts[0],
+                "отложено": counts[1],
+                "обрабатывается": counts[2],
+                "ручная_проверка": counts[3],
+                "завершено": counts[4],
+            }
+    except ОшибкаЧтенияСводкиОчереди:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиОчереди(
             "Локальная база торгового ядра недоступна или повреждена"
         ) from None
 
