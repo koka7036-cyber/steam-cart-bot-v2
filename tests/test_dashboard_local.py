@@ -255,6 +255,41 @@ def test_local_dashboard_requests_asf_status_only_after_manual_click(tmp_path, m
         thread.join(timeout=2)
 
 
+def test_local_dashboard_checks_asf_identity_only_after_manual_request(tmp_path, monkeypatch):
+    import steam_asf
+
+    path = tmp_path / "steam_accounts.json"
+    path.write_text(json.dumps({"active": "main", "accounts": {"main": {
+        "display_name": "Основной", "steam_id": "76561198000000001", "asf_bot": "primary-asf",
+    }}}), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(steam_asf, "проверить_привязку_steamid_asf", lambda bot, steam_id: (
+        calls.append((bot, steam_id))
+        or {"состояние": "подтверждено", "подключено": True, "совпадает": True}
+    ))
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="steam-identity-read-only-test-token",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert calls == []
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/asf-identity-check",
+            data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert calls == [("primary-asf", "76561198000000001")]
+        assert result == {"состояние": "подтверждено", "подключено": True, "совпадает": True}
+        assert "76561198000000001" not in json.dumps(result)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path):
     funpay_path = tmp_path / "funpay_orders.json"
     playerok_path = tmp_path / "playerok_orders.json"
