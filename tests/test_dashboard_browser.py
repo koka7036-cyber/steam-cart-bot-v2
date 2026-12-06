@@ -196,13 +196,25 @@ def test_mobile_navigation_restores_selected_section_into_view():
             active_link = page.get_by_role("link", name="Журналы", exact=True)
             expect(active_link).to_have_attribute("aria-current", "page")
             expect(navigation.locator(".подсказка-прокрутки-навигации")).to_be_hidden()
-            visible_in_menu = navigation.evaluate("""element => {
+            menu_geometry = navigation.evaluate("""element => {
               const link = element.querySelector('[aria-current="page"]');
-              const menu = element.getBoundingClientRect();
-              const item = link.getBoundingClientRect();
-              return item.left >= menu.left && item.right <= menu.right;
+              const menu = element.getBoundingClientRect().toJSON();
+              const item = link.getBoundingClientRect().toJSON();
+              const cue = element.querySelector('.подсказка-прокрутки-навигации');
+              return {
+                menu,
+                item,
+                scrollLeft: element.scrollLeft,
+                scrollWidth: element.scrollWidth,
+                clientWidth: element.clientWidth,
+                cueHidden: cue.hidden,
+                viewportWidth: window.innerWidth,
+              };
             }""")
-            assert visible_in_menu is True
+            assert (
+                menu_geometry["item"]["left"] >= menu_geometry["menu"]["left"]
+                and menu_geometry["item"]["right"] <= menu_geometry["menu"]["right"]
+            ), menu_geometry
             assert navigation.evaluate("element => element.scrollLeft > 0") is True
             assert page.evaluate("window.scrollY") == 0
             browser.close()
