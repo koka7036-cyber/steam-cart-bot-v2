@@ -274,6 +274,11 @@ _HTML = """<!doctype html>
       --граница: #34383d;
       --текст-вторичный: #a4a9b0;
       --акцент: #ef7c38;
+      --цвет-сетки-графика: #484c52;
+      --цвет-текста-графика: #d7dbe0;
+      --цвет-выручки: #ef7c38;
+      --цвет-прибыли: #58c987;
+      --цвет-убытка: #ff7777;
     }
     :root[data-theme="light"] {
       color-scheme: light;
@@ -284,6 +289,11 @@ _HTML = """<!doctype html>
       --граница: #dce0e5;
       --текст-вторичный: #626a74;
       --акцент: #d96827;
+      --цвет-сетки-графика: #d5d9de;
+      --цвет-текста-графика: #343940;
+      --цвет-выручки: #d96827;
+      --цвет-прибыли: #20804b;
+      --цвет-убытка: #c63939;
     }
     body {
       width: 100%; max-width: none; min-height: 100vh; margin: 0; padding: 0;
@@ -354,6 +364,19 @@ _HTML = """<!doctype html>
     .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; }
     .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.25rem,2vw,1.8rem); line-height:1.2; }
     .обзор-метрика small { color:var(--текст-вторичный); font-size:.76rem; }
+    .обзор-график { max-width:100%; overflow:hidden; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); }
+    .обзор-график svg { display:block; width:100%; height:auto; }
+    .обзор-график text { fill:var(--цвет-текста-графика); font:12px "Segoe UI", Inter, system-ui, sans-serif; }
+    .обзор-график .сетка { stroke:var(--цвет-сетки-графика); stroke-width:1; }
+    .обзор-график .ноль { stroke-width:1.5; stroke-dasharray:4 4; }
+    .обзор-график .столбец-выручки { fill:var(--цвет-выручки); }
+    .обзор-график .положительная-прибыль { fill:var(--цвет-прибыли); }
+    .обзор-график .отрицательная-прибыль { fill:var(--цвет-убытка); }
+    .обзор-график .нулевая-прибыль { fill:var(--цвет-сетки-графика); }
+    .обзор-график-легенда { display:flex; flex-wrap:wrap; gap:8px 18px; padding:10px 14px 12px; color:var(--текст-вторичный); font-size:.82rem; }
+    .обзор-график-легенда span { display:inline-flex; align-items:center; gap:7px; }
+    .обзор-график-легенда i { width:10px; height:10px; border-radius:3px; background:var(--цвет-выручки); }
+    .обзор-график-легенда .легенда-прибыли { background:var(--цвет-прибыли); }
     .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
     .обзор-блок { min-width:0; margin:0; padding:17px; }
     .обзор-заголовок { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
@@ -1146,6 +1169,132 @@ function renderOverviewTrend(finance, period) {
     overviewTrend.append(status);
     return;
   }
+  const chartRows = points.map(point => {
+    const revenueText = typeof point?.выручка === 'string' ? point.выручка : '';
+    const profitText = typeof point?.прибыль === 'string' ? point.прибыль : '';
+    const numberPattern = /^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$/;
+    return {
+      point,
+      revenueText,
+      profitText,
+      revenue: numberPattern.test(revenueText) ? Number(revenueText) : NaN,
+      profit: numberPattern.test(profitText) ? Number(profitText) : NaN
+    };
+  });
+  const chartIsValid = chartRows.every(({ point, revenue, profit }) =>
+    typeof point?.дата === 'string'
+    && /^\\d{4}-\\d{2}-\\d{2}$/.test(point.дата)
+    && Number.isFinite(revenue) && Number.isFinite(profit)
+    && revenue >= 0
+    && Math.abs(revenue) <= Number.MAX_SAFE_INTEGER
+    && Math.abs(profit) <= Number.MAX_SAFE_INTEGER
+  );
+  if (!chartIsValid) {
+    status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
+    overviewTrend.append(status);
+    return;
+  }
+
+  const chartWidth = 760;
+  const chartHeight = 260;
+  const plot = { left: 58, right: 16, top: 18, bottom: 42 };
+  const plotWidth = chartWidth - plot.left - plot.right;
+  const plotHeight = chartHeight - plot.top - plot.bottom;
+  const minimum = Math.min(0, ...chartRows.map(row => row.profit));
+  const maximum = Math.max(0, ...chartRows.flatMap(row => [row.revenue, row.profit]));
+  const span = maximum - minimum;
+  if (!Number.isFinite(span)) {
+    status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
+    overviewTrend.append(status);
+    return;
+  }
+  const safeSpan = span || 1;
+  const yFor = value => plot.top + ((maximum - value) / safeSpan) * plotHeight;
+  const zeroY = yFor(0);
+  const svgNamespace = 'http://www.w3.org/2000/svg';
+  const createSvgElement = name => document.createElementNS(svgNamespace, name);
+  const chartWrapper = document.createElement('div');
+  chartWrapper.className = 'обзор-график';
+  const svg = createSvgElement('svg');
+  svg.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `Выручка и прибыль по дням (${finance.валюта})`);
+  const title = createSvgElement('title');
+  title.textContent = 'Подтверждённая выручка и прибыль по дням';
+  const description = createSvgElement('desc');
+  description.textContent = 'Оранжевые столбцы — выручка; зелёные и красные — прибыль и убыток.';
+  svg.append(title, description);
+
+  const formatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+  const tickCount = span === 0 ? 0 : 4;
+  for (let index = 0; index <= tickCount; index += 1) {
+    const value = tickCount === 0 ? 0 : maximum - (span * index / tickCount);
+    const y = yFor(value);
+    const line = createSvgElement('line');
+    line.setAttribute('class', value === 0 ? 'сетка ноль' : 'сетка');
+    line.setAttribute('x1', String(plot.left));
+    line.setAttribute('x2', String(chartWidth - plot.right));
+    line.setAttribute('y1', String(y));
+    line.setAttribute('y2', String(y));
+    const label = createSvgElement('text');
+    label.setAttribute('x', String(plot.left - 8));
+    label.setAttribute('y', String(y + 4));
+    label.setAttribute('text-anchor', 'end');
+    label.textContent = formatter.format(value);
+    svg.append(line, label);
+  }
+
+  const labelStep = Math.max(1, Math.ceil(chartRows.length / 7));
+  const bucketWidth = plotWidth / chartRows.length;
+  const barWidth = Math.min(14, Math.max(2, bucketWidth * 0.3));
+  chartRows.forEach((row, index) => {
+    const center = plot.left + bucketWidth * (index + 0.5);
+    const group = createSvgElement('g');
+    group.setAttribute('role', 'listitem');
+    group.setAttribute('aria-label', `${row.point.дата}: выручка ${row.revenueText} ${finance.валюта}, прибыль ${row.profitText} ${finance.валюта}`);
+    for (const [kind, value] of [['выручка', row.revenue], ['прибыль', row.profit]]) {
+      const rect = createSvgElement('rect');
+      const top = Math.min(zeroY, yFor(value));
+      const height = Math.max(1, Math.abs(yFor(value) - zeroY));
+      const profitClass = value > 0 ? 'положительная-прибыль'
+        : value < 0 ? 'отрицательная-прибыль' : 'нулевая-прибыль';
+      rect.setAttribute('class', kind === 'выручка' ? 'столбец-выручки' : `столбец-прибыли ${profitClass}`);
+      rect.setAttribute('x', String(center + (kind === 'выручка' ? -barWidth - 1 : 1)));
+      rect.setAttribute('y', String(top));
+      rect.setAttribute('width', String(barWidth));
+      rect.setAttribute('height', String(height));
+      rect.setAttribute('rx', '2');
+      const barTitle = createSvgElement('title');
+      barTitle.textContent = `${row.point.дата}: ${kind} ${kind === 'выручка' ? row.revenueText : row.profitText} ${finance.валюта}`;
+      rect.append(barTitle);
+      group.append(rect);
+    }
+    if (index % labelStep === 0 || index === chartRows.length - 1) {
+      const dateLabel = createSvgElement('text');
+      dateLabel.setAttribute('x', String(center));
+      dateLabel.setAttribute('y', String(chartHeight - 14));
+      dateLabel.setAttribute('text-anchor', 'middle');
+      dateLabel.textContent = row.point.дата.slice(5);
+      const dateTitle = createSvgElement('title');
+      dateTitle.textContent = row.point.дата;
+      dateLabel.append(dateTitle);
+      group.append(dateLabel);
+    }
+    svg.append(group);
+  });
+
+  const legend = document.createElement('div');
+  legend.className = 'обзор-график-легенда';
+  for (const [label, markerClass] of [['Выручка', ''], ['Прибыль', 'легенда-прибыли']]) {
+    const entry = document.createElement('span');
+    const marker = document.createElement('i');
+    if (markerClass) marker.className = markerClass;
+    entry.append(marker, document.createTextNode(label));
+    legend.append(entry);
+  }
+  chartWrapper.append(svg, legend);
+  overviewTrend.append(chartWrapper);
+
   const scroller = document.createElement('div');
   scroller.className = 'таблица-прокрутка';
   const table = document.createElement('table');
