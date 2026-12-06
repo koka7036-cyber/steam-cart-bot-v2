@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, NoReturn
 
-from steam_inventory import SteamInventoryPaginationError
+from steam_inventory import SteamInventoryPaginationError, collect_inventory_pages
 
 
 _APP_ID = "753"
@@ -122,4 +122,91 @@ def parse_asf_inventory_response(
         "assets": assets,
         "descriptions": descriptions,
         "more_items": False,
+    }
+
+
+def summarize_asf_inventory(
+    page: dict[str, Any],
+    *,
+    profile_name: str,
+    display_name: str,
+    configured_steam_id: str,
+    bot_name: str,
+) -> dict[str, Any]:
+    """Return a bounded card summary without asset IDs or identity claims."""
+    if (
+        not isinstance(profile_name, str)
+        or not profile_name
+        or len(profile_name) > 80
+        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
+        or not isinstance(display_name, str)
+        or not display_name
+        or len(display_name) > 80
+        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in display_name)
+        or not isinstance(configured_steam_id, str)
+        or len(configured_steam_id) != 17
+        or not configured_steam_id.isascii()
+        or not configured_steam_id.isdigit()
+        or not _имя_бота_допустимо(bot_name)
+    ):
+        _ошибка_формата()
+
+    try:
+        assets, descriptions = collect_inventory_pages(lambda _cursor: page)
+    except Exception:
+        _ошибка_формата()
+
+    grouped: dict[tuple[str, str], int] = {}
+    for asset in assets:
+        description = descriptions.get(f"{asset['classid']}_{asset['instanceid']}")
+        if not isinstance(description, dict):
+            _ошибка_формата()
+        tags = description.get("tags", [])
+        if not isinstance(tags, list):
+            _ошибка_формата()
+        is_card = any(
+            isinstance(tag, dict) and tag.get("internal_name") == "item_class_2"
+            for tag in tags
+        )
+        is_normal = any(
+            isinstance(tag, dict) and tag.get("internal_name") == "cardborder_0"
+            for tag in tags
+        )
+        if not (is_card and is_normal):
+            continue
+        game_name = next((
+            tag.get("localized_tag_name")
+            for tag in tags
+            if isinstance(tag, dict)
+            and tag.get("category") == "Game"
+            and isinstance(tag.get("localized_tag_name"), str)
+            and tag["localized_tag_name"].strip()
+        ), "Неизвестная игра")
+        card_name = description.get("market_hash_name") or description.get("name") or "Card"
+        if (
+            not isinstance(game_name, str)
+            or len(game_name) > 256
+            or not isinstance(card_name, str)
+            or len(card_name) > 256
+        ):
+            _ошибка_формата()
+        key = (game_name[:256], card_name[:256])
+        grouped[key] = grouped.get(key, 0) + 1
+
+    rows = [
+        {"игра": game, "карточка": card, "количество": count}
+        for (game, card), count in sorted(grouped.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold()))
+    ]
+    shown_rows = rows[:500]
+    return {
+        "профиль": profile_name,
+        "отображаемое_имя": display_name,
+        "steam_id_из_конфигурации": configured_steam_id,
+        "профиль_asf": bot_name,
+        "связь_steamid64": "не подтверждена",
+        "количество_карточек": sum(grouped.values()),
+        "полные_наборы": None,
+        "доступность_наборов": "не подтверждена",
+        "список_обрезан": len(rows) > len(shown_rows),
+        "карточки": shown_rows,
     }

@@ -12,6 +12,7 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
+from web_dashboard import _HTML
 
 
 def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
@@ -160,6 +161,42 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_account_page_has_explicit_read_only_inventory_action():
+    assert 'id="снять-снимок-инвентаря-steam"' in _HTML
+    assert "Связь SteamID64 с ASF профилем не подтверждена" in _HTML
+
+
+def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page()
+            inventory_requests = []
+            page.on("request", lambda request: inventory_requests.append(request.url)
+                    if request.url.endswith("/api/steam/inventory") else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#статус-профилей-steam")).to_have_text("Список не загружен.")
+            assert inventory_requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
+            assert inventory_requests == []
+            page.get_by_role("button", name="Получить read-only снимок ASF Inventory").click()
+            expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
+            expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
+            assert len(inventory_requests) == 1
             browser.close()
     finally:
         server.shutdown()
