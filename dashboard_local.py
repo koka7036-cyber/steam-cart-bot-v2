@@ -18,14 +18,16 @@ from local_system_status import (
 )
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
+    ОшибкаЧтенияСводкиОчереди,
     прочитать_остатки_склада,
     прочитать_историю_операций_склада,
     прочитать_историю_заказа,
     прочитать_снимки_заказов,
     прочитать_сводку_склада,
+    прочитать_сводку_очереди,
 )
 from services.dashboard_order_read_model import собрать_заказы_панели
-from system_status import КомпонентСостояния, Состояние, собрать_снимок
+from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
 
 
@@ -126,6 +128,12 @@ def создать_локальный_сервер(
         except ОшибкаЧтенияСводкиСклада:
             warehouse = None
             warehouse_error = True
+        try:
+            queue_counts = прочитать_сводку_очереди(trading_db, "Playerok")
+            queue_error = False
+        except ОшибкаЧтенияСводкиОчереди:
+            queue_counts = None
+            queue_error = True
         components = [
             КомпонентСостояния(
                 "Режим панели", Состояние.ПРЕДУПРЕЖДЕНИЕ,
@@ -156,9 +164,26 @@ def создать_локальный_сервер(
                 ошибка="Read-only сводка склада недоступна." if warehouse_error else "",
                 подробности="Агрегированные остатки; идентификаторы складских единиц не показываются.",
             ),
+            КомпонентСостояния(
+                "Очередь событий Playerok",
+                Состояние.ОШИБКА if queue_error else (
+                    Состояние.ПРЕДУПРЕЖДЕНИЕ
+                    if queue_counts is not None and queue_counts["ручная_проверка"] > 0
+                    else Состояние.ОК if queue_counts is not None else Состояние.НЕИЗВЕСТНО
+                ),
+                ошибка="Сводка очереди только для чтения недоступна." if queue_error else "",
+                подробности=(
+                    "Агрегаты SQLite; идентификаторы и содержимое событий не показываются."
+                ),
+            ),
             backup_component,
         ]
-        return собрать_снимок(components, сводка_склада_ядра=warehouse)
+        queue_summary = СводкаОчереди(**queue_counts) if queue_counts is not None else None
+        return собрать_снимок(
+            components,
+            сводка_склада_ядра=warehouse,
+            сводка_очереди=queue_summary,
+        )
 
     server = создать_сервер(
         snapshot,

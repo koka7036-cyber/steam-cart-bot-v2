@@ -1,3 +1,12 @@
+## Локальная read-only сводка очереди Playerok — 2026-12-06
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_sqlite_trading_read_model.py tests/test_system_status.py tests/test_web_dashboard_status.py tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Профиль Dashboard/read-model/API/Chromium: **169 passed**. Полный набор: **2872 passed, 3 skipped**. Проверяется агрегирование Playerok из существующей SQLite без ID событий и заказов в ответе, неизменность файла БД после чтения, отсутствие создания отсутствующей БД и совместимость состояния системы/API. Вызовы площадок, worker, бот, ASF и выдача не используются.
+
 ## Ручная проверка привязки SteamID64 к ASF
 
 ```powershell

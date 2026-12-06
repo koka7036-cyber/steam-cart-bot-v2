@@ -8,6 +8,7 @@ from services.sqlite_trading_read_model import (
     прочитать_историю_операций_склада,
     прочитать_историю_заказа,
     прочитать_снимки_заказов,
+    прочитать_сводку_очереди,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа
@@ -53,6 +54,16 @@ def test_orders_read_model_distinguishes_missing_database_from_empty_database(tm
     empty_path = tmp_path / "empty.sqlite3"
     SQLiteТорговоеХранилище(empty_path)
     assert прочитать_снимки_заказов(empty_path) == ()
+
+
+def test_queue_read_model_does_not_create_missing_database_and_rejects_unknown_source(tmp_path):
+    path = tmp_path / "missing-queue.sqlite3"
+
+    assert прочитать_сводку_очереди(path) is None
+    assert not path.exists()
+    with pytest.raises(ValueError, match="Источник очереди"):
+        прочитать_сводку_очереди(path, [])
+    assert not path.exists()
 
 
 def test_read_only_order_history_is_exact_bounded_and_excludes_audit_details(tmp_path):

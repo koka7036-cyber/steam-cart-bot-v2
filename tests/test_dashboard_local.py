@@ -11,7 +11,7 @@ from product_model import Product
 from dashboard_local import создать_локальный_сервер
 from heartbeat import записать_heartbeat
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
-from services.trading_core import Заказ, СостояниеЗаказа
+from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 
 
 def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path, monkeypatch):
@@ -103,6 +103,44 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         "доступно": 3, "зарезервировано": 0, "использовано": 0, "ручная_проверка": 0,
     }
     assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance
+
+
+def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
+    database_path = tmp_path / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.принять_событие(ТорговоеСобытие(
+        "Playerok", "private-event-id", "DEAL_STATUS_CHANGED:paid",
+        "Playerok:private-event-id", "private-order-id",
+    ))
+    original_database = hashlib.sha256(database_path.read_bytes()).digest()
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-queue-read-only-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["очередь"] == 1
+    assert payload["сводка_очереди"] == {
+        "готово": 1,
+        "отложено": 0,
+        "обрабатывается": 0,
+        "ручная_проверка": 0,
+        "завершено": 0,
+    }
+    assert "private-event-id" not in json.dumps(payload)
+    assert "private-order-id" not in json.dumps(payload)
+    assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
 
 
 def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
