@@ -921,11 +921,13 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   if (link && window.matchMedia('(max-width: 760px)').matches) {
     const menuBounds = navigation.getBoundingClientRect();
     const linkBounds = link.getBoundingClientRect();
+    let scrollDelta = 0;
     if (linkBounds.left < menuBounds.left) {
-      navigation.scrollLeft += linkBounds.left - menuBounds.left;
+      scrollDelta = linkBounds.left - menuBounds.left;
     } else if (linkBounds.right > menuBounds.right) {
-      navigation.scrollLeft += linkBounds.right - menuBounds.right;
+      scrollDelta = linkBounds.right - menuBounds.right;
     }
+    if (scrollDelta) navigation.scrollLeft += Math.sign(scrollDelta) * Math.ceil(Math.abs(scrollDelta));
     updateNavigationScrollCue();
   }
   writePreference('steam-cart-page', page.dataset.page);
