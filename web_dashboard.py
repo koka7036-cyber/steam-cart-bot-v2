@@ -14,7 +14,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
-from financial_preview import build_financial_dashboard_snapshot
+from financial_preview import build_financial_dashboard_period_snapshot
 from decimal_limits import is_within_monetary_range
 from product_model import Product
 from services.sqlite_trading_read_model import (
@@ -345,6 +345,10 @@ _HTML = """<!doctype html>
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
     .обзор-пояснение { margin:0 0 18px; color:var(--текст-вторичный); }
+    .обзор-фильтры { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin:0 0 14px; }
+    .обзор-фильтры label { color:var(--текст-вторичный); font-size:.86rem; }
+    .обзор-фильтры select { min-width:190px; margin:0; }
+    .обзор-фильтры span { color:var(--текст-вторичный); font-size:.82rem; }
     .обзор-метрики { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:16px 0; }
     .обзор-метрика { display:flex; flex-direction:column; gap:9px; min-width:0; padding:17px 18px; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:12px; background:var(--фон-карточки); box-shadow:0 8px 24px rgb(0 0 0 / 8%); }
     .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; }
@@ -477,6 +481,16 @@ _HTML = """<!doctype html>
     <section class="страница" data-page="главная" hidden>
       <h2>Обзор магазина</h2>
       <p class="обзор-пояснение">Сводка основана на подтверждённых локальных снимках. Сеть и торговые действия не запускаются.</p>
+      <div class="обзор-фильтры">
+        <label for="период-обзора">Период финансовых показателей</label>
+        <select id="период-обзора">
+          <option value="all">За всё время</option>
+          <option value="7d">Последние 7 дней</option>
+          <option value="30d">Последние 30 дней</option>
+          <option value="90d">Последние 90 дней</option>
+        </select>
+        <span id="обзор-период-статус" role="status" aria-live="polite">Период не выбран.</span>
+      </div>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
         <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
         <article class="обзор-метрика"><span>Чистая прибыль</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
@@ -503,7 +517,7 @@ _HTML = """<!doctype html>
         </section>
         <section class="card обзор-блок">
           <div class="обзор-заголовок"><h3>Динамика</h3><a href="#раздел-финансы" aria-label="Динамика: открыть финансы">Финансы</a></div>
-          <p id="обзор-динамика" class="обзор-не-live">Временная история недоступна; график не строится.</p>
+          <div id="обзор-динамика" class="обзор-не-live"><p>Выберите период, чтобы увидеть финансовую динамику по дням.</p></div>
         </section>
       </div>
       <div class="обзор-быстрые-ссылки" aria-label="Быстрый переход">
@@ -981,6 +995,11 @@ const overviewProfitDetails = document.querySelector('#обзор-прибыль
 const overviewQueueDetails = document.querySelector('#обзор-очередь-детали');
 const overviewWarehouseDetails = document.querySelector('#обзор-склад-детали');
 const overviewSnapshot = document.querySelector('#обзор-снимок');
+const overviewPeriod = document.querySelector('#период-обзора');
+const overviewPeriodStatus = document.querySelector('#обзор-период-статус');
+const overviewTrend = document.querySelector('#обзор-динамика');
+let lastOverviewSnapshot = null;
+let lastOverviewToken = null;
 const обзорСтатусов = {
   ок: ['ok', 'Есть в снимке'],
   предупреждение: ['предупреждение', 'Предупреждение'],
@@ -1105,7 +1124,65 @@ function renderOverviewOrders(data) {
     : 'В доступных локальных снимках заказов нет.';
   return true;
 }
+function renderOverviewTrend(finance, period) {
+  overviewTrend.replaceChildren();
+  const status = document.createElement('p');
+  status.className = 'обзор-не-live';
+  if (period === 'all') {
+    status.textContent = 'Выберите период, чтобы увидеть финансовую динамику по дням.';
+    overviewTrend.append(status);
+    return;
+  }
+  if (finance?.статус === 'нужна_проверка') {
+    status.textContent = finance.причина || 'Даты финансовых записей не подтверждены.';
+    overviewTrend.append(status);
+    return;
+  }
+  const points = Array.isArray(finance?.динамика) ? finance.динамика : [];
+  if (points.length === 0) {
+    status.textContent = finance?.статус === 'пусто'
+      ? 'За выбранный период подтверждённых финансовых записей нет.'
+      : 'История по дням недоступна для этих данных.';
+    overviewTrend.append(status);
+    return;
+  }
+  const scroller = document.createElement('div');
+  scroller.className = 'таблица-прокрутка';
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const headerRow = document.createElement('tr');
+  for (const label of ['День (UTC)', 'Заказов', 'Выручка', 'Прибыль']) {
+    const cell = document.createElement('th');
+    cell.scope = 'col';
+    cell.textContent = label;
+    headerRow.append(cell);
+  }
+  head.append(headerRow);
+  const body = document.createElement('tbody');
+  for (const point of points) {
+    if (typeof point?.дата !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(point.дата)) continue;
+    const row = document.createElement('tr');
+    for (const value of [point.дата, renderCount(point.заказов),
+      `${point.выручка} ${finance.валюта}`, `${point.прибыль} ${finance.валюта}`]) {
+      const cell = document.createElement('td');
+      cell.textContent = String(value);
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(head, body);
+  scroller.append(table);
+  overviewTrend.append(scroller);
+}
 async function loadHomeOverview(token, snapshot) {
+  const period = overviewPeriod.value;
+  const periodLabels = {
+    all: 'всё время',
+    '7d': 'последние 7 дней',
+    '30d': 'последние 30 дней',
+    '90d': 'последние 90 дней'
+  };
+  overviewPeriodStatus.textContent = `Период: ${periodLabels[period] || 'неизвестен'}.`;
   const queue = snapshot.сводка_очереди;
   overviewQueue.textContent = queue ? renderCount(queue.ручная_проверка) : '—';
   overviewQueueDetails.textContent = queue
@@ -1126,7 +1203,7 @@ async function loadHomeOverview(token, snapshot) {
     : 'Последний локальный снимок';
 
   const [finance, orderSnapshot] = await Promise.all([
-    получитьJsonТолькоЧтение('/api/finance', token),
+    получитьJsonТолькоЧтение(`/api/finance?period=${encodeURIComponent(period)}`, token),
     получитьJsonТолькоЧтение('/api/orders?limit=5', token),
   ]);
   if (finance === null) {
@@ -1156,8 +1233,14 @@ async function loadHomeOverview(token, snapshot) {
     overviewOrders.replaceChildren();
     overviewOrdersStatus.textContent = 'Снимки заказов временно недоступны.';
   }
+  renderOverviewTrend(finance, period);
   renderOverviewWarnings(snapshot, finance, ordersAvailable);
 }
+overviewPeriod.addEventListener('change', () => {
+  if (lastOverviewToken && lastOverviewSnapshot) {
+    void loadHomeOverview(lastOverviewToken, lastOverviewSnapshot);
+  }
+});
 const inventoryPageSize = 10;
 let inventoryRows = [];
 let inventoryPage = 1;
@@ -2096,6 +2179,8 @@ form.addEventListener('submit', async (event) => {
     navigation.hidden = false;
     activateDashboardPage(pageFromLocation());
     void loadSettings(token);
+    lastOverviewToken = token;
+    lastOverviewSnapshot = data;
     await loadHomeOverview(token, data);
     message.textContent = 'Состояние получено.';
     snapshotStatus.textContent = 'Снимок получен';
@@ -2968,8 +3053,12 @@ def создать_сервер(
                     )
                     return
                 try:
-                    if urlsplit(self.path).query:
-                        raise ValueError("Параметры финансового отчёта не поддерживаются")
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"period"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError("Параметры финансового отчёта заданы некорректно")
+                    period = params.get("period", ["all"])[0]
+                    if period not in {"all", "7d", "30d", "90d"}:
+                        raise ValueError("Период финансового отчёта не поддерживается")
                 except ValueError:
                     self._ответ(
                         400,
@@ -2981,7 +3070,7 @@ def создать_сервер(
                     records = поставщик_финансовых_записей()
                     if records is None:
                         raise ValueError("Источник финансовых записей не подтверждён")
-                    payload = build_financial_dashboard_snapshot(records)
+                    payload = build_financial_dashboard_period_snapshot(records, period)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(

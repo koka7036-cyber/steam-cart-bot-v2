@@ -1,9 +1,12 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from financial_preview import (
     MAX_FINANCIAL_RECORDS,
     MAX_FINANCIAL_RECORDS_BYTES,
     build_financial_dashboard_snapshot,
+    build_financial_dashboard_period_snapshot,
     build_financial_preview,
     load_financial_records,
 )
@@ -206,3 +209,92 @@ def test_dashboard_snapshot_limits_each_dimension_to_one_hundred_rows():
 def test_dashboard_snapshot_rejects_non_object_records():
     with pytest.raises(ValueError):
         build_financial_dashboard_snapshot((row(), None))
+
+
+def test_financial_dashboard_period_filters_only_explicitly_dated_confirmed_records():
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+    records = [
+        {**row("100", "60", "10"), "currency": "RUB", "occurred_at": "2026-12-01T12:00:00Z"},
+        {**row("200", "100", "20"), "currency": "RUB", "occurred_at": "2026-10-01T12:00:00Z"},
+        {"confirmed": False, "occurred_at": "not-a-date"},
+    ]
+
+    result = build_financial_dashboard_period_snapshot(records, "7d", now=now)
+
+    assert result["период"] == "7d"
+    assert result["статус"] == "готово"
+    assert result["заказов"] == 1
+    assert result["выручка"] == "100"
+    assert result["прибыль"] == "30"
+    assert result["динамика"] == [{
+        "дата": "2026-12-01", "заказов": 1, "выручка": "100", "прибыль": "30",
+    }]
+
+
+def test_financial_dashboard_period_includes_exact_utc_lower_boundary():
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+    result = build_financial_dashboard_period_snapshot(
+        [{**row(), "currency": "RUB", "occurred_at": "2026-11-29T12:00:00Z"}],
+        "7d",
+        now=now,
+    )
+
+    assert result["статус"] == "готово"
+    assert result["заказов"] == 1
+    assert result["выручка"] == "100"
+    assert result["динамика"][0]["дата"] == "2026-11-29"
+
+
+def test_financial_dashboard_period_fails_closed_when_confirmed_record_has_no_timestamp():
+    result = build_financial_dashboard_period_snapshot(
+        [{**row(), "currency": "RUB"}],
+        "30d",
+        now=datetime(2026, 12, 6, tzinfo=timezone.utc),
+    )
+
+    assert result["период"] == "30d"
+    assert result["статус"] == "нужна_проверка"
+    assert result["выручка"] is None
+    assert result["прибыль"] is None
+    assert result["динамика"] == []
+    assert "Не удалось подтвердить даты" in result["причина"]
+
+
+@pytest.mark.parametrize("occurred_at", ["2026-12-01T12:00:00", "not-a-date", "2026-12-07T12:00:00Z"])
+def test_financial_dashboard_period_fails_closed_for_invalid_or_future_timestamps(occurred_at):
+    result = build_financial_dashboard_period_snapshot(
+        [{**row(), "currency": "RUB", "occurred_at": occurred_at}],
+        "30d",
+        now=datetime(2026, 12, 6, tzinfo=timezone.utc),
+    )
+
+    assert result["статус"] == "нужна_проверка"
+    assert result["выручка"] is None
+    assert result["прибыль"] is None
+
+
+def test_financial_dashboard_period_fails_closed_for_unrepresentable_utc_timestamp():
+    result = build_financial_dashboard_period_snapshot(
+        [{**row(), "currency": "RUB", "occurred_at": "0001-01-01T00:00:00+23:59"}],
+        "7d",
+        now=datetime(2026, 12, 6, tzinfo=timezone.utc),
+    )
+
+    assert result["статус"] == "нужна_проверка"
+    assert result["выручка"] is None
+
+
+@pytest.mark.parametrize("period", [None, [], "0d"])
+def test_financial_dashboard_period_rejects_unsupported_period(period):
+    with pytest.raises(ValueError, match="unsupported financial period"):
+        build_financial_dashboard_period_snapshot([], period)
+
+
+def test_financial_dashboard_all_time_period_keeps_legacy_records_unchanged():
+    result = build_financial_dashboard_period_snapshot([{**row(), "currency": "RUB"}], "all")
+
+    assert result["период"] == "all"
+    assert result["статус"] == "готово"
+    assert result["заказов"] == 1
+    assert result["выручка"] == "100"
+    assert result["динамика"] == []

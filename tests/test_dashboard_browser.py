@@ -387,18 +387,31 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
             expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
             expect(page.locator("#обзор-очередь")).to_have_text("1")
             expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
+            expect(page.locator("#период-обзора")).to_have_value("all")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
-            expect(page.locator("#обзор-динамика")).to_contain_text("Временная история недоступна")
+            expect(page.locator("#обзор-динамика")).to_contain_text(
+                "Выберите период, чтобы увидеть финансовую динамику по дням."
+            )
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            page.locator("#период-обзора").select_option("7d")
+            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
+            expect(page.locator("#обзор-период-статус")).to_have_text(
+                "Период: последние 7 дней."
+            )
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(1)
+            expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
+            assert any("/api/finance?period=7d" in url for url in requests)
             page.screenshot(path=str(tmp_path / "dashboard-home-overview.png"), full_page=True)
             for width in (1920, 2560, 390):
                 page.set_viewport_size({"width": width, "height": 1000})
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(tmp_path / "dashboard-home-overview-mobile.png"), full_page=True)
-            page.route("**/api/finance", lambda route: route.abort())
+            page.route("**/api/finance*", lambda route: route.abort())
             page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
             expect(page.locator("#обзор-предупреждения")).to_contain_text(
@@ -732,7 +745,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
                     body=json.dumps(payload, ensure_ascii=False),
                 )
 
-            page.route("**/api/finance", вернуть_финансовый_срез)
+            page.route("**/api/finance*", вернуть_финансовый_срез)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Финансы", exact=True).click()
