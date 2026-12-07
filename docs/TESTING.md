@@ -4,6 +4,7 @@
 - `py -3.12 -m pytest -q` — **2912 passed, 12 skipped**.
 - Проверены demo/local read-only страницы, прямой `#раздел-автоматизация`, неполная схема настроек, обе темы, отсутствие кнопок автоматизации и горизонтального переполнения на 1920×1080/2560×1440.
 - Скриншот синтетического демо: `artifacts/dashboard-preview/dashboard-automation.png`.
+- `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1` завершились успешно после merge PR #445; build и installed EXE `--smoke-check` — код 0, SHA-256 совпадает (`1E99DD6578DA3E21790DB4D89BAFD837F096FFBD74199E6F489A2E40BA3FB2EE`). Ярлык рабочего стола проверен, аргументы пустые.
 - Live-площадки, ASF, Telegram-бот, цены, лоты, выдача и планировщик не запускались.
 
 ## Выбор ASF IPC для профиля Dashboard — 2026-12-07
