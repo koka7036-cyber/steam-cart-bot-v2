@@ -1,3 +1,7 @@
+## Повторная изолированная проверка старого ASFEnhance — 2026-12-07
+
+Официальный `ASF-generic.zip` 7.0.1.0 был распакован в новый `%TEMP%` каталог; SHA-256 архива совпал с опубликованным релизом (`3d23e753ff27a4baa1f66b3bffdfd7a49fdf25ef56427c63ce93e7a6a76483a8`). В `plugins` положена только копия установленного ASFEnhance 2.3.15.2. ASF запускалась с отдельным пустым `--path`, `IPC=false`, `AutoRestart=false`, `UpdateChannel=0`, `UpdatePeriod=0`; Steam-аккаунтов и bot-конфигов не было. Лог воспроизводит `ReflectionTypeLoadException` на `InitPlugins()` с отсутствующими `IBotCommand2` и `EAccess`. За 25 секунд `RegisterBots()` не достигнут; тестовый PID остановлен. Это ручной smoke для локализации причины, не автоматический тест и не подтверждение исправления. Production ASF и плагины не менялись.
+
 ## Сравнение поставщиков local Dashboard — 2026-12-07
 
 ```powershell
