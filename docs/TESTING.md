@@ -1132,3 +1132,15 @@ py -3.12 -m pytest -q
 ```
 
 Браузерный профиль: **22 passed**. Полный Python 3.12 набор: **2874 passed, 3 skipped**. Тест использует только временную SQLite с синтетическим событием, явно вводимый локальный токен и loopback-сервер. Проверяются видимые счётчики очереди в разделе Playerok, отсутствие ID в тексте страницы, отсутствие JS-ошибок и переполнения, а также неизменность файла БД. Бот, ASF, внешние API и операции магазина не запускаются.
+## Сводка очереди Playerok Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_playerok_queue_metrics_are_readable_without_live_polling
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Целевой Chromium тест — **1 passed**; профиль браузера — **38 passed за 44.82 с**; полный набор — **2935 passed, 12 skipped за 217.85 с**. Полный первый прогон показал, что demo сам запускает загрузку нескольких разделов после получения overview; тест теперь ждёт эти локальные синтетические снимки до начала измерения запросов от навигации. Проверены агрегаты `1/0/0/1/3`, сетка 3/2/1, отсутствие переполнения при 390 px и отсутствие API-запроса при переходе в Playerok. Снимок `artifacts/dashboard-preview/dashboard-playerok-queue-mobile.png` просмотрен.
+
+Сборка Windows и установленный EXE имеют одинаковый SHA-256 `04B1C9B215F68BCCC314AB9289A0EA3BC896FCCB2B186E2086CF72B5C907A8AD`; установленный `--smoke-check` — код 0. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261207-205710-40955e88`; оба ярлыка остаются в `var/desktop-shortcuts`. Рабочий стол не содержит `.lnk.backup-*`. Приложение закрыто; бот, ASF и реальные операции не запускались.

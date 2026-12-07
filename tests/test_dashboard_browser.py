@@ -74,9 +74,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#состояние-funpay")).to_have_text("ок")
             expect(page.locator("#сводка-funpay")).to_have_text("1")
             expect(page.locator("#состояние-playerok")).to_have_text("ок")
-            expect(page.locator("#сводка-playerok")).to_contain_text(
-                "готово 1, отложено 0"
-            )
+            expect(page.locator("#счётчик-playerok-готово")).to_have_text("1")
             expect(page.locator("#состояние-steam")).to_have_text("неизвестно")
             expect(page.locator("#сводка-steam")).to_have_text(
                 "Доступные Steam-сеты: 12."
@@ -396,6 +394,69 @@ def test_funpay_status_summary_is_clear_on_desktop_and_mobile(tmp_path):
             expect(page.locator("#подробности-funpay")).to_have_count(1)
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-funpay-status-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url) if "/api/" in request.url else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page.locator("#состояние-playerok")).to_have_text("ок")
+            expect(page.locator("#обзор-снимок")).not_to_have_text("Ожидает загрузки")
+            expect(page.locator("#обзор-выручка")).not_to_have_text("Загрузка…")
+            expect(page.locator("#статус-заказов")).not_to_have_text("Список не загружен.")
+            expect(page.locator("#статус-каталога")).not_to_have_text("Каталог не загружен.")
+            expect(page.locator("#статус-остатков-склада")).not_to_have_text("Остатки не загружены.")
+            expect(page.locator("#статус-финансов")).not_to_have_text("Финансовый отчёт не загружен.")
+            expect(page.locator("#статус-рынка")).not_to_have_text("Рыночные данные не загружены.")
+            expect(page.locator("#статус-рынка")).not_to_contain_text("Загружаю сохранённые снимки рынка")
+            expect(page.locator("#сравнение-поставщиков")).not_to_have_text("Сравнение ещё не загружено.")
+            requests.clear()
+            page.get_by_role("link", name="Playerok", exact=True).click()
+
+            summary = page.get_by_role("region", name="Сводка Playerok")
+            expect(summary).to_be_visible()
+            expect(page.locator("#состояние-playerok")).to_have_text("ок")
+            metrics = page.locator(".сводка-playerok-метрики")
+            labels = ["Состояние из снимка", "Готово", "Отложено", "Обрабатывается", "Ручная проверка", "Завершено"]
+            values = ["ок", "1", "0", "0", "1", "3"]
+            expect(metrics.locator("dt")).to_have_count(len(labels))
+            for label, value in zip(labels, values):
+                metric = metrics.locator("div").filter(has=page.get_by_text(label, exact=True))
+                expect(metric.locator("dt")).to_have_text(label)
+                expect(metric.locator("dd")).to_have_text(value)
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 3
+            expect(page.locator("#сводка-playerok")).to_contain_text("агрегированные числа событий")
+            assert not requests, requests
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 2
+            page.set_viewport_size({"width": 350, "height": 844})
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 1
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-playerok-queue-mobile.png"),
                 full_page=True,
             )
             browser.close()
@@ -1604,9 +1665,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             page.get_by_role("button", name="Обновить состояние").click()
             page.get_by_role("link", name="Playerok", exact=True).click()
 
-            expect(page.locator("#сводка-playerok")).to_contain_text(
-                "готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
-            )
+            expect(page.locator("#счётчик-playerok-готово")).to_have_text("1")
             expect(page.locator("#сводка-очереди")).to_contain_text(
                 "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
@@ -1940,9 +1999,7 @@ def test_marketplace_status_sections_fail_closed_when_components_missing():
             expect(page.locator("#сводка-funpay")).to_have_text(
                 "не подтверждено"
             )
-            expect(page.locator("#сводка-playerok")).to_have_text(
-                "Сводка очереди не подтверждена."
-            )
+            expect(page.locator("#счётчик-playerok-готово")).to_have_text("не подтверждено")
             expect(page.locator("#сводка-steam")).to_have_text(
                 "Доступные Steam-сеты: не подтверждено."
             )
