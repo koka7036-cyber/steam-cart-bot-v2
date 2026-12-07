@@ -961,7 +961,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 }""")
                 assert layout["overflow"] is False
                 assert abs(layout["orders"]["top"] - layout["trend"]["top"]) < 12
-                assert layout["orders"]["left"] < layout["trend"]["left"]
+                assert layout["orders"]["right"] < layout["trend"]["left"]
                 assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
                 assert layout["trend"]["width"] >= layout["mainWidth"] * 0.38
                 page.evaluate("window.scrollTo(0, 0)")
@@ -980,6 +980,8 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                   return {
                     overflow: document.documentElement.scrollWidth > window.innerWidth,
                     ordersTop: orders.top,
+                    ordersRight: orders.right,
+                    trendLeft: trend.left,
                     trendTop: trend.top,
                     ordersWidth: orders.width,
                     trendWidth: trend.width,
@@ -988,6 +990,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 }""")
                 assert layout["overflow"] is False
                 assert abs(layout["ordersTop"] - layout["trendTop"]) < 12
+                assert layout["ordersRight"] < layout["trendLeft"]
                 assert layout["ordersWidth"] >= layout["mainWidth"] * 0.38
                 assert layout["trendWidth"] >= layout["mainWidth"] * 0.38
                 page.evaluate("window.scrollTo(0, 0)")
