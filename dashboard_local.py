@@ -13,6 +13,7 @@ from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from steam_accounts import загрузить_аккаунты
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
+from services.asf_dashboard_profiles import get_asf_ipc_scope
 from local_system_status import (
     компонент_состояния_heartbeat,
     компоненты_локальной_инфраструктуры,
@@ -56,7 +57,15 @@ def создать_локальный_сервер(
     def load_steam_accounts():
         if not steam_accounts_path.is_file():
             return None
-        return загрузить_аккаунты(steam_accounts_path)
+        config = загрузить_аккаунты(steam_accounts_path)
+        accounts = config.get("accounts")
+        if isinstance(accounts, dict):
+            for account in accounts.values():
+                if isinstance(account, dict):
+                    account["asf_ipc_scope"] = get_asf_ipc_scope(
+                        str(account.get("asf_bot", "")),
+                    )
+        return config
 
     def read_steam_inventory(profile_name: str):
         # Импорт и сетевой GET происходят только после явного нажатия кнопки.
@@ -67,10 +76,10 @@ def создать_локальный_сервер(
         account = accounts.get(profile_name) if isinstance(accounts, dict) else None
         if not isinstance(account, dict):
             raise ValueError("Профиль Steam не найден")
-        from steam_asf import получить_инвентарь_asf
+        from steam_asf import get_inventory_for_dashboard
 
         bot_name = str(account["asf_bot"])
-        page = получить_инвентарь_asf(bot_name)
+        page = get_inventory_for_dashboard(bot_name)
         return summarize_asf_inventory(
             page,
             profile_name=profile_name,
@@ -88,9 +97,9 @@ def создать_локальный_сервер(
         account = accounts.get(profile_name) if isinstance(accounts, dict) else None
         if not isinstance(account, dict):
             return False, "Профиль Steam не найден."
-        from steam_asf import получить_статус_бота_asf
+        from steam_asf import get_bot_status_for_dashboard
 
-        return получить_статус_бота_asf(str(account["asf_bot"]))
+        return get_bot_status_for_dashboard(str(account["asf_bot"]))
 
     def check_asf_steam_identity(profile_name: str):
         # Реальный GET выполняется только по отдельному явному запросу панели.
@@ -101,9 +110,9 @@ def создать_локальный_сервер(
         account = accounts.get(profile_name) if isinstance(accounts, dict) else None
         if not isinstance(account, dict):
             raise ValueError("Профиль Steam не найден")
-        from steam_asf import проверить_привязку_steamid_asf
+        from steam_asf import check_steam_id_binding_for_dashboard
 
-        return проверить_привязку_steamid_asf(
+        return check_steam_id_binding_for_dashboard(
             str(account["asf_bot"]), str(account["steam_id"]),
         )
 

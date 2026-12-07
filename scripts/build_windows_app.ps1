@@ -38,9 +38,13 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
 $smokeCheck = Start-Process `
     -FilePath $executable `
     -ArgumentList '--smoke-check' `
-    -Wait `
     -PassThru `
     -WindowStyle Hidden
-if ($smokeCheck.ExitCode -ne 0) { throw 'Собранное приложение не прошло проверку запуска и WebView2 backend.' }
+if (-not $smokeCheck.WaitForExit(60000)) {
+    Stop-Process -Id $smokeCheck.Id -Force -ErrorAction SilentlyContinue
+    throw 'Smoke-check приложения не завершился за 60 секунд.'
+}
+$smokeCheck.Refresh()
+if ($smokeCheck.ExitCode -ne 0) { throw 'Собранное приложение не прошло smoke-check запуска.' }
 
 Write-Host "Приложение собрано и прошло smoke-check: $executable"

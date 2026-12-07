@@ -1,3 +1,16 @@
+## Выбор ASF IPC для профиля Dashboard — 2026-12-07
+
+CI-инцидент Windows build: журналы отменённого job показали успешный PyInstaller build в 00:22:33 UTC и оставшийся активным `SteamCartManager.exe` после запуска `--smoke-check`. `dashboard_demo` и `dashboard_local` импортировались ещё до обработки аргументов, оставляя runtime активным в headless runner. Эти импорты перенесены внутрь соответствующих функций; smoke теперь не загружает Dashboard или GUI backend. PowerShell smoke имеет предел 60 секунд. `tests/test_desktop_app.py` — **7 passed**; полная регрессия после изменения — **2910 passed, 12 skipped**. Повторный локальный build и установленный EXE smoke-check прошли, SHA-256 обоих EXE совпал.
+
+Проверка review-fix: целевой набор ASF/Dashboard/Steam — **54 passed**. Полная регрессия — **2909 passed, 12 skipped** за 152,99 с. Включены сценарии неполной профильной настройки (профиль остаётся доступен, область помечена `not-configured`), отдельной профильной маршрутизации только в Dashboard и неизменности legacy IPC для Telegram. Для текущей рабочей копии запускать команды с корнем репозитория в `PYTHONPATH`, если используемый `pytest` launcher его не добавил.
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+pytest -q tests/test_asf_dashboard_profiles.py tests/test_dashboard_local.py tests/test_steam_asf.py tests/test_steam_asf_identity.py
+```
+
+Первоначальный профиль — **95 passed**; после исправления review-fix полный набор — **2909 passed, 12 skipped** за 152,99 с. Проверяются два независимых URL и Authentication headers, legacy fallback, fail-closed для частичной/неоднозначной настройки и удалённого HTTP, отсутствие пароля в `repr`/ошибках/API, read-only wrapper-маршрут (включая пробелы в имени), сохранение legacy маршрута Telegram, отображение только типа источника в таблице Steam-профилей и включение модуля в updater manifest. Windows demo пересобрана, установлена и прошла оба smoke-check (код 0); build и installed EXE совпадают по SHA-256 `041EDBD44BC234BA8292495D736264C7B3CC202258E067BA6B8B22748F5CD23E`. Все endpoints и пароли синтетические; реальный ASF IPC, бот, Steam и торговые действия не запускались.
+
 ## KPI заказов ядра на главной Dashboard — 2026-12-07
 
 ```powershell

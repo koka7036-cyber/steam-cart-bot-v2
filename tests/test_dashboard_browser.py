@@ -553,7 +553,12 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             expect(page.locator("#связь-профилей-steam")).to_have_text("Связь со Steam и ASF не проверена.")
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
-            page.screenshot(path=str(tmp_path / "dashboard-steam-accounts.png"))
+            expect(page.locator("#строки-профилей-steam")).to_contain_text(
+                "IPC: \u0414\u0435\u043c\u043e IPC",
+            )
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-accounts-ipc.png"))
             expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основной профиль")
             expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-001")
             page.route("**/api/steam/accounts", lambda route: route.fulfill(
@@ -563,7 +568,8 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
                     "состояние": "настроено", "режим": "demo", "связь": "не проверена",
                     "аккаунты": [{
                         "имя": "hostile", "отображаемое_имя": "<img src=x onerror=alert(1)>",
-                        "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                            "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                            "asf_ipc_scope": "demo",
                     }],
                 }),
             ))

@@ -211,8 +211,6 @@ def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
 def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
     import urllib.error
 
-    from steam_accounts import загрузить_аккаунты
-
     server, token = создать_локальный_сервер(
         tmp_path, порт=0, токен="steam-profile-read-only-test-token-0001",
     )
@@ -248,6 +246,7 @@ def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
         assert configured["аккаунты"] == [{
             "имя": "main", "отображаемое_имя": "Основной",
             "steam_id": "76561198000000001", "asf_bot": "primary-asf",
+            "asf_ipc_scope": "shared",
         }]
         assert "never expose" not in json.dumps(configured)
         assert hashlib.sha256(path.read_bytes()).digest() == original
@@ -276,7 +275,7 @@ def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request
         "display_name": "Основной", "steam_id": "76561198000000001", "asf_bot": "primary-asf",
     }}}), encoding="utf-8")
     calls = []
-    monkeypatch.setattr(steam_asf, "получить_инвентарь_asf", lambda bot: calls.append(bot) or {
+    monkeypatch.setattr(steam_asf, "get_inventory_for_dashboard", lambda bot: calls.append(bot) or {
         "success": True,
         "assets": [{"assetid": "123456", "classid": "987", "instanceid": "0"}],
         "descriptions": [{
@@ -323,7 +322,7 @@ def test_local_dashboard_requests_asf_status_only_after_manual_click(tmp_path, m
     }), encoding="utf-8")
     calls = []
     monkeypatch.setattr(
-        steam_asf, "получить_статус_бота_asf",
+        steam_asf, "get_bot_status_for_dashboard",
         lambda bot: calls.append(bot) or (True, "primary-asf: работает"),
     )
     server, token = создать_локальный_сервер(
@@ -366,7 +365,7 @@ def test_local_dashboard_checks_asf_identity_only_after_manual_request(tmp_path,
         "display_name": "Основной", "steam_id": "76561198000000001", "asf_bot": "primary-asf",
     }}}), encoding="utf-8")
     calls = []
-    monkeypatch.setattr(steam_asf, "проверить_привязку_steamid_asf", lambda bot, steam_id: (
+    monkeypatch.setattr(steam_asf, "check_steam_id_binding_for_dashboard", lambda bot, steam_id: (
         calls.append((bot, steam_id))
         or {"состояние": "подтверждено", "подключено": True, "совпадает": True}
     ))
@@ -505,3 +504,53 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
         hashlib.sha256(path.read_bytes()).digest()
         for path in (funpay_path, playerok_path)
     ) == original_hashes
+
+
+def test_local_dashboard_exposes_only_the_selected_asf_ipc_scope(tmp_path, monkeypatch):
+    import dashboard_local
+
+    path = tmp_path / "steam_accounts.json"
+    path.write_text(json.dumps({"active": "main", "accounts": {
+        "main": {
+            "display_name": "Primary", "steam_id": "76561198000000001",
+            "asf_bot": "primary",
+        },
+        "backup": {
+            "display_name": "Backup", "steam_id": "76561198000000002",
+            "asf_bot": "secondary",
+        },
+        "partial": {
+            "display_name": "Partial", "steam_id": "76561198000000003",
+            "asf_bot": "third",
+        },
+    }}), encoding="utf-8")
+    monkeypatch.setenv(
+        "ASF_IPC_PROFILE_PRIMARY_URL", "http://127.0.0.1:1242/Api/Command",
+    )
+    monkeypatch.setenv("ASF_IPC_PROFILE_PRIMARY_PASSWORD", "private-primary-secret")
+    monkeypatch.setenv("ASF_IPC_PROFILE_THIRD_PASSWORD", "private-partial-secret")
+    create_server = getattr(dashboard_local, "\u0441\u043e\u0437\u0434\u0430\u0442\u044c_\u043b\u043e\u043a\u0430\u043b\u044c\u043d\u044b\u0439_\u0441\u0435\u0440\u0432\u0435\u0440")
+    server, token = create_server(
+        tmp_path, **{"\u043f\u043e\u0440\u0442": 0, "\u0442\u043e\u043a\u0435\u043d": "steam-profile-ipc-scope-read-only-token"},
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/accounts",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        by_name = {item["\u0438\u043c\u044f"]: item for item in payload["\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u044b"]}
+        assert by_name["main"]["asf_ipc_scope"] == "per-profile"
+        assert by_name["backup"]["asf_ipc_scope"] == "shared"
+        assert by_name["partial"]["asf_ipc_scope"] == "not-configured"
+        serialized = json.dumps(payload)
+        assert "private-primary-secret" not in serialized
+        assert "private-partial-secret" not in serialized
+        assert "127.0.0.1" not in serialized
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

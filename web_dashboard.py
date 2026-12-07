@@ -101,6 +101,8 @@ def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, An
             "steam_id": account.get("steam_id"),
             "asf_bot": account.get("asf_bot"),
         }
+        if "asf_ipc_scope" in account:
+            values["asf_ipc_scope"] = account["asf_ipc_scope"]
         for field_name, value in values.items():
             if (
                 not isinstance(value, str)
@@ -110,6 +112,10 @@ def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, An
             ):
                 raise ValueError(f"Источник профилей вернул некорректное поле {field_name}")
             values[field_name] = value.strip()
+        if "asf_ipc_scope" in values and values["asf_ipc_scope"] not in {
+            "shared", "per-profile", "not-configured", "demo",
+        }:
+            raise ValueError("Источник профилей вернул неподтверждённый тип ASF IPC")
         result.append(values)
 
     return {
@@ -2734,7 +2740,7 @@ steamAccountsButton.addEventListener('click', async () => {
       return;
     }
     for (const account of accounts) {
-      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot'].some(
+      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot', 'asf_ipc_scope'].some(
         (key) => typeof account[key] !== 'string'
       )) continue;
       const row = document.createElement('tr');
@@ -2752,7 +2758,15 @@ steamAccountsButton.addEventListener('click', async () => {
       profileTitle.textContent = profileName;
       const asfName = document.createElement('small');
       asfName.textContent = `Профиль ASF: ${account.asf_bot}`;
-      profileText.append(profileTitle, asfName);
+      const ipcScope = document.createElement('small');
+      const ipcScopeLabels = {
+        shared: '\u041e\u0431\u0449\u0438\u0439 IPC',
+        'per-profile': '\u0418\u043d\u0434\u0438\u0432\u0438\u0434\u0443\u0430\u043b\u044c\u043d\u044b\u0439 IPC',
+        'not-configured': '\u041d\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0435\u043d',
+        demo: '\u0414\u0435\u043c\u043e IPC',
+      };
+      ipcScope.textContent = `IPC: ${ipcScopeLabels[account.asf_ipc_scope] || ipcScopeLabels['not-configured']}`;
+      profileText.append(profileTitle, asfName, ipcScope);
       profileContent.append(avatar, profileText);
       profileCell.append(profileContent);
       row.append(profileCell);
