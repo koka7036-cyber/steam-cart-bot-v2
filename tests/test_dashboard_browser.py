@@ -184,6 +184,54 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+def test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request_log = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: request_log.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            page.locator("#строки-каталога tr").first.wait_for()
+
+            product = page.get_by_label("Товар для черновика ответа")
+            expect(product).to_have_value("DEMO-CARD-001")
+            question = page.get_by_label("Вопрос покупателя")
+            question.fill("Сколько стоит?")
+            page.get_by_role("button", name="Составить черновик", exact=True).click()
+            expect(page.locator("#faq-preview-answer")).to_have_text(
+                "В локальном каталоге указана цена: 100.00 RUB."
+            )
+            expect(page.locator("#faq-preview-status")).to_contain_text(
+                "Черновик составлен только по полям локального каталога"
+            )
+            expect(page.locator("#faq-preview-status")).to_contain_text("не отправлен")
+            page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+            page.screenshot(path=str(tmp_path / "dashboard-faq-preview.png"), full_page=True)
+
+            question.fill("Есть в наличии?")
+            page.get_by_role("button", name="Составить черновик", exact=True).click()
+            expect(page.locator("#faq-preview-answer")).to_have_text("")
+            expect(page.locator("#faq-preview-status")).to_contain_text(
+                "Наличие на площадке не подтверждено"
+            )
+            expect(page.locator("#faq-preview-status")).to_contain_text("оператору")
+            assert not any("message" in url or "reply" in url for _, url in request_log)
+            assert all(method != "GET" for method, url in request_log if "faq-preview" in url)
+            assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 2
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_mobile_navigation_restores_selected_section_into_view():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

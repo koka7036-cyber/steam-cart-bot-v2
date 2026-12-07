@@ -83,6 +83,7 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         delivery_method="manual", risk_level="low",
     )
     save_catalog(tmp_path / "products.json", (product,))
+    original_catalog = hashlib.sha256((tmp_path / "products.json").read_bytes()).digest()
     finance_path = tmp_path / "financial_records.json"
     finance_path.write_text(json.dumps([{
         "confirmed": True, "revenue": "10", "cost": "4", "commission": "1",
@@ -123,12 +124,27 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         finance = get("/api/finance")
         status = get("/api/status")
         settings = get("/api/settings")
+        faq_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/catalog/faq-preview",
+            data=json.dumps({"товар_id": "LOCAL-1", "вопрос": "Сколько стоит?"}).encode("utf-8"),
+            method="POST",
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(faq_request, timeout=2) as response:
+            faq_preview = json.loads(response.read().decode("utf-8"))
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
 
     assert catalog["товары"][0]["товар_id"] == "LOCAL-1"
+    assert faq_preview == {
+        "ответ": "В локальном каталоге указана цена: 10 RUB.",
+        "требуется_оператор": False,
+        "не_отправлено": True,
+        "сообщение": "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой.",
+    }
+    assert hashlib.sha256((tmp_path / "products.json").read_bytes()).digest() == original_catalog
     assert inventory["остатки"] == [{
         "товар_id": "LOCAL-1", "доступно": 3, "зарезервировано": 0,
         "использовано": 0, "ручная_проверка": 0,

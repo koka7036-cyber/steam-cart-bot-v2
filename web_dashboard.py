@@ -17,6 +17,7 @@ from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_period_snapshot
 from decimal_limits import is_within_monetary_range
 from product_model import Product
+from product_faq import preview_product_faq
 from services.sqlite_trading_read_model import (
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
@@ -498,6 +499,11 @@ _HTML = """<!doctype html>
     .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
     .профили-инвентарь { margin-top:14px; }
     .профили-инвентарь h3 { margin:0 0 10px; }
+    .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
+    .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
+    .faq-preview-form textarea { resize:vertical; }
+    .faq-preview-answer { margin:0; font-weight:650; }
     @media (max-width: 760px) {
       .профили-заголовок { flex-direction:column; }
       .профили-метрики { grid-template-columns:1fr; }
@@ -870,6 +876,21 @@ _HTML = """<!doctype html>
         <span id="страница-каталога" aria-live="polite">Страница 1 из 1</span>
         <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
       </div>
+      <section class="card" aria-labelledby="faq-preview-title">
+        <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
+        <p>Проверка использует только поля локального каталога. Она не читает наличие на площадке и не отправляет сообщение.</p>
+        <form id="faq-preview-form" class="faq-preview-form">
+          <label for="faq-preview-product">Товар для черновика ответа</label>
+          <select id="faq-preview-product" required disabled>
+            <option value="">Сначала загрузите каталог</option>
+          </select>
+          <label for="faq-preview-question">Вопрос покупателя</label>
+          <textarea id="faq-preview-question" rows="3" maxlength="1000" required placeholder="Например: Сколько стоит?"></textarea>
+          <button id="faq-preview-submit" type="submit" disabled>Составить черновик</button>
+        </form>
+        <p id="faq-preview-status" role="status" aria-live="polite">Черновик ещё не создавался.</p>
+        <p id="faq-preview-answer" class="faq-preview-answer"></p>
+      </section>
     </div>
     </section>
     <section class="страница" data-page="раздел-склад" hidden>
@@ -1248,6 +1269,12 @@ const catalogSearch = document.querySelector('#поиск-каталога');
 const catalogPrevious = document.querySelector('#предыдущая-страница-каталога');
 const catalogNext = document.querySelector('#следующая-страница-каталога');
 const catalogPageLabel = document.querySelector('#страница-каталога');
+const faqPreviewForm = document.querySelector('#faq-preview-form');
+const faqPreviewProduct = document.querySelector('#faq-preview-product');
+const faqPreviewQuestion = document.querySelector('#faq-preview-question');
+const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
+const faqPreviewStatus = document.querySelector('#faq-preview-status');
+const faqPreviewAnswer = document.querySelector('#faq-preview-answer');
 const inventoryButton = document.querySelector('#показать-остатки-склада');
 const inventoryStatus = document.querySelector('#статус-остатков-склада');
 const inventoryBody = document.querySelector('#строки-остатков-склада');
@@ -1963,6 +1990,10 @@ catalogButton.addEventListener('click', async () => {
       catalogRows = [];
       catalogLimitReached = false;
       catalogBody.replaceChildren();
+      faqPreviewProduct.replaceChildren(new Option('Сначала загрузите каталог', ''));
+      faqPreviewProduct.disabled = true;
+      faqPreviewSubmit.disabled = true;
+      faqPreviewAnswer.textContent = '';
       catalogPrevious.disabled = true;
       catalogNext.disabled = true;
       catalogPageLabel.textContent = 'Страница 1 из 1';
@@ -1975,15 +2006,72 @@ catalogButton.addEventListener('click', async () => {
     catalogRows = data.товары;
     catalogLimitReached = data.обрезано;
     catalogPage = 1;
+    faqPreviewProduct.replaceChildren();
+    for (const product of catalogRows) {
+      const option = new Option(`${product.название} (${product.товар_id})`, product.товар_id);
+      faqPreviewProduct.append(option);
+    }
+    faqPreviewProduct.disabled = catalogRows.length === 0;
+    faqPreviewSubmit.disabled = catalogRows.length === 0;
+    faqPreviewStatus.textContent = catalogRows.length
+      ? 'Выберите товар и задайте один вопрос.'
+      : 'В загруженном каталоге нет товаров для черновика.';
     renderCatalogPage();
   } catch {
     catalogRows = [];
     catalogLimitReached = false;
     catalogBody.replaceChildren();
+    faqPreviewProduct.replaceChildren(new Option('Сначала загрузите каталог', ''));
+    faqPreviewProduct.disabled = true;
+    faqPreviewSubmit.disabled = true;
+    faqPreviewAnswer.textContent = '';
     catalogPrevious.disabled = true;
     catalogNext.disabled = true;
     catalogPageLabel.textContent = 'Страница 1 из 1';
     catalogStatus.textContent = 'Не удалось получить каталог товаров.';
+  }
+});
+
+faqPreviewForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const token = tokenInput.value.trim();
+  faqPreviewStatus.textContent = 'Проверяю локальный каталог…';
+  faqPreviewAnswer.textContent = '';
+  try {
+    const response = await fetch('/api/catalog/faq-preview', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        товар_id: faqPreviewProduct.value,
+        вопрос: faqPreviewQuestion.value
+      }),
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      faqPreviewStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите черновик.'
+        : response.status === 404
+          ? 'Товар больше не найден в каталоге. Загрузите каталог заново.'
+          : 'Не удалось подготовить черновик ответа.';
+      return;
+    }
+    const data = await response.json();
+    if (!(typeof data.ответ === 'string' || data.ответ === null)
+      || (typeof data.ответ === 'string' && data.ответ.length > 1000)
+      || typeof data.требуется_оператор !== 'boolean'
+      || data.не_отправлено !== true
+      || typeof data.сообщение !== 'string'
+      || data.сообщение.length > 500) {
+      faqPreviewStatus.textContent = 'Ответ не прошёл проверку формата.';
+      return;
+    }
+    faqPreviewAnswer.textContent = data.ответ || '';
+    faqPreviewStatus.textContent = data.сообщение;
+  } catch {
+    faqPreviewStatus.textContent = 'Не удалось связаться с локальным каталогом.';
   }
 });
 
@@ -4051,14 +4139,96 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
-            if path not in {"/api/steam/inventory", "/api/steam/asf-status", "/api/steam/asf-identity-check"}:
+            if path not in {
+                "/api/steam/inventory",
+                "/api/steam/asf-status",
+                "/api/steam/asf-identity-check",
+                "/api/catalog/faq-preview",
+            }:
                 self._метод_запрещён()
                 return
             if not self._авторизован():
                 self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             if urlsplit(self.path).query:
-                self._ответ(400, "Параметры снимка не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/catalog/faq-preview":
+                if поставщик_каталога is None:
+                    self._ответ(503, "Каталог товаров временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                raw_length = self.headers.get("Content-Length", "")
+                if (
+                    content_type != "application/json"
+                    or not raw_length.isascii()
+                    or not raw_length.isdigit()
+                    or len(raw_length) > 5
+                ):
+                    self._ответ(400, "Некорректный запрос черновика ответа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                length = int(raw_length)
+                if not 1 <= length <= 8192:
+                    self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    product_id = request_data.get("товар_id") if isinstance(request_data, dict) else None
+                    question = request_data.get("вопрос") if isinstance(request_data, dict) else None
+                    if (
+                        not isinstance(request_data, dict)
+                        or set(request_data) != {"товар_id", "вопрос"}
+                        or not isinstance(product_id, str)
+                        or not product_id.strip()
+                        or len(product_id) > 256
+                        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in product_id)
+                        or not isinstance(question, str)
+                        or not question.strip()
+                        or len(question) > 4096
+                        or any(ord(char) < 32 and char not in "\r\n\t" for char in question)
+                        or any(127 <= ord(char) <= 159 for char in question)
+                    ):
+                        raise ValueError("Некорректные поля запроса")
+                except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+                    self._ответ(400, "Некорректный запрос черновика ответа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    products = поставщик_каталога()
+                    if not isinstance(products, (tuple, list)) or any(not isinstance(item, Product) for item in products):
+                        raise ValueError("Неподтверждённый каталог")
+                    matches = [item for item in products if item.product_id == product_id]
+                    if not matches:
+                        self._ответ(404, "Товар не найден в локальном каталоге".encode("utf-8"), "text/plain; charset=utf-8")
+                        return
+                    if len(matches) != 1:
+                        raise ValueError("Неоднозначный ID товара")
+                    preview = preview_product_faq(matches[0], question)
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно подготовить черновик ответа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if preview.handoff_required:
+                    message = (
+                        "Наличие на площадке не подтверждено каталогом. Передайте вопрос оператору; черновик не отправлен."
+                        if preview.reason == "marketplace_stock_not_verified"
+                        else "Вопрос слишком длинный для безопасного предпросмотра. Передайте его оператору; черновик не отправлен."
+                        if preview.reason == "question_too_long"
+                        else "В локальном каталоге нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
+                    )
+                    payload = {
+                        "ответ": None,
+                        "требуется_оператор": True,
+                        "не_отправлено": True,
+                        "сообщение": message,
+                    }
+                else:
+                    payload = {
+                        "ответ": preview.answer,
+                        "требуется_оператор": False,
+                        "не_отправлено": True,
+                        "сообщение": "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой.",
+                    }
+                body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/steam/asf-identity-check":
                 if поставщик_проверки_steamid_asf is None:
