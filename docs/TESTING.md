@@ -1,3 +1,13 @@
+## Установка Windows demo-панели — 2026-12-07
+
+```powershell
+& .\scripts\build_windows_app.ps1
+& .\scripts\install_windows_app.ps1
+& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe" --smoke-check
+```
+
+Сборка создала приложение и прошла собственный smoke-check. Установленный EXE прошёл smoke-check с кодом **0**; SHA-256 сборки и установленного файла совпал: `3CE4A8061849DA2C0A46C0AEB90BB7BE7F78DD2F1D8EBA298FC3F3119FE4DCB2`. Предыдущая сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261207-235147-5bbc52b3`, ярлыки обновлены в `var/desktop-shortcuts`; проверено отсутствие файлов Steam Cart Manager на Desktop. После проверки процесса приложения нет. Бот и ASF не запускались. Полная регрессия не повторялась: после тех же файлов `main` соответствующие Python 3.11/3.12, Chromium, Windows build и прочие CI прошли в PR #474 и post-merge.
+
 ## Закрепление даты дневной финансовой динамики Dashboard — 2026-12-07
 
 ```powershell
