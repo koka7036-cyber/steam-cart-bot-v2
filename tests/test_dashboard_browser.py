@@ -947,6 +947,17 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             page.get_by_role("button", name="Загрузить профили").click()
             page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            button_layout = page.locator(".профили-кнопки")
+            desktop_columns = button_layout.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert desktop_columns == 2
+            button_rows = button_layout.locator("button").evaluate_all(
+                "buttons => buttons.map(button => Math.round(button.getBoundingClientRect().top))"
+            )
+            assert button_rows[0] == button_rows[1]
+            assert button_rows[2] == button_rows[3]
+            assert button_rows[0] < button_rows[2]
             button = page.get_by_role("button", name="Проверить состояние фарма")
             expect(button).to_be_enabled()
             assert requests == []
@@ -962,6 +973,25 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             page.screenshot(path=str(screenshot_dir / "dashboard-asf-farming-readonly.png"), full_page=True)
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.screenshot(path=str(screenshot_dir / "dashboard-asf-profile-farming-status.png"), full_page=True)
+            mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
+            mobile_page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            mobile_page.locator("#сводка").wait_for(state="visible")
+            mobile_page.get_by_role("link", name="Профили Steam", exact=True).click()
+            mobile_page.get_by_role("button", name="Загрузить профили").click()
+            mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            mobile_page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            expect(mobile_page.get_by_role("button", name="Проверить состояние фарма")).to_be_enabled()
+            mobile_columns = mobile_page.locator(".профили-кнопки").evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert mobile_columns == 1
+            assert mobile_page.locator(".страница[data-page='раздел-steam-инвентарь']").evaluate(
+                "element => element.scrollWidth <= element.clientWidth"
+            )
+            mobile_page.screenshot(
+                path=str(screenshot_dir / "dashboard-asf-farming-readonly-mobile.png"),
+                full_page=True,
+            )
             browser.close()
     finally:
         server.shutdown()

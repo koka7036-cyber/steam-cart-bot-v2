@@ -1,3 +1,13 @@
+## Сетка действий инвентаря Steam — 2026-12-08
+
+```powershell
+& 'C:\Users\Koka7\AppData\Local\Python\bin\python.exe' -m pytest -q tests/test_dashboard_browser.py::test_steam_farming_status_is_requested_on_click_and_updates_profile_summary
+& 'C:\Users\Koka7\AppData\Local\Python\bin\python.exe' -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Целевой Chromium-тест сначала завершился ожидаемым отказом: существовавшая flex-разметка не имела двух столбцов. После исправления целевой тест прошёл, затем весь браузерный набор завершился с результатом **45 passed за 50,09 с**. Тест проверяет 2×2 расположение действий desktop по фактическим координатам кнопок, одну колонку и отсутствие горизонтального переполнения на ширине 390 px. `py_compile` изменённых Python-модулей и `git diff --check` прошли. Снимки `artifacts/dashboard-preview/dashboard-asf-farming-readonly.png` и `dashboard-asf-farming-readonly-mobile.png` визуально проверены. Windows demo собрана и установлена; build/installed SHA-256 совпали (`5F8C026299E465CA187E74A65A44BBD151040F2F3A6B97193D3F7593B9536CD6`), installed `--smoke-check` — код 0. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261208-052405-c4bef568`; ярлыки — `var/desktop-shortcuts`. ASF и бот не запускались.
+
 ## Отдельная read-only страница инвентаря Steam — 2026-12-08
 
 ```powershell

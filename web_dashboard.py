@@ -592,8 +592,8 @@ _HTML = """<!doctype html>
     .профили-действия { display:grid; grid-template-columns:minmax(220px,.55fr) minmax(0,1fr); gap:16px; align-items:end; }
     .профили-действия label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия select { display:block; width:100%; margin-top:6px; }
-    .профили-кнопки { display:flex; flex-wrap:wrap; gap:8px; }
-    .профили-кнопки button { margin:0; }
+    .профили-кнопки { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .профили-кнопки button { min-width:0; margin:0; white-space:normal; }
     .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
     .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
     .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
@@ -626,7 +626,7 @@ _HTML = """<!doctype html>
     @media (max-width: 760px) {
       .профили-заголовок { flex-direction:column; }
       .профили-метрики { grid-template-columns:1fr; }
-      .профили-фильтры,.профили-действия,.профили-диагностика { grid-template-columns:1fr; }
+      .профили-фильтры,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
       .профили-заголовок .кнопка-загрузки { width:100%; }
       .профили-таблица { overflow:visible; border:0; border-radius:0; }
       .профили-таблица table { display:block; width:100%; min-width:0; table-layout:fixed; }

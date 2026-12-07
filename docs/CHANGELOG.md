@@ -1,8 +1,14 @@
+## 2026-12-08 — выровнены кнопки Steam/ASF
+
+- Кнопки действий на странице «Инвентарь Steam» образуют ровную сетку 2×2 на широком экране и одну колонку на телефоне.
+- Проверен полный браузерный набор: **45 passed**; снимок интерфейса обновлён.
+- Windows demo собрана и установлена; хеши совпадают (`5F8C026299E465CA187E74A65A44BBD151040F2F3A6B97193D3F7593B9536CD6`), installed `--smoke-check` — код 0.
+
 ## 2026-12-08 — read-only состояние фарма ASF
 
 - Добавлена явная проверка ASF farming state из страницы «Инвентарь Steam»; в таблице профилей видны состояние фарма и количества игр.
 - Обрабатываются только разрешённые поля; конфигурация бота, SteamID, IP и секреты не попадают в Dashboard. Демо использует синтетические данные.
-- Проверены **139** связанных Python-тестов и **45** Chromium-тестов; снимки: `dashboard-asf-farming-readonly.png`, `dashboard-asf-profile-farming-status.png`.
+- Проверены **139** связанных Python-тестов и **45** Chromium-тестов; снимки desktop/mobile: `dashboard-asf-farming-readonly.png`, `dashboard-asf-farming-readonly-mobile.png`, `dashboard-asf-profile-farming-status.png`.
 
 ## 2026-12-08 — отдельная страница инвентаря Steam
 
