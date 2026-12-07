@@ -1401,14 +1401,18 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                   return {
                     overflow: document.documentElement.scrollWidth > window.innerWidth,
                     orders: {left: orders.left, top: orders.top, right: orders.right,
-                             bottom: orders.bottom, width: orders.width},
+                             bottom: orders.bottom, width: orders.width, height: orders.height},
                     trend: {left: trend.left, top: trend.top, right: trend.right,
-                            bottom: trend.bottom, width: trend.width},
+                            bottom: trend.bottom, width: trend.width, height: trend.height},
                     mainWidth: main.width,
+                    trendChartViewBox: document.querySelector('#обзор-динамика svg').getAttribute('viewBox'),
+                    ordersTrendHeightDelta: Math.abs(orders.height - trend.height),
                   };
                 }""")
                 assert layout["overflow"] is False
                 assert abs(layout["orders"]["top"] - layout["trend"]["top"]) < 12
+                assert layout["trendChartViewBox"] == "0 0 760 170"
+                assert layout["ordersTrendHeightDelta"] <= 64
                 assert layout["orders"]["right"] < layout["trend"]["left"]
                 assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
                 assert layout["trend"]["width"] >= layout["mainWidth"] * 0.38
@@ -1434,10 +1438,14 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                     ordersWidth: orders.width,
                     trendWidth: trend.width,
                     mainWidth: document.querySelector('.рабочая-область').getBoundingClientRect().width,
+                    trendChartViewBox: document.querySelector('#обзор-динамика svg').getAttribute('viewBox'),
+                    ordersTrendHeightDelta: Math.abs(orders.height - trend.height),
                   };
                 }""")
                 assert layout["overflow"] is False
                 assert abs(layout["ordersTop"] - layout["trendTop"]) < 12
+                assert layout["trendChartViewBox"] == "0 0 760 170"
+                assert layout["ordersTrendHeightDelta"] <= 64
                 assert layout["ordersRight"] < layout["trendLeft"]
                 assert layout["ordersWidth"] >= layout["mainWidth"] * 0.38
                 assert layout["trendWidth"] >= layout["mainWidth"] * 0.38
@@ -1455,9 +1463,19 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
               return {
                 overflow: document.documentElement.scrollWidth > window.innerWidth,
                 stacked: trend.top >= orders.bottom - 1,
+                chartHeight: document.querySelector('#обзор-динамика svg').getBoundingClientRect().height,
+                chartFontSize: Number.parseFloat(getComputedStyle(
+                  document.querySelector('#обзор-динамика svg text')
+                ).fontSize),
+                gridColumns: getComputedStyle(document.querySelector('#сводка .обзор-сетка'))
+                  .gridTemplateColumns.trim().split(' ').filter(Boolean).length,
               };
             }""")
-            assert mobile_layout == {"overflow": False, "stacked": True}
+            assert mobile_layout["overflow"] is False
+            assert mobile_layout["stacked"] is True
+            assert mobile_layout["chartHeight"] >= 105
+            assert mobile_layout["chartFontSize"] >= 18
+            assert mobile_layout["gridColumns"] == 1
             page.screenshot(path=str(screenshot_dir / "overview-redesign-mobile.png"), full_page=True)
             assert browser_errors == []
             browser.close()

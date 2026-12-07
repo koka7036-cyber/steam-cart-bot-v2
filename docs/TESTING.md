@@ -1,3 +1,13 @@
+## Баланс карточек главной Dashboard — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+На исходном интерфейсе новый контракт ожидаемо падал: диаграмма имела `viewBox 0 0 760 260`, карточки заметно различались по высоте. После изменения диаграмма использует `viewBox 0 0 760 170`, а мобильные подписи — 20 px внутри SVG; подробности за 7 дней остались доступны. Целевой тест — **1 passed**; браузерный профиль — **42 passed за 46,09 с**. Снимки проверены: `artifacts/dashboard-preview/overview-redesign-dark-1920.png`, `overview-redesign-dark-2560.png`, мобильный `overview-redesign-mobile.png` и светлые варианты. Тест использует demo-сервер и синтетические данные, проверяет 1920×1080, 2560×1440, 390×844, разницу высот карточек, текст диаграммы и отсутствие overflow. Windows demo собрана и установлена; SHA-256 сборки/установки совпал (`609E52192371F57107DD37AA49A9774894758D705FDA0E59CD4C1162CAB9C420`), `--smoke-check` установленного EXE завершился кодом 0. Предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261208-022602-3cd699ea`; ярлыки находятся в `var/desktop-shortcuts`. Откат интерфейса — вернуть `chartHeight` 260, удалить мобильный CSS override и восстановить assertions/снимки. API, торговые данные, бот, ASF и реальные операции не затронуты.
+
 ## История операций склада — 2026-12-08
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_dashboard_renders_and_adapts_to_mobile tests/test_dashboard_browser.py::test_warehouse_tables_become_labeled_cards_on_mobile` — **2 passed**; полный `tests/test_dashboard_browser.py` — **42 passed за 46,03 с**. При `timezone_id="Asia/Krasnoyarsk"` строка `2026-12-06T00:00:00Z` отображается как `06.12.2026, 00:00:00`, заголовок и мобильная подпись содержат UTC. Поля API не изменяются. Визуально осмотрен `artifacts/dashboard-preview/dashboard-warehouse-mobile.png`.
