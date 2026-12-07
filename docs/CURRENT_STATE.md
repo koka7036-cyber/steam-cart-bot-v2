@@ -1,3 +1,7 @@
+## 2026-12-08 — профиль Steam на ноутбучной и широкой desktop-ширине
+
+Таблица не сжимает текст до нечитаемых слов: на 1280/1366 px использует читаемые 1240 px с боковой прокруткой; подсказка и границы всей страницы проверяются браузером. От 1440 px восемь столбцов помещаются полностью. Chromium browser profile: **42 passed**. Снимки: `artifacts/dashboard-preview/dashboard-steam-profiles-1280.png` и `dashboard-steam-profiles-1366.png`. Откат — удалить media-query 1200–1439 px, параметры теста и screenshots; прежняя 1920 px таблица остаётся.
+
 ## 2026-12-08 — установлена версия с исправленной таблицей Steam
 
 После объединения PR #480 из `main` (`7f54567`) приложение собрано и установлено через `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1`. SHA-256 собранного и установленного EXE совпадает: `8474304BDA78CE18F3FC027333E025C4FBB6129691AF2D706AF85E3AEB0230D1`; оба smoke-check завершились кодом 0. Предыдущая сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-012115-925de82e`; ярлыки хранятся в `var/desktop-shortcuts`. Рабочий стол не содержит ярлыков Steam Cart Manager или показанного backup-ярлыка. После проверки процесса панели и ASF нет.

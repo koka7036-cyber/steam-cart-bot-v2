@@ -1125,6 +1125,40 @@ def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(tmp_pa
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize("viewport_width", [1280, 1366])
+def test_steam_profiles_table_keeps_readable_scroll_on_medium_desktop(viewport_width, tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": viewport_width, "height": 900})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            dimensions = page.locator(".профили-таблица").evaluate(
+                "scroller => ({container: scroller.clientWidth, table: scroller.querySelector('table').scrollWidth})"
+            )
+            assert dimensions["container"] < dimensions["table"] <= 1240, dimensions
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert page.locator(".профили-таблица").get_attribute("data-scroll-position") == "start"
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(
+                path=str(screenshot_dir / f"dashboard-steam-profiles-{viewport_width}.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
