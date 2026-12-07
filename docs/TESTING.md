@@ -1,3 +1,13 @@
+## Отдельная read-only страница инвентаря Steam — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_inventory_has_dedicated_read_only_page tests/test_dashboard_browser.py::test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id tests/test_dashboard_browser.py::test_demo_steam_inventory_is_synthetic_and_requested_only_on_click tests/test_dashboard_browser.py::test_all_dashboard_sections_fit_full_hd_and_qhd_viewports
+git diff --check
+```
+
+Результат целевого набора — **4 passed за 5,91 с**; полный `tests/test_dashboard_browser.py` — **44 passed за 48,82 с**; после настройки снимка страницы отдельная проверка — **1 passed за 1,48 с**. Chromium проверил навигацию и подпись read-only режима при ширине 390 px, отключённые элементы до загрузки профилей, запрос снимка только после нажатия, синтетическую карточку и отсутствие горизонтального переполнения; общий desktop-тест проверил 1920×1080 и 2560×1440. Снимок viewport `artifacts/dashboard-preview/dashboard-steam-inventory-mobile.png` визуально осмотрен. `git diff --check` прошёл. Windows demo собрана и установлена; хеши совпадают (`56E1DAAAC2DA5613D78975480D62D37F992511D04AFB6011A8D273ED38D1CE4B`), оба smoke-check — код 0. Предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261208-042528-abd161f8`. Реальные Steam/ASF, бот и торговые операции не запускались.
+
 ## Мобильные карточки профилей Steam — 2026-12-08
 
 ```powershell
