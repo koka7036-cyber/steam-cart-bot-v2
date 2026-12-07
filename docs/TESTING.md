@@ -1,3 +1,14 @@
+## Сводка страницы FunPay Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_funpay_status_summary_is_clear_on_desktop_and_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Целевой Chromium тест — **1 passed**; полный профиль браузера — **37 passed за 44.84 с**; полный набор Python — **2934 passed, 12 skipped за 223.02 с**. Используются только демонстрационные значения. Проверены две колонки на широком экране, одна на 390 px, подписи показателей, состояние и количество записей. Снимок — `artifacts/dashboard-preview/dashboard-funpay-status-mobile.png`. Windows-сборка и установка прошли; SHA-256 совпадает (`5087AA1371F0B06A9F5081EB73CDD826523E0BE6F8BC85123E3A0C0B4CCFD4F3`), smoke-check установленного файла — код 0.
+
 ## Мобильная страница склада Dashboard — 2026-12-07
 
 ```powershell
