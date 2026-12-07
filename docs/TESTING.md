@@ -1,3 +1,12 @@
+## Адаптивность desktop-панели 1536/1600 px — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_fits_minimum_native_window_width
+git diff --check
+```
+
+Проверяются 960, 1150, 1280, 1350, 1366, 1440, 1536 и 1600 CSS px: горизонтальное переполнение документа, положение правого края панели и обрезание кнопок верхней панели. Отдельно сохраняется скриншот 1536×864 в `artifacts/dashboard-preview/dashboard-native-window-1536.png`. Целевой Chromium тест: **1 passed за 1,30 с**. Это только проверка интерфейса на демо-сервере, без ASF и торговых действий. Откат — убрать размеры 1536/1600, проверки геометрии и генерацию desktop-снимка из `test_dashboard_fits_minimum_native_window_width`.
+
 ## Время снимка на странице системы — 2026-12-08
 
 ```powershell
