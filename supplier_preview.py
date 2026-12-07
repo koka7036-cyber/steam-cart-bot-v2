@@ -174,7 +174,10 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             f"• <b>{html.escape(redact_text(candidate.имя))}</b>: "
             "остаток не подтверждён; в рекомендации не участвует."
         )
-    lines.append("ℹ️ Read-only DRY RUN: курсы заданы вручную; выбор оставлен оператору, закупка, оплата и передача на склад не выполнялись.")
+    lines.append(
+        "ℹ️ Только чтение · DRY RUN: курсы заданы вручную; выбор оставлен оператору, "
+        "закупка, оплата и передача на склад не выполнялись."
+    )
     result = "\n".join(lines)
     if len(result) > _SUPPLIER_PREVIEW_MAX_CHARS:
         return "⚠️ Сравнение поставщиков слишком велико; уменьшите число или длину записей."

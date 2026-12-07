@@ -20,7 +20,7 @@ def test_comparison_renders_nondominated_supplier():
     assert "прибыль 10" in text
     assert "цена продажи: <b>20 RUB</b>" in text
     assert "цена 10 RUB" in text
-    assert "Read-only" in text
+    assert "Только чтение · DRY RUN" in text
 
 
 def test_unavailable_candidate_is_excluded():
@@ -180,7 +180,7 @@ def test_supplier_comparison_accepts_explicit_null_unlimited_availability():
 
     assert "unknown" in text and "остаток не подтверждён" in text
     assert "confirmed" in text and "рекомендация DRY RUN" in text
-    assert "Read-only DRY RUN" in text
+    assert "Только чтение · DRY RUN" in text
     assert "закупка, оплата" in text
 
 

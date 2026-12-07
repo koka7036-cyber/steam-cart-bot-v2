@@ -7,6 +7,8 @@ import urllib.request
 from decimal import Decimal
 from hashlib import sha256
 
+import pytest
+
 from product_catalog import save_catalog
 from product_model import Product
 from dashboard_local import создать_локальный_сервер
@@ -218,6 +220,98 @@ def test_local_dashboard_reports_update_recovery_marker_read_only(tmp_path, monk
     assert str(marker) not in serialized
     assert marker_content not in serialized
     assert marker.read_text(encoding="utf-8") == marker_content
+
+
+def test_local_dashboard_compares_saved_supplier_candidates_read_only(tmp_path):
+    candidates_path = tmp_path / "supplier_candidates.json"
+    candidates_path.write_text(json.dumps([{
+        "supplier": "Synthetic Supplier",
+        "price": "10",
+        "available": 2,
+        "lead_hours": "1",
+        "success": "1",
+        "returns": "0",
+        "risk": "0",
+        "currency": "RUB",
+        "sale_currency": "RUB",
+        "sale_price": "20",
+        "required_quantity": 1,
+    }]), encoding="utf-8")
+    original_digest = hashlib.sha256(candidates_path.read_bytes()).digest()
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="supplier-comparison-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    comparison = payload["текст"]
+    assert "Synthetic Supplier" in comparison
+    assert "цена 10 RUB" in comparison
+    assert "прибыль 10" in comparison
+    assert "рекомендация DRY RUN" in comparison
+    assert "закупка, оплата и передача на склад не выполнялись" in comparison
+    assert hashlib.sha256(candidates_path.read_bytes()).digest() == original_digest
+
+
+def test_local_dashboard_reports_missing_supplier_candidates_without_error(tmp_path):
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="missing-supplier-dashboard-test-token-00001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert "Нет явно сохранённых кандидатов" in payload["текст"]
+
+
+def test_local_dashboard_hides_corrupt_supplier_candidate_details(tmp_path):
+    candidates_path = tmp_path / "supplier_candidates.json"
+    secret_marker = "private-corrupt-candidate-sentinel"
+    candidates_path.write_text(secret_marker, encoding="utf-8")
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="corrupt-supplier-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as response:
+            urllib.request.urlopen(request, timeout=2)
+        body = response.value.read().decode("utf-8")
+        assert response.value.code == 503
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert secret_marker not in body
+    assert str(candidates_path) not in body
+    assert candidates_path.read_text(encoding="utf-8") == secret_marker
 
 
 def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):

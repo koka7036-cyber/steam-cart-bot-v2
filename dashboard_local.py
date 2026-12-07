@@ -11,6 +11,7 @@ from market_preview import build_market_dashboard_snapshot
 from plugin_manager import прочитать_состояние_модулей
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
+from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from services.asf_dashboard_profiles import get_asf_ipc_scope
@@ -53,6 +54,7 @@ def создать_локальный_сервер(
     funpay_orders_path = root / "funpay_orders.json"
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
+    supplier_candidates_path = root / "supplier_candidates.json"
 
     def load_steam_accounts():
         if not steam_accounts_path.is_file():
@@ -226,6 +228,9 @@ def создать_локальный_сервер(
             supplier_fee=supplier_fee,
             max_change_percent=max_change,
             limit=limit,
+        ),
+        поставщик_сравнения=lambda: build_supplier_comparison(
+            load_supplier_candidates(supplier_candidates_path)
         ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
