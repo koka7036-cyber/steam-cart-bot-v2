@@ -105,5 +105,5 @@ def get_asf_ipc_scope(
     try:
         _, _, is_profile_specific = _resolve_profile(bot_name, selected_environment)
     except ValueError:
-        return "не настроен"
+        return "not-configured"
     return "per-profile" if is_profile_specific else "shared"

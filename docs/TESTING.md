@@ -1,11 +1,13 @@
 ## Выбор ASF IPC для профиля Dashboard — 2026-12-07
 
+Проверка review-fix: целевой набор ASF/Dashboard/Steam — **54 passed**. Полная регрессия — **2909 passed, 12 skipped** за 152,99 с. Включены сценарии неполной профильной настройки (профиль остаётся доступен, область помечена `not-configured`), отдельной профильной маршрутизации только в Dashboard и неизменности legacy IPC для Telegram. Для текущей рабочей копии запускать команды с корнем репозитория в `PYTHONPATH`, если используемый `pytest` launcher его не добавил.
+
 ```powershell
-py -3.12 -m pytest -q tests/test_asf_dashboard_profiles.py tests/test_steam_asf.py tests/test_steam_asf_identity.py
-py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_dashboard_browser.py tests/test_updater_deployment_manifest.py
+$env:PYTHONPATH = (Get-Location).Path
+pytest -q tests/test_asf_dashboard_profiles.py tests/test_dashboard_local.py tests/test_steam_asf.py tests/test_steam_asf_identity.py
 ```
 
-Профиль — **95 passed**; полный набор — **2907 passed, 12 skipped** за 204,27 с. Проверяются два независимых URL и Authentication headers, legacy fallback, fail-closed для частичной/неоднозначной настройки и удалённого HTTP, отсутствие пароля в `repr`/ошибках/API, read-only wrapper-маршрут (включая пробелы в имени), отображение только типа источника в таблице Steam-профилей и включение модуля в updater manifest. Windows demo пересобрана, установлена и прошла smoke-check (код 0); build и installed EXE совпадают по SHA-256. Все endpoints и пароли синтетические; реальный ASF IPC, бот, Steam и торговые действия не запускались.
+Первоначальный профиль — **95 passed**; после исправления review-fix полный набор — **2909 passed, 12 skipped** за 152,99 с. Проверяются два независимых URL и Authentication headers, legacy fallback, fail-closed для частичной/неоднозначной настройки и удалённого HTTP, отсутствие пароля в `repr`/ошибках/API, read-only wrapper-маршрут (включая пробелы в имени), сохранение legacy маршрута Telegram, отображение только типа источника в таблице Steam-профилей и включение модуля в updater manifest. Windows demo пересобрана, установлена и прошла оба smoke-check (код 0); build и installed EXE совпадают по SHA-256 `041EDBD44BC234BA8292495D736264C7B3CC202258E067BA6B8B22748F5CD23E`. Все endpoints и пароли синтетические; реальный ASF IPC, бот, Steam и торговые действия не запускались.
 
 ## KPI заказов ядра на главной Dashboard — 2026-12-07
 

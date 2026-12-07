@@ -98,13 +98,26 @@ def проверить_доступность_asf() -> tuple[bool, str]:
 
 
 def получить_статус_бота_asf(имя_бота: str) -> tuple[bool, str]:
-    """Read-only status for one ASF bot; reject command-injection characters."""
+    """Legacy read-only status using the shared ASF IPC settings."""
     нормализованное_имя = _нормализовать_имя_бота_asf(имя_бота)
     if нормализованное_имя is None:
         return False, "Некорректное имя бота ASF."
     try:
-        return _создать_read_only_клиент_asf_для_бота(нормализованное_имя).get_bot_status(
+        return _создать_read_only_клиент_asf().get_bot_status(
             нормализованное_имя,
+        )
+    except ValueError:
+        return False, "Параметры ASF IPC заданы некорректно."
+
+
+def get_bot_status_for_dashboard(bot_name: str) -> tuple[bool, str]:
+    """Read-only profile-specific ASF status used only by the local Dashboard."""
+    normalized_name = _нормализовать_имя_бота_asf(bot_name)
+    if normalized_name is None:
+        return False, "Некорректное имя бота ASF."
+    try:
+        return _создать_read_only_клиент_asf_для_бота(normalized_name).get_bot_status(
+            normalized_name,
         )
     except ValueError:
         return False, "Параметры ASF IPC заданы некорректно."
@@ -162,15 +175,30 @@ def подтвердить_2фа_asf(имя_бота: str) -> tuple[bool, str]:
 
 
 def получить_инвентарь_asf(имя_бота: str) -> dict[str, Any]:
-    """Прочитать Steam Community 753/6 у одного ASF bot через GET-only IPC."""
+    """Прочитать Steam Community 753/6 через legacy shared IPC."""
     try:
-        return _создать_read_only_клиент_asf_для_бота(имя_бота).get_inventory(имя_бота)
+        return _создать_read_only_клиент_asf().get_inventory(имя_бота)
+    except ValueError:
+        raise SteamInventoryPaginationError("Параметры ASF IPC заданы некорректно.") from None
+
+
+def get_inventory_for_dashboard(bot_name: str) -> dict[str, Any]:
+    """Read Steam inventory through the Dashboard's profile-specific IPC."""
+    try:
+        return _создать_read_only_клиент_asf_для_бота(bot_name).get_inventory(bot_name)
     except ValueError:
         raise SteamInventoryPaginationError("Параметры ASF IPC заданы некорректно.") from None
 
 
 def проверить_привязку_steamid_asf(имя_бота: str, ожидаемый_steam_id: str) -> dict[str, Any]:
-    """Сверить профиль с активным ASF-ботом через один безопасный GET."""
-    return _создать_read_only_клиент_asf_для_бота(имя_бота).check_steam_id_binding(
+    """Check Steam identity through the legacy shared IPC settings."""
+    return _создать_read_only_клиент_asf().check_steam_id_binding(
         имя_бота, ожидаемый_steam_id,
+    )
+
+
+def check_steam_id_binding_for_dashboard(bot_name: str, expected_steam_id: str) -> dict[str, Any]:
+    """Check Steam identity through the Dashboard's profile-specific IPC."""
+    return _создать_read_only_клиент_asf_для_бота(bot_name).check_steam_id_binding(
+        bot_name, expected_steam_id,
     )

@@ -166,10 +166,7 @@ def test_steam_asf_wrapper_uses_profile_specific_client(monkeypatch):
     )
     monkeypatch.setenv("ASF_IPC_PROFILE_PRIMARY_PASSWORD", "wrapper-private-password")
     monkeypatch.setattr(steam_asf, "requests", transport)
-    get_status = getattr(
-        steam_asf,
-        "\u043f\u043e\u043b\u0443\u0447\u0438\u0442\u044c_\u0441\u0442\u0430\u0442\u0443\u0441_\u0431\u043e\u0442\u0430_asf",
-    )
+    get_status = steam_asf.get_bot_status_for_dashboard
 
     assert get_status("primary") == (True, "read-only status")
     assert transport.calls[0][0] == "http://127.0.0.1:1242/Api/Command"
@@ -185,10 +182,7 @@ def test_non_ascii_asf_bot_names_keep_the_legacy_shared_client(monkeypatch):
     monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "http://127.0.0.1:1242/Api/Command")
     monkeypatch.setattr(steam_asf, "ПАРОЛЬ_IPC_ASF", "legacy-private-password")
     monkeypatch.setattr(steam_asf, "requests", transport)
-    get_status = getattr(
-        steam_asf,
-        "\u043f\u043e\u043b\u0443\u0447\u0438\u0442\u044c_\u0441\u0442\u0430\u0442\u0443\u0441_\u0431\u043e\u0442\u0430_asf",
-    )
+    get_status = steam_asf.get_bot_status_for_dashboard
 
     assert get_status("\u0411\u043e\u0442") == (True, "read-only status")
     assert transport.calls[0][1]["headers"] == {
@@ -204,10 +198,39 @@ def test_steam_asf_wrapper_trims_profile_name_before_resolving_ipc(monkeypatch):
         "ASF_IPC_PROFILE_PRIMARY_URL", "http://127.0.0.1:1242/Api/Command",
     )
     monkeypatch.setattr(steam_asf, "requests", transport)
-    get_status = getattr(
-        steam_asf,
-        "\u043f\u043e\u043b\u0443\u0447\u0438\u0442\u044c_\u0441\u0442\u0430\u0442\u0443\u0441_\u0431\u043e\u0442\u0430_asf",
-    )
+    get_status = steam_asf.get_bot_status_for_dashboard
 
     assert get_status(" primary ") == (True, "read-only status")
     assert transport.calls[0][1]["json"] == {"Command": "status primary"}
+
+
+def test_legacy_steam_asf_status_ignores_dashboard_profile_override(monkeypatch):
+    import steam_asf
+
+    transport = _Transport()
+    monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "http://127.0.0.1:1242/Api/Command")
+    monkeypatch.setattr(steam_asf, "ПАРОЛЬ_IPC_ASF", "legacy-private-password")
+    monkeypatch.setenv("ASF_IPC_PROFILE_PRIMARY_URL", "http://127.0.0.1:1243/Api/Command")
+    monkeypatch.setenv("ASF_IPC_PROFILE_PRIMARY_PASSWORD", "dashboard-private-password")
+    monkeypatch.setattr(steam_asf, "requests", transport)
+
+    assert steam_asf.получить_статус_бота_asf("primary") == (True, "read-only status")
+    assert transport.calls[0][0] == "http://127.0.0.1:1242/Api/Command"
+    assert transport.calls[0][1]["headers"] == {
+        "Authentication": "legacy-private-password",
+    }
+
+
+def test_dashboard_status_uses_profile_specific_ipc(monkeypatch):
+    import steam_asf
+
+    transport = _Transport()
+    monkeypatch.setenv("ASF_IPC_PROFILE_PRIMARY_URL", "http://127.0.0.1:1243/Api/Command")
+    monkeypatch.setenv("ASF_IPC_PROFILE_PRIMARY_PASSWORD", "dashboard-private-password")
+    monkeypatch.setattr(steam_asf, "requests", transport)
+
+    assert steam_asf.get_bot_status_for_dashboard("primary") == (True, "read-only status")
+    assert transport.calls[0][0] == "http://127.0.0.1:1243/Api/Command"
+    assert transport.calls[0][1]["headers"] == {
+        "Authentication": "dashboard-private-password",
+    }
