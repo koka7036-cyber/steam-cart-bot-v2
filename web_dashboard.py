@@ -563,6 +563,19 @@ _HTML = """<!doctype html>
       .профили-таблица th:nth-child(8) { width:11%; }
       .профили-ячейка,.текст-профиля { min-width:0; }
     }
+    @media (min-width: 1200px) and (max-width: 1439px) {
+      .профили-таблица table { width:1240px; min-width:1240px; table-layout:fixed; }
+      .профили-таблица th,.профили-таблица td { white-space:normal; overflow-wrap:anywhere; }
+      .профили-таблица th:nth-child(1) { width:20%; }
+      .профили-таблица th:nth-child(2) { width:14%; }
+      .профили-таблица th:nth-child(3) { width:10%; }
+      .профили-таблица th:nth-child(4) { width:11%; }
+      .профили-таблица th:nth-child(5) { width:10%; }
+      .профили-таблица th:nth-child(6) { width:11%; }
+      .профили-таблица th:nth-child(7) { width:13%; }
+      .профили-таблица th:nth-child(8) { width:11%; }
+      .профили-ячейка,.текст-профиля { min-width:0; }
+    }
     .профили-таблица th { position:sticky; top:0; z-index:1; }
     .профили-таблица td:first-child { font-weight:650; }
     .профили-ячейка { display:flex; align-items:center; gap:10px; min-width:175px; white-space:normal; }

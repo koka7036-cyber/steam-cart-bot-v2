@@ -1,3 +1,7 @@
+## Профили Steam на desktop разных размеров — 2026-12-08
+
+Параметризованный Chromium-тест на 1280/1366 px подтверждает читаемую минимальную ширину таблицы 1240 px, наличие локальной горизонтальной прокрутки и отсутствие переполнения документа; тест 1920 px подтверждает полное размещение таблицы без прокрутки. Целевые проверки: **3 passed**; `py -3.12 -m pytest -q tests/test_dashboard_browser.py`: **42 passed за 45,93 с**. Скриншоты `dashboard-steam-profiles-1280.png` и `dashboard-steam-profiles-1366.png` осмотрены. Используются только demo-профили; ASF и аккаунты не запускались. Откат — удалить media-query medium-desktop и соответствующий параметризованный browser-тест.
+
 ## Таблица профилей Steam на широком экране — 2026-12-08
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll` — **1 passed**. До CSS-изменения тест завершился ожидаемым падением: ширина таблицы 1940 px при контейнере 1512 px. После изменения `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **40 passed за 44,30 с**. Визуальный снимок `artifacts/dashboard-preview/dashboard-steam-profiles-wide.png` осмотрен: восемь столбцов видны; мобильный стиль не менялся. Тест использует изолированный demo-сервер и синтетические профили; ASF и реальные аккаунты не запускались. Риск — на desktop уже 1440 px остаётся горизонтальная прокрутка. Откат — удалить media-query профилей Steam и добавленный browser-тест.
