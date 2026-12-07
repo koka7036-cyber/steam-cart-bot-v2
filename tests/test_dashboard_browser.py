@@ -1105,6 +1105,60 @@ def test_demo_steam_account_search_filters_configured_profiles():
         thread.join(timeout=2)
 
 
+def test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            row = page.locator("#строки-профилей-steam tr").first
+            expect(row).to_be_visible()
+
+            labels = row.locator("td").evaluate_all(
+                "cells => cells.map(cell => getComputedStyle(cell, '::before').content)"
+            )
+            assert labels == [
+                '"Профиль и ASF"',
+                '"SteamID64 из конфигурации"',
+                '"Подключение"',
+                '"Фарм и уровень"',
+                '"Группа и роль"',
+                '"Инвентарь"',
+                '"Синхронизация и ошибки"',
+                '"Связь SteamID64 / ASF"',
+            ]
+            status_cell = row.locator("td").last
+            expect(status_cell.locator(".статус-профиля")).to_have_text("Связь не проверена")
+            assert status_cell.evaluate("cell => getComputedStyle(cell).display") == "grid"
+            assert float(status_cell.locator(".статус-профиля").evaluate(
+                "status => status.getBoundingClientRect().width"
+            )) > 70
+            dimensions = page.locator(".профили-таблица").evaluate(
+                "scroller => ({container: scroller.clientWidth, table: scroller.scrollWidth})"
+            )
+            assert dimensions["table"] <= dimensions["container"], dimensions
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-profiles-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
