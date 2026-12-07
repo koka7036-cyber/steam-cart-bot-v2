@@ -192,6 +192,70 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            notice = page.locator(".режим-просмотра")
+            expect(notice).to_be_visible()
+            hint = page.locator(".подсказка-таблиц")
+            expect(hint).to_be_visible()
+            hint_style = hint.evaluate(
+                """element => ({
+                  display: getComputedStyle(element).display,
+                  borderWidth: getComputedStyle(element).borderWidth,
+                  fontSize: Number.parseFloat(getComputedStyle(element).fontSize),
+                })"""
+            )
+            assert hint_style["display"] == "inline-flex"
+            assert hint_style["borderWidth"] != "0px"
+            assert hint_style["fontSize"] <= 13
+
+            dark_style = notice.evaluate(
+                """element => ({
+                  borderWidth: getComputedStyle(element).borderLeftWidth,
+                  background: getComputedStyle(element).backgroundColor,
+                  pageBackground: getComputedStyle(document.body).backgroundImage,
+                })"""
+            )
+            assert dark_style["borderWidth"] == "3px"
+            assert dark_style["background"] != "rgba(0, 0, 0, 0)"
+            assert dark_style["pageBackground"] != "none"
+            page.screenshot(path=str(screenshot_dir / "dashboard-visual-refresh-dark.png"), full_page=True)
+
+            page.get_by_role("button", name="Светлая тема").click()
+            light_style = notice.evaluate(
+                """element => ({
+                  borderWidth: getComputedStyle(element).borderLeftWidth,
+                  background: getComputedStyle(element).backgroundColor,
+                  pageBackground: getComputedStyle(document.body).backgroundImage,
+                })"""
+            )
+            assert light_style["borderWidth"] == "3px"
+            assert light_style["background"] != "rgba(0, 0, 0, 0)"
+            assert light_style["pageBackground"] == "none"
+            page.screenshot(path=str(screenshot_dir / "dashboard-visual-refresh-light.png"), full_page=True)
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(hint).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

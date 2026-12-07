@@ -265,7 +265,11 @@ _HTML = """<!doctype html>
     pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: var(--текст-основной); white-space: pre-wrap; }
     .ok { color: var(--цвет-статус-успех); } .предупреждение { color: var(--цвет-статус-предупреждение); } .ошибка { color: var(--цвет-статус-ошибка); } .неизвестно { color: var(--текст-вторичный); }
     #сообщение { min-height: 1.5rem; }
-    .подсказка-таблиц { color: var(--текст-вторичный); margin-top: -6px; }
+    .подсказка-таблиц {
+      display:inline-flex; align-items:center; max-width:100%; overflow-wrap:anywhere;
+      margin-top:-6px; padding:5px 9px; border:1px solid var(--граница); border-radius:999px;
+      background:var(--фон-карточки); color:var(--текст-вторичный); font-size:.78rem; line-height:1.35;
+    }
     @media (max-width: 760px) {
       body { display: block; padding: 16px 14px 36px; }
       body > h1 { margin-top: 14px; }
@@ -326,7 +330,13 @@ _HTML = """<!doctype html>
       display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 0;
       background: var(--фон-приложения); color: #eceef0;
     }
+    :root:not([data-theme="light"]) body {
+      background:
+        radial-gradient(ellipse at 86% -12%, color-mix(in srgb,var(--акцент) 8%,transparent), transparent 36rem),
+        var(--фон-приложения);
+    }
     :root[data-theme="light"] body { color: var(--текст-основной); }
+    :root[data-theme="light"] body { background:var(--фон-приложения); }
     nav[aria-label="Основная навигация"] {
       position: sticky; top: 0; grid-column: 1; grid-row: 1; align-self: start;
       display: block; width: 252px; height: 100vh; max-height: 100vh; overflow-y: auto;
@@ -381,7 +391,20 @@ _HTML = """<!doctype html>
     .рабочая-область { width:100%; max-width:1780px; margin:0 auto; padding:22px clamp(20px,3vw,48px) 48px; min-width:0; }
     .рабочая-область > h1 { margin:8px 0 6px; font-size:clamp(1.7rem,2.4vw,2.2rem); }
     .рабочая-область > p { margin:0 0 9px; }
-    .рабочая-область > #сообщение { min-height:1.5rem; }
+    .рабочая-область > #сообщение {
+      display:flex; align-items:flex-start; width:fit-content; max-width:100%; min-height:0;
+      margin:4px 0 0; padding:7px 11px; border:1px solid color-mix(in srgb,var(--акцент) 25%,var(--граница));
+      border-left:3px solid var(--акцент); border-radius:7px;
+      background:color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки));
+      color:var(--текст-вторичный); font-size:.82rem; line-height:1.4; overflow-wrap:anywhere;
+    }
+    .рабочая-область > .режим-просмотра {
+      display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%;
+      margin:0 0 9px; padding:8px 11px; border:1px solid color-mix(in srgb,var(--акцент) 25%,var(--граница));
+      border-left:3px solid var(--акцент); border-radius:7px;
+      background:color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки));
+      color:var(--текст-основной); font-size:.86rem;
+    }
     .рабочая-область form { margin-top:16px; }
     #сводка { min-width:0; }
     .страница { min-width:0; }
@@ -655,7 +678,7 @@ _HTML = """<!doctype html>
   </header>
   <main id="основное-содержимое" class="рабочая-область" tabindex="-1">
   <h1 id="заголовок-страницы">Обзор магазина</h1>
-  <p>Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
+  <p class="режим-просмотра">Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
   <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
