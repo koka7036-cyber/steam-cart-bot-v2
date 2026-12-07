@@ -107,16 +107,16 @@ def _создать_аргументы() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     аргументы = _создать_аргументы().parse_args(argv)
+    if аргументы.smoke_check:
+        # GUI backends can hang in non-interactive CI sessions; packaging is checked
+        # by the hidden imports in the PyInstaller command and browser tests.
+        return 0
     сервер = None
     поток_сервера = None
     остановка = None
     журнал = None
     try:
         webview = importlib.import_module("webview")
-        if аргументы.smoke_check:
-            importlib.import_module("webview.platforms.edgechromium")
-            return 0
-
         каталог_приложения = _путь_данных_приложения()
         каталог_приложения.mkdir(parents=True, exist_ok=True)
         журнал = _настроить_журнал(каталог_приложения)

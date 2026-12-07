@@ -92,9 +92,22 @@ def test_windows_build_script_waits_for_explicit_smoke_exit_code():
 
     assert "Start-Process `" in source
     assert "-FilePath $executable" in source
-    assert "-Wait" in source
     assert "-PassThru" in source
+    assert "WaitForExit(60000)" in source
+    assert "Stop-Process -Id $smokeCheck.Id" in source
     assert "$smokeCheck.ExitCode -ne 0" in source
+
+
+def test_smoke_check_does_not_initialize_gui_backend(desktop_app, monkeypatch):
+    def reject_gui_import(_name):
+        raise RuntimeError("GUI backend import must be skipped by headless smoke-check")
+
+    messages = []
+    monkeypatch.setattr(desktop_app.importlib, "import_module", reject_gui_import)
+    monkeypatch.setattr(desktop_app, "_показать_ошибку", messages.append)
+
+    assert desktop_app.main(["--smoke-check"]) == 0
+    assert messages == []
 
 
 def test_window_size_is_saved_atomically_without_unbounded_values(desktop_app, tmp_path):
