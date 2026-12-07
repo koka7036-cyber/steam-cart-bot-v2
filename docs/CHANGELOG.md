@@ -1,6 +1,7 @@
 # 2026-12-07
 
 - Добавлен read-only раздел «Автоматизация»: подтверждённые флаги безопасного режима, ручной ценовой DRY RUN, неподключённые автолоты и неподтверждённый планировщик. Очередь Playerok не маскируется под планировщик; управляющих действий нет. Chromium — **28 passed**, полный набор — **2912 passed, 12 skipped**.
+- PR [#445](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/445) влит в `main` (`7f1dece`); PR Actions и post-merge Python checks/CodeQL прошли. После merge Windows demo пересобрана и установлена; smoke-check build и installed EXE прошли, SHA-256 совпал, ярлык проверен, предыдущая установка сохранена в backup. ASF и Telegram-бот оставлены остановленными.
 
 - Исправлены два замечания независимого ревью ASF Dashboard: неполная профильная настройка теперь отображается как `not-configured` без ошибки списка профилей; профильные IPC wrappers выделены только для локального Dashboard, а существующие функции ASF для Telegram продолжают использовать legacy endpoint. Целевые проверки — **54 passed**, полная регрессия — **2909 passed, 12 skipped**. Windows demo пересобрана и установлена; smoke-check сборки и установленного EXE прошли (код 0), хеши совпадают. Backup прежней версии и hash записаны в `docs/CURRENT_STATE.md`.
 
