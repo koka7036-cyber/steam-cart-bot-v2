@@ -30,7 +30,11 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            context = browser.new_context(
+                viewport={"width": 1440, "height": 1000},
+                timezone_id="Asia/Krasnoyarsk",
+            )
+            page = context.new_page()
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
@@ -40,6 +44,10 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#статус-истории-склада")).to_have_text("Показано операций: 1.")
             expect(page.locator("#строки-истории-склада tr").first).to_contain_text(
                 "Поступление на склад"
+            )
+            expect(page.locator(".таблица-истории-склада thead th").first).to_have_text("Время (UTC)")
+            expect(page.locator("#строки-истории-склада tr:first-child td:first-child")).to_have_text(
+                "06.12.2026, 00:00:00"
             )
             expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Система", exact=True)).to_be_visible()
@@ -424,7 +432,7 @@ def test_warehouse_tables_become_labeled_cards_on_mobile(tmp_path):
                 (
                     ".таблица-истории-склада",
                     "#строки-истории-склада",
-                    ["Время", "Операция", "Товар", "Количество"],
+                    ["Время (UTC)", "Операция", "Товар", "Количество"],
                 ),
             ):
                 widths = page.locator(scroller).evaluate(
