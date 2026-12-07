@@ -84,6 +84,35 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
     }
 
 
+def test_demo_asf_farming_status_is_synthetic_and_not_connected_to_asf():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-farming-status",
+        data=json.dumps({"профиль": "demo-primary"}).encode("utf-8"), method="POST",
+        headers={
+            "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "профиль_asf": "DemoPrimary",
+        "подключено": False,
+        "состояние_фарма": "демо",
+        "игр_сейчас": 1,
+        "игр_в_очереди": 2,
+    }
+
+
 def test_demo_faq_preview_returns_catalog_answer_and_never_claims_to_send_it():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

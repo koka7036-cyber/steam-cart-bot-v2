@@ -592,8 +592,8 @@ _HTML = """<!doctype html>
     .профили-действия { display:grid; grid-template-columns:minmax(220px,.55fr) minmax(0,1fr); gap:16px; align-items:end; }
     .профили-действия label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия select { display:block; width:100%; margin-top:6px; }
-    .профили-кнопки { display:flex; flex-wrap:wrap; gap:8px; }
-    .профили-кнопки button { margin:0; }
+    .профили-кнопки { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .профили-кнопки button { min-width:0; margin:0; white-space:normal; }
     .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
     .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
     .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
@@ -626,7 +626,7 @@ _HTML = """<!doctype html>
     @media (max-width: 760px) {
       .профили-заголовок { flex-direction:column; }
       .профили-метрики { grid-template-columns:1fr; }
-      .профили-фильтры,.профили-действия,.профили-диагностика { grid-template-columns:1fr; }
+      .профили-фильтры,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
       .профили-заголовок .кнопка-загрузки { width:100%; }
       .профили-таблица { overflow:visible; border:0; border-radius:0; }
       .профили-таблица table { display:block; width:100%; min-width:0; table-layout:fixed; }
@@ -1047,7 +1047,7 @@ _HTML = """<!doctype html>
             <tbody id="строки-профилей-steam"></tbody>
           </table>
         </div>
-        <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группы, роли, уровень, фарм и склад ещё не берутся из текущей конфигурации.</p>
+        <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группы, роли и уровень пока не загружаются. Статус фарма и инвентарь запрашиваются отдельно и только по нажатию.</p>
       </section>
     </section>
     <section class="страница" data-page="раздел-steam-инвентарь" hidden>
@@ -1062,12 +1062,14 @@ _HTML = """<!doctype html>
             <div class="профили-кнопки">
               <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
               <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
+              <button id="проверить-фарм-asf" type="button" disabled>Проверить состояние фарма</button>
               <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
             </div>
           </div>
           <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
             <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
             <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
+            <p id="состояние-фарма-asf" role="status" aria-live="polite">Состояние фарма ещё не запрашивалось.</p>
             <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
           </div>
         </section>
@@ -1681,6 +1683,7 @@ const steamAccountsButton = document.querySelector('#загрузить-проф
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const steamAccountStatusCells = new Map();
+const steamAccountFarmingCells = new Map();
 const steamAccountSearch = document.querySelector('#поиск-профилей-steam');
 const steamAccountIdentityFilter = document.querySelector('#фильтр-статуса-профилей-steam');
 const steamAccountCount = document.querySelector('#количество-профилей-steam');
@@ -1694,6 +1697,8 @@ const steamAsfStatusButton = document.querySelector('#проверить-ста�
 const steamAsfStatus = document.querySelector('#статус-asf');
 const steamIdentityCheckButton = document.querySelector('#проверить-привязку-steamid-asf');
 const steamIdentityCheckStatus = document.querySelector('#статус-привязки-steam-asf');
+const steamFarmingButton = document.querySelector('#проверить-фарм-asf');
+const steamFarmingStatus = document.querySelector('#состояние-фарма-asf');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
 document.querySelector('#режим-режима').textContent = demoAutoLoad
@@ -3337,11 +3342,13 @@ steamAccountsButton.addEventListener('click', async () => {
   steamAccountsStatus.textContent = 'Загружаю профили…';
   steamAccountsBody.replaceChildren();
   steamAccountStatusCells.clear();
+  steamAccountFarmingCells.clear();
   steamInventoryProfile.replaceChildren();
   steamInventoryProfile.disabled = true;
   steamInventoryButton.disabled = true;
   steamAsfStatusButton.disabled = true;
   steamIdentityCheckButton.disabled = true;
+  steamFarmingButton.disabled = true;
   steamAccountCount.textContent = '—';
   steamIdentityOverview.textContent = 'Не проверена';
   steamInventoryOverview.textContent = 'Не загружен';
@@ -3413,6 +3420,7 @@ steamAccountsButton.addEventListener('click', async () => {
         cell.dataset.label = label;
         cell.textContent = value;
         row.append(cell);
+        if (label === 'Фарм и уровень') steamAccountFarmingCells.set(account.имя, cell);
       }
       const statusCell = document.createElement('td');
       statusCell.dataset.label = 'Связь SteamID64 / ASF';
@@ -3438,10 +3446,12 @@ steamAccountsButton.addEventListener('click', async () => {
     steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     steamIdentityCheckButton.disabled = steamAccountsBody.children.length === 0;
+    steamFarmingButton.disabled = steamAccountsBody.children.length === 0;
     if (steamAccountsBody.children.length) {
       steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
       steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
       steamIdentityCheckStatus.textContent = 'Привязка SteamID64 ещё не проверялась.';
+      steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
     }
   } catch {
     steamAccountsStatus.textContent = 'Не удалось получить профили Steam.';
@@ -3533,6 +3543,57 @@ steamAsfStatusButton.addEventListener('click', async () => {
     steamAsfStatus.textContent = 'Не удалось получить статус ASF.';
   }
 });
+steamFarmingButton.addEventListener('click', async () => {
+  const profile = steamInventoryProfile.value;
+  if (!profile) return;
+  steamFarmingStatus.textContent = 'Запрашиваю read-only состояние фарма ASF…';
+  try {
+    const response = await fetch('/api/steam/asf-farming-status', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenInput.value.trim()}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({профиль: profile}),
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamFarmingStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние.'
+        : 'Сводка фарма ASF временно недоступна.';
+      return;
+    }
+    const data = await response.json();
+    const states = ['активен', 'приостановлен', 'не активен', 'не подтверждено', 'демо'];
+    const validCount = value => value === null || (Number.isInteger(value) && value >= 0 && value <= 100000);
+    if (!data || typeof data.профиль_asf !== 'string' || data.профиль_asf.length > 128
+      || typeof data.подключено !== 'boolean' || !states.includes(data.состояние_фарма)
+      || !validCount(data.игр_сейчас) || !validCount(data.игр_в_очереди)
+      || (data.подключено && !['активен', 'приостановлен', 'не активен'].includes(data.состояние_фарма))
+      || (!data.подключено && !['не подтверждено', 'демо'].includes(data.состояние_фарма))) {
+      steamFarmingStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
+      return;
+    }
+    if (data.состояние_фарма === 'демо') {
+      steamFarmingStatus.textContent = `Демо режим: условное состояние фарма; игр сейчас: ${data.игр_сейчас}; в очереди: ${data.игр_в_очереди}. Реальный ASF не опрашивался.`;
+      const demoCell = steamAccountFarmingCells.get(profile);
+      if (demoCell) demoCell.textContent = `Демо: фарм не проверялся · уровень не получен`;
+      return;
+    }
+    const stateText = data.подключено ? `Фарм ${data.состояние_фарма}` : 'ASF не подключён; состояние фарма не подтверждено';
+    const currentText = data.игр_сейчас === null ? 'не получено' : String(data.игр_сейчас);
+    const queueText = data.игр_в_очереди === null ? 'не получено' : String(data.игр_в_очереди);
+    steamFarmingStatus.textContent = `${stateText} · игр сейчас: ${currentText} · в очереди: ${queueText}.`;
+    const farmCell = steamAccountFarmingCells.get(profile);
+    if (farmCell) {
+      farmCell.textContent = data.подключено
+        ? `Фарм ${data.состояние_фарма} · игр сейчас: ${currentText} · в очереди: ${queueText} · уровень не получен`
+        : 'ASF не подключён · фарм не подтверждён · уровень не получен';
+    }
+  } catch {
+    steamFarmingStatus.textContent = 'Не удалось получить состояние фарма ASF.';
+  }
+});
 steamInventoryButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -3601,6 +3662,7 @@ def создать_сервер(
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -3651,6 +3713,8 @@ def создать_сервер(
         raise ValueError("Источник статуса ASF должен быть вызываемым")
     if поставщик_проверки_steamid_asf is not None and not callable(поставщик_проверки_steamid_asf):
         raise ValueError("Источник проверки SteamID64 ASF должен быть вызываемым")
+    if поставщик_сводки_фарма_asf is not None and not callable(поставщик_сводки_фарма_asf):
+        raise ValueError("Источник сводки фарма ASF должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -4595,6 +4659,7 @@ def создать_сервер(
                 "/api/steam/inventory",
                 "/api/steam/asf-status",
                 "/api/steam/asf-identity-check",
+                "/api/steam/asf-farming-status",
                 "/api/catalog/faq-preview",
             }:
                 self._метод_запрещён()
@@ -4770,6 +4835,83 @@ def создать_сервер(
                     ).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Статус ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/steam/asf-farming-status":
+                if поставщик_сводки_фарма_asf is None:
+                    self._ответ(503, "Сводка фарма ASF временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                raw_length = self.headers.get("Content-Length", "")
+                if content_type != "application/json" or not raw_length.isascii() or not raw_length.isdigit():
+                    self._ответ(400, "Некорректный запрос сводки ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                length = int(raw_length)
+                if not 1 <= length <= 1024:
+                    self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    profile_name = request_data.get("профиль") if isinstance(request_data, dict) else None
+                    if (
+                        not isinstance(request_data, dict)
+                        or set(request_data) != {"профиль"}
+                        or not isinstance(profile_name, str)
+                        or not profile_name
+                        or len(profile_name) > 80
+                        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
+                    ):
+                        raise ValueError("Некорректный профиль")
+                    result = поставщик_сводки_фарма_asf(profile_name)
+                    if (
+                        not isinstance(result, dict)
+                        or not {
+                            "профиль_asf", "подключено", "состояние_фарма",
+                            "игр_сейчас", "игр_в_очереди",
+                        }.issubset(result)
+                        or not isinstance(result.get("профиль_asf"), str)
+                        or not result["профиль_asf"]
+                        or len(result["профиль_asf"]) > 128
+                        or any(
+                            ord(char) < 32 or 127 <= ord(char) <= 159
+                            for char in result["профиль_asf"]
+                        )
+                        or type(result.get("подключено")) is not bool
+                        or result.get("состояние_фарма") not in {
+                            "активен", "приостановлен", "не активен", "не подтверждено", "демо",
+                        }
+                        or any(
+                            value is not None and (
+                                type(value) is not int or value < 0 or value > 100_000
+                            )
+                            for value in (result.get("игр_сейчас"), result.get("игр_в_очереди"))
+                        )
+                        or (
+                            result["подключено"]
+                            and result["состояние_фарма"] not in {"активен", "приостановлен", "не активен"}
+                        )
+                        or (
+                            not result["подключено"]
+                            and result["состояние_фарма"] not in {"не подтверждено", "демо"}
+                        )
+                        or (
+                            not result["подключено"]
+                            and result["состояние_фарма"] == "не подтверждено"
+                            and (result["игр_сейчас"] is not None or result["игр_в_очереди"] is not None)
+                        )
+                    ):
+                        raise ValueError("Некорректная сводка ASF")
+                    safe_result = {
+                        key: result[key]
+                        for key in (
+                            "профиль_asf", "подключено", "состояние_фарма",
+                            "игр_сейчас", "игр_в_очереди",
+                        )
+                    }
+                    body = json.dumps(safe_result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Сводка фарма ASF временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

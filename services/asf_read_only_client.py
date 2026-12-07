@@ -269,3 +269,70 @@ class AsfReadOnlyClient:
             "подключено": True,
             "совпадает": matches,
         }
+
+    def get_farming_status(self, bot_name: str) -> dict[str, Any]:
+        """Return only allowlisted connection and card-farming status fields."""
+        name = _normalize_bot_name(bot_name)
+        if name is None:
+            raise ValueError("Некорректное имя бота ASF для чтения фарма.")
+        url = self._get_url(
+            f"/Api/Bot/{quote(name, safe='')}",
+            _AsfIdentityReadError,
+            "Адрес ASF IPC для чтения фарма задан некорректно.",
+        )
+        payload = self._get_json(
+            url,
+            error_type=_AsfIdentityReadError,
+            invalid_status_message="ASF IPC вернул неожиданный HTTP-статус.",
+            request_error_message="Не удалось прочитать состояние фарма ASF",
+            invalid_json_message="ASF IPC вернул некорректный JSON.",
+        )
+        if (
+            not isinstance(payload, dict)
+            or payload.get("Success") is not True
+            or type(payload.get("Success")) is not bool
+        ):
+            raise ValueError("ASF IPC вернул некорректный ответ состояния фарма.")
+        result = payload.get("Result")
+        if not isinstance(result, dict):
+            raise ValueError("ASF IPC вернул неожиданный профиль для состояния фарма.")
+        matching_names = [
+            key for key in result
+            if isinstance(key, str) and key.casefold() == name.casefold()
+        ]
+        if len(matching_names) != 1:
+            raise ValueError("ASF IPC вернул неожиданный профиль для состояния фарма.")
+        bot = result[matching_names[0]]
+        if not isinstance(bot, dict) or type(bot.get("IsConnectedAndLoggedOn")) is not bool:
+            raise ValueError("ASF IPC вернул некорректное подключение профиля.")
+        base: dict[str, Any] = {
+            "профиль_asf": name,
+            "подключено": bot["IsConnectedAndLoggedOn"],
+            "состояние_фарма": "не подтверждено",
+            "игр_сейчас": None,
+            "игр_в_очереди": None,
+        }
+        if not bot["IsConnectedAndLoggedOn"]:
+            return base
+
+        farmer = bot.get("CardsFarmer")
+        if (
+            not isinstance(farmer, dict)
+            or type(farmer.get("NowFarming")) is not bool
+            or type(farmer.get("Paused")) is not bool
+        ):
+            raise ValueError("ASF IPC вернул некорректное состояние фарма.")
+
+        current = farmer.get("CurrentGamesFarming")
+        queued = farmer.get("GamesToFarm")
+        if not isinstance(current, list) or not isinstance(queued, list):
+            raise ValueError("ASF IPC вернул некорректный список игр фарма.")
+        state = "приостановлен" if farmer["Paused"] else (
+            "активен" if farmer["NowFarming"] else "не активен"
+        )
+        return {
+            **base,
+            "состояние_фарма": state,
+            "игр_сейчас": len(current),
+            "игр_в_очереди": len(queued),
+        }

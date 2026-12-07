@@ -190,6 +190,11 @@ def get_inventory_for_dashboard(bot_name: str) -> dict[str, Any]:
         raise SteamInventoryPaginationError("Параметры ASF IPC заданы некорректно.") from None
 
 
+def get_farming_status_for_dashboard(bot_name: str) -> dict[str, Any]:
+    """Read an allowlisted farming summary through the selected ASF profile IPC."""
+    return _создать_read_only_клиент_asf_для_бота(bot_name).get_farming_status(bot_name)
+
+
 def проверить_привязку_steamid_asf(имя_бота: str, ожидаемый_steam_id: str) -> dict[str, Any]:
     """Check Steam identity through the legacy shared IPC settings."""
     return _создать_read_only_клиент_asf().check_steam_id_binding(
