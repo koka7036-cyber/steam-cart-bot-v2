@@ -1401,6 +1401,8 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
@@ -1453,6 +1455,94 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             })""")
             assert card_widths["trend"] >= card_widths["orders"] * 0.95
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            trend_scroller = page.locator("#обзор-динамика .таблица-прокрутка")
+            date_cell = page.locator("#обзор-динамика tbody tr:first-child td:first-child")
+            profit_cell = page.locator("#обзор-динамика tbody tr:first-child td:last-child")
+            def геометрия_финансовой_таблицы():
+                return page.evaluate("""() => {
+                  const scroller = document.querySelector('#обзор-динамика .таблица-прокрутка');
+                  const dateHeader = document.querySelector('#обзор-динамика thead th:first-child');
+                  const date = document.querySelector('#обзор-динамика tbody tr:first-child td:first-child');
+                  const profit = document.querySelector('#обзор-динамика tbody tr:first-child td:last-child');
+                  const bounds = element => {
+                    const rect = element.getBoundingClientRect();
+                    return {left: rect.left, right: rect.right};
+                  };
+                  const opaque = element => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 1;
+                    const context = canvas.getContext('2d', {willReadFrequently: true});
+                    context.fillStyle = getComputedStyle(element).backgroundColor;
+                    context.fillRect(0, 0, 1, 1);
+                    return context.getImageData(0, 0, 1, 1).data[3] === 255;
+                  };
+                  const headers = [...document.querySelectorAll('#обзор-динамика thead th')];
+                  const headerRects = headers.map(header => header.getBoundingClientRect());
+                  const noPartialHeaders = headerRects.every((rect, index) =>
+                    index === 0 || headerRects[index - 1].right <= rect.left + 1);
+                  return {
+                    scroller: bounds(scroller),
+                    dateHeader: bounds(dateHeader),
+                    date: bounds(date),
+                    profit: bounds(profit),
+                    position: getComputedStyle(date).position,
+                    dateHeaderPosition: getComputedStyle(dateHeader).position,
+                    dateOpaque: opaque(date),
+                    noPartialHeaders,
+                    scrollCueOnPinnedDate: getComputedStyle(date).boxShadow.includes('inset'),
+                    scrollPosition: scroller.getAttribute('data-scroll-position'),
+                    horizontalScroll: scroller.scrollLeft,
+                    scrollerWidth: scroller.clientWidth,
+                    scrollWidth: document.documentElement.scrollWidth,
+                    viewportWidth: window.innerWidth
+                  };
+                }""")
+
+            for mobile_width in (360, 375, 390, 430):
+                page.set_viewport_size({"width": mobile_width, "height": 844})
+                assert trend_scroller.evaluate("el => el.scrollWidth > el.clientWidth")
+                trend_scroller.evaluate("el => { el.scrollIntoView({block: 'center'}); el.scrollLeft = el.scrollWidth; }")
+                expect(trend_scroller).to_have_attribute("data-scroll-position", "end")
+                geometry = геометрия_финансовой_таблицы()
+                assert geometry["position"] == "sticky"
+                assert geometry["horizontalScroll"] > 0
+                assert geometry["dateOpaque"]
+                assert geometry["noPartialHeaders"], f"{mobile_width=}: {geometry}"
+                assert geometry["dateHeaderPosition"] == "static"
+                assert geometry["date"]["left"] >= geometry["scroller"]["left"] - 1
+                assert geometry["profit"]["right"] <= geometry["scroller"]["right"] + 1
+                assert geometry["date"]["right"] <= geometry["profit"]["left"]
+                assert geometry["scrollWidth"] <= geometry["viewportWidth"]
+                assert geometry["scrollPosition"] == "end"
+                assert geometry["scrollCueOnPinnedDate"]
+
+                if mobile_width == 390:
+                    page.screenshot(
+                        path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-dark.png"),
+                        full_page=True,
+                    )
+                page.locator("#переключить-тему").click()
+                light_geometry = геометрия_финансовой_таблицы()
+                assert page.locator("html").get_attribute("data-theme") == "light"
+                assert light_geometry["dateOpaque"]
+                assert light_geometry["dateHeaderPosition"] == "static"
+                assert light_geometry["scrollCueOnPinnedDate"]
+                if mobile_width == 390:
+                    page.screenshot(
+                        path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-light.png"),
+                        full_page=True,
+                    )
+                page.locator("#переключить-тему").click()
+
+            for desktop_width in (1151, 1181):
+                page.set_viewport_size({"width": desktop_width, "height": 1000})
+                trend_scroller.evaluate("el => { el.scrollLeft = 0; }")
+                assert date_cell.evaluate("el => getComputedStyle(el).position") == "static"
+                overview_columns = page.locator(".обзор-сетка").evaluate(
+                    "el => getComputedStyle(el).gridTemplateColumns.split(' ').length"
+                )
+                assert overview_columns == 1, f"{desktop_width=}: {overview_columns=}"
+                assert trend_scroller.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
 
             page.route(

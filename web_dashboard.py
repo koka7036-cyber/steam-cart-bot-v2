@@ -251,6 +251,19 @@ _HTML = """<!doctype html>
     .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="end"] { box-shadow: inset 15px 0 11px -13px var(--акцент); }
+    @media (max-width: 760px) {
+      .таблица-прокрутка--динамика table {
+        min-width: 420px; border-collapse: separate; border-spacing: 0;
+      }
+      .таблица-прокрутка--динамика td:first-child {
+        position: sticky; left: 0; z-index: 1;
+        background-color: var(--фон-карточки); box-shadow: 1px 0 0 var(--граница);
+      }
+      .таблица-прокрутка--динамика[data-scroll-position="middle"] td:first-child,
+      .таблица-прокрутка--динамика[data-scroll-position="end"] td:first-child {
+        box-shadow: inset 15px 0 11px -13px var(--акцент), 1px 0 0 var(--граница);
+      }
+    }
     .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
     .финансовая-диаграмма svg { display: block; width: 100%; min-width: 680px; height: auto; }
     .финансовая-диаграмма text { fill: var(--цвет-текста-графика); font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
@@ -498,6 +511,9 @@ _HTML = """<!doctype html>
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
     .обзор-заказы table { min-width:520px; }
+    @media (min-width:1151px) and (max-width:1200px) {
+      .обзор-сетка { grid-template-columns:minmax(0,1fr); }
+    }
     .обзор-быстрые-ссылки { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
     .обзор-быстрые-ссылки a { display:inline-flex; align-items:center; min-height:36px; padding:7px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font-size:.84rem; text-decoration:none; }
     .обзор-быстрые-ссылки a:hover { border-color:var(--акцент); }
@@ -1940,7 +1956,7 @@ function renderOverviewTrend(finance, period) {
   overviewTrend.append(chartWrapper);
 
   const scroller = document.createElement('div');
-  scroller.className = 'таблица-прокрутка';
+  scroller.className = 'таблица-прокрутка таблица-прокрутка--динамика';
   const table = document.createElement('table');
   const head = document.createElement('thead');
   const headerRow = document.createElement('tr');

@@ -1,3 +1,15 @@
+## Закрепление даты дневной финансовой динамики Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Целевой тест сначала обнаружил отсутствие sticky-позиции даты, затем ревью выявило desktop-переполнение, неполные заголовки на узких телефонах и перекрытую подсказку прокрутки. GitHub Actions позже выявил отдельное переполнение таблицы на 1151 px в Linux Chromium: при боковой навигации обзорная сетка сохраняла две колонки. Добавлен одноколоночный диапазон 1151–1200 px и проверка его геометрии. После исправления целевая Chromium-проверка прошла (**1 passed**), полный браузерный профиль — **39 passed за 43,07 с**, полный набор Python — **2936 passed, 12 skipped за 216,85 с**; `git diff --check` прошёл. GitHub Actions для PR #474 подтвердил успех браузера, Python 3.11/3.12, Windows-сборки, PowerShell, Playerok SDK, CodeQL и Dependency Review. Проверяются синтетические данные, прокрутка до конца, геометрия даты/прибыли, альфа-канал ячейки, шапка, подсказка прокрутки, responsive-сетка, desktop без sticky и переполнения всей страницы. Снимки: `dashboard-financial-date-sticky-mobile-dark.png`, `dashboard-financial-date-sticky-mobile-light.png` в `artifacts/dashboard-preview/`. Внешние источники не задействованы.
+
 ## Индикатор прокрутки таблиц Dashboard — 2026-12-07
 
 ```powershell
