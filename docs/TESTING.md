@@ -1,3 +1,11 @@
+## Read-only автоматизация Dashboard — 2026-12-07
+
+- `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **28 passed**.
+- `py -3.12 -m pytest -q` — **2912 passed, 12 skipped**.
+- Проверены demo/local read-only страницы, прямой `#раздел-автоматизация`, неполная схема настроек, обе темы, отсутствие кнопок автоматизации и горизонтального переполнения на 1920×1080/2560×1440.
+- Скриншот синтетического демо: `artifacts/dashboard-preview/dashboard-automation.png`.
+- Live-площадки, ASF, Telegram-бот, цены, лоты, выдача и планировщик не запускались.
+
 ## Выбор ASF IPC для профиля Dashboard — 2026-12-07
 
 CI-инцидент Windows build: журналы отменённого job показали успешный PyInstaller build в 00:22:33 UTC и оставшийся активным `SteamCartManager.exe` после запуска `--smoke-check`. `dashboard_demo` и `dashboard_local` импортировались ещё до обработки аргументов, оставляя runtime активным в headless runner. Эти импорты перенесены внутрь соответствующих функций; smoke теперь не загружает Dashboard или GUI backend. PowerShell smoke имеет предел 60 секунд. `tests/test_desktop_app.py` — **7 passed**; полная регрессия после изменения — **2910 passed, 12 skipped**. Повторный локальный build и установленный EXE smoke-check прошли, SHA-256 обоих EXE совпал.

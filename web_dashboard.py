@@ -396,6 +396,21 @@ _HTML = """<!doctype html>
     .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; }
     .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.25rem,2vw,1.8rem); line-height:1.2; }
     .обзор-метрика small { color:var(--текст-вторичный); font-size:.76rem; }
+    .автоматизация-вступление { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 14px; margin:0 0 14px; }
+    .автоматизация-вступление p { margin:0; }
+    .автоматизация-вступление p:last-child { grid-column:2; color:var(--текст-вторичный); font-size:.82rem; }
+    .автоматизация-метка { grid-row:1 / span 2; padding:7px 10px; border:1px solid color-mix(in srgb,var(--акцент) 45%,var(--граница)); border-radius:999px; background:color-mix(in srgb,var(--акцент) 12%,var(--фон-поля)); color:var(--акцент); font-size:.76rem; font-weight:700; white-space:nowrap; }
+    .автоматизация-сетка { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:stretch; }
+    .автоматизация-карточка { display:flex; flex-direction:column; gap:9px; min-width:0; margin:0; padding:17px 18px; }
+    .автоматизация-карточка > span { color:var(--текст-вторичный); font-size:.82rem; }
+    .автоматизация-карточка > strong { width:fit-content; max-width:100%; padding:5px 9px; border:1px solid var(--граница); border-radius:999px; overflow-wrap:anywhere; font-size:.86rem; line-height:1.35; }
+    .автоматизация-карточка > strong[data-state="off"] { border-color:color-mix(in srgb,var(--цвет-статус-успех) 45%,var(--граница)); color:var(--цвет-статус-успех); }
+    .автоматизация-карточка > strong[data-state="info"] { border-color:color-mix(in srgb,var(--акцент) 45%,var(--граница)); color:var(--акцент); }
+    .автоматизация-карточка > strong[data-state="unknown"] { color:var(--текст-вторичный); }
+    .автоматизация-карточка > small,.автоматизация-очередь small { color:var(--текст-вторичный); line-height:1.5; }
+    .автоматизация-очередь { margin:12px 0 0; }
+    .автоматизация-очередь h3 { margin:0 0 7px; }
+    .автоматизация-очередь p { margin:0 0 7px; }
     .обзор-график { max-width:100%; overflow:hidden; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); }
     .обзор-график svg { display:block; width:100%; height:auto; }
     .обзор-график text { fill:var(--цвет-текста-графика); font:12px "Segoe UI", Inter, system-ui, sans-serif; }
@@ -504,6 +519,7 @@ _HTML = """<!doctype html>
     }
     @media (max-width: 1150px) {
       .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .автоматизация-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заказы { grid-column:auto; }
     }
@@ -552,6 +568,10 @@ _HTML = """<!doctype html>
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заказы { grid-column:auto; }
       .обзор-сервисы { grid-template-columns:minmax(0,1fr); }
+      .автоматизация-вступление { grid-template-columns:minmax(0,1fr); align-items:start; }
+      .автоматизация-вступление p:last-child { grid-column:auto; }
+      .автоматизация-метка { grid-row:auto; width:fit-content; }
+      .автоматизация-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заголовок { align-items:flex-start; }
     }
   </style>
@@ -583,6 +603,12 @@ _HTML = """<!doctype html>
       <div class="группа-ссылки" id="содержимое-группы-steam-asf">
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
+      </div>
+    </section>
+    <section class="группа" data-nav-group="автоматизация" data-group-label="Автоматизация" aria-label="Автоматизация">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-автоматизация" aria-label="Свернуть группу Автоматизация"><span class="группа-заголовок">Автоматизация</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-автоматизация">
+      <a href="#раздел-автоматизация" aria-label="Автоматизация" title="Автоматизация"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Автоматизация</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="финансы-модули" data-group-label="Финансы и модули" aria-label="Финансы и модули">
@@ -978,6 +1004,26 @@ _HTML = """<!doctype html>
       <ul id="настройки-режима"></ul>
     </div>
     </section>
+    <section class="страница" data-page="раздел-автоматизация" hidden>
+    <h2 id="раздел-автоматизация">Автоматизация</h2>
+    <section class="card автоматизация-вступление">
+      <span class="автоматизация-метка">Только чтение</span>
+      <p>Здесь показаны только подтверждённые безопасные настройки Dashboard и доступные режимы. Страница не запускает выдачу, публикацию цен, создание лотов или фоновые задачи.</p>
+      <p id="пояснение-состояния-автоматизации" role="status" aria-live="polite">Сверяю безопасные настройки режима…</p>
+    </section>
+    <div class="автоматизация-сетка" aria-label="Состояния автоматизации">
+      <article class="card автоматизация-карточка"><span>Автовыдача</span><strong id="статус-автовыдачи" data-state="unknown">Не подтверждено</strong><small>Изменения заказа и передача товара из этой страницы недоступны.</small></article>
+      <article class="card автоматизация-карточка"><span>Auto Pricing</span><strong id="статус-предпросмотра-цен" data-state="info">Ручной расчёт · DRY RUN</strong><small>Сценарий запускается только вручную в разделе «Цены»; цены автоматически не меняются.</small></article>
+      <article class="card автоматизация-карточка"><span>Изменение реальных цен и лотов</span><strong id="статус-изменения-цен-и-лотов" data-state="unknown">Не подтверждено</strong><small>Состояние публикуется только при подтверждённом безопасном режиме.</small></article>
+      <article class="card автоматизация-карточка"><span>Автосоздание лотов</span><strong id="статус-автосоздания-лотов" data-state="info">Не подключено к Dashboard</strong><small>Управление созданием лотов из панели не подключено.</small></article>
+      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не подтверждено</strong><small>Read-only API панели не публикует состояние планировщика.</small></article>
+    </div>
+    <section class="card автоматизация-очередь">
+      <h3>Очередь событий Playerok</h3>
+      <p id="очередь-автоматизации" role="status" aria-live="polite">Агрегаты очереди не подтверждены.</p>
+      <small>Это локальная очередь событий, а не планировщик. Идентификаторы событий и заказов не показываются.</small>
+    </section>
+    </section>
     <section class="страница" data-page="раздел-журналы" hidden>
     <h2 id="раздел-журналы">Системные журналы</h2>
     <div class="card">
@@ -1173,6 +1219,10 @@ const logsStatus = document.querySelector('#статус-журналов');
 const logsList = document.querySelector('#список-журналов');
 const settingsStatus = document.querySelector('#статус-настроек');
 const settingsList = document.querySelector('#настройки-режима');
+const automationDeliveryStatus = document.querySelector('#статус-автовыдачи');
+const automationPricingStatus = document.querySelector('#статус-изменения-цен-и-лотов');
+const automationQueueStatus = document.querySelector('#очередь-автоматизации');
+const automationSettingsStatus = document.querySelector('#пояснение-состояния-автоматизации');
 const ordersButton = document.querySelector('#показать-заказы');
 const ordersStatus = document.querySelector('#статус-заказов');
 const ordersBody = document.querySelector('#строки-заказов');
@@ -1572,6 +1622,7 @@ function renderOverviewTrend(finance, period) {
   overviewTrend.append(scroller);
 }
 async function loadHomeOverview(token, snapshot) {
+  renderAutomationQueue(snapshot);
   const period = overviewPeriod.value;
   const periodLabels = {
     all: 'всё время',
@@ -2425,6 +2476,37 @@ financeButton.addEventListener('click', async () => {
   }
 });
 
+function renderAutomationQueue(snapshot) {
+  const queue = snapshot?.сводка_очереди;
+  const fields = ['готово', 'отложено', 'обрабатывается', 'ручная_проверка'];
+  if (!queue || fields.some((field) => !Number.isSafeInteger(queue[field]) || queue[field] < 0)) {
+    automationQueueStatus.textContent = 'Агрегаты очереди Playerok не подтверждены.';
+    return;
+  }
+  automationQueueStatus.textContent = `События Playerok: готово ${queue.готово}, отложено ${queue.отложено}, ` +
+    `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}.`;
+}
+
+function markAutomationSettingsUnknown() {
+  automationDeliveryStatus.textContent = 'Не подтверждено';
+  automationDeliveryStatus.dataset.state = 'unknown';
+  automationPricingStatus.textContent = 'Не подтверждено';
+  automationPricingStatus.dataset.state = 'unknown';
+  automationSettingsStatus.textContent = 'Настройки режима не подтверждены; безопасные состояния не предполагаются.';
+}
+
+function renderAutomationSettings(settings) {
+  if (settings?.автовыдача !== false || settings?.изменение_цен_и_лотов !== false) {
+    markAutomationSettingsUnknown();
+    return;
+  }
+  automationDeliveryStatus.textContent = 'Выключена';
+  automationDeliveryStatus.dataset.state = 'off';
+  automationPricingStatus.textContent = 'Выключено';
+  automationPricingStatus.dataset.state = 'off';
+  automationSettingsStatus.textContent = 'Подтверждён безопасный режим Dashboard: автовыдача и публикация изменений выключены.';
+}
+
 async function loadSettings(token) {
   settingsList.replaceChildren();
   settingsStatus.textContent = 'Получаю безопасные настройки режима…';
@@ -2447,6 +2529,7 @@ async function loadSettings(token) {
         data.автовыдача !== false || data.изменение_цен_и_лотов !== false) {
       throw new Error('settings schema mismatch');
     }
+    renderAutomationSettings(data);
     const values = [
       ['Режим', data.режим === 'demo' ? 'Демонстрационный режим' : 'Локальный режим, только чтение'],
       ['Источник данных', sources[data.режим]],
@@ -2462,6 +2545,7 @@ async function loadSettings(token) {
     }
     settingsStatus.textContent = 'Настройки безопасного режима загружены. Конфигурация не изменялась.';
   } catch {
+    markAutomationSettingsUnknown();
     settingsList.replaceChildren();
     settingsStatus.textContent = 'Безопасные настройки режима временно недоступны.';
   }

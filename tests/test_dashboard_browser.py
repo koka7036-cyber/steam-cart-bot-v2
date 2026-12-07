@@ -615,6 +615,93 @@ def test_demo_steam_account_search_filters_configured_profiles():
         thread.join(timeout=2)
 
 
+def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-автоматизация",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+
+            automation = page.locator("[data-page='раздел-автоматизация']")
+            expect(page.locator("#заголовок-страницы")).to_have_text("Автоматизация")
+            expect(page.get_by_role("link", name="Автоматизация", exact=True)).to_have_attribute(
+                "aria-current", "page"
+            )
+            expect(automation.locator("#статус-автовыдачи")).to_have_text("Выключена")
+            expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text("Выключено")
+            expect(automation.locator("#статус-предпросмотра-цен")).to_have_text(
+                "Ручной расчёт · DRY RUN"
+            )
+            expect(automation.locator("#статус-автосоздания-лотов")).to_have_text(
+                "Не подключено к Dashboard"
+            )
+            expect(automation.locator("#статус-планировщика")).to_have_text("Не подтверждено")
+            expect(automation.locator("#очередь-автоматизации")).to_contain_text(
+                "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
+            )
+            expect(automation.get_by_role("button")).to_have_count(0)
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
+
+            page.get_by_role("button", name="Светлая тема").click()
+            assert page.locator("html").get_attribute("data-theme") == "light"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_automation_dashboard_fails_closed_for_incomplete_settings(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.route(
+                "**/api/settings",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"только_чтение": True}),
+                ),
+            )
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-автоматизация",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            automation = page.locator("[data-page='раздел-автоматизация']")
+            expect(automation.locator("#статус-автовыдачи")).to_have_text("Не подтверждено")
+            expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text(
+                "Не подтверждено"
+            )
+            expect(automation.locator("#пояснение-состояния-автоматизации")).to_contain_text(
+                "Настройки режима не подтверждены"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_account_table_distinguishes_unavailable_fields_from_empty_values(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1063,6 +1150,11 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             expect(page.locator("#сводка-очереди")).to_contain_text(
                 "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
+            )
+            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            expect(page.locator("#статус-автовыдачи")).to_have_text("Выключена")
+            expect(page.locator("#очередь-автоматизации")).to_contain_text(
+                "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
             )
             expect(page.locator("body")).not_to_contain_text("private-event-id")
             expect(page.locator("body")).not_to_contain_text("private-order-id")
