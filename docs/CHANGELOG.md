@@ -1,3 +1,9 @@
+## 2026-12-08 — карточки Steam-профилей на телефоне
+
+- Таблица восьми полей стала подписанным списком карточек на узком экране; поиск, статус и desktop-таблица сохранены.
+- Проверка Chromium: **6 passed**; синтетический снимок — `artifacts/dashboard-preview/dashboard-steam-profiles-mobile.png`.
+- Windows demo пересобрана и установлена; SHA-256 совпадает (`BC4CD8B3D320F977336AD2B28ACEB4C8A90D7822AA47A9D68792F0A46A107DCD`), installed smoke-check — код 0. Backup — `var/desktop-app-backups/SteamCartManager.backup-20261208-040053-3b06a9e2`.
+
 ## 2026-12-08 — читаемое время на странице системы
 
 - Сырой ISO timestamp снимка заменён на дату/время в формате `ДД.ММ.ГГГГ, ЧЧ:ММ:СС` с явной пометкой UTC.

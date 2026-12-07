@@ -1,3 +1,15 @@
+## Мобильные карточки профилей Steam — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll tests/test_dashboard_browser.py::test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll tests/test_dashboard_browser.py::test_steam_profiles_table_keeps_readable_scroll_on_medium_desktop tests/test_dashboard_browser.py::test_demo_steam_account_search_filters_configured_profiles tests/test_dashboard_browser.py::test_demo_steam_account_page_shows_synthetic_profiles_as_unverified
+git diff --check
+```
+
+Результат связанного набора: **6 passed за 5,92 с**. В Chromium проверяются все восемь подписей на ширине 390 px, читаемый статус связи, отсутствие горизонтального переполнения, desktop-таблица 1920 px, средние ширины 1280/1366 px, фильтр и синтетические данные. Мобильный снимок сохранён в `artifacts/dashboard-preview/dashboard-steam-profiles-mobile.png`. Реальный ASF, бот и Steam-сессии не запускались.
+
+Windows demo собрана и установлена штатными скриптами. SHA-256 build/installed совпадает (`BC4CD8B3D320F977336AD2B28ACEB4C8A90D7822AA47A9D68792F0A46A107DCD`), smoke-check обоих EXE завершился кодом 0. Предыдущая установка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-040053-3b06a9e2`; ярлыки — в `var/desktop-shortcuts`.
+
 ## Контракт read-only ASF IPC — 2026-12-08
 
 ```powershell

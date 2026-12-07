@@ -628,6 +628,16 @@ _HTML = """<!doctype html>
       .профили-метрики { grid-template-columns:1fr; }
       .профили-фильтры,.профили-действия,.профили-диагностика { grid-template-columns:1fr; }
       .профили-заголовок .кнопка-загрузки { width:100%; }
+      .профили-таблица { overflow:visible; border:0; border-radius:0; }
+      .профили-таблица table { display:block; width:100%; min-width:0; table-layout:fixed; }
+      .профили-таблица thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
+      .профили-таблица tbody { display:grid; gap:10px; }
+      .профили-таблица tbody tr { display:grid; min-width:0; border:1px solid var(--граница); border-radius:11px; background:var(--фон-карточки); }
+      .профили-таблица tbody td { display:grid; grid-template-columns:minmax(0,100px) minmax(0,1fr); align-items:start; gap:8px; min-width:0; padding:10px 12px; border-bottom:1px solid var(--граница); white-space:normal; overflow-wrap:anywhere; }
+      .профили-таблица tbody td:last-child { border-bottom:0; }
+      .профили-таблица tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
+      .профили-ячейка { min-width:0; align-items:flex-start; gap:7px; }
+      .инициал-профиля { width:28px; height:28px; flex-basis:28px; }
     }
     body[data-sidebar="collapsed"] { grid-template-columns:76px minmax(0,1fr); }
     body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] { width:76px; padding-inline:8px; }
@@ -3360,6 +3370,7 @@ steamAccountsButton.addEventListener('click', async () => {
       const row = document.createElement('tr');
       const profileName = account.отображаемое_имя || account.имя;
       const profileCell = document.createElement('td');
+      profileCell.dataset.label = 'Профиль и ASF';
       const profileContent = document.createElement('span');
       profileContent.className = 'профили-ячейка';
       const avatar = document.createElement('span');
@@ -3384,25 +3395,30 @@ steamAccountsButton.addEventListener('click', async () => {
       profileContent.append(avatar, profileText);
       profileCell.append(profileContent);
       row.append(profileCell);
-      for (const value of [
-        account.steam_id,
-        'Не проверено',
-        'Фарм: не проверено · уровень: не получен',
-        'Группа и роль не заданы',
-        'Не загружен · карточки/наборы/резервы: —',
-        'Нет снимка · ошибки не проверены',
-      ]) {
+      const profileValues = [
+        ['SteamID64 из конфигурации', account.steam_id],
+        ['Подключение', 'Не проверено'],
+        ['Фарм и уровень', 'Фарм: не проверено · уровень: не получен'],
+        ['Группа и роль', 'Группа и роль не заданы'],
+        ['Инвентарь', 'Не загружен · карточки/наборы/резервы: —'],
+        ['Синхронизация и ошибки', 'Нет снимка · ошибки не проверены'],
+      ];
+      for (const [label, value] of profileValues) {
         const cell = document.createElement('td');
+        cell.dataset.label = label;
         cell.textContent = value;
         row.append(cell);
       }
       const statusCell = document.createElement('td');
-      statusCell.textContent = 'Связь не проверена';
-      statusCell.className = 'статус-профиля';
-      statusCell.dataset.state = 'unknown';
+      statusCell.dataset.label = 'Связь SteamID64 / ASF';
+      const identityStatus = document.createElement('span');
+      identityStatus.textContent = 'Связь не проверена';
+      identityStatus.className = 'статус-профиля';
+      identityStatus.dataset.state = 'unknown';
+      statusCell.append(identityStatus);
       row.dataset.identityState = 'unknown';
       row.append(statusCell);
-      steamAccountStatusCells.set(account.имя, statusCell);
+      steamAccountStatusCells.set(account.имя, identityStatus);
       steamAccountsBody.append(row);
       const option = document.createElement('option');
       option.value = account.имя;
