@@ -1397,7 +1397,7 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
 def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
     supplier_candidates = tmp_path / "supplier_candidates.json"
     supplier_candidates.write_text(json.dumps([{
-        "supplier": "Synthetic Supplier",
+        "supplier": "ДЕМО: поставщик А",
         "price": "10",
         "available": 2,
         "lead_hours": "1",
@@ -1432,6 +1432,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            assert not browser_errors, f"Ошибки JavaScript при загрузке: {browser_errors}"
             expect(page.locator("#режим-режима")).to_have_text("Локально · только чтение")
 
             page.locator("#форма-доступа > summary").click()
@@ -1453,22 +1454,79 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             )
             page.get_by_role("link", name="Поставщики", exact=True).click()
             page.get_by_role("button", name="Показать сравнение").click()
-            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
-                "Synthetic Supplier"
+            comparison = page.locator("#сравнение-поставщиков")
+            expect(comparison).to_have_attribute("role", "status")
+            expect(comparison.locator("pre")).to_have_count(0)
+            expect(comparison.locator(".сравнение-заголовок")).to_have_text(
+                "📦 Сравнение поставщиков"
             )
-            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
-                "прибыль 10"
+            expect(comparison.locator(".кандидат-поставщика")).to_have_count(1)
+            expect(comparison.locator(".кандидат-поставщика")).to_contain_text(
+                "ДЕМО: поставщик А"
             )
-            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
+            expect(comparison.locator("img")).to_have_count(0)
+            expect(comparison.locator(".кандидат-поставщика")).to_contain_text("прибыль 10")
+            expect(comparison.locator(".сравнение-предупреждение")).to_contain_text(
                 "Только для просмотра · пробный расчёт"
             )
-            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
+            expect(comparison.locator(".сравнение-предупреждение")).to_contain_text(
                 "закупка, оплата и передача на склад не выполнялись"
             )
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-local-suppliers.png"),
                 full_page=True,
             )
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(comparison.locator(".кандидат-поставщика")).to_be_visible()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-local-suppliers-mobile.png"),
+                full_page=True,
+            )
+            scripted_responses = [
+                "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+                "📦 Сравнение поставщиков\nТоваров нужно: 1; цена продажи: 20 RUB\n"
+                "• Первый\nмагазин: цена 10 RUB, себестоимость 10, прибыль 10, срок 1 ч., пробный расчёт\n"
+                "• Второй: цена 8 RUB, себестоимость 8, прибыль 12, срок 2 ч., пробный расчёт\n"
+                "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
+                "📦 Сравнение поставщиков\n• <img src=x onerror=alert(1)> поставщик: цена 10 RUB\n"
+                "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
+                "📦 Сравнение поставщиков\nНет явно сохранённых кандидатов.\n"
+                "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
+            ]
+            page.route(
+                "**/api/suppliers/compare",
+                lambda route: route.fulfill(json={"текст": scripted_responses.pop(0)}),
+            )
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(comparison.locator(".сравнение-заголовок")).to_have_text(
+                "Сравнение поставщиков"
+            )
+            expect(comparison.locator(".сравнение-сводка")).to_contain_text(
+                "ДЕМО: поставщик А — 70 RUB; закупка отключена."
+            )
+            expect(comparison).not_to_contain_text("Нет данных для отображения.")
+            page.get_by_role("button", name="Показать сравнение").click()
+            candidates = comparison.locator(".кандидат-поставщика")
+            expect(candidates).to_have_count(2)
+            expect(candidates.nth(0)).to_contain_text(
+                "Первый магазин: цена 10 RUB, себестоимость 10, прибыль 10"
+            )
+            expect(candidates.nth(1)).to_contain_text("Второй: цена 8 RUB, себестоимость 8, прибыль 12")
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(comparison.locator(".кандидат-поставщика")).to_contain_text(
+                "<img src=x onerror=alert(1)> поставщик"
+            )
+            expect(comparison.locator("img")).to_have_count(0)
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(comparison.locator(".кандидат-поставщика")).to_have_count(0)
+            expect(comparison.locator(".сравнение-сводка")).to_contain_text(
+                "Нет явно сохранённых кандидатов."
+            )
+            expect(comparison.locator(".сравнение-предупреждение")).to_contain_text(
+                "закупка и импорт не выполнялись"
+            )
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             expect(page.locator("body")).not_to_contain_text("private-event-id")
             expect(page.locator("body")).not_to_contain_text("private-order-id")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

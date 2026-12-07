@@ -185,7 +185,9 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "код не запускается" in script
     assert "Пробное сравнение цен и наличия" in page
     assert "fetch('/api/suppliers/compare'" in script
-    assert "comparison.textContent = data.текст" in script
+    assert "renderSupplierComparison(data.текст)" in script
+    assert "item.textContent = line.slice(2)" in script
+    assert "comparison.innerHTML" not in script
     assert "fetch(`/api/inventory?${params}`" in script
     assert "cell.textContent = value" in script
 
