@@ -1,3 +1,15 @@
+## Индикатор прокрутки таблиц Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_mobile_overflowing_tables_show_local_scroll_direction
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Результат: целевой тест — **1 passed** (до реализации — ожидаемый fail из-за отсутствующего атрибута индикатора; дополнительный RED подтвердил зависание состояния при сворачивании меню); браузерный профиль — **39 passed за 45.34 с**; полный набор — **2936 passed, 12 skipped за 211.09 с**. Chromium при 390 px проверил переполнение каталога, начало/середину/конец прокрутки, динамическое появление/исчезновение переполнения, обновление после сворачивания меню, отсутствие ложной подсветки на непереполняющейся таблице заказов и отсутствие горизонтального переполнения страницы. Осмотренный снимок: `artifacts/dashboard-preview/dashboard-table-scroll-cue-mobile.png`. Windows-сборку и установку не выполняли; бот и ASF не запускались.
+
 ## Сводка страницы FunPay Dashboard — 2026-12-07
 
 ```powershell
