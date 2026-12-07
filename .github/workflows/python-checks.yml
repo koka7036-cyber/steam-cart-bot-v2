@@ -129,7 +129,7 @@ jobs:
       - name: Parse Windows deployment scripts
         shell: pwsh
         run: |
-          $files = @('update_bot.ps1', 'run_bot.ps1', 'configure_playerok.ps1', 'install_autostart.ps1', 'toggle_autostart_task.ps1', 'scripts/create_windows_icon.ps1', 'scripts/build_windows_app.ps1', 'scripts/install_windows_app.ps1', 'tests/test_update_bot_credential_manager.ps1', 'tests/test_update_bot_integrity.ps1')
+          $files = @('update_bot.ps1', 'run_bot.ps1', 'configure_playerok.ps1', 'install_autostart.ps1', 'toggle_autostart_task.ps1', 'scripts/create_windows_icon.ps1', 'scripts/build_windows_app.ps1', 'scripts/create_windows_shortcuts.ps1', 'scripts/install_windows_app.ps1', 'tests/test_update_bot_credential_manager.ps1', 'tests/test_update_bot_integrity.ps1', 'tests/test_create_windows_shortcuts.ps1')
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null
@@ -144,6 +144,9 @@ jobs:
           & (Join-Path $PWD 'tests/test_update_bot_integrity.ps1')
           $integrityPassed = $?
           if (-not $integrityPassed) { exit 1 }
+          Write-Host 'Running local Windows shortcut regression tests...'
+          & (Join-Path $PWD 'tests/test_create_windows_shortcuts.ps1')
+          if (-not $?) { exit 1 }
           Write-Host 'Running updater credential-storage contract tests...'
           & (Join-Path $PWD 'tests/test_update_bot_credential_manager.ps1')
           $credentialTestPassed = $?

@@ -1,0 +1,44 @@
+$ErrorActionPreference = 'Stop'
+
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+$shortcutScript = Join-Path $repositoryRoot 'scripts/create_windows_shortcuts.ps1'
+$testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('steamcart-shortcut-test-' + [guid]::NewGuid().ToString('N'))
+$installDirectory = Join-Path $testRoot 'install'
+$fakeExecutable = Join-Path $installDirectory 'SteamCartManager.exe'
+$shortcutDirectory = Join-Path $testRoot 'var\desktop-shortcuts'
+
+New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
+Set-Content -LiteralPath $fakeExecutable -Value 'test-only placeholder' -Encoding utf8
+
+try {
+    & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot'
+    & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
+
+    $links = @(Get-ChildItem -LiteralPath $shortcutDirectory -File -Filter '*.lnk')
+    if ($links.Count -ne 2) {
+        throw "Expected two project shortcuts after repeated installation, got $($links.Count)."
+    }
+
+    if (Get-ChildItem -LiteralPath $shortcutDirectory -File | Where-Object { $_.Name -match '\.backup-' }) {
+        throw 'Shortcut backups must not accumulate beside the current shortcuts.'
+    }
+
+    $shell = New-Object -ComObject WScript.Shell
+    $demo = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager — демо.lnk'))
+    $local = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager — локальные данные.lnk'))
+    if ($demo.TargetPath -ne $fakeExecutable -or $demo.Arguments -ne '') {
+        throw 'The demo shortcut must point to the installed executable without arguments.'
+    }
+    if ($local.TargetPath -ne $fakeExecutable -or $local.Arguments -ne '--local --data-dir "C:\CardBot-Test"') {
+        throw 'The local shortcut must point to the installed executable with the configured data directory.'
+    }
+
+    Write-Host 'PASS: project shortcuts update in place without desktop backup clutter.'
+}
+finally {
+    $tempRoot = [System.IO.Path]::GetFullPath($testRoot).TrimEnd('\')
+    $tempPrefix = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+    if ((Test-Path -LiteralPath $tempRoot) -and $tempRoot.StartsWith($tempPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force
+    }
+}

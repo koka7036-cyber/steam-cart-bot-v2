@@ -39,25 +39,9 @@ catch {
     throw
 }
 
-$desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
-if (-not (Test-Path -LiteralPath $desktop -PathType Container)) {
-    throw 'Не удалось определить существующую папку рабочего стола; приложение установлено без ярлыка.'
-}
-$shortcut = Join-Path $desktop 'Steam Cart Manager — демо.lnk'
-if (Test-Path -LiteralPath $shortcut) {
-    $shortcutBackup = "$shortcut.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
-    Copy-Item -LiteralPath $shortcut -Destination $shortcutBackup
-}
-
-$shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut($shortcut)
-$link.TargetPath = Join-Path $target 'SteamCartManager.exe'
-$link.Arguments = ''
-$link.WorkingDirectory = $target
-$link.IconLocation = (Join-Path $target 'SteamCartManager.exe') + ',0'
-$link.Description = 'Демонстрационная панель Steam Cart Manager; торговые сервисы не запускаются.'
-$link.Save()
+$shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
+& $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
 
 Write-Host "Steam Cart Manager установлен для текущего пользователя: $target"
-Write-Host "Ярлык деморежима создан на рабочем столе: $shortcut"
+Write-Host "Ярлыки сохранены в папке проекта: $(Join-Path $root 'var\desktop-shortcuts')"
 if ($backup) { Write-Host "Предыдущая копия сохранена: $backup" }
