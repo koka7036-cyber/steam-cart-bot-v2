@@ -27,12 +27,12 @@ New-Item -ItemType Directory -Path $shortcutDirectory -Force | Out-Null
 $shell = New-Object -ComObject WScript.Shell
 $definitions = @(
     @{
-        Name = 'Steam Cart Manager — демо.lnk'
+        Name = 'Steam Cart Manager - Demo.lnk'
         Arguments = ''
         Description = 'Демонстрационная панель Steam Cart Manager.'
     },
     @{
-        Name = 'Steam Cart Manager — локальные данные.lnk'
+        Name = 'Steam Cart Manager - Local Data.lnk'
         Arguments = '--local --data-dir "' + $DataDirectory + '"'
         Description = 'Локальная панель Steam Cart Manager; только чтение.'
     }

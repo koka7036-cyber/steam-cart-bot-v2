@@ -16,7 +16,7 @@ FunPay → заказ → резерв → Steam-обмен → журнал о�
 
 ### Windows-приложение Dashboard
 
-Ярлыки «Steam Cart Manager — демо» и «Steam Cart Manager — локальные данные» хранятся в `var\desktop-shortcuts` внутри проекта, а не на рабочем столе. Первый открывает демо, второй — read-only режим с каталогом `C:\CardBot`. Чтобы пересобрать и установить приложение для текущего пользователя, выполните в PowerShell из корня репозитория `.\scripts\build_windows_app.ps1`, затем `.\scripts\install_windows_app.ps1`. Установленную версию можно запустить командой `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`. Сборка и установка описаны в [руководстве по развёртыванию](docs/DEPLOYMENT.md#отдельное-windows-приложение).
+Ярлыки `Steam Cart Manager - Demo.lnk` и `Steam Cart Manager - Local Data.lnk` хранятся в `var\desktop-shortcuts` внутри проекта, а не на рабочем столе. Первый открывает демо, второй — read-only режим с каталогом `C:\CardBot`. Чтобы пересобрать и установить приложение для текущего пользователя, выполните в PowerShell из корня репозитория `.\scripts\build_windows_app.ps1`, затем `.\scripts\install_windows_app.ps1`. Установленную версию можно запустить командой `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`. Сборка и установка описаны в [руководстве по развёртыванию](docs/DEPLOYMENT.md#отдельное-windows-приложение).
 
 ## Что умеет бот
 

@@ -24,8 +24,8 @@ try {
     }
 
     $shell = New-Object -ComObject WScript.Shell
-    $demo = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager — демо.lnk'))
-    $local = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager — локальные данные.lnk'))
+    $demo = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager - Demo.lnk'))
+    $local = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager - Local Data.lnk'))
     if ($demo.TargetPath -ne $fakeExecutable -or $demo.Arguments -ne '') {
         throw 'The demo shortcut must point to the installed executable without arguments.'
     }
