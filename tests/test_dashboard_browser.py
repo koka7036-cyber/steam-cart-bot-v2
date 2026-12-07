@@ -943,6 +943,7 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
             assert requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             button = page.get_by_role("button", name="Проверить SteamID64")
             expect(button).to_be_enabled()
@@ -983,6 +984,7 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
             assert inventory_requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
             assert inventory_requests == []
@@ -990,6 +992,60 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             assert len(inventory_requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    inventory_requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.on("request", lambda request: inventory_requests.append(request.post_data_json)
+                    if request.url.endswith("/api/steam/inventory") else None)
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            inventory_link = page.get_by_role("link", name="Инвентарь Steam", exact=True)
+            inventory_link.click()
+            expect(inventory_link).to_have_attribute("aria-current", "page")
+            expect(page.locator("#раздел-steam-инвентарь")).to_be_visible()
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_disabled()
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_disabled()
+            expect(page.locator("#режим-инвентаря-steam")).to_contain_text(
+                "Снимок не изменяет общий склад"
+            )
+
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            profile = page.get_by_label("Профиль Steam/ASF")
+            expect(profile).to_be_enabled()
+            profile.select_option("demo-primary")
+            assert inventory_requests == []
+            page.get_by_role("button", name="Снимок инвентаря (только чтение)").click()
+            expect(page.locator("#статус-инвентаря-steam")).to_contain_text(
+                "Связь со SteamID64 не подтверждена"
+            )
+            expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
+            assert inventory_requests == [{"профиль": "demo-primary"}]
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-inventory-mobile.png"),
+                full_page=False,
+            )
             browser.close()
     finally:
         server.shutdown()

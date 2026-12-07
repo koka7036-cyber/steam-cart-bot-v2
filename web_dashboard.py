@@ -829,6 +829,7 @@ _HTML = """<!doctype html>
       <div class="группа-ссылки" id="содержимое-группы-steam-asf">
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
+      <a href="#раздел-steam-инвентарь" aria-label="Инвентарь Steam" title="Инвентарь Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 5v4h8V5M8 13h3M8 16h8"/></svg><span class="название-ссылки">Инвентарь Steam</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="автоматизация" data-group-label="Автоматизация" aria-label="Автоматизация">
@@ -1022,7 +1023,7 @@ _HTML = """<!doctype html>
       <h2 id="раздел-steam-аккаунты">Профили Steam</h2>
       <section class="card">
         <div class="профили-заголовок">
-          <div><h3>Управление профилями</h3><p>Панель показывает локальную конфигурацию. Автоматический вход в Steam/ASF не выполняется; проверка и инвентарь доступны только по отдельному запросу.</p></div>
+          <div><h3>Управление профилями</h3><p>Панель показывает локальную конфигурацию. Автоматический вход в Steam/ASF не выполняется; диагностика и снимок доступны в разделе «Инвентарь Steam».</p></div>
           <button id="загрузить-профили-steam" class="кнопка-загрузки" type="button">Загрузить профили</button>
         </div>
         <p id="связь-профилей-steam" role="status">Связь со Steam и ASF не проверена.</p>
@@ -1048,12 +1049,16 @@ _HTML = """<!doctype html>
         </div>
         <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группы, роли, уровень, фарм и склад ещё не берутся из текущей конфигурации.</p>
       </section>
+    </section>
+    <section class="страница" data-page="раздел-steam-инвентарь" hidden>
+      <h2 id="раздел-steam-инвентарь">Инвентарь Steam</h2>
+      <p id="режим-инвентаря-steam" class="подсказка-режима">Снимок не изменяет общий склад; Steam-связь запрашивается только после нажатия кнопки.</p>
       <div class="профили-панели">
         <section class="card">
-          <div class="обзор-заголовок"><h3>Разовая диагностика</h3><span>По выбранному профилю</span></div>
-          <p>SteamID64 из конфигурации сверяется отдельно. Результат ASF сам по себе не подтверждает личность аккаунта.</p>
+          <div class="обзор-заголовок"><h3>Профиль для просмотра</h3><span>Только чтение</span></div>
+          <p>Загрузите локальные профили на странице «Профили Steam». SteamID64 из конфигурации сверяется отдельно; результат ASF сам по себе не подтверждает личность аккаунта.</p>
           <div class="профили-действия">
-            <label for="выбор-профиля-инвентаря-steam">Профиль для ручного просмотра<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
+            <label for="выбор-профиля-инвентаря-steam">Профиль Steam/ASF<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
             <div class="профили-кнопки">
               <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
               <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
@@ -1067,7 +1072,7 @@ _HTML = """<!doctype html>
           </div>
         </section>
         <section class="card профили-инвентарь">
-          <h3>Последний снимок карточек</h3>
+          <h3>Снимок карточек</h3>
           <p>Полные наборы и возможность передачи не вычисляются без подтверждённых данных.</p>
           <div class="таблица-прокрутка">
             <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
