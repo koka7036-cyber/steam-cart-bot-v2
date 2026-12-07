@@ -1,3 +1,16 @@
+## Компоновка обзора Web Dashboard — 2026-12-07
+
+Тест `test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile` запускает отдельный demo server и проверяет синтетические KPI, две колонки заказов/динамики при 1920 и 2560 px, те же колонки в светлой теме, вертикальную компоновку на 390×844, отсутствие горизонтального переполнения документа и ошибок JavaScript. Визуальные артефакты: `artifacts/dashboard-preview/overview-redesign-dark-1920.png`, `overview-redesign-dark-2560.png`, `overview-redesign-light-1920.png`, `overview-redesign-light-2560.png`, `overview-redesign-mobile.png`. Целевой тест — **1 passed**; весь браузерный файл — **32 passed за 38.19 с**; полный `py -3.12 -m pytest -q` — **2928 passed, 12 skipped за 229.84 с**. Windows build и установленный EXE прошли `--smoke-check` (код 0); SHA-256 обоих — `64C3C9464B76B38AB37DEF2AAA763F10439DCD40EAD1E3ABF6AD72EF5A297913`; предыдущая установка оставлена в backup, приложение закрыто.
+
+Команда проверки и обновления снимков:
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+```
+
+Используются только синтетические demo данные. Локальная база, бот, ASF, внешние API и торговые операции не используются.
+
 ## Windows-ярлыки установщика — 2026-12-07
 
 `tests/test_create_windows_shortcuts.ps1` запускает реальный helper в одноразовой папке `%TEMP%` с фиктивным исполняемым файлом, вызывает его дважды и проверяет, что ровно два `.lnk` находятся в `var/desktop-shortcuts`, демо не имеет аргументов, локальный ярлык передаёт `--local --data-dir`, а резервные `.lnk.backup-*` не появляются. Локальный результат: **PASS**; временный профиль удалён тестом. Реальный установщик и установленное приложение повторно не запускались, ASF/бот не запускались.

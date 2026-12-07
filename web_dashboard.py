@@ -288,13 +288,16 @@ _HTML = """<!doctype html>
     :root {
       color-scheme: dark;
       --текст-основной: #eceef0;
-      --фон-приложения: #17191c;
+      --фон-приложения: #151719;
       --фон-боковой-панели: #111315;
-      --фон-карточки: #202327;
-      --фон-поля: #17191c;
-      --граница: #34383d;
-      --текст-вторичный: #a4a9b0;
-      --акцент: #ef7c38;
+      --фон-карточки: #1d2024;
+      --фон-поля: #16191c;
+      --граница: #32373d;
+      --текст-вторичный: #a9afb6;
+      --акцент: #f07e38;
+      --радиус-панели: 16px;
+      --радиус-элемента: 10px;
+      --тень-панели: 0 16px 38px rgb(0 0 0 / 16%);
       --цвет-сетки-графика: #484c52;
       --цвет-текста-графика: #d7dbe0;
       --цвет-полосы-графика: #30343a;
@@ -308,17 +311,18 @@ _HTML = """<!doctype html>
     :root[data-theme="light"] {
       color-scheme: light;
       --текст-основной: #202328;
-      --фон-приложения: #f3f4f6;
-      --фон-боковой-панели: #fff;
+      --фон-приложения: #f1f3f5;
+      --фон-боковой-панели: #f8f9fa;
       --фон-карточки: #fff;
-      --фон-поля: #fff;
-      --граница: #dce0e5;
-      --текст-вторичный: #626a74;
-      --акцент: #d96827;
+      --фон-поля: #f7f8fa;
+      --граница: #dce1e6;
+      --текст-вторичный: #5d6570;
+      --акцент: #bf571e;
+      --тень-панели: 0 12px 30px rgb(28 36 44 / 7%);
       --цвет-сетки-графика: #d5d9de;
       --цвет-текста-графика: #343940;
       --цвет-полосы-графика: #e4e6e9;
-      --цвет-выручки: #d96827;
+      --цвет-выручки: #bf571e;
       --цвет-прибыли: #20804b;
       --цвет-убытка: #c63939;
       --цвет-статус-успех: #176b3a;
@@ -328,7 +332,7 @@ _HTML = """<!doctype html>
     body {
       width: 100%; max-width: none; min-height: 100vh; margin: 0; padding: 0;
       display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 0;
-      background: var(--фон-приложения); color: #eceef0;
+      background: var(--фон-приложения); color: var(--текст-основной);
     }
     :root:not([data-theme="light"]) body {
       background:
@@ -356,8 +360,8 @@ _HTML = """<!doctype html>
     nav a { min-height:38px; padding:8px 11px; gap:9px; color:var(--текст-вторичный); font-size:.9rem; }
     .иконка-навигации { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
     nav a::before { content:none; }
-    nav a:hover, nav a[aria-current="page"] { color:inherit; background:color-mix(in srgb, var(--акцент) 16%, transparent); }
-    nav a[aria-current="page"] { box-shadow:inset 3px 0 var(--акцент); }
+    nav a:hover, nav a[aria-current="page"] { color:inherit; background:color-mix(in srgb, var(--акцент) 12%, var(--фон-карточки)); }
+    nav a[aria-current="page"] { box-shadow:inset 3px 0 var(--акцент); font-weight:680; }
     .оболочка { grid-column:2; min-width:0; min-height:100vh; display:flex; flex-direction:column; }
     .верхняя-панель { position:sticky; top:0; z-index:4; display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px; padding:0 clamp(20px,3vw,48px); border-bottom:1px solid var(--граница); background:color-mix(in srgb,var(--фон-приложения) 92%,transparent); backdrop-filter:blur(16px); }
     .бренд-приложения { display:flex; align-items:center; gap:10px; min-width:0; }
@@ -388,8 +392,8 @@ _HTML = """<!doctype html>
     #счётчик-уведомлений { display:inline-grid; place-items:center; min-width:19px; height:19px; padding:0 5px; border-radius:999px; background:var(--акцент); color:#17191c; font-size:.7rem; font-weight:750; }
     #счётчик-уведомлений[hidden] { display:none; }
     .кнопки-панели svg { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-    .рабочая-область { width:100%; max-width:1780px; margin:0 auto; padding:22px clamp(20px,3vw,48px) 48px; min-width:0; }
-    .рабочая-область > h1 { margin:8px 0 6px; font-size:clamp(1.7rem,2.4vw,2.2rem); }
+    .рабочая-область { width:100%; max-width:1780px; margin:0 auto; padding:28px clamp(24px,3vw,52px) 52px; min-width:0; }
+    .рабочая-область > h1 { margin:6px 0 10px; font-size:clamp(1.85rem,2.5vw,2.3rem); line-height:1.16; letter-spacing:-.035em; }
     .рабочая-область > p { margin:0 0 9px; }
     .рабочая-область > #сообщение {
       display:flex; align-items:flex-start; width:fit-content; max-width:100%; min-height:0;
@@ -410,20 +414,25 @@ _HTML = """<!doctype html>
     .страница { min-width:0; }
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
-    .обзор-примечания { margin:0 0 18px; color:var(--текст-вторичный); }
-    .обзор-примечания summary { width:fit-content; color:var(--текст); cursor:pointer; font-size:.88rem; }
+    .обзор-управление { display:flex; align-items:center; justify-content:space-between; gap:14px 28px; margin:2px 0 16px; padding:2px 0 14px; border-bottom:1px solid color-mix(in srgb,var(--граница) 72%,transparent); }
+    .обзор-примечания { flex:0 1 auto; margin:0; color:var(--текст-вторичный); }
+    .обзор-примечания summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.84rem; }
     .обзор-примечания summary:focus-visible { outline:2px solid var(--акцент); outline-offset:3px; border-radius:3px; }
     .обзор-примечания-содержимое { display:grid; gap:5px; max-width:76ch; padding:10px 0 0 14px; }
     .обзор-примечания-содержимое p { margin:0; color:var(--текст-вторичный); font-size:.84rem; line-height:1.5; }
-    .обзор-фильтры { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin:0 0 14px; }
+    .обзор-фильтры { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px 12px; margin:0; }
     .обзор-фильтры label { color:var(--текст-вторичный); font-size:.86rem; }
-    .обзор-фильтры select { min-width:190px; margin:0; }
-    .обзор-фильтры span { color:var(--текст-вторичный); font-size:.82rem; }
-    .обзор-метрики { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:16px 0; }
-    .обзор-метрика { display:flex; flex-direction:column; gap:9px; min-width:0; padding:17px 18px; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:12px; background:var(--фон-карточки); box-shadow:0 8px 24px rgb(0 0 0 / 8%); }
-    .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; }
-    .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.25rem,2vw,1.8rem); line-height:1.2; }
-    .обзор-метрика small { color:var(--текст-вторичный); font-size:.76rem; }
+    .обзор-фильтры select { min-width:190px; margin:0; border-radius:var(--радиус-элемента); }
+    .обзор-фильтры span { color:var(--текст-вторичный); font-size:.78rem; }
+    .обзор-метрики { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:18px 0; }
+    .обзор-метрика { position:relative; isolation:isolate; display:flex; flex-direction:column; gap:10px; min-width:0; min-height:128px; padding:19px 20px; overflow:hidden; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:var(--радиус-панели); background:linear-gradient(145deg,color-mix(in srgb,var(--фон-карточки) 94%,var(--акцент) 6%),var(--фон-карточки) 72%); box-shadow:var(--тень-панели); }
+    .обзор-метрика::after { position:absolute; z-index:-1; top:-38px; right:-34px; width:116px; height:116px; border-radius:50%; background:color-mix(in srgb,var(--акцент) 10%,transparent); content:""; filter:blur(3px); }
+    .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; line-height:1.4; }
+    .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.4rem,2vw,1.9rem); line-height:1.14; letter-spacing:-.035em; }
+    .обзор-метрика small { color:var(--текст-вторичный); font-size:.75rem; line-height:1.4; }
+    .обзор-метрика:nth-child(n+3) { min-height:112px; padding:16px 18px; border-top-color:color-mix(in srgb,var(--акцент) 58%,var(--граница)); background:var(--фон-карточки); }
+    .обзор-метрика:nth-child(n+3)::after { display:none; }
+    .обзор-метрика:nth-child(n+3) strong { font-size:1.55rem; }
     .автоматизация-вступление { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 14px; margin:0 0 14px; }
     .автоматизация-вступление p { margin:0; }
     .автоматизация-вступление p:last-child { grid-column:2; color:var(--текст-вторичный); font-size:.82rem; }
@@ -439,7 +448,7 @@ _HTML = """<!doctype html>
     .автоматизация-очередь { margin:12px 0 0; }
     .автоматизация-очередь h3 { margin:0 0 7px; }
     .автоматизация-очередь p { margin:0 0 7px; }
-    .обзор-график { max-width:100%; overflow:hidden; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); }
+    .обзор-график { max-width:100%; overflow:hidden; border:1px solid var(--граница); border-radius:var(--радиус-элемента); background:var(--фон-карточки); }
     .обзор-график svg { display:block; width:100%; height:auto; }
     .обзор-график text { fill:var(--цвет-текста-графика); font:12px "Segoe UI", Inter, system-ui, sans-serif; }
     .обзор-график .сетка { stroke:var(--цвет-сетки-графика); stroke-width:1; }
@@ -452,8 +461,8 @@ _HTML = """<!doctype html>
     .обзор-график-легенда span { display:inline-flex; align-items:center; gap:7px; }
     .обзор-график-легенда i { width:10px; height:10px; border-radius:3px; background:var(--цвет-выручки); }
     .обзор-график-легенда .легенда-прибыли { background:var(--цвет-прибыли); }
-    .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
-    .обзор-блок { min-width:0; margin:0; padding:17px; }
+    .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:start; }
+    .обзор-блок { min-width:0; margin:0; padding:20px; border-radius:var(--радиус-панели); background:color-mix(in srgb,var(--фон-карточки) 96%,var(--текст-основной) 4%); box-shadow:var(--тень-панели); }
     .обзор-заголовок { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
     .обзор-заголовок h3 { margin:0; font-size:1rem; }
     .обзор-заголовок > span,.обзор-заголовок > a { color:var(--текст-вторичный); font-size:.78rem; }
@@ -464,8 +473,7 @@ _HTML = """<!doctype html>
     .обзор-сервис strong { flex:0 0 auto; }
     .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
     .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
-    .обзор-заказы { grid-column:1 / -1; }
-    .обзор-тренд { grid-column:1 / -1; }
+    .обзор-заказы, .обзор-тренд { grid-column:auto; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
     .обзор-заказы table { min-width:520px; }
     .обзор-быстрые-ссылки { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
@@ -596,6 +604,8 @@ _HTML = """<!doctype html>
       #режим-режима, #состояние-снимка { min-height:28px; padding:4px 7px; font-size:.68rem; }
       #центр-уведомлений, #форма-доступа > form { right:0; }
       .рабочая-область { padding:18px 14px 32px; }
+      .обзор-управление { align-items:flex-start; flex-direction:column; gap:12px; }
+      .обзор-фильтры { justify-content:flex-start; }
       .кнопки-панели button { font-size:0; }
       .кнопки-панели button span { font-size:.8rem; }
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
@@ -684,6 +694,7 @@ _HTML = """<!doctype html>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
       <h2>Обзор магазина</h2>
+      <div class="обзор-управление">
       <details id="обзор-подробности-сводки" class="обзор-примечания">
         <summary>Как читать сводку</summary>
         <div class="обзор-примечания-содержимое">
@@ -701,6 +712,7 @@ _HTML = """<!doctype html>
           <option value="90d">Последние 90 дней</option>
         </select>
         <span id="обзор-период-статус" role="status" aria-live="polite">Период не выбран.</span>
+      </div>
       </div>
       <div id="метка-синтетических-данных" class="метка-синтетических-данных" hidden>
         <span class="значок-демо" aria-hidden="true">Д</span>
