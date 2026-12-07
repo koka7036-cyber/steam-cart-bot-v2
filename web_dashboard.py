@@ -3100,7 +3100,8 @@ form.addEventListener('submit', async (event) => {
       ? `Локальный склад торгового ядра: свободно ${coreWarehouse.доступно}, резерв ${coreWarehouse.зарезервировано}, ` +
         `использовано ${coreWarehouse.использовано}, ручная проверка ${coreWarehouse.ручная_проверка}.`
       : 'Локальный склад торгового ядра: не подтверждён.';
-    document.querySelector('#обновлено').textContent = `Обновлено: ${data.обновлено}`;
+    document.querySelector('#обновлено').textContent =
+      `Обновлено (UTC): ${formatWarehouseTimeUtc(data.обновлено)}`;
     const list = document.querySelector('#компоненты');
     list.replaceChildren();
     for (const component of data.компоненты) {

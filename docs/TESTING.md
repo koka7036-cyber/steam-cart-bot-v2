@@ -1,3 +1,13 @@
+## Время снимка на странице системы — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_system_page_renders_responsive_status_tiles
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Тест фиксирует снимок `2026-12-07T00:00:00Z`, устанавливает браузерную зону `Asia/Krasnoyarsk` и проверяет текст `Обновлено (UTC): 07.12.2026, 00:00:00`. Целевой Chromium тест — **1 passed**; browser profile — **42 passed за 46,11 с**. Тёмный, светлый и мобильный снимки системы обновлены. Тест использует demo-сервер и синтетические данные.
+
 ## Ручной повтор GitHub checks
 
 Если GitHub не создал PR-контексты автоматическими событиями, из PowerShell можно повторить workflow на текущей ветке командой `gh workflow run python-checks.yml --ref <имя-ветки>`. Этот запуск выполняет полную регрессию, browser-профиль, Windows-сборку и реальный Dependency Review diff относительно `main`. CodeQL запускается отдельно: `gh workflow run codeql.yml --ref <имя-ветки>`. Результаты проверяйте на head SHA и в правилах защиты `main`; ручной запуск не заменяет проверку кода.

@@ -2099,13 +2099,31 @@ def test_system_page_renders_responsive_status_tiles(tmp_path):
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
-            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            context = browser.new_context(
+                viewport={"width": 1920, "height": 1080},
+                timezone_id="Asia/Krasnoyarsk",
+            )
+            page = context.new_page()
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
+
+            def фиксированный_системный_снимок(route):
+                response = route.fetch()
+                payload = response.json()
+                payload["обновлено"] = "2026-12-07T00:00:00Z"
+                route.fulfill(
+                    response=response,
+                    body=json.dumps(payload, ensure_ascii=False),
+                )
+
+            page.route("**/api/status", фиксированный_системный_снимок)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.get_by_role("link", name="Система", exact=True).click()
             expect(page.locator("#общий-статус")).to_be_visible()
             expect(page.locator("#компоненты li").first).to_be_visible()
             expect(page.locator("#компоненты li")).to_have_count(6)
+            expect(page.locator("#обновлено")).to_have_text(
+                "Обновлено (UTC): 07.12.2026, 00:00:00"
+            )
             expect(page.get_by_role("heading", name="Состояние сервисов")).to_be_visible()
             expect(page.locator("#компоненты")).to_have_css("display", "grid")
 
