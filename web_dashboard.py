@@ -1321,13 +1321,19 @@ const comparison = document.querySelector('#сравнение-поставщи�
 function renderSupplierComparison(value) {
   comparison.replaceChildren();
   const lines = typeof value === 'string' ? value.split(/\\r?\\n/) : [];
+  const firstLine = lines[0]?.trim() || '';
+  const hasTitle = firstLine.startsWith('📦 Сравнение поставщиков')
+    || firstLine.startsWith('Сравнение поставщиков');
   const heading = document.createElement('h3');
   heading.className = 'сравнение-заголовок';
-  heading.textContent = lines.shift()?.trim() || 'Сравнение поставщиков';
+  heading.textContent = hasTitle ? lines.shift().trim() : 'Сравнение поставщиков';
   comparison.append(heading);
 
   let candidates = null;
-  for (const rawLine of lines) {
+  let lastCandidate = null;
+  let hasContent = false;
+  const contentLines = hasTitle ? lines : [...lines];
+  for (const rawLine of contentLines) {
     const line = rawLine.trim();
     if (!line) continue;
     if (line.startsWith('• ')) {
@@ -1341,17 +1347,28 @@ function renderSupplierComparison(value) {
       item.className = 'кандидат-поставщика';
       item.textContent = line.slice(2);
       candidates.append(item);
+      lastCandidate = item;
+      hasContent = true;
       continue;
     }
     const paragraph = document.createElement('p');
-    paragraph.className = line.startsWith('ℹ️')
-      ? 'сравнение-предупреждение'
-      : 'сравнение-сводка';
-    paragraph.textContent = line;
-    comparison.append(paragraph);
+    if (line.startsWith('ℹ️')) {
+      paragraph.className = 'сравнение-предупреждение';
+      paragraph.textContent = line;
+      comparison.append(paragraph);
+      candidates = null;
+      lastCandidate = null;
+    } else if (lastCandidate) {
+      lastCandidate.textContent += ` ${line}`;
+    } else {
+      paragraph.className = 'сравнение-сводка';
+      paragraph.textContent = line;
+      comparison.append(paragraph);
+    }
+    hasContent = true;
   }
 
-  if (!lines.some(line => line.trim())) {
+  if (!hasContent) {
     const empty = document.createElement('p');
     empty.className = 'сравнение-сводка';
     empty.textContent = 'Нет данных для отображения.';

@@ -8,7 +8,7 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py::test_dashboard_page_is
 py -3.12 -m pytest -q
 ```
 
-Chromium-профиль — **33 passed**. Полный набор — **2930 passed, 12 skipped за 218.15 с**; `git diff --check` прошёл. Тесты подтверждают отдельную строку-кандидата, пустой ответ, `aria-live`, bearer/read-only контракт `{"текст": ...}`, обычный текст для HTML-подобного имени и отсутствие внедрённого `<img>`. Снимки `artifacts/dashboard-preview/dashboard-local-suppliers.png` и `dashboard-local-suppliers-mobile.png` просмотрены визуально. Windows build и установленный EXE имеют SHA-256 `90E1F3478316951717F4A692453372313849AB6D0432E95AB3A4FFF3E7790C82`; `--smoke-check` вернул 0. Использованы только синтетические поставщики, без внешнего API, закупки, оплаты, импорта или выдачи.
+Chromium-профиль — **33 passed**. Полный набор — **2930 passed, 12 skipped за 218.73 с**; `git diff --check` прошёл. Тесты подтверждают отдельную строку-кандидата, однострочный demo-текст, продолжение многострочного имени внутри карточки, пустой ответ, `aria-live`, bearer/read-only контракт `{"текст": ...}`, обычный текст для HTML-подобного имени и отсутствие внедрённого `<img>`. Снимки `artifacts/dashboard-preview/dashboard-local-suppliers.png` и `dashboard-local-suppliers-mobile.png` просмотрены визуально. Windows build и установленный EXE имеют SHA-256 `8E04E7FB6639A3F43D46FCD542EECB86935ABED51E41FFD305A246F642B724B9`; `--smoke-check` вернул 0. Использованы только синтетические поставщики, без внешнего API, закупки, оплаты, импорта или выдачи.
 
 ## Компоновка фильтров заказов — 2026-12-07
 

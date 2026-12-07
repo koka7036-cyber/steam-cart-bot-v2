@@ -1484,6 +1484,11 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
                 full_page=True,
             )
             scripted_responses = [
+                "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+                "📦 Сравнение поставщиков\nТоваров нужно: 1; цена продажи: 20 RUB\n"
+                "• Первый\nмагазин: цена 10 RUB, себестоимость 10, прибыль 10, срок 1 ч., пробный расчёт\n"
+                "• Второй: цена 8 RUB, себестоимость 8, прибыль 12, срок 2 ч., пробный расчёт\n"
+                "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
                 "📦 Сравнение поставщиков\n• <img src=x onerror=alert(1)> поставщик: цена 10 RUB\n"
                 "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
                 "📦 Сравнение поставщиков\nНет явно сохранённых кандидатов.\n"
@@ -1493,6 +1498,21 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
                 "**/api/suppliers/compare",
                 lambda route: route.fulfill(json={"текст": scripted_responses.pop(0)}),
             )
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(comparison.locator(".сравнение-заголовок")).to_have_text(
+                "Сравнение поставщиков"
+            )
+            expect(comparison.locator(".сравнение-сводка")).to_contain_text(
+                "ДЕМО: поставщик А — 70 RUB; закупка отключена."
+            )
+            expect(comparison).not_to_contain_text("Нет данных для отображения.")
+            page.get_by_role("button", name="Показать сравнение").click()
+            candidates = comparison.locator(".кандидат-поставщика")
+            expect(candidates).to_have_count(2)
+            expect(candidates.nth(0)).to_contain_text(
+                "Первый магазин: цена 10 RUB, себестоимость 10, прибыль 10"
+            )
+            expect(candidates.nth(1)).to_contain_text("Второй: цена 8 RUB, себестоимость 8, прибыль 12")
             page.get_by_role("button", name="Показать сравнение").click()
             expect(comparison.locator(".кандидат-поставщика")).to_contain_text(
                 "<img src=x onerror=alert(1)> поставщик"
