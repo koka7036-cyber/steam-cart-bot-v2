@@ -10,9 +10,15 @@ if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
 
 $programs = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs'))
 $target = [System.IO.Path]::GetFullPath((Join-Path $programs 'SteamCartManager'))
+$projectRoot = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+$backupDirectory = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'var\desktop-app-backups'))
 $programsPrefix = $programs.TrimEnd('\') + '\'
 if (-not $target.StartsWith($programsPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw 'Путь установки выходит за пределы локального каталога программ пользователя.'
+}
+$projectPrefix = $projectRoot + '\'
+if (-not $backupDirectory.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Папка резервных копий должна находиться внутри каталога проекта.'
 }
 
 if (-not (Test-Path -LiteralPath $programs -PathType Container)) {
@@ -26,7 +32,8 @@ Copy-Item -LiteralPath $source -Destination $staging -Recurse
 
 $backup = $null
 if (Test-Path -LiteralPath $target) {
-    $backup = "$target.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
+    $backup = Join-Path $backupDirectory "SteamCartManager.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     Move-Item -LiteralPath $target -Destination $backup
 }
 try {
@@ -44,4 +51,4 @@ $shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
 
 Write-Host "Steam Cart Manager установлен для текущего пользователя: $target"
 Write-Host "Ярлыки сохранены в папке проекта: $(Join-Path $root 'var\desktop-shortcuts')"
-if ($backup) { Write-Host "Предыдущая копия сохранена: $backup" }
+if ($backup) { Write-Host "Предыдущая копия сохранена в папке проекта: $backup" }
