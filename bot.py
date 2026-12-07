@@ -7532,6 +7532,13 @@ def check_fp_status(message):
     status_icon = "🟢 ОНЛАЙН АКТИВЕН" if funpay_online else "🔴 НЕ ПОДКЛЮЧЕН"
     auto_status = "ВКЛЮЧЕН 🟢" if is_autostart_enabled() else "ВЫКЛЮЧЕН 🔴"
     cfg = load_json(FP_CONFIG_FILE, {})
+    if not isinstance(cfg, dict):
+        bot.send_message(
+            message.chat.id,
+            "⚠️ Конфигурация FunPay повреждена. Статус не подтверждён; данные не изменены.",
+            reply_markup=build_admin_keyboard(),
+        )
+        return
     golden_key_configured = bool(str(cfg.get("golden_key", "")).strip())
     if fp_state.get("error"):
         connection_detail = redact_text(str(fp_state["error"]))[:300]

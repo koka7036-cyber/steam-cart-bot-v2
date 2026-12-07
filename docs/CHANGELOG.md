@@ -1,5 +1,6 @@
 # 2026-12-07
 
+- Устойчив legacy read-only статус FunPay: некорректная конфигурация теперь даёт безопасное сообщение вместо `AttributeError`, не меняя файл и не вызывая API. Добавлен регрессионный тест; `tests/test_funpay_readonly_commands.py` — **68 passed**.
 - Добавлен read-only раздел «Автоматизация»: подтверждённые флаги безопасного режима, ручной ценовой DRY RUN, неподключённые автолоты и неподтверждённый планировщик. Очередь Playerok не маскируется под планировщик; управляющих действий нет. Chromium — **28 passed**, полный набор — **2912 passed, 12 skipped**.
 - PR [#445](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/445) влит в `main` (`7f1dece`); PR Actions и post-merge Python checks/CodeQL прошли. После merge Windows demo пересобрана и установлена; smoke-check build и installed EXE прошли, SHA-256 совпал, ярлык проверен, предыдущая установка сохранена в backup. ASF и Telegram-бот оставлены остановленными.
 
