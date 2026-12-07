@@ -502,6 +502,48 @@ def test_local_dashboard_requests_asf_status_only_after_manual_click(tmp_path, m
         thread.join(timeout=2)
 
 
+def test_local_dashboard_requests_asf_farming_status_only_after_manual_click(tmp_path, monkeypatch):
+    import steam_asf
+
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "active": "main", "accounts": {"main": {
+            "display_name": "Основной", "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        steam_asf, "get_farming_status_for_dashboard",
+        lambda bot: calls.append(bot) or {
+            "профиль_asf": bot, "подключено": True, "состояние_фарма": "активен",
+            "игр_сейчас": 1, "игр_в_очереди": 2,
+        },
+    )
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="steam-farming-read-only-test-token",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert calls == []
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/asf-farming-status",
+            data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            status = json.loads(response.read().decode("utf-8"))
+        assert calls == ["primary-asf"]
+        assert status == {
+            "профиль_asf": "primary-asf", "подключено": True,
+            "состояние_фарма": "активен", "игр_сейчас": 1, "игр_в_очереди": 2,
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_checks_asf_identity_only_after_manual_request(tmp_path, monkeypatch):
     import steam_asf
 

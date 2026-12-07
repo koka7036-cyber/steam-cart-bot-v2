@@ -14,6 +14,12 @@ def _checker():
     return identity_check
 
 
+def _farming_status():
+    status = getattr(steam_asf, "get_farming_status_for_dashboard", None)
+    assert callable(status), "нужна явная read-only сводка состояния фарма ASF"
+    return status
+
+
 def _payload(*, connected=True, steam_id=_STEAM_ID, result=None, success=True):
     return {
         "Success": success,
@@ -140,3 +146,100 @@ def test_asf_identity_check_hides_remote_json_decode_error(monkeypatch):
 
     assert secret_body not in str(error.value)
     assert str(error.value) == "ASF IPC вернул некорректный JSON."
+
+
+def test_asf_farming_status_uses_bot_get_and_returns_only_allowlisted_fields(monkeypatch):
+    secret = "synthetic-steam-password"
+    payload = {
+        "Success": True,
+        "Result": {
+            "Test_Bot": {
+                "BotName": "test_bot",
+                "IsConnectedAndLoggedOn": True,
+                "s_SteamID": _STEAM_ID,
+                "PublicIP": "192.0.2.10",
+                "BotConfig": {"SteamPassword": secret},
+                "CardsFarmer": {
+                    "NowFarming": True,
+                    "Paused": False,
+                    "CurrentGamesFarming": [{"AppID": 730, "Name": "CS2"}],
+                    "GamesToFarm": [{"AppID": 10}, {"AppID": 20}],
+                    "TimeRemaining": "00:30:00",
+                },
+            },
+        },
+    }
+    calls = _install_get(monkeypatch, payload)
+
+    result = _farming_status()("test_bot")
+
+    assert calls == [(
+        "http://127.0.0.1:1242/Api/Bot/test_bot",
+        {
+            "headers": {"Authentication": "synthetic-test-password"},
+            "timeout": 15,
+            "allow_redirects": False,
+        },
+    )]
+    assert result == {
+        "профиль_asf": "test_bot",
+        "подключено": True,
+        "состояние_фарма": "активен",
+        "игр_сейчас": 1,
+        "игр_в_очереди": 2,
+    }
+    assert secret not in repr(result)
+    assert "192.0.2.10" not in repr(result)
+    assert _STEAM_ID not in repr(result)
+
+
+def test_asf_farming_status_does_not_infer_farming_state_when_bot_is_offline(monkeypatch):
+    payload = {
+        "Success": True,
+        "Result": {
+            "test_bot": {
+                "IsConnectedAndLoggedOn": False,
+                "CardsFarmer": {"NowFarming": True, "Paused": False},
+            },
+        },
+    }
+    _install_get(monkeypatch, payload)
+
+    assert _farming_status()("test_bot") == {
+        "профиль_asf": "test_bot",
+        "подключено": False,
+        "состояние_фарма": "не подтверждено",
+        "игр_сейчас": None,
+        "игр_в_очереди": None,
+    }
+
+
+@pytest.mark.parametrize("payload", [
+    {"Success": "true", "Result": {"test_bot": {}}},
+    {"Success": True, "Result": {"test_bot": {"IsConnectedAndLoggedOn": True}}},
+    {"Success": True, "Result": {"test_bot": {
+        "IsConnectedAndLoggedOn": True,
+        "CardsFarmer": {"NowFarming": "true", "Paused": False},
+    }}},
+    {"Success": True, "Result": {
+        "test_bot": {
+            "IsConnectedAndLoggedOn": True,
+            "CardsFarmer": {
+                "NowFarming": True, "Paused": False,
+                "CurrentGamesFarming": [], "GamesToFarm": [],
+            },
+        },
+        "TEST_BOT": {
+            "IsConnectedAndLoggedOn": True,
+            "CardsFarmer": {
+                "NowFarming": True, "Paused": False,
+                "CurrentGamesFarming": [], "GamesToFarm": [],
+            },
+        },
+    }},
+])
+def test_asf_farming_status_rejects_malformed_bot_state(monkeypatch, payload):
+    _install_get(monkeypatch, payload)
+
+    with pytest.raises(ValueError):
+        _farming_status()("test_bot")

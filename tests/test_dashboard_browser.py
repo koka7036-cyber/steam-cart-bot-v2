@@ -917,6 +917,58 @@ def test_steam_inventory_page_has_explicit_read_only_inventory_action():
     assert "результат ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
+def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.route("**/api/steam/asf-farming-status", lambda route: (
+                requests.append(route.request.post_data_json)
+                or route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "профиль_asf": "DemoSecondary",
+                        "подключено": True,
+                        "состояние_фарма": "активен",
+                        "игр_сейчас": 1,
+                        "игр_в_очереди": 2,
+                    }, ensure_ascii=False),
+                )
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            assert requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            button = page.get_by_role("button", name="Проверить состояние фарма")
+            expect(button).to_be_enabled()
+            assert requests == []
+            button.click()
+            expect(page.locator("#состояние-фарма-asf")).to_contain_text(
+                "Фарм активен · игр сейчас: 1 · в очереди: 2"
+            )
+            expect(page.locator("#строки-профилей-steam tr:nth-child(2) td[data-label='Фарм и уровень']"))\
+                .to_have_text("Фарм активен · игр сейчас: 1 · в очереди: 2 · уровень не получен")
+            assert requests == [{"профиль": "demo-secondary"}]
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", "artifacts/dashboard-preview"))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-asf-farming-readonly.png"), full_page=True)
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.screenshot(path=str(screenshot_dir / "dashboard-asf-profile-farming-status.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

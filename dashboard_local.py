@@ -118,6 +118,19 @@ def создать_локальный_сервер(
             str(account["asf_bot"]), str(account["steam_id"]),
         )
 
+    def read_asf_farming_status(profile_name: str):
+        # Структурированное read-only GET выполняется только по явному запросу панели.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import get_farming_status_for_dashboard
+
+        return get_farming_status_for_dashboard(str(account["asf_bot"]))
+
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(
             trading_db, лимит=100, площадка=None, состояние=None
@@ -237,6 +250,7 @@ def создать_локальный_сервер(
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
+        поставщик_сводки_фарма_asf=read_asf_farming_status,
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),

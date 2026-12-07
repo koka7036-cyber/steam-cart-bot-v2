@@ -1,5 +1,11 @@
 # Интеграция ArchiSteamFarm
 
+## 2026-12-08 — сводка фарма через read-only IPC
+
+Для выбранного профиля Dashboard использует официальный `GET /Api/Bot/{bot}` ASF 7; в исходнике ASF endpoint объявлен как `HttpGet`, а `BotGet` возвращает объект бота. Из `Bot.CardsFarmer` берутся только `NowFarming`, `Paused`, `CurrentGamesFarming` и `GamesToFarm`; в браузер передаются лишь состояние подключения/фарма и длины двух коллекций. `BotConfig`, SteamID, `PublicIP`, имена игр и остальные поля отбрасываются. Ссылки на закреплённый исходник ASF: [BotController.cs](https://github.com/JustArchiNET/ArchiSteamFarm/blob/869a8cd0883ac61ef54c4dcb2e05594891ca53de/ArchiSteamFarm/IPC/Controllers/Api/BotController.cs), [Bot.cs](https://github.com/JustArchiNET/ArchiSteamFarm/blob/869a8cd0883ac61ef54c4dcb2e05594891ca53de/ArchiSteamFarm/Steam/Bot.cs), [CardsFarmer.cs](https://github.com/JustArchiNET/ArchiSteamFarm/blob/869a8cd0883ac61ef54c4dcb2e05594891ca53de/ArchiSteamFarm/Steam/Cards/CardsFarmer.cs).
+
+Запрос в локальном режиме выполняется только по отдельному нажатию; в демонстрационном режиме показывается синтетический ответ. Тесты используют fake IPC и не запускают ASF. При malformed/изменившемся ответе клиент закрывается с общей ошибкой; автоматическое управление фармом не добавлено. Группы, роли и уровень этим endpoint не подтверждены. Откат — удалить `get_farming_status()`/provider и UI-кнопку со связанными проверками; производство не менялось.
+
 ## 2026-12-08 — строгая проверка ответа read-only IPC
 
 Клиент Dashboard теперь принимает `Success` только если ASF вернул JSON boolean. Ранее Python считал строки вроде `"false"` и число `1` успешным ответом, а отсутствие поля `Success` оставляло наружу содержимое `Result`. Некорректная форма ответа теперь даёт безопасное сообщение «ASF IPC вернул неожиданный формат ответа.» без вывода неподтверждённого результата. Это соответствует JSON-конверту ASF API: [Swagger ASF](https://asf.dov.moe/swagger/).
