@@ -293,7 +293,7 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
             orders_scroller.locator("[data-test-overflow]").evaluate("element => element.remove()")
             expect(orders_scroller).to_have_attribute("data-scroll-position", "none")
 
-            page.set_viewport_size({"width": 1050, "height": 844})
+            page.set_viewport_size({"width": 1100, "height": 844})
             page.get_by_role("link", name="Каталог", exact=True).click()
             catalog_scroller = page.locator(
                 "[data-page='раздел-каталог'] .таблица-прокрутка"
