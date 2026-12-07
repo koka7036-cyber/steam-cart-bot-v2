@@ -20,6 +20,15 @@ from services.steam_session_registry import SteamSessionRegistry
 from services.trading_core import Заказ, Резерв
 
 
+def _finite_number(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class SteamAccountReservationRoute:
     """Результат выбора профиля с уже зафиксированным точным резервом."""
@@ -28,14 +37,23 @@ class SteamAccountReservationRoute:
     reservation: Резерв
 
 
+@dataclass(frozen=True, slots=True)
+class SteamAccountRoutePreview:
+    """Рекомендация по профилю и единицам; сама по себе ничего не резервирует."""
+
+    steamid64: str
+    unit_ids: tuple[str, ...]
+    required_units: int
+
+
 class SteamAccountReservationRouter:
-    """Reserve exact card units from the first eligible account in explicit order.
+    """Preview and reserve exact card units from the first eligible account.
 
     Product identity must be supplied as an exact ``unit_id -> product_id``
     mapping. This class never infers products from Steam display names, never
     writes an inventory cache, and never performs a Steam/ASF network action.
-    A fresh account session is checked before candidate selection and again by
-    the reservation adapter immediately before the atomic core reservation.
+    A registered session is required for an advisory preview. The reservation
+    adapter revalidates the live session immediately before atomic reservation.
     """
 
     def __init__(
@@ -50,12 +68,7 @@ class SteamAccountReservationRouter:
             raise ValueError("Для маршрутизации Steam нужен адаптер точного резерва")
         if not isinstance(session_registry, SteamSessionRegistry):
             raise ValueError("Для маршрутизации Steam нужен реестр проверенных сессий")
-        if (
-            isinstance(max_snapshot_age_seconds, bool)
-            or not isinstance(max_snapshot_age_seconds, (int, float))
-            or not math.isfinite(max_snapshot_age_seconds)
-            or max_snapshot_age_seconds <= 0
-        ):
+        if not _finite_number(max_snapshot_age_seconds) or max_snapshot_age_seconds <= 0:
             raise ValueError("Максимальный возраст Steam-снимка задан некорректно")
         if not callable(clock):
             raise ValueError("Для проверки свежести Steam-снимка нужны часы")
@@ -78,6 +91,34 @@ class SteamAccountReservationRouter:
         preference order. Once a candidate reaches the atomic core reservation,
         any conflict is returned to the caller; the router never silently moves
         an order to another Steam account after a failed reservation attempt.
+        """
+        preview = self.предпросмотреть_маршрут(
+            заказ,
+            порядок_аккаунтов,
+            остатки_по_аккаунтам,
+            продукт_по_unit_id,
+        )
+        selected_assets = tuple(unit_id.rsplit(":", 1)[1] for unit_id in preview.unit_ids)
+        reservation = self._reservation_adapter.зарезервировать_наборы_для_сессии(
+            заказ,
+            резерв_id,
+            self._session_registry,
+            preview.steamid64,
+            selected_assets,
+        )
+        return SteamAccountReservationRoute(preview.steamid64, reservation)
+
+    def предпросмотреть_маршрут(
+        self,
+        заказ: Заказ,
+        порядок_аккаунтов: Iterable[str],
+        остатки_по_аккаунтам: Mapping[str, Mapping[str, Any]],
+        продукт_по_unit_id: Mapping[str, str],
+    ) -> SteamAccountRoutePreview:
+        """Return the first eligible account and exact units without reserving them.
+
+        The result is advisory: another order can reserve those units before a
+        caller performs the separate atomic reservation.
         """
         if not isinstance(заказ, Заказ):
             raise ValueError("Для маршрутизации Steam нужен нормализованный заказ")
@@ -120,11 +161,7 @@ class SteamAccountReservationRouter:
                 raise ValueError("Карта товаров содержит неканонический Steam unit ID")
 
         now = self._clock()
-        if (
-            isinstance(now, bool)
-            or not isinstance(now, (int, float))
-            or not math.isfinite(now)
-        ):
+        if not _finite_number(now):
             raise ValueError("Текущее время для проверки Steam-снимка задано некорректно")
         required_count = заказ.количество * КАРТ_НА_НАБОРЕ
 
@@ -136,39 +173,33 @@ class SteamAccountReservationRouter:
                 raise ValueError("Владелец Steam-снимка не совпадает с владельцем кэша")
             updated_at = cache.get("updated_at")
             if (
-                isinstance(updated_at, bool)
-                or not isinstance(updated_at, (int, float))
-                or not math.isfinite(updated_at)
+                not _finite_number(updated_at)
                 or updated_at > now
                 or now - updated_at > self._max_snapshot_age_seconds
             ):
                 continue
 
             try:
-                session = self._session_registry.get(account)
+                session_registered = self._session_registry.содержит_зарегистрированную_сессию(account)
             except (TypeError, ValueError):
-                session = None
-            if session is None or session.steamid64 != account:
+                session_registered = False
+            if not session_registered:
                 continue
 
             available_units = self._available_units(cache, account)
-            matching_assets = tuple(
-                unit_id.rsplit(":", 1)[1]
+            matching_units = tuple(
+                unit_id
                 for unit_id in available_units
                 if продукт_по_unit_id.get(unit_id) == заказ.товар_id
             )
-            if len(matching_assets) < required_count:
+            if len(matching_units) < required_count:
                 continue
 
-            selected_assets = matching_assets[:required_count]
-            reservation = self._reservation_adapter.зарезервировать_наборы_для_сессии(
-                заказ,
-                резерв_id,
-                self._session_registry,
+            return SteamAccountRoutePreview(
                 account,
-                selected_assets,
+                matching_units[:required_count],
+                required_count,
             )
-            return SteamAccountReservationRoute(account, reservation)
 
         raise НедостаточноЕдиниц(
             "Нет свежего подтверждённого Steam-аккаунта с полным набором товара"
