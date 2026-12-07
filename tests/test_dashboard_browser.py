@@ -2207,10 +2207,20 @@ def test_dashboard_fits_minimum_native_window_width(tmp_path):
                 screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
                 screenshot_dir.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=screenshot_dir / "dashboard-minimum-window.png", full_page=True)
-                for width in (960, 1150, 1280, 1350, 1366, 1440):
+                for width in (960, 1150, 1280, 1350, 1366, 1440, 1536, 1600):
                     page.set_viewport_size({"width": width, "height": 640})
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
                         f"Панель выходит за ширину окна {width}px"
+                    )
+                    toolbar_geometry = page.locator(".кнопки-панели").evaluate(
+                        "element => ({right: element.getBoundingClientRect().right, "
+                        "scrollWidth: element.scrollWidth, clientWidth: element.clientWidth})"
+                    )
+                    assert toolbar_geometry["right"] <= width + 1, (
+                        f"Кнопки панели выходят за правый край окна {width}px: {toolbar_geometry}"
+                    )
+                    assert toolbar_geometry["scrollWidth"] <= toolbar_geometry["clientWidth"] + 1, (
+                        f"Кнопки панели обрезаются в окне {width}px: {toolbar_geometry}"
                     )
                     minimum_service_width = page.locator(".обзор-сервис").evaluate_all(
                         "tiles => Math.min(...tiles.map(tile => tile.getBoundingClientRect().width))"
@@ -2219,6 +2229,11 @@ def test_dashboard_fits_minimum_native_window_width(tmp_path):
                         f"Карточки состояния сервисов слишком узкие при ширине {width}px: "
                         f"{minimum_service_width:.0f}px"
                     )
+                page.set_viewport_size({"width": 1536, "height": 864})
+                page.screenshot(
+                    path=str(screenshot_dir / "dashboard-native-window-1536.png"),
+                    full_page=True,
+                )
             finally:
                 browser.close()
     finally:
