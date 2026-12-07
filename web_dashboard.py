@@ -511,6 +511,10 @@ _HTML = """<!doctype html>
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
     .обзор-заказы table { min-width:520px; }
+    .обзор-таблица-подробности { margin-top:10px; }
+    .обзор-таблица-подробности summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.82rem; }
+    .обзор-таблица-подробности summary:focus-visible { outline:2px solid var(--акцент); outline-offset:3px; border-radius:3px; }
+    .обзор-таблица-подробности .таблица-прокрутка { margin-top:9px; }
     @media (min-width:1151px) and (max-width:1200px) {
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
     }
@@ -1981,7 +1985,12 @@ function renderOverviewTrend(finance, period) {
   }
   table.append(head, body);
   scroller.append(table);
-  overviewTrend.append(scroller);
+  const dailyDetails = document.createElement('details');
+  dailyDetails.className = 'обзор-таблица-подробности';
+  const dailySummary = document.createElement('summary');
+  dailySummary.textContent = 'Подробности по дням';
+  dailyDetails.append(dailySummary, scroller);
+  overviewTrend.append(dailyDetails);
 }
 async function loadHomeOverview(token, snapshot) {
   renderAutomationQueue(snapshot);

@@ -1446,7 +1446,13 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.locator("#обзор-динамика .столбец-выручки").count() == 3
             assert page.locator("#обзор-динамика .столбец-прибыли").count() == 3
             assert page.locator("#обзор-динамика .отрицательная-прибыль").count() == 1
+            daily_details = page.locator("#обзор-динамика details")
+            expect(daily_details).to_have_count(1)
+            expect(daily_details).not_to_have_attribute("open", "")
+            expect(daily_details.locator("summary")).to_have_text("Подробности по дням")
             assert page.locator("#обзор-динамика tbody tr").count() == 3
+            daily_details.locator("summary").click()
+            expect(daily_details).to_have_attribute("open", "")
             assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
             expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
             card_widths = page.evaluate("""() => ({
