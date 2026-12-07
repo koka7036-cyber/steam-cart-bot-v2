@@ -1,3 +1,12 @@
+## Черновик ответа покупателю в Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_demo.py::test_demo_faq_preview_returns_catalog_answer_and_never_claims_to_send_it tests/test_dashboard_demo.py::test_demo_faq_preview_routes_stock_question_to_operator_without_claiming_availability tests/test_dashboard_demo.py::test_demo_faq_preview_requires_auth_and_rejects_unknown_product tests/test_dashboard_demo.py::test_demo_faq_preview_rejects_extra_fields_and_query_without_echoing_data tests/test_dashboard_browser.py::test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_reads_catalog_and_finance_without_starting_bot
+```
+
+Профили дали **5 passed** и **1 passed**; расширенный Dashboard/FAQ профиль — **187 passed**; полная Python 3.12 регрессия — **2922 passed, 12 skipped**. Проверены точный факт о цене, запрос о наличии без раскрытия локального количества, передача неизвестного вопроса оператору, bearer auth, отказ от неизвестного товара, лишних полей и query string. Chromium подтвердил, что UI показывает текст через безопасный DOM, использует только POST preview и не вызывает endpoint сообщений. Local read-only тест сверяет SHA-256 каталога до и после. Внешняя AI-модель и площадки не подключаются.
+
 ## Read-only автоматизация Dashboard — 2026-12-07
 
 - `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **28 passed**.
