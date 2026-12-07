@@ -69,7 +69,7 @@ def load_supplier_candidates(path: str | Path) -> tuple[dict[str, Any], ...]:
 
 def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> str:
     if not raw:
-        return "📦 <b>Сравнение поставщиков</b>\nНет явно сохранённых кандидатов.\nℹ️ Read-only: закупка и импорт не выполнялись."
+        return "📦 <b>Сравнение поставщиков</b>\nНет явно сохранённых кандидатов.\nℹ️ Только для просмотра: закупка и импорт не выполнялись."
     if len(raw) > _SUPPLIER_CANDIDATES_MAX_COUNT:
         raise ValueError("supplier candidate count exceeds the supported limit")
     try:
@@ -155,7 +155,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
         lines.append("Нет доступных кандидатов с подтверждённым остатком на нужное количество.")
     for evaluation in evaluations:
         candidate = evaluation.кандидат
-        mark = "рекомендация DRY RUN" if evaluation in recommendations else "доминируется"
+        mark = "пробный расчёт" if evaluation in recommendations else "доминируется"
         price_text = f"цена {evaluation.применённая_цена} {html.escape(redact_text(candidate.валюта))}"
         if candidate.валюта != sale_currency:
             price_text += (
@@ -175,7 +175,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             "остаток не подтверждён; в рекомендации не участвует."
         )
     lines.append(
-        "ℹ️ Только чтение · DRY RUN: курсы заданы вручную; выбор оставлен оператору, "
+        "ℹ️ Только для просмотра · пробный расчёт: курсы заданы вручную; выбор оставлен оператору, "
         "закупка, оплата и передача на склад не выполнялись."
     )
     result = "\n".join(lines)
@@ -191,7 +191,7 @@ def build_supplier_catalog_preview(name: str, items: tuple[object, ...] | list[o
     supplier_name = _preview_field(name, 128)
     if not supplier_name:
         raise ValueError("supplier name must not be empty")
-    lines = [f"📦 <b>{html.escape(supplier_name)}</b> — read-only каталог"]
+    lines = [f"📦 <b>{html.escape(supplier_name)}</b> — каталог только для просмотра"]
     footer = "ℹ️ Данные не импортированы; закупка не выполнялась."
     values = tuple(items)
     message_truncated = False

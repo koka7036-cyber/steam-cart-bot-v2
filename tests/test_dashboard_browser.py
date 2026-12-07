@@ -85,6 +85,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             page.get_by_role("link", name="Заказы", exact=True).click()
+            expect(page.locator("[data-page='раздел-заказы'] > .card > p").first).to_contain_text(
+                "ссылка на сделку"
+            )
             page.locator("#строки-заказов tr").first.wait_for()
             expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
@@ -760,18 +763,34 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(automation.locator("#статус-автовыдачи")).to_have_text("Выключена")
             expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text("Выключено")
             expect(automation.locator("#статус-предпросмотра-цен")).to_have_text(
-                "Ручной расчёт · DRY RUN"
+                "Ручной пробный расчёт"
+            )
+            expect(automation.locator(".автоматизация-карточка").nth(1).locator("span")).to_have_text(
+                "Расчёт ценообразования"
             )
             expect(automation.locator("#статус-автосоздания-лотов")).to_have_text(
-                "Не подключено к Dashboard"
+                "Не подключено к панели"
             )
             expect(automation.locator("#статус-планировщика")).to_have_text("Не подтверждено")
+            expect(automation.locator(".автоматизация-карточка").nth(4).locator("small")).to_have_text(
+                "Панель только для чтения не показывает состояние планировщика."
+            )
             expect(automation.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
             )
             expect(automation.get_by_role("button")).to_have_count(0)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
+
+            page.get_by_role("link", name="Цены", exact=True).click()
+            pricing = page.locator("[data-page='раздел-цены']")
+            expect(pricing.locator("h2")).to_have_text("Сценарный расчёт цены без изменений")
+            expect(pricing.locator("thead th").nth(6)).to_have_text("Цена в сценарии")
+
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            expect(page.locator("[data-page='раздел-поставщики'] .card > p").first).to_have_text(
+                "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
+            )
 
             page.get_by_role("button", name="Светлая тема").click()
             assert page.locator("html").get_attribute("data-theme") == "light"
@@ -917,6 +936,101 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
                 "это не ноль"
             )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#метка-синтетических-данных")).to_be_visible()
+            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
+            expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
+
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                layout = page.evaluate("""() => {
+                  const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
+                  const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
+                  const main = document.querySelector('.рабочая-область').getBoundingClientRect();
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    orders: {left: orders.left, top: orders.top, right: orders.right,
+                             bottom: orders.bottom, width: orders.width},
+                    trend: {left: trend.left, top: trend.top, right: trend.right,
+                            bottom: trend.bottom, width: trend.width},
+                    mainWidth: main.width,
+                  };
+                }""")
+                assert layout["overflow"] is False
+                assert abs(layout["orders"]["top"] - layout["trend"]["top"]) < 12
+                assert layout["orders"]["right"] < layout["trend"]["left"]
+                assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
+                assert layout["trend"]["width"] >= layout["mainWidth"] * 0.38
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(
+                    path=str(screenshot_dir / f"overview-redesign-dark-{width}.png"),
+                    full_page=True,
+                )
+
+            page.locator("#переключить-тему").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                layout = page.evaluate("""() => {
+                  const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
+                  const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    ordersTop: orders.top,
+                    ordersRight: orders.right,
+                    trendLeft: trend.left,
+                    trendTop: trend.top,
+                    ordersWidth: orders.width,
+                    trendWidth: trend.width,
+                    mainWidth: document.querySelector('.рабочая-область').getBoundingClientRect().width,
+                  };
+                }""")
+                assert layout["overflow"] is False
+                assert abs(layout["ordersTop"] - layout["trendTop"]) < 12
+                assert layout["ordersRight"] < layout["trendLeft"]
+                assert layout["ordersWidth"] >= layout["mainWidth"] * 0.38
+                assert layout["trendWidth"] >= layout["mainWidth"] * 0.38
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(
+                    path=str(screenshot_dir / f"overview-redesign-light-{width}.png"),
+                    full_page=True,
+                )
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.evaluate("window.scrollTo(0, 0)")
+            mobile_layout = page.evaluate("""() => {
+              const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
+              const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
+              return {
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+                stacked: trend.top >= orders.bottom - 1,
+              };
+            }""")
+            assert mobile_layout == {"overflow": False, "stacked": True}
+            page.screenshot(path=str(screenshot_dir / "overview-redesign-mobile.png"), full_page=True)
+            assert browser_errors == []
             browser.close()
     finally:
         server.shutdown()
@@ -1300,7 +1414,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
                 "прибыль 10"
             )
             expect(page.locator("#сравнение-поставщиков")).to_contain_text(
-                "Только чтение · DRY RUN"
+                "Только для просмотра · пробный расчёт"
             )
             expect(page.locator("#сравнение-поставщиков")).to_contain_text(
                 "закупка, оплата и передача на склад не выполнялись"

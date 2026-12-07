@@ -183,7 +183,7 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "Установленные модули" in page
     assert "установленные_модули" in script
     assert "код не запускается" in script
-    assert "Сравнение цен и наличия в режиме DRY RUN" in page
+    assert "Пробное сравнение цен и наличия" in page
     assert "fetch('/api/suppliers/compare'" in script
     assert "comparison.textContent = data.текст" in script
     assert "fetch(`/api/inventory?${params}`" in script
@@ -250,7 +250,7 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "fetch(`/api/market?${params}`" in script
     assert "Только сохранённые локальные снимки" in page
     assert "item.textContent = `${plugin.название}" in script
-    assert "Предпросмотр цены — DRY RUN" in page
+    assert "Сценарный расчёт цены без изменений" in page
     assert 'id="рассчитать-цену"' in page
     assert 'id="предел-изменения"' in page
     assert "fetch(`/api/pricing-preview?${params}`" in script
@@ -1513,7 +1513,7 @@ def test_dashboard_settings_navigation_is_russian_and_exposes_only_safe_mode(web
     assert 'href="#раздел-аналитика"' in page
     assert 'href="#раздел-настройки"' in page
     assert 'id="настройки-режима"' in page
-    assert "Изменение настроек и конфигурации магазина из Dashboard отключено" in page
+    assert "Изменение настроек и конфигурации магазина из панели выключено" in page
     assert "C:\\CardBot" not in page
 
 
