@@ -1,5 +1,11 @@
 # Интеграция ArchiSteamFarm
 
+## 2026-12-08 — загрузка профилей со страницы инвентаря
+
+На странице «Инвентарь Steam» список профилей теперь можно прочитать кнопкой «Загрузить локальные профили», не переходя на страницу «Профили Steam». Используется тот же авторизованный `GET /api/steam/accounts`; запрос выполняется только по нажатию и не обращается к ASF. Ответ обновляет общий список профилей и селектор. Статус, сверка SteamID64, фарм и снимок инвентаря остаются отдельными явными запросами. Демонстрационные аккаунты синтетические. Браузерный тест проверяет, что после нажатия уходит только запрос списка профилей и ни одна конечная точка ASF не вызывается.
+
+Риск: загрузка профилей очищает ранее показанные результаты ручной диагностики, как и существующая кнопка на странице профилей. Откат — убрать кнопку и её обработчик, вернуть ссылку-пояснение на страницу «Профили Steam».
+
 ## 2026-12-08 — сводка фарма через read-only IPC
 
 Для выбранного профиля Dashboard использует официальный `GET /Api/Bot/{bot}` ASF 7; в исходнике ASF endpoint объявлен как `HttpGet`, а `BotGet` возвращает объект бота. Из `Bot.CardsFarmer` берутся только `NowFarming`, `Paused`, `CurrentGamesFarming` и `GamesToFarm`; в браузер передаются лишь состояние подключения/фарма и длины двух коллекций. `BotConfig`, SteamID, `PublicIP`, имена игр и остальные поля отбрасываются. Ссылки на закреплённый исходник ASF: [BotController.cs](https://github.com/JustArchiNET/ArchiSteamFarm/blob/869a8cd0883ac61ef54c4dcb2e05594891ca53de/ArchiSteamFarm/IPC/Controllers/Api/BotController.cs), [Bot.cs](https://github.com/JustArchiNET/ArchiSteamFarm/blob/869a8cd0883ac61ef54c4dcb2e05594891ca53de/ArchiSteamFarm/Steam/Bot.cs), [CardsFarmer.cs](https://github.com/JustArchiNET/ArchiSteamFarm/blob/869a8cd0883ac61ef54c4dcb2e05594891ca53de/ArchiSteamFarm/Steam/Cards/CardsFarmer.cs).
