@@ -1,3 +1,15 @@
+## Закрепление даты дневной финансовой динамики Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Целевой тест сначала обнаружил отсутствие sticky-позиции даты, затем выявил полупрозрачную шапку и частично видимый заголовок соседнего столбца. После правок целевая проверка прошла (**1 passed**), полный браузерный профиль — **39 passed за 47,14 с**, полный набор Python — **2936 passed, 12 skipped за 219,27 с**; `git diff --check` прошёл. Проверяются синтетические данные, 390 px, прокрутка до конца, геометрия даты и прибыли, перекрытие заголовков, обе темы и отсутствие переполнения всей страницы. Осмотренные снимки: `dashboard-financial-date-sticky-mobile-dark.png`, `dashboard-financial-date-sticky-mobile-light.png` в `artifacts/dashboard-preview/`. Источники данных и внешние интеграции не задействованы.
+
 ## Индикатор прокрутки таблиц Dashboard — 2026-12-07
 
 ```powershell

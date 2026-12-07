@@ -251,6 +251,15 @@ _HTML = """<!doctype html>
     .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="end"] { box-shadow: inset 15px 0 11px -13px var(--акцент); }
+    .таблица-прокрутка--динамика table { min-width: 420px; border-collapse: separate; border-spacing: 0; }
+    .таблица-прокрутка--динамика th:first-child,
+    .таблица-прокрутка--динамика td:first-child {
+      position: sticky; left: 0; z-index: 1; box-shadow: 1px 0 0 var(--граница);
+    }
+    .таблица-прокрутка--динамика th:first-child {
+      z-index: 2; background-color: color-mix(in srgb, var(--фон-карточки) 95%, var(--акцент) 5%);
+    }
+    .таблица-прокрутка--динамика td:first-child { background-color: var(--фон-карточки); }
     .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
     .финансовая-диаграмма svg { display: block; width: 100%; min-width: 680px; height: auto; }
     .финансовая-диаграмма text { fill: var(--цвет-текста-графика); font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
@@ -1940,7 +1949,7 @@ function renderOverviewTrend(finance, period) {
   overviewTrend.append(chartWrapper);
 
   const scroller = document.createElement('div');
-  scroller.className = 'таблица-прокрутка';
+  scroller.className = 'таблица-прокрутка таблица-прокрутка--динамика';
   const table = document.createElement('table');
   const head = document.createElement('thead');
   const headerRow = document.createElement('tr');
