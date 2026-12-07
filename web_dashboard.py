@@ -730,6 +730,8 @@ _HTML = """<!doctype html>
       <p id="склад-ядра">Локальный склад торгового ядра: не подтверждён.</p>
       <p>Доступные полные Steam-сеты: <strong id="доступные-сеты">не подтверждено</strong></p>
       <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
+      <p id="статус-последней-копии">Последняя найденная резервная копия: не подтверждена.</p>
+      <p id="статус-восстановления-обновлений">Восстановление обновления: не подтверждено.</p>
       <ul id="компоненты"></ul>
       <p id="обновлено"></p>
     </div>
@@ -2708,6 +2710,14 @@ form.addEventListener('submit', async (event) => {
       typeof component.имя === 'string' &&
       (component.имя === prefix || component.имя.startsWith(`${prefix} `))
     );
+    const backupStatus = componentByPrefix('Резервная копия');
+    document.querySelector('#статус-последней-копии').textContent = backupStatus
+      ? `Последняя найденная резервная копия: ${backupStatus.состояние}. ${backupStatus.подробности || ''}`
+      : 'Последняя найденная резервная копия: не подтверждена.';
+    const updateRecoveryStatus = componentByPrefix('Восстановление обновления');
+    document.querySelector('#статус-восстановления-обновлений').textContent = updateRecoveryStatus
+      ? `Восстановление обновления: ${updateRecoveryStatus.состояние}. ${updateRecoveryStatus.подробности || ''}`
+      : 'Восстановление обновления: не подтверждено.';
     const playerokQueue = data.сводка_очереди;
     renderPlatformStatus(
       'funpay',

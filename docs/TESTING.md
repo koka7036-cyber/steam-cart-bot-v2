@@ -1,3 +1,12 @@
+## Центр состояния: резервные копии и восстановление обновления — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_local_system_status.py tests/test_dashboard_browser.py::test_demo_dashboard_renders_and_adapts_to_mobile tests/test_dashboard_demo.py
+py -3.12 -m pytest -q
+```
+
+Профиль — **24 passed**; полная регрессия — **2923 passed, 12 skipped**. Проверяются синтетические статусы демо, отображение компонентов в UI, local marker из `CARDBOT_UPDATE_RECOVERY_MARKER`, отсутствие marker path/content в `/api/status` и неизменность файла после чтения. Helper использует только `lstat`; backup архивы не открываются, update availability не проверяется. Бот, ASF, updater, внешние сервисы и торговые операции не запускаются.
+
 ## Черновик ответа покупателю в Dashboard — 2026-12-07
 
 ```powershell

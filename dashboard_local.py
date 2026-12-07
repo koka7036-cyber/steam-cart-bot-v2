@@ -130,9 +130,9 @@ def создать_локальный_сервер(
         )
 
     def snapshot():
-        backup_component, _ = компоненты_локальной_инфраструктуры(
+        backup_component, update_component = компоненты_локальной_инфраструктуры(
             backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
-            update_recovery_marker=None,
+            update_recovery_marker=os.getenv("CARDBOT_UPDATE_RECOVERY_MARKER"),
         )
         try:
             warehouse = прочитать_сводку_склада(trading_db)
@@ -189,6 +189,7 @@ def создать_локальный_сервер(
                 ),
             ),
             backup_component,
+            update_component,
         ]
         queue_summary = СводкаОчереди(**queue_counts) if queue_counts is not None else None
         return собрать_снимок(
