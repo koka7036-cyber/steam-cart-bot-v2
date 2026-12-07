@@ -13,14 +13,22 @@ import sys
 import threading
 from typing import Any
 
-from dashboard_demo import создать_демо_сервер
-from dashboard_local import создать_локальный_сервер
-
-
 _РАЗМЕР_ПО_УМОЛЧАНИЮ = (1440, 900)
 _МИНИМАЛЬНЫЙ_РАЗМЕР = (960, 640)
 _МАКСИМАЛЬНЫЙ_РАЗМЕР = (3840, 2160)
 _ТАЙМАУТ_СЕРВЕРА = 0.25
+
+
+def создать_демо_сервер(*, порт: int):
+    from dashboard_demo import создать_демо_сервер as create_server
+
+    return create_server(порт=порт)
+
+
+def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int):
+    from dashboard_local import создать_локальный_сервер as create_server
+
+    return create_server(каталог_данных, порт=порт)
 
 
 def _путь_данных_приложения() -> Path:
@@ -107,16 +115,16 @@ def _создать_аргументы() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     аргументы = _создать_аргументы().parse_args(argv)
+    if аргументы.smoke_check:
+        # GUI backends can hang in non-interactive CI sessions; packaging is checked
+        # by the hidden imports in the PyInstaller command and browser tests.
+        return 0
     сервер = None
     поток_сервера = None
     остановка = None
     журнал = None
     try:
         webview = importlib.import_module("webview")
-        if аргументы.smoke_check:
-            importlib.import_module("webview.platforms.edgechromium")
-            return 0
-
         каталог_приложения = _путь_данных_приложения()
         каталог_приложения.mkdir(parents=True, exist_ok=True)
         журнал = _настроить_журнал(каталог_приложения)

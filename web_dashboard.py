@@ -101,6 +101,8 @@ def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, An
             "steam_id": account.get("steam_id"),
             "asf_bot": account.get("asf_bot"),
         }
+        if "asf_ipc_scope" in account:
+            values["asf_ipc_scope"] = account["asf_ipc_scope"]
         for field_name, value in values.items():
             if (
                 not isinstance(value, str)
@@ -110,6 +112,10 @@ def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, An
             ):
                 raise ValueError(f"Источник профилей вернул некорректное поле {field_name}")
             values[field_name] = value.strip()
+        if "asf_ipc_scope" in values and values["asf_ipc_scope"] not in {
+            "shared", "per-profile", "not-configured", "demo",
+        }:
+            raise ValueError("Источник профилей вернул неподтверждённый тип ASF IPC")
         result.append(values)
 
     return {
@@ -390,6 +396,21 @@ _HTML = """<!doctype html>
     .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; }
     .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.25rem,2vw,1.8rem); line-height:1.2; }
     .обзор-метрика small { color:var(--текст-вторичный); font-size:.76rem; }
+    .автоматизация-вступление { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 14px; margin:0 0 14px; }
+    .автоматизация-вступление p { margin:0; }
+    .автоматизация-вступление p:last-child { grid-column:2; color:var(--текст-вторичный); font-size:.82rem; }
+    .автоматизация-метка { grid-row:1 / span 2; padding:7px 10px; border:1px solid color-mix(in srgb,var(--акцент) 45%,var(--граница)); border-radius:999px; background:color-mix(in srgb,var(--акцент) 12%,var(--фон-поля)); color:var(--акцент); font-size:.76rem; font-weight:700; white-space:nowrap; }
+    .автоматизация-сетка { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:stretch; }
+    .автоматизация-карточка { display:flex; flex-direction:column; gap:9px; min-width:0; margin:0; padding:17px 18px; }
+    .автоматизация-карточка > span { color:var(--текст-вторичный); font-size:.82rem; }
+    .автоматизация-карточка > strong { width:fit-content; max-width:100%; padding:5px 9px; border:1px solid var(--граница); border-radius:999px; overflow-wrap:anywhere; font-size:.86rem; line-height:1.35; }
+    .автоматизация-карточка > strong[data-state="off"] { border-color:color-mix(in srgb,var(--цвет-статус-успех) 45%,var(--граница)); color:var(--цвет-статус-успех); }
+    .автоматизация-карточка > strong[data-state="info"] { border-color:color-mix(in srgb,var(--акцент) 45%,var(--граница)); color:var(--акцент); }
+    .автоматизация-карточка > strong[data-state="unknown"] { color:var(--текст-вторичный); }
+    .автоматизация-карточка > small,.автоматизация-очередь small { color:var(--текст-вторичный); line-height:1.5; }
+    .автоматизация-очередь { margin:12px 0 0; }
+    .автоматизация-очередь h3 { margin:0 0 7px; }
+    .автоматизация-очередь p { margin:0 0 7px; }
     .обзор-график { max-width:100%; overflow:hidden; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); }
     .обзор-график svg { display:block; width:100%; height:auto; }
     .обзор-график text { fill:var(--цвет-текста-графика); font:12px "Segoe UI", Inter, system-ui, sans-serif; }
@@ -427,6 +448,58 @@ _HTML = """<!doctype html>
     h1,h2,h3 { color:inherit; }
     th { background:color-mix(in srgb,var(--фон-карточки) 75%,var(--акцент) 5%); color:inherit; }
     .финансовая-диаграмма { background:var(--фон-карточки); }
+    .метка-синтетических-данных {
+      display:flex; align-items:center; gap:12px; margin:0 0 16px; padding:12px 15px;
+      border:1px solid color-mix(in srgb,var(--акцент) 38%,var(--граница));
+      border-left:3px solid var(--акцент); border-radius:11px;
+      background:linear-gradient(100deg,color-mix(in srgb,var(--акцент) 13%,var(--фон-карточки)),var(--фон-карточки) 68%);
+      color:var(--текст-основной);
+    }
+    .метка-синтетических-данных .значок-демо { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border-radius:10px; background:var(--акцент); color:#17191c; font-weight:800; }
+    .метка-синтетических-данных strong,.метка-синтетических-данных span { display:block; }
+    .метка-синтетических-данных span { margin-top:2px; color:var(--текст-вторичный); font-size:.84rem; }
+    .метка-синтетических-данных[hidden] { display:none; }
+    .профили-заголовок { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:18px; }
+    .профили-заголовок h3 { margin:0 0 6px; font-size:1.04rem; }
+    .профили-заголовок p { margin:0; max-width:760px; }
+    .профили-заголовок .кнопка-загрузки { flex:0 0 auto; }
+    .профили-метрики { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0 20px; }
+    .профили-метрика { min-width:0; padding:14px 16px; border:1px solid var(--граница); border-radius:12px; background:linear-gradient(145deg,color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки)),var(--фон-карточки) 70%); }
+    .профили-метрика span,.профили-метрика small { display:block; color:var(--текст-вторичный); font-size:.8rem; }
+    .профили-метрика strong { display:block; margin:6px 0 3px; font-size:1.16rem; }
+    .профили-панели { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+    .профили-фильтры { display:grid; grid-template-columns:minmax(220px,1fr) minmax(180px,.45fr); align-items:end; gap:12px; margin:14px 0; }
+    .профили-фильтры label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    .профили-фильтры input,.профили-фильтры select { display:block; width:100%; margin-top:6px; }
+    .профили-таблица table { min-width:1240px; }
+    .профили-таблица th { position:sticky; top:0; z-index:1; }
+    .профили-таблица td:first-child { font-weight:650; }
+    .профили-ячейка { display:flex; align-items:center; gap:10px; min-width:175px; white-space:normal; }
+    .инициал-профиля { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border:1px solid color-mix(in srgb,var(--акцент) 40%,var(--граница)); border-radius:10px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:800; }
+    .текст-профиля strong,.текст-профиля small { display:block; }
+    .текст-профиля small,.профили-таблица td small { margin-top:3px; color:var(--текст-вторичный); font-size:.75rem; font-weight:400; }
+    .профили-таблица td { vertical-align:middle; }
+    .статус-профиля { display:inline-flex; align-items:center; gap:7px; color:var(--текст-вторичный); }
+    .статус-профиля::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--текст-вторичный); }
+    .статус-профиля[data-state="confirmed"] { color:var(--цвет-статус-успех); }
+    .статус-профиля[data-state="confirmed"]::before { background:var(--цвет-статус-успех); }
+    .статус-профиля[data-state="mismatch"],.статус-профиля[data-state="offline"] { color:var(--цвет-статус-предупреждение); }
+    .статус-профиля[data-state="mismatch"]::before,.статус-профиля[data-state="offline"]::before { background:var(--цвет-статус-предупреждение); }
+    .профили-действия { display:grid; grid-template-columns:minmax(220px,.55fr) minmax(0,1fr); gap:16px; align-items:end; }
+    .профили-действия label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    .профили-действия select { display:block; width:100%; margin-top:6px; }
+    .профили-кнопки { display:flex; flex-wrap:wrap; gap:8px; }
+    .профили-кнопки button { margin:0; }
+    .профили-диагностика { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
+    .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
+    .профили-инвентарь { margin-top:14px; }
+    .профили-инвентарь h3 { margin:0 0 10px; }
+    @media (max-width: 760px) {
+      .профили-заголовок { flex-direction:column; }
+      .профили-метрики { grid-template-columns:1fr; }
+      .профили-фильтры,.профили-действия,.профили-диагностика { grid-template-columns:1fr; }
+      .профили-заголовок .кнопка-загрузки { width:100%; }
+    }
     body[data-sidebar="collapsed"] { grid-template-columns:76px minmax(0,1fr); }
     body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] { width:76px; padding-inline:8px; }
     body[data-sidebar="collapsed"] nav .бренд-текст,
@@ -446,6 +519,7 @@ _HTML = """<!doctype html>
     }
     @media (max-width: 1150px) {
       .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .автоматизация-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заказы { grid-column:auto; }
     }
@@ -494,6 +568,10 @@ _HTML = """<!doctype html>
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заказы { grid-column:auto; }
       .обзор-сервисы { grid-template-columns:minmax(0,1fr); }
+      .автоматизация-вступление { grid-template-columns:minmax(0,1fr); align-items:start; }
+      .автоматизация-вступление p:last-child { grid-column:auto; }
+      .автоматизация-метка { grid-row:auto; width:fit-content; }
+      .автоматизация-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заголовок { align-items:flex-start; }
     }
   </style>
@@ -525,6 +603,12 @@ _HTML = """<!doctype html>
       <div class="группа-ссылки" id="содержимое-группы-steam-asf">
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
+      </div>
+    </section>
+    <section class="группа" data-nav-group="автоматизация" data-group-label="Автоматизация" aria-label="Автоматизация">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-автоматизация" aria-label="Свернуть группу Автоматизация"><span class="группа-заголовок">Автоматизация</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-автоматизация">
+      <a href="#раздел-автоматизация" aria-label="Автоматизация" title="Автоматизация"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Автоматизация</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="финансы-модули" data-group-label="Финансы и модули" aria-label="Финансы и модули">
@@ -572,15 +656,22 @@ _HTML = """<!doctype html>
         <label for="период-обзора">Период финансовых показателей</label>
         <select id="период-обзора">
           <option value="all">За всё время</option>
-          <option value="7d">Последние 7 дней</option>
+          <option value="7d" selected>Последние 7 дней</option>
           <option value="30d">Последние 30 дней</option>
           <option value="90d">Последние 90 дней</option>
         </select>
         <span id="обзор-период-статус" role="status" aria-live="polite">Период не выбран.</span>
       </div>
+      <div id="метка-синтетических-данных" class="метка-синтетических-данных" hidden>
+        <span class="значок-демо" aria-hidden="true">Д</span>
+        <div><strong>Демонстрационные показатели</strong><span>Числа синтетические; подключения к FunPay, Playerok, Steam и поставщикам выключены.</span></div>
+      </div>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
         <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
         <article class="обзор-метрика"><span>Чистая прибыль</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
+        <article class="обзор-метрика"><span>Заказы ядра · в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только SQLite-ядро</small></article>
+        <article class="обзор-метрика"><span>Заказы ядра · ручная проверка</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только SQLite-ядро</small></article>
+        <article class="обзор-метрика"><span>Заказы ядра · выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только SQLite-ядро</small></article>
         <article class="обзор-метрика"><span>Очередь Playerok · ручная проверка</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
         <article class="обзор-метрика"><span>Свободно на складе ядра</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
       </div>
@@ -596,7 +687,7 @@ _HTML = """<!doctype html>
         </section>
         <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
           <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
-          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Сводка заказов ядра не загружена.</p>
+          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Учитываются только заказы SQLite ядра; legacy-журналы площадок не входят.</p>
           <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
           <div class="таблица-прокрутка"><table>
             <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
@@ -655,32 +746,59 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-steam-аккаунты" hidden>
       <h2 id="раздел-steam-аккаунты">Профили Steam</h2>
-      <div class="card">
-        <p>Показаны только профили из локальной конфигурации. Steam и ASF не запускаются.</p>
-        <p id="связь-профилей-steam">Связь со Steam и ASF не проверена.</p>
-        <button id="загрузить-профили-steam" type="button">Загрузить профили</button>
-        <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
-        <p>Связь SteamID64 с ASF профилем не подтверждена. Снимок будет показан только здесь и не изменит общий склад.</p>
-        <label for="выбор-профиля-инвентаря-steam">Профиль для ручного просмотра</label>
-        <select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select>
-        <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
-        <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
-        <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить привязку SteamID64</button>
-        <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
-        <button id="снять-снимок-инвентаря-steam" type="button" disabled>Получить read-only снимок ASF Inventory</button>
-        <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
-        <div class="таблица-прокрутка">
-          <table>
-            <thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead>
-            <tbody id="строки-инвентаря-steam"></tbody>
-          </table>
+      <section class="card">
+        <div class="профили-заголовок">
+          <div><h3>Управление профилями</h3><p>Панель показывает локальную конфигурацию. Автоматический вход в Steam/ASF не выполняется; проверка и инвентарь доступны только по отдельному запросу.</p></div>
+          <button id="загрузить-профили-steam" class="кнопка-загрузки" type="button">Загрузить профили</button>
         </div>
-        <div class="таблица-прокрутка">
+        <p id="связь-профилей-steam" role="status">Связь со Steam и ASF не проверена.</p>
+        <div class="профили-метрики" aria-label="Сводка профилей Steam">
+          <div class="профили-метрика"><span>Профили в конфигурации</span><strong id="количество-профилей-steam">—</strong><small>Без изменения файлов</small></div>
+          <div class="профили-метрика"><span>Связь SteamID64 / ASF</span><strong id="состояние-привязки-профилей-steam">Не проверена</strong><small>Проверяется отдельно для выбранного профиля</small></div>
+          <div class="профили-метрика"><span>Инвентарь</span><strong id="состояние-инвентаря-профилей-steam">Не загружен</strong><small>Снимок не меняет общий склад</small></div>
+        </div>
+        <div class="профили-фильтры">
+          <label for="поиск-профилей-steam">Поиск профилей Steam<input id="поиск-профилей-steam" type="search" maxlength="128" placeholder="Имя, SteamID64 или профиль ASF"></label>
+          <label for="фильтр-статуса-профилей-steam">Состояние связи<select id="фильтр-статуса-профилей-steam">
+            <option value="all">Все профили</option><option value="unknown">Не проверено</option>
+            <option value="confirmed">Подтверждена</option><option value="mismatch">Не совпадает</option>
+            <option value="offline">ASF не подключён</option><option value="demo">Демо-проверка</option>
+          </select></label>
+        </div>
+        <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
+        <div class="таблица-прокрутка профили-таблица">
           <table>
-            <thead><tr><th>Название</th><th>SteamID64</th><th>Профиль ASF</th><th>Состояние проверки</th></tr></thead>
+            <thead><tr><th>Профиль и ASF</th><th>SteamID64 из конфигурации</th><th>Подключение</th><th>Фарм и уровень</th><th>Группа и роль</th><th>Инвентарь</th><th>Синхронизация и ошибки</th><th>Связь SteamID64 / ASF</th></tr></thead>
             <tbody id="строки-профилей-steam"></tbody>
           </table>
         </div>
+        <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группы, роли, уровень, фарм и склад ещё не берутся из текущей конфигурации.</p>
+      </section>
+      <div class="профили-панели">
+        <section class="card">
+          <div class="обзор-заголовок"><h3>Разовая диагностика</h3><span>По выбранному профилю</span></div>
+          <p>SteamID64 из конфигурации сверяется отдельно. Результат ASF сам по себе не подтверждает личность аккаунта.</p>
+          <div class="профили-действия">
+            <label for="выбор-профиля-инвентаря-steam">Профиль для ручного просмотра<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
+            <div class="профили-кнопки">
+              <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
+              <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
+              <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
+            </div>
+          </div>
+          <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
+            <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
+            <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
+            <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
+          </div>
+        </section>
+        <section class="card профили-инвентарь">
+          <h3>Последний снимок карточек</h3>
+          <p>Полные наборы и возможность передачи не вычисляются без подтверждённых данных.</p>
+          <div class="таблица-прокрутка">
+            <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
+          </div>
+        </section>
       </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
@@ -886,6 +1004,26 @@ _HTML = """<!doctype html>
       <ul id="настройки-режима"></ul>
     </div>
     </section>
+    <section class="страница" data-page="раздел-автоматизация" hidden>
+    <h2 id="раздел-автоматизация">Автоматизация</h2>
+    <section class="card автоматизация-вступление">
+      <span class="автоматизация-метка">Только чтение</span>
+      <p>Здесь показаны только подтверждённые безопасные настройки Dashboard и доступные режимы. Страница не запускает выдачу, публикацию цен, создание лотов или фоновые задачи.</p>
+      <p id="пояснение-состояния-автоматизации" role="status" aria-live="polite">Сверяю безопасные настройки режима…</p>
+    </section>
+    <div class="автоматизация-сетка" aria-label="Состояния автоматизации">
+      <article class="card автоматизация-карточка"><span>Автовыдача</span><strong id="статус-автовыдачи" data-state="unknown">Не подтверждено</strong><small>Изменения заказа и передача товара из этой страницы недоступны.</small></article>
+      <article class="card автоматизация-карточка"><span>Auto Pricing</span><strong id="статус-предпросмотра-цен" data-state="info">Ручной расчёт · DRY RUN</strong><small>Сценарий запускается только вручную в разделе «Цены»; цены автоматически не меняются.</small></article>
+      <article class="card автоматизация-карточка"><span>Изменение реальных цен и лотов</span><strong id="статус-изменения-цен-и-лотов" data-state="unknown">Не подтверждено</strong><small>Состояние публикуется только при подтверждённом безопасном режиме.</small></article>
+      <article class="card автоматизация-карточка"><span>Автосоздание лотов</span><strong id="статус-автосоздания-лотов" data-state="info">Не подключено к Dashboard</strong><small>Управление созданием лотов из панели не подключено.</small></article>
+      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не подтверждено</strong><small>Read-only API панели не публикует состояние планировщика.</small></article>
+    </div>
+    <section class="card автоматизация-очередь">
+      <h3>Очередь событий Playerok</h3>
+      <p id="очередь-автоматизации" role="status" aria-live="polite">Агрегаты очереди не подтверждены.</p>
+      <small>Это локальная очередь событий, а не планировщик. Идентификаторы событий и заказов не показываются.</small>
+    </section>
+    </section>
     <section class="страница" data-page="раздел-журналы" hidden>
     <h2 id="раздел-журналы">Системные журналы</h2>
     <div class="card">
@@ -1081,6 +1219,10 @@ const logsStatus = document.querySelector('#статус-журналов');
 const logsList = document.querySelector('#список-журналов');
 const settingsStatus = document.querySelector('#статус-настроек');
 const settingsList = document.querySelector('#настройки-режима');
+const automationDeliveryStatus = document.querySelector('#статус-автовыдачи');
+const automationPricingStatus = document.querySelector('#статус-изменения-цен-и-лотов');
+const automationQueueStatus = document.querySelector('#очередь-автоматизации');
+const automationSettingsStatus = document.querySelector('#пояснение-состояния-автоматизации');
 const ordersButton = document.querySelector('#показать-заказы');
 const ordersStatus = document.querySelector('#статус-заказов');
 const ordersBody = document.querySelector('#строки-заказов');
@@ -1115,6 +1257,11 @@ const steamAccountsButton = document.querySelector('#загрузить-проф
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const steamAccountStatusCells = new Map();
+const steamAccountSearch = document.querySelector('#поиск-профилей-steam');
+const steamAccountIdentityFilter = document.querySelector('#фильтр-статуса-профилей-steam');
+const steamAccountCount = document.querySelector('#количество-профилей-steam');
+const steamIdentityOverview = document.querySelector('#состояние-привязки-профилей-steam');
+const steamInventoryOverview = document.querySelector('#состояние-инвентаря-профилей-steam');
 const steamInventoryProfile = document.querySelector('#выбор-профиля-инвентаря-steam');
 const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
@@ -1124,6 +1271,7 @@ const steamAsfStatus = document.querySelector('#статус-asf');
 const steamIdentityCheckButton = document.querySelector('#проверить-привязку-steamid-asf');
 const steamIdentityCheckStatus = document.querySelector('#статус-привязки-steam-asf');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
+document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
   : 'Локально · только чтение';
@@ -1149,6 +1297,16 @@ const overviewWarnings = document.querySelector('#обзор-предупреж�
 const overviewOrders = document.querySelector('#обзор-заказы-строки');
 const overviewOrdersStatus = document.querySelector('#обзор-заказы-статус');
 const overviewCoreOrders = document.querySelector('#обзор-сводка-заказов-ядра');
+const overviewCoreOrderMetrics = [
+  document.querySelector('#обзор-заказы-в-работе'),
+  document.querySelector('#обзор-заказы-ручная-проверка'),
+  document.querySelector('#обзор-выдача-не-подтверждена'),
+];
+const overviewCoreOrderMetricDetails = [
+  document.querySelector('#обзор-заказы-в-работе-детали'),
+  document.querySelector('#обзор-заказы-ручная-проверка-детали'),
+  document.querySelector('#обзор-выдача-не-подтверждена-детали'),
+];
 const overviewFinanceDetails = document.querySelector('#обзор-выручка-детали');
 const overviewProfitDetails = document.querySelector('#обзор-прибыль-детали');
 const overviewQueueDetails = document.querySelector('#обзор-очередь-детали');
@@ -1464,6 +1622,7 @@ function renderOverviewTrend(finance, period) {
   overviewTrend.append(scroller);
 }
 async function loadHomeOverview(token, snapshot) {
+  renderAutomationQueue(snapshot);
   const period = overviewPeriod.value;
   const periodLabels = {
     all: 'всё время',
@@ -1499,11 +1658,16 @@ async function loadHomeOverview(token, snapshot) {
   const summaryKeys = ['в_работе', 'ручная_проверка', 'выдача_не_подтверждена'];
   if (coreOrderSummary?.доступна === true && coreOrderSummary.источник === 'ядро'
     && summaryKeys.every((key) => Number.isSafeInteger(coreOrderSummary[key]) && coreOrderSummary[key] >= 0)) {
-    overviewCoreOrders.textContent = `Заказы ядра в работе: ${coreOrderSummary.в_работе} · `
-      + `ручная проверка: ${coreOrderSummary.ручная_проверка} · `
-      + `выдача не подтверждена: ${coreOrderSummary.выдача_не_подтверждена}. `
-      + 'Учитываются только заказы SQLite ядра; legacy-журналы площадок не входят.';
+    for (const [index, key] of summaryKeys.entries()) {
+      overviewCoreOrderMetrics[index].textContent = renderCount(coreOrderSummary[key]);
+      overviewCoreOrderMetricDetails[index].textContent = 'Только SQLite-ядро · без журналов площадок.';
+    }
+    overviewCoreOrders.textContent = 'Счётчики выше учитывают только заказы SQLite ядра; legacy-журналы площадок не входят.';
   } else {
+    for (let index = 0; index < overviewCoreOrderMetrics.length; index += 1) {
+      overviewCoreOrderMetrics[index].textContent = 'Неизвестно';
+      overviewCoreOrderMetricDetails[index].textContent = 'Источник временно недоступен; ноль не подтверждён.';
+    }
     overviewCoreOrders.textContent = 'Сводка заказов ядра не подтверждена; это не ноль. '
       + 'Legacy-журналы площадок в сводку не входят.';
   }
@@ -2312,6 +2476,37 @@ financeButton.addEventListener('click', async () => {
   }
 });
 
+function renderAutomationQueue(snapshot) {
+  const queue = snapshot?.сводка_очереди;
+  const fields = ['готово', 'отложено', 'обрабатывается', 'ручная_проверка'];
+  if (!queue || fields.some((field) => !Number.isSafeInteger(queue[field]) || queue[field] < 0)) {
+    automationQueueStatus.textContent = 'Агрегаты очереди Playerok не подтверждены.';
+    return;
+  }
+  automationQueueStatus.textContent = `События Playerok: готово ${queue.готово}, отложено ${queue.отложено}, ` +
+    `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}.`;
+}
+
+function markAutomationSettingsUnknown() {
+  automationDeliveryStatus.textContent = 'Не подтверждено';
+  automationDeliveryStatus.dataset.state = 'unknown';
+  automationPricingStatus.textContent = 'Не подтверждено';
+  automationPricingStatus.dataset.state = 'unknown';
+  automationSettingsStatus.textContent = 'Настройки режима не подтверждены; безопасные состояния не предполагаются.';
+}
+
+function renderAutomationSettings(settings) {
+  if (settings?.автовыдача !== false || settings?.изменение_цен_и_лотов !== false) {
+    markAutomationSettingsUnknown();
+    return;
+  }
+  automationDeliveryStatus.textContent = 'Выключена';
+  automationDeliveryStatus.dataset.state = 'off';
+  automationPricingStatus.textContent = 'Выключено';
+  automationPricingStatus.dataset.state = 'off';
+  automationSettingsStatus.textContent = 'Подтверждён безопасный режим Dashboard: автовыдача и публикация изменений выключены.';
+}
+
 async function loadSettings(token) {
   settingsList.replaceChildren();
   settingsStatus.textContent = 'Получаю безопасные настройки режима…';
@@ -2334,6 +2529,7 @@ async function loadSettings(token) {
         data.автовыдача !== false || data.изменение_цен_и_лотов !== false) {
       throw new Error('settings schema mismatch');
     }
+    renderAutomationSettings(data);
     const values = [
       ['Режим', data.режим === 'demo' ? 'Демонстрационный режим' : 'Локальный режим, только чтение'],
       ['Источник данных', sources[data.режим]],
@@ -2349,6 +2545,7 @@ async function loadSettings(token) {
     }
     settingsStatus.textContent = 'Настройки безопасного режима загружены. Конфигурация не изменялась.';
   } catch {
+    markAutomationSettingsUnknown();
     settingsList.replaceChildren();
     settingsStatus.textContent = 'Безопасные настройки режима временно недоступны.';
   }
@@ -2575,6 +2772,21 @@ comparisonButton.addEventListener('click', async () => {
   }
 });
 
+function renderSteamAccountFilters() {
+  const query = steamAccountSearch.value.trim().toLocaleLowerCase('ru');
+  const identityState = steamAccountIdentityFilter.value;
+  let visible = 0;
+  for (const row of steamAccountsBody.querySelectorAll('tr')) {
+    const matchesText = row.textContent.toLocaleLowerCase('ru').includes(query);
+    const matchesState = identityState === 'all' || row.dataset.identityState === identityState;
+    row.hidden = !matchesText || !matchesState;
+    if (!row.hidden) visible += 1;
+  }
+  const total = steamAccountsBody.children.length;
+  if (total) steamAccountsStatus.textContent = `Найдено: ${visible} из ${total} профилей.`;
+}
+steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
+steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
 steamAccountsButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   steamAccountsStatus.textContent = 'Загружаю профили…';
@@ -2585,6 +2797,9 @@ steamAccountsButton.addEventListener('click', async () => {
   steamInventoryButton.disabled = true;
   steamAsfStatusButton.disabled = true;
   steamIdentityCheckButton.disabled = true;
+  steamAccountCount.textContent = '—';
+  steamIdentityOverview.textContent = 'Не проверена';
+  steamInventoryOverview.textContent = 'Не загружен';
   try {
     const response = await fetch('/api/steam/accounts', {
       headers: { Authorization: `Bearer ${token}` },
@@ -2609,14 +2824,43 @@ steamAccountsButton.addEventListener('click', async () => {
       return;
     }
     for (const account of accounts) {
-      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot'].some(
+      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot', 'asf_ipc_scope'].some(
         (key) => typeof account[key] !== 'string'
       )) continue;
       const row = document.createElement('tr');
+      const profileName = account.отображаемое_имя || account.имя;
+      const profileCell = document.createElement('td');
+      const profileContent = document.createElement('span');
+      profileContent.className = 'профили-ячейка';
+      const avatar = document.createElement('span');
+      avatar.className = 'инициал-профиля';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = profileName.trim().slice(0, 1).toLocaleUpperCase('ru');
+      const profileText = document.createElement('span');
+      profileText.className = 'текст-профиля';
+      const profileTitle = document.createElement('strong');
+      profileTitle.textContent = profileName;
+      const asfName = document.createElement('small');
+      asfName.textContent = `Профиль ASF: ${account.asf_bot}`;
+      const ipcScope = document.createElement('small');
+      const ipcScopeLabels = {
+        shared: '\u041e\u0431\u0449\u0438\u0439 IPC',
+        'per-profile': '\u0418\u043d\u0434\u0438\u0432\u0438\u0434\u0443\u0430\u043b\u044c\u043d\u044b\u0439 IPC',
+        'not-configured': '\u041d\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0435\u043d',
+        demo: '\u0414\u0435\u043c\u043e IPC',
+      };
+      ipcScope.textContent = `IPC: ${ipcScopeLabels[account.asf_ipc_scope] || ipcScopeLabels['not-configured']}`;
+      profileText.append(profileTitle, asfName, ipcScope);
+      profileContent.append(avatar, profileText);
+      profileCell.append(profileContent);
+      row.append(profileCell);
       for (const value of [
-        account.отображаемое_имя || account.имя,
         account.steam_id,
-        account.asf_bot,
+        'Не проверено',
+        'Фарм: не проверено · уровень: не получен',
+        'Группа и роль не заданы',
+        'Не загружен · карточки/наборы/резервы: —',
+        'Нет снимка · ошибки не проверены',
       ]) {
         const cell = document.createElement('td');
         cell.textContent = value;
@@ -2624,6 +2868,9 @@ steamAccountsButton.addEventListener('click', async () => {
       }
       const statusCell = document.createElement('td');
       statusCell.textContent = 'Связь не проверена';
+      statusCell.className = 'статус-профиля';
+      statusCell.dataset.state = 'unknown';
+      row.dataset.identityState = 'unknown';
       row.append(statusCell);
       steamAccountStatusCells.set(account.имя, statusCell);
       steamAccountsBody.append(row);
@@ -2635,6 +2882,7 @@ steamAccountsButton.addEventListener('click', async () => {
     steamAccountsStatus.textContent = steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
       : 'Профили не прошли проверку формата.';
+    steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
     steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
@@ -2689,7 +2937,16 @@ steamIdentityCheckButton.addEventListener('click', async () => {
     };
     steamIdentityCheckStatus.textContent = messages[data.состояние];
     const statusCell = steamAccountStatusCells.get(profile);
-    if (statusCell) statusCell.textContent = tableMessages[data.состояние];
+    const identityStates = {
+      подтверждено: 'confirmed', не_совпадает: 'mismatch', не_подключен: 'offline', демо: 'demo'
+    };
+    if (statusCell) {
+      statusCell.textContent = tableMessages[data.состояние];
+      statusCell.dataset.state = identityStates[data.состояние];
+      statusCell.closest('tr').dataset.identityState = identityStates[data.состояние];
+      renderSteamAccountFilters();
+    }
+    steamIdentityOverview.textContent = tableMessages[data.состояние];
   } catch {
     steamIdentityCheckStatus.textContent = 'Не удалось проверить привязку ASF.';
   }
@@ -2763,6 +3020,7 @@ steamInventoryButton.addEventListener('click', async () => {
       steamInventoryBody.append(row);
     }
     steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Полные наборы и доступность передачи не подтверждены.`;
+    steamInventoryOverview.textContent = `${data.количество_карточек} карточек в снимке`;
   } catch {
     steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }

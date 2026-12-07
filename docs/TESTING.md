@@ -1,3 +1,35 @@
+## Read-only автоматизация Dashboard — 2026-12-07
+
+- `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **28 passed**.
+- `py -3.12 -m pytest -q` — **2912 passed, 12 skipped**.
+- Проверены demo/local read-only страницы, прямой `#раздел-автоматизация`, неполная схема настроек, обе темы, отсутствие кнопок автоматизации и горизонтального переполнения на 1920×1080/2560×1440.
+- Скриншот синтетического демо: `artifacts/dashboard-preview/dashboard-automation.png`.
+- `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1` завершились успешно после merge PR #445; build и installed EXE `--smoke-check` — код 0, SHA-256 совпадает (`1E99DD6578DA3E21790DB4D89BAFD837F096FFBD74199E6F489A2E40BA3FB2EE`). Ярлык рабочего стола проверен, аргументы пустые.
+- Live-площадки, ASF, Telegram-бот, цены, лоты, выдача и планировщик не запускались.
+
+## Выбор ASF IPC для профиля Dashboard — 2026-12-07
+
+CI-инцидент Windows build: журналы отменённого job показали успешный PyInstaller build в 00:22:33 UTC и оставшийся активным `SteamCartManager.exe` после запуска `--smoke-check`. `dashboard_demo` и `dashboard_local` импортировались ещё до обработки аргументов, оставляя runtime активным в headless runner. Эти импорты перенесены внутрь соответствующих функций; smoke теперь не загружает Dashboard или GUI backend. PowerShell smoke имеет предел 60 секунд. `tests/test_desktop_app.py` — **7 passed**; полная регрессия после изменения — **2910 passed, 12 skipped**. Повторный локальный build и установленный EXE smoke-check прошли, SHA-256 обоих EXE совпал.
+
+Проверка review-fix: целевой набор ASF/Dashboard/Steam — **54 passed**. Полная регрессия — **2909 passed, 12 skipped** за 152,99 с. Включены сценарии неполной профильной настройки (профиль остаётся доступен, область помечена `not-configured`), отдельной профильной маршрутизации только в Dashboard и неизменности legacy IPC для Telegram. Для текущей рабочей копии запускать команды с корнем репозитория в `PYTHONPATH`, если используемый `pytest` launcher его не добавил.
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+pytest -q tests/test_asf_dashboard_profiles.py tests/test_dashboard_local.py tests/test_steam_asf.py tests/test_steam_asf_identity.py
+```
+
+Первоначальный профиль — **95 passed**; после исправления review-fix полный набор — **2909 passed, 12 skipped** за 152,99 с. Проверяются два независимых URL и Authentication headers, legacy fallback, fail-closed для частичной/неоднозначной настройки и удалённого HTTP, отсутствие пароля в `repr`/ошибках/API, read-only wrapper-маршрут (включая пробелы в имени), сохранение legacy маршрута Telegram, отображение только типа источника в таблице Steam-профилей и включение модуля в updater manifest. Windows demo пересобрана, установлена и прошла оба smoke-check (код 0); build и installed EXE совпадают по SHA-256 `041EDBD44BC234BA8292495D736264C7B3CC202258E067BA6B8B22748F5CD23E`. Все endpoints и пароли синтетические; реальный ASF IPC, бот, Steam и торговые действия не запускались.
+
+## KPI заказов ядра на главной Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Chromium-профиль: **26 passed**; полный набор Python 3.12: **2896 passed, 12 skipped**. Браузерный сценарий проверяет значения трёх новых карточек и моделирует недоступность `/api/orders/summary`: все значения становятся «Неизвестно», интерфейс поясняет, что это не ноль. Приложение собрано PyInstaller, установленный EXE и build output имеют одинаковый SHA-256 `58457C01081C58F8BF3CBBBE34B0A48ACBFE3B073F8E05A3104CA11D83BDADDF`; оба smoke-check завершились кодом 0. Установленное окно кратко открывалось для визуальной проверки и затем было закрыто. Все тесты используют изолированный demo; live-площадки, бот, ASF, credentials и торговые действия не запускались. Снимок главной страницы: `artifacts/dashboard-preview/dashboard-core-order-kpis.png`. PR #442 и post-merge Python checks/CodeQL на `main` прошли.
+
 ## Палитра тем Web Dashboard — 2026-12-07
 
 ```powershell

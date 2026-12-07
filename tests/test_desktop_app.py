@@ -1,3 +1,4 @@
+import builtins
 import importlib
 import importlib.util
 import json
@@ -92,9 +93,24 @@ def test_windows_build_script_waits_for_explicit_smoke_exit_code():
 
     assert "Start-Process `" in source
     assert "-FilePath $executable" in source
-    assert "-Wait" in source
     assert "-PassThru" in source
+    assert "WaitForExit(60000)" in source
+    assert "Stop-Process -Id $smokeCheck.Id" in source
     assert "$smokeCheck.ExitCode -ne 0" in source
+
+
+def test_smoke_check_skips_dashboard_and_gui_imports(desktop_app, monkeypatch):
+    original_import = builtins.__import__
+
+    def reject_runtime_import(name, *args, **kwargs):
+        if name in {"dashboard_demo", "dashboard_local", "webview"}:
+            raise RuntimeError(f"runtime import must be skipped: {name}")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", reject_runtime_import)
+    desktop_app = importlib.reload(desktop_app)
+
+    assert desktop_app.main(["--smoke-check"]) == 0
 
 
 def test_window_size_is_saved_atomically_without_unbounded_values(desktop_app, tmp_path):

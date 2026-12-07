@@ -1,7 +1,7 @@
 """Изолированные синтетические данные для демонстрации Web Dashboard."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from dashboard_logs import synthetic_demo_logs
@@ -57,12 +57,27 @@ def создать_демо_сервер(*, порт: int = 0):
             доступно=8, зарезервировано=2, использовано=1, ручная_проверка=1,
         ),
     )
-    финансовые_записи = ({
-        "confirmed": True, "revenue": "100.00", "cost": "70.00",
-        "commission": "5.00", "currency": "RUB", "supplier": "ДЕМО",
-        "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)",
-        "occurred_at": datetime.now(timezone.utc).isoformat(),
-    },)
+    сегодняшняя_дата = datetime.now(timezone.utc).date()
+    ежедневные_итоги = (
+        ("10.00", "7.00", "0.50"), ("12.00", "8.00", "0.60"),
+        ("14.00", "10.00", "0.70"), ("16.00", "11.00", "0.80"),
+        ("18.00", "12.00", "0.90"), ("15.00", "10.00", "0.75"),
+        ("15.00", "12.00", "0.75"),
+    )
+    финансовые_записи = tuple(
+        {
+            "confirmed": True, "revenue": выручка, "cost": себестоимость,
+            "commission": комиссия, "currency": "RUB", "supplier": "ДЕМО",
+            "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)",
+            "occurred_at": datetime(
+                (сегодняшняя_дата - timedelta(days=6 - смещение)).year,
+                (сегодняшняя_дата - timedelta(days=6 - смещение)).month,
+                (сегодняшняя_дата - timedelta(days=6 - смещение)).day,
+                0, tzinfo=timezone.utc,
+            ).isoformat(),
+        }
+        for смещение, (выручка, себестоимость, комиссия) in enumerate(ежедневные_итоги)
+    )
     return создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -100,11 +115,13 @@ def создать_демо_сервер(*, порт: int = 0):
                     "display_name": "ДЕМО: Основной профиль",
                     "steam_id": "DEMO-STEAM-001",
                     "asf_bot": "DemoPrimary",
+                    "asf_ipc_scope": "demo",
                 },
                 "demo-secondary": {
                     "display_name": "ДЕМО: Резервный профиль",
                     "steam_id": "DEMO-STEAM-002",
                     "asf_bot": "DemoSecondary",
+                    "asf_ipc_scope": "demo",
                 },
             },
         },

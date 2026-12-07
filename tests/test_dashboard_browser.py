@@ -421,7 +421,8 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
 
 def test_steam_account_page_has_explicit_read_only_inventory_action():
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML
-    assert "Связь SteamID64 с ASF профилем не подтверждена" in _HTML
+    assert "Снимок не меняет общий склад" in _HTML
+    assert "Результат ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
 def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
@@ -453,7 +454,7 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
-            button = page.get_by_role("button", name="Проверить привязку SteamID64")
+            button = page.get_by_role("button", name="Проверить SteamID64")
             expect(button).to_be_enabled()
             assert requests == []
             button.click()
@@ -495,7 +496,7 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
             expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
             assert inventory_requests == []
-            page.get_by_role("button", name="Получить read-only снимок ASF Inventory").click()
+            page.get_by_role("button", name="Снимок инвентаря (только чтение)").click()
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             assert len(inventory_requests) == 1
@@ -552,7 +553,12 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             expect(page.locator("#связь-профилей-steam")).to_have_text("Связь со Steam и ASF не проверена.")
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
-            page.screenshot(path=str(tmp_path / "dashboard-steam-accounts.png"))
+            expect(page.locator("#строки-профилей-steam")).to_contain_text(
+                "IPC: \u0414\u0435\u043c\u043e IPC",
+            )
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-accounts-ipc.png"))
             expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основной профиль")
             expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-001")
             page.route("**/api/steam/accounts", lambda route: route.fulfill(
@@ -562,7 +568,8 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
                     "состояние": "настроено", "режим": "demo", "связь": "не проверена",
                     "аккаунты": [{
                         "имя": "hostile", "отображаемое_имя": "<img src=x onerror=alert(1)>",
-                        "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                            "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                            "asf_ipc_scope": "demo",
                     }],
                 }),
             ))
@@ -581,7 +588,154 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
         thread.join(timeout=2)
 
 
-def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_path):
+def test_demo_steam_account_search_filters_configured_profiles():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
+
+            search = page.get_by_role("searchbox", name="Поиск профилей Steam")
+            search.fill("DEMO-STEAM-002")
+
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-002")
+            expect(page.locator("#строки-профилей-steam tr:visible")).not_to_contain_text("DEMO-STEAM-001")
+            expect(page.locator("#статус-профилей-steam")).to_contain_text("Найдено: 1 из 2")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-автоматизация",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+
+            automation = page.locator("[data-page='раздел-автоматизация']")
+            expect(page.locator("#заголовок-страницы")).to_have_text("Автоматизация")
+            expect(page.get_by_role("link", name="Автоматизация", exact=True)).to_have_attribute(
+                "aria-current", "page"
+            )
+            expect(automation.locator("#статус-автовыдачи")).to_have_text("Выключена")
+            expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text("Выключено")
+            expect(automation.locator("#статус-предпросмотра-цен")).to_have_text(
+                "Ручной расчёт · DRY RUN"
+            )
+            expect(automation.locator("#статус-автосоздания-лотов")).to_have_text(
+                "Не подключено к Dashboard"
+            )
+            expect(automation.locator("#статус-планировщика")).to_have_text("Не подтверждено")
+            expect(automation.locator("#очередь-автоматизации")).to_contain_text(
+                "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
+            )
+            expect(automation.get_by_role("button")).to_have_count(0)
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
+
+            page.get_by_role("button", name="Светлая тема").click()
+            assert page.locator("html").get_attribute("data-theme") == "light"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_automation_dashboard_fails_closed_for_incomplete_settings(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.route(
+                "**/api/settings",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"только_чтение": True}),
+                ),
+            )
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-автоматизация",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            automation = page.locator("[data-page='раздел-автоматизация']")
+            expect(automation.locator("#статус-автовыдачи")).to_have_text("Не подтверждено")
+            expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text(
+                "Не подтверждено"
+            )
+            expect(automation.locator("#пояснение-состояния-автоматизации")).to_contain_text(
+                "Настройки режима не подтверждены"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_account_table_distinguishes_unavailable_fields_from_empty_values(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+
+            header = page.locator(".профили-таблица thead")
+            expect(header).to_contain_text("SteamID64")
+            expect(header).to_contain_text("Фарм и уровень")
+            expect(header).to_contain_text("Группа и роль")
+            expect(header).to_contain_text("Инвентарь")
+            expect(page.locator("#строки-профилей-steam tr:first-child")).to_contain_text(
+                "Группа и роль не заданы"
+            )
+            expect(page.locator(".пояснение-неполных-данных")).to_contain_text(
+                "прочерк не означают нулевой остаток"
+            )
+            page.screenshot(path=str(tmp_path / "steam-profiles-desktop.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.screenshot(path=str(tmp_path / "steam-profiles-mobile.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -589,36 +743,35 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             expect(page.locator("#заголовок-страницы")).to_have_text("Обзор магазина")
+            expect(page.locator("#период-обзора")).to_have_value("7d")
+            expect(page.locator("#метка-синтетических-данных")).to_be_visible()
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
+            expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
+            expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
             expect(page.locator("#обзор-очередь")).to_have_text("1")
             expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
-            expect(page.locator("#период-обзора")).to_have_value("all")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "Заказы ядра в работе: 0 · ручная проверка: 1 · выдача не подтверждена: 1."
-            )
-            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "Учитываются только заказы SQLite ядра"
+                "Счётчики выше учитывают только заказы SQLite ядра"
             )
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
-            expect(page.locator("#обзор-динамика")).to_contain_text(
-                "Выберите период, чтобы увидеть финансовую динамику по дням."
-            )
-            requests = []
-            page.on("request", lambda request: requests.append(request.url))
-            page.locator("#период-обзора").select_option("7d")
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
+            expect(page.locator("#метка-синтетических-данных")).to_contain_text("синтетические")
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-период-статус")).to_have_text(
                 "Период: последние 7 дней."
             )
-            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(1)
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
             assert any("/api/finance?period=7d" in url for url in requests)
             page.screenshot(path=str(tmp_path / "dashboard-home-overview.png"), full_page=True)
@@ -631,6 +784,18 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
             expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
             expect(page.locator("#обзор-предупреждения")).to_contain_text(
                 "Финансовая сводка временно недоступна."
+            )
+            page.unroute("**/api/finance*")
+            page.route("**/api/orders/summary", lambda route: route.abort())
+            page.get_by_role("button", name="Обновить снимок").click()
+            for metric in (
+                "#обзор-заказы-в-работе",
+                "#обзор-заказы-ручная-проверка",
+                "#обзор-выдача-не-подтверждена",
+            ):
+                expect(page.locator(metric)).to_have_text("Неизвестно")
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "это не ноль"
             )
             browser.close()
     finally:
@@ -985,6 +1150,11 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             expect(page.locator("#сводка-очереди")).to_contain_text(
                 "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
+            )
+            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            expect(page.locator("#статус-автовыдачи")).to_have_text("Выключена")
+            expect(page.locator("#очередь-автоматизации")).to_contain_text(
+                "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
             )
             expect(page.locator("body")).not_to_contain_text("private-event-id")
             expect(page.locator("body")).not_to_contain_text("private-order-id")

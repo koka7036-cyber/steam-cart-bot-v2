@@ -12,7 +12,7 @@ Telegram `/suppliers` показывает нумерованные безопа
 
 ## Офлайн-копия и восстановление keyring
 
-Внешние версии ключей можно вручную экспортировать в зашифрованный архив и восстановить командами `--backup`, `--verify` и `--restore` скрипта `scripts/manage_supplier_vault_keyring_backup.py`; подробная процедура, ограничения и откат описаны в `docs/RECOVERY.md`. Эти действия изолированы от Supplier SDK и runtime, не активируют закупку, не создают ключи и не меняют конфигурацию автоматически. Испытания используют только синтетический keyring и fake Credential Manager backend. Azure Key Vault поддерживается отдельным read-only источником на Managed Identity; SDK закреплён отдельно в `requirements-supplier-azure-lock.txt`. Подробная настройка и ограничения описаны в `docs/DEPLOYMENT.md`; generic VPS источник и реальный Azure restore пока не проверялись.
+Внешние версии ключей можно вручную экспортировать в зашифрованный архив и восстановить командами `--backup`, `--verify` и `--restore` скрипта `scripts/manage_supplier_vault_keyring_backup.py`; подробная процедура, ограничения и откат описаны в `docs/RECOVERY.md`. Эти действия изолированы от Supplier SDK и runtime, не активируют закупку, не создают ключи и не меняют конфигурацию автоматически. Испытания используют только синтетический keyring и fake Credential Manager backend. Azure Key Vault поддерживается отдельным read-only источником на Managed Identity; SDK закреплён отдельно в `requirements-supplier-azure-lock.txt`. Для Linux доступен read-only systemd credentials loader без дополнительного SDK. Ни один источник не подключён к боту; фактический Azure/systemd deployment и restore не проверялись. Подробная настройка и ограничения описаны в `docs/DEPLOYMENT.md`.
 
 ## Текущий статус
 

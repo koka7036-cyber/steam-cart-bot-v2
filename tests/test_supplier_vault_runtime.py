@@ -14,6 +14,12 @@ def test_runtime_vault_is_disabled_by_default_without_reading_keyring(tmp_path, 
         "настройка_keyring_из_windows_credential_manager",
         lambda environment: calls.append(environment),
     )
+    monkeypatch.setattr(
+        runtime_vault,
+        "настройка_keyring_из_systemd_credentials",
+        lambda environment: calls.append(environment),
+        raising=False,
+    )
 
     result = runtime_vault.создать_runtime_vault(
         SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3"),
@@ -139,3 +145,68 @@ def test_runtime_vault_fails_closed_when_keyring_is_unavailable(tmp_path, monkey
     assert len(calls) == 1
     assert "ключ" in str(error.value).lower()
     assert "FAKE-SECRET" not in str(error.value)
+
+
+def test_runtime_vault_loads_systemd_credentials_only_after_explicit_opt_in(tmp_path, monkeypatch):
+    ring = модуль_хранилища.ВнешнееКольцоКлючей({"vault-v1": bytes(range(32))}, "vault-v1")
+    calls = []
+    monkeypatch.setattr(
+        runtime_vault,
+        "настройка_keyring_из_systemd_credentials",
+        lambda environment: calls.append(environment) or ring,
+        raising=False,
+    )
+
+    vault = runtime_vault.создать_runtime_vault(
+        SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3"),
+        environment={
+            "STEAM_CART_SUPPLIER_VAULT_ENABLED": "1",
+            "STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE": "systemd_credentials",
+            "CREDENTIALS_DIRECTORY": "/run/credentials/test.service",
+        },
+        проверить_доступ=lambda _actor, _platform, _order_id: False,
+    )
+
+    assert isinstance(vault, модуль_хранилища.ЗашифрованноеХранилищеВыдачи)
+    assert vault._текущий_ключ_id == "vault-v1"
+    assert dict(vault._ключи) == {"vault-v1": bytes(range(32))}
+    assert len(calls) == 1
+    assert calls[0]["CREDENTIALS_DIRECTORY"] == "/run/credentials/test.service"
+
+
+def test_runtime_vault_does_not_fallback_after_systemd_keyring_failure(tmp_path, monkeypatch):
+    calls = []
+
+    def missing_systemd_keyring(environment):
+        calls.append("systemd_credentials")
+        raise модуль_хранилища.ОшибкаКонфигурацииКлючей("systemd keyring недоступен")
+
+    monkeypatch.setattr(
+        runtime_vault,
+        "настройка_keyring_из_systemd_credentials",
+        missing_systemd_keyring,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        runtime_vault,
+        "настройка_keyring_из_windows_credential_manager",
+        lambda _environment: calls.append("windows") or None,
+    )
+    monkeypatch.setattr(
+        runtime_vault,
+        "настройка_keyring_из_azure_key_vault",
+        lambda _environment: calls.append("azure") or None,
+    )
+
+    with pytest.raises(модуль_хранилища.ОшибкаКонфигурацииКлючей):
+        runtime_vault.создать_runtime_vault(
+            SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3"),
+            environment={
+                "STEAM_CART_SUPPLIER_VAULT_ENABLED": "1",
+                "STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE": "systemd_credentials",
+                "CREDENTIALS_DIRECTORY": "/run/credentials/test.service",
+            },
+            проверить_доступ=lambda _actor, _platform, _order_id: False,
+        )
+
+    assert calls == ["systemd_credentials"]
