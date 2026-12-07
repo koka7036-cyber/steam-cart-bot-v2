@@ -896,6 +896,7 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
             assert requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.locator("#загрузить-профили-steam").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             page.locator("#проверить-статус-asf").click()
             expect(page.locator("#статус-asf")).to_contain_text(
                 "DemoPrimary: <img src=x onerror=alert(1)>"
@@ -909,10 +910,11 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
         thread.join(timeout=2)
 
 
-def test_steam_account_page_has_explicit_read_only_inventory_action():
+def test_steam_inventory_page_has_explicit_read_only_inventory_action():
+    assert 'data-page="раздел-steam-инвентарь"' in _HTML
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML
-    assert "Снимок не меняет общий склад" in _HTML
-    assert "Результат ASF сам по себе не подтверждает личность аккаунта" in _HTML
+    assert "Снимок не изменяет общий склад" in _HTML
+    assert "результат ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
 def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():

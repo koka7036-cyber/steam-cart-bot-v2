@@ -2,7 +2,7 @@
 
 - Read-only диагностика Steam/ASF и просмотр карточек доступны на самостоятельной странице; профили настраиваются отдельно.
 - Сохранены существующие endpoints, явное действие оператора и синтетический режим без списания со склада.
-- Браузерные проверки: **4 passed**; снимок: `artifacts/dashboard-preview/dashboard-steam-inventory-mobile.png`.
+- Браузерные проверки: полный профиль **44 passed**; снимок: `artifacts/dashboard-preview/dashboard-steam-inventory-mobile.png`.
 
 ## 2026-12-08 — карточки Steam-профилей на телефоне
 
