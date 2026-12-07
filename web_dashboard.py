@@ -641,6 +641,47 @@ _HTML = """<!doctype html>
       .автоматизация-метка { grid-row:auto; width:fit-content; }
       .автоматизация-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заголовок { align-items:flex-start; }
+      .система-карточка { gap:18px; padding:15px; }
+      .система-шапка { align-items:flex-start; padding:15px; }
+      .система-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+      .система-метрика { padding:13px; }
+      .система-метрика strong { font-size:1.3rem; }
+      .система-подробности { grid-template-columns:minmax(0,1fr); }
+    }
+    .система-карточка { display:grid; gap:24px; padding:clamp(18px,2vw,28px); }
+    .система-шапка { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:18px 20px; border:1px solid var(--граница); border-left:3px solid var(--акцент); border-radius:12px; background:color-mix(in srgb,var(--акцент) 7%,var(--фон-поля)); }
+    .система-шапка > div { display:grid; gap:6px; }
+    .система-метка { margin:0; color:var(--текст-вторичный); font-size:.8rem; font-weight:650; letter-spacing:.035em; text-transform:uppercase; }
+    .система-статус-значение { display:inline-flex; align-items:center; width:fit-content; padding:5px 11px; border:1px solid var(--граница); border-radius:999px; background:var(--фон-карточки); font-size:.9rem; }
+    .система-пояснение { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
+    .система-метрики { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+    .система-метрика { display:grid; align-content:start; gap:9px; min-width:0; padding:16px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); }
+    .система-метрика span { color:var(--текст-вторичный); font-size:.84rem; }
+    .система-метрика strong { overflow-wrap:anywhere; font-size:1.55rem; line-height:1.15; }
+    .система-секция { display:grid; gap:12px; min-width:0; }
+    .система-секция-заголовок { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+    .система-секция h3 { margin:0; font-size:1rem; }
+    .система-секция-заголовок small { color:var(--текст-вторичный); }
+    .система-подробности { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    .система-подробности p { min-width:0; margin:0; padding:13px 15px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); line-height:1.5; overflow-wrap:anywhere; }
+    #компоненты { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px; margin:0; padding:0; list-style:none; }
+    #компоненты li { display:flex; flex-direction:column; align-items:flex-start; gap:9px; min-width:0; padding:15px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); }
+    #компоненты li span { width:100%; font-weight:650; overflow-wrap:anywhere; }
+    #компоненты li strong { display:inline-flex; align-items:center; min-height:26px; padding:3px 9px; border:1px solid var(--граница); border-radius:999px; background:var(--фон-поля); font-size:.78rem; line-height:1.25; }
+    #компоненты li small { flex:0 1 auto; align-self:stretch; width:auto; min-width:0; color:var(--текст-вторичный); line-height:1.45; overflow-wrap:anywhere; }
+    #компоненты li small:empty { display:none; }
+    .система-обновлено { margin:0; padding-top:14px; border-top:1px solid var(--граница); color:var(--текст-вторичный); font-size:.8rem; overflow-wrap:anywhere; }
+    @media (max-width: 760px) {
+      .система-карточка { gap:18px; padding:15px; }
+      .система-шапка { align-items:flex-start; flex-direction:column; padding:15px; }
+      .система-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+      .система-метрика { padding:13px; }
+      .система-метрика strong { font-size:1.3rem; }
+      .система-подробности { grid-template-columns:minmax(0,1fr); }
+    }
+    @media (max-width: 360px) {
+      .система-метрики { grid-template-columns:minmax(0,1fr); }
+      .система-секция-заголовок { align-items:flex-start; flex-direction:column; }
     }
   </style>
 </head>
@@ -783,17 +824,37 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-система" hidden>
     <h2 id="раздел-система">Система</h2>
-    <div class="card">
-      <p>Общий статус: <strong id="общий-статус"></strong></p>
-      <p>Задач в очереди: <strong id="очередь"></strong>; ошибок: <strong id="ошибки"></strong></p>
-      <p id="сводка-очереди">Сводка очереди Playerok: не подтверждена.</p>
-      <p id="склад-ядра">Локальный склад торгового ядра: не подтверждён.</p>
-      <p>Доступные полные Steam-сеты: <strong id="доступные-сеты">не подтверждено</strong></p>
-      <p>Записи в журнале заказов FunPay: <strong id="заказы-funpay">не подтверждено</strong></p>
-      <p id="статус-последней-копии">Последняя найденная резервная копия: не подтверждена.</p>
-      <p id="статус-восстановления-обновлений">Восстановление обновления: не подтверждено.</p>
-      <ul id="компоненты"></ul>
-      <p id="обновлено"></p>
+    <div class="card система-карточка">
+      <div class="система-шапка">
+        <div>
+          <p class="система-метка">Общее состояние</p>
+          <strong id="общий-статус" class="система-статус-значение">Не подтверждено</strong>
+        </div>
+        <p class="система-пояснение">Показан последний локальный снимок. Внешние службы отдельно не запускаются.</p>
+      </div>
+      <div class="система-метрики" aria-label="Ключевые показатели системы">
+        <div class="система-метрика"><span>Задач в очереди</span><strong id="очередь">—</strong></div>
+        <div class="система-метрика"><span>Ошибок</span><strong id="ошибки">—</strong></div>
+        <div class="система-метрика"><span>Доступные полные Steam-сеты</span><strong id="доступные-сеты">не подтверждено</strong></div>
+        <div class="система-метрика"><span>Записи в журнале заказов FunPay</span><strong id="заказы-funpay">не подтверждено</strong></div>
+      </div>
+      <section class="система-секция" aria-labelledby="заголовок-сводки-системы">
+        <div class="система-секция-заголовок"><h3 id="заголовок-сводки-системы">Очередь и данные</h3></div>
+        <div class="система-подробности">
+          <p id="сводка-очереди">Сводка очереди Playerok: не подтверждена.</p>
+          <p id="склад-ядра">Локальный склад торгового ядра: не подтверждён.</p>
+          <p id="статус-последней-копии">Последняя найденная резервная копия: не подтверждена.</p>
+          <p id="статус-восстановления-обновлений">Восстановление обновления: не подтверждено.</p>
+        </div>
+      </section>
+      <section class="система-секция" aria-labelledby="заголовок-состояния-сервисов">
+        <div class="система-секция-заголовок">
+          <h3 id="заголовок-состояния-сервисов">Состояние сервисов</h3>
+          <small>Неподтверждённое состояние не считается доступностью.</small>
+        </div>
+        <ul id="компоненты" aria-label="Состояние компонентов"></ul>
+      </section>
+      <p id="обновлено" class="система-обновлено"></p>
     </div>
     </section>
     <section class="страница" data-page="раздел-funpay" hidden>

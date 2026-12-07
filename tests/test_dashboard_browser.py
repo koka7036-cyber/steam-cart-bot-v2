@@ -1593,6 +1593,66 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
+def test_system_page_renders_responsive_status_tiles(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Система", exact=True).click()
+            expect(page.locator("#общий-статус")).to_be_visible()
+            expect(page.locator("#компоненты li").first).to_be_visible()
+            expect(page.locator("#компоненты li")).to_have_count(6)
+            expect(page.get_by_role("heading", name="Состояние сервисов")).to_be_visible()
+            expect(page.locator("#компоненты")).to_have_css("display", "grid")
+
+            desktop_columns = page.locator("#компоненты").evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert desktop_columns >= 2, "На широком экране карточки сервисов должны идти в несколько колонок"
+            expect(page.locator("#компоненты li strong").first).to_have_css("border-radius", "999px")
+            expect(page.locator("#статус-последней-копии")).to_contain_text(
+                "Последняя найденная резервная копия: неизвестно"
+            )
+            expect(page.locator("#статус-восстановления-обновлений")).to_contain_text(
+                "Восстановление обновления: неизвестно"
+            )
+            page.screenshot(path=str(screenshot_dir / "dashboard-system-status-tiles.png"), full_page=True)
+            page.locator("#переключить-тему").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-system-status-tiles-light.png"),
+                full_page=True,
+            )
+            page.locator("#переключить-тему").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            mobile_columns = page.locator("#компоненты").evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert mobile_columns == 1, "На мобильном ширина карточек должна складываться в одну колонку"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-system-status-tiles-mobile.png"),
+                full_page=True,
+            )
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_overview_explains_snapshot_scope_on_demand():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

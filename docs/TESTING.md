@@ -1,3 +1,17 @@
+## Страница «Система» и откат Windows-установки — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_system_page_renders_responsive_status_tiles
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py::test_dashboard_page_is_russian_and_loads_only_local_script
+py -3.12 -m pytest -q
+pwsh -NoLogo -NoProfile -File tests/test_install_windows_app.ps1
+pwsh -NoLogo -NoProfile -File tests/test_create_windows_shortcuts.ps1
+```
+
+Результат: целевой тест — **1 passed**; Chromium-профиль — **34 passed за 39.19 с**; полный набор Python — **2931 passed, 12 skipped за 206.74 с**. Изолированный PowerShell тест установщика проверяет замену exe и хранение старой версии в `var/desktop-app-backups`; тест ярлыков проверяет project-local ярлыки без Desktop backup. Снимки тёмной, светлой и мобильной страницы сохранены в `artifacts/dashboard-preview`. Windows-сборка и установка прошли; SHA-256 совпадает (`0D6D58407B749E1605B1F6A29E5E3CF71ACBEDB42CE416090F00C4CB964C5A11`), установленный `--smoke-check` — код 0. Live службы, бот, ASF и торговые операции не запускались.
+
 ## Сравнение поставщиков в Web Dashboard — 2026-12-07
 
 ```powershell
