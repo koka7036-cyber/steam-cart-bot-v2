@@ -248,6 +248,9 @@ _HTML = """<!doctype html>
     li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 13px 0; border-bottom: 1px solid var(--граница); }
     li small { flex-basis: 100%; color: var(--текст-вторичный); }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
+    .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
+    .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
+    .таблица-прокрутка[data-scroll-position="end"] { box-shadow: inset 15px 0 11px -13px var(--акцент); }
     .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
     .финансовая-диаграмма svg { display: block; width: 100%; min-width: 680px; height: auto; }
     .финансовая-диаграмма text { fill: var(--цвет-текста-графика); font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
@@ -1287,6 +1290,47 @@ const navigation = document.querySelector('nav[aria-label="Основная на
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
 const navigationGroups = Array.from(navigation.querySelectorAll('.группа[data-nav-group]'));
 const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
+const updateTableScrollPosition = (scroller) => {
+  const maxScroll = scroller.scrollWidth - scroller.clientWidth;
+  const position = maxScroll <= 1 ? 'none'
+    : scroller.scrollLeft <= 1 ? 'start'
+      : scroller.scrollLeft >= maxScroll - 1 ? 'end' : 'middle';
+  if (scroller.dataset.scrollPosition !== position) {
+    scroller.dataset.scrollPosition = position;
+  }
+};
+const observedTableScrollers = new WeakSet();
+const tableScrollResizeObserver = new ResizeObserver((entries) => {
+  entries.forEach(({target}) => updateTableScrollPosition(target));
+});
+const updateAllTableScrollPositions = () => {
+  document.querySelectorAll('.таблица-прокрутка').forEach((scroller) => {
+    if (!observedTableScrollers.has(scroller)) {
+      tableScrollResizeObserver.observe(scroller);
+      observedTableScrollers.add(scroller);
+    }
+    updateTableScrollPosition(scroller);
+  });
+};
+let tableScrollUpdateScheduled = false;
+const scheduleTableScrollPositionUpdate = () => {
+  if (tableScrollUpdateScheduled) return;
+  tableScrollUpdateScheduled = true;
+  window.requestAnimationFrame(() => {
+    tableScrollUpdateScheduled = false;
+    updateAllTableScrollPositions();
+  });
+};
+document.addEventListener('scroll', (event) => {
+  if (event.target instanceof Element) {
+    const scroller = event.target.closest('.таблица-прокрутка');
+    if (scroller) updateTableScrollPosition(scroller);
+  }
+}, true);
+window.addEventListener('resize', scheduleTableScrollPositionUpdate);
+const tableScrollMutationObserver = new MutationObserver(scheduleTableScrollPositionUpdate);
+tableScrollMutationObserver.observe(summary, {childList: true, subtree: true, characterData: true});
+updateAllTableScrollPositions();
 const updateNavigationScrollCue = () => {
   const isMobile = window.matchMedia('(max-width: 760px)').matches;
   const visibleItems = Array.from(navigation.querySelectorAll(
@@ -1383,6 +1427,7 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
+  updateAllTableScrollPositions();
   const pageHeading = page.querySelector('h2');
   document.querySelector('#заголовок-страницы').textContent = pageHeading?.textContent.trim()
     || 'Обзор магазина';

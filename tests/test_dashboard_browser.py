@@ -237,6 +237,94 @@ def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
         thread.join(timeout=2)
 
 
+def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            page.locator("#строки-каталога tr").first.wait_for()
+
+            catalog_scroller = page.locator(
+                "[data-page='раздел-каталог'] .таблица-прокрутка"
+            )
+            sizes = catalog_scroller.evaluate(
+                "element => ({client: element.clientWidth, scroll: element.scrollWidth})"
+            )
+            assert sizes["scroll"] > sizes["client"]
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            assert "inset" in catalog_scroller.evaluate(
+                "element => getComputedStyle(element).boxShadow"
+            )
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+
+            catalog_scroller.evaluate(
+                "element => { element.scrollLeft = Math.floor((element.scrollWidth - element.clientWidth) / 2); }"
+            )
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "middle")
+            catalog_scroller.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "end")
+            catalog_scroller.evaluate("element => { element.scrollLeft = 0; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            page.screenshot(path=str(screenshot_dir / "dashboard-table-scroll-cue-mobile.png"))
+
+            catalog_scroller.evaluate("element => { element.style.width = '100px'; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            catalog_scroller.evaluate("element => { element.style.width = '1200px'; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "none")
+            catalog_scroller.evaluate("element => { element.style.width = ''; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            orders_scroller = page.locator(
+                "[data-page='раздел-заказы'] .таблица-прокрутка"
+            )
+            expect(orders_scroller).to_have_attribute("data-scroll-position", "none")
+
+            orders_scroller.evaluate("""element => {
+              const content = document.createElement('div');
+              content.dataset.testOverflow = 'true';
+              content.style.width = '900px';
+              content.style.height = '2px';
+              element.append(content);
+            }""")
+            expect(orders_scroller).to_have_attribute("data-scroll-position", "start")
+            orders_scroller.locator("[data-test-overflow]").evaluate("element => element.remove()")
+            expect(orders_scroller).to_have_attribute("data-scroll-position", "none")
+
+            page.set_viewport_size({"width": 1100, "height": 844})
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            catalog_scroller = page.locator(
+                "[data-page='раздел-каталог'] .таблица-прокрутка"
+            )
+            before_collapse_width = catalog_scroller.evaluate("element => element.clientWidth")
+            page.locator("#переключить-меню").click()
+            page.wait_for_function(
+                "width => document.querySelector('[data-page=\\\"раздел-каталог\\\"] .таблица-прокрутка').clientWidth !== width",
+                arg=before_collapse_width,
+            )
+            page.wait_for_function("""element => {
+              const maxScroll = element.scrollWidth - element.clientWidth;
+              const position = maxScroll <= 1 ? 'none'
+                : element.scrollLeft <= 1 ? 'start'
+                  : element.scrollLeft >= maxScroll - 1 ? 'end' : 'middle';
+              return element.dataset.scrollPosition === position;
+            }""", arg=catalog_scroller.element_handle())
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
