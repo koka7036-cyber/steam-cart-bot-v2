@@ -97,15 +97,16 @@
 
 - [x] Использовать существующие лог и декомпиляцию FreeGamesClaimer: ошибка находится в `PluginStorage.LoadConfig()`, точное имя отсутствующего метода журнал не содержит.
 - [x] Вызвать только чтение/запись синтетического конфига FreeGamesClaimer отдельной .NET 11 программой: `LoadConfig()` прошёл в стандартном контексте .NET с `Enabled=false`; ASF и Steam не запускались.
+- [x] Сопоставить сохранённые smoke-логи ASF 7.0.1.0/.NET 11: Generic загружает FreeGamesClaimer, `win-x64` сообщает `MissingMethodException` в том же методе. Официальная заметка ASF о trimmed OS-specific runtime объясняет различие на уровне варианта сборки.
 - [x] Сопоставить заявленные команды ASFFreeGames/FreeGamesClaimer и ASFAchievementManager/ASFAchievementUnlocker; полный паритет не подтверждён, ручные команды не вызывались.
-- [ ] При необходимости извлечь точный отсутствующий символ из изолированного plugin load context ASF; не менять production DLL до этого и до инвентаризации нужных команд.
+- [ ] При необходимости извлечь точный отсутствующий runtime member; проверять функции кандидатов только на Generic ASF 7.0.1.0/.NET 11 в пустом профиле. Не менять production DLL.
 
 ## 2026-12-07 — кандидатный набор плагинов на ASF 7.0.1.0
 
 - [x] В пустом временном профиле проверить ASFEnhance 3.0.0.4, FreeGamesClaimer 2.0.0.0, ASFAchievementUnlocker 1.0.1.0 и ItemsMatcher 7.0.1.0 на установленном ASF 7.0.1.0/.NET 11; ядро дошло до `RegisterBots()` без TypeLoad errors.
 - [x] Зафиксировать `MissingMethodException` FreeGamesClaimer 2.0.0.0 в `PluginStorage.LoadConfig()`; процесс остановлен, рабочий BotForge профиль и DLL не изменены.
 - [x] Сравнить документированные команды FreeGames и менеджеров достижений; паритет не подтверждён, поэтому замена запрещена.
-- [ ] Выяснить точный недостающий метод из plugin load context ASF до любой замены.
+- [ ] При необходимости установить точную отсутствующую runtime-сигнатуру именно в `win-x64` ASF; не менять production DLL до этого и инвентаризации нужных команд.
 
 ## 2026-12-07 — проверить набор ASF на стабильном релизе
 
