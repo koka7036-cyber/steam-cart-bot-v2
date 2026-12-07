@@ -305,6 +305,65 @@ def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
         thread.join(timeout=2)
 
 
+def test_warehouse_tables_become_labeled_cards_on_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Склад", exact=True).click()
+            page.get_by_role("button", name="Загрузить остатки", exact=True).click()
+            page.locator("#строки-остатков-склада tr").first.wait_for()
+            page.get_by_role("button", name="Загрузить историю", exact=True).click()
+            page.locator("#строки-истории-склада tr").first.wait_for()
+
+            inventory_table = page.locator(".таблица-остатков-склада table")
+            history_table = page.locator(".таблица-истории-склада table")
+            expect(inventory_table).to_have_attribute("aria-label", "Остатки склада по товарам")
+            expect(history_table).to_have_attribute("aria-label", "История складских операций")
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            for scroller, body, labels in (
+                (
+                    ".таблица-остатков-склада",
+                    "#строки-остатков-склада",
+                    ["Товар", "Доступно", "Зарезервировано", "Использовано", "Ручная проверка"],
+                ),
+                (
+                    ".таблица-истории-склада",
+                    "#строки-истории-склада",
+                    ["Время", "Операция", "Товар", "Количество"],
+                ),
+            ):
+                widths = page.locator(scroller).evaluate(
+                    "element => ({client: element.clientWidth, scroll: element.scrollWidth})"
+                )
+                assert widths["scroll"] <= widths["client"]
+                cells = page.locator(body).locator("tr").first.locator("td")
+                assert cells.evaluate_all("elements => elements.map(element => element.dataset.label)") == labels
+                assert cells.evaluate_all(
+                    "elements => elements.every(element => getComputedStyle(element).display === 'grid')"
+                )
+
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-warehouse-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
