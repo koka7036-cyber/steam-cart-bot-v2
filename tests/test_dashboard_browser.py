@@ -276,6 +276,13 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
             expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
             page.screenshot(path=str(screenshot_dir / "dashboard-table-scroll-cue-mobile.png"))
 
+            catalog_scroller.evaluate("element => { element.style.width = '100px'; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            catalog_scroller.evaluate("element => { element.style.width = '1200px'; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "none")
+            catalog_scroller.evaluate("element => { element.style.width = ''; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+
             page.get_by_role("link", name="Заказы", exact=True).click()
             orders_scroller = page.locator(
                 "[data-page='раздел-заказы'] .таблица-прокрутка"
@@ -298,9 +305,19 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
             catalog_scroller = page.locator(
                 "[data-page='раздел-каталог'] .таблица-прокрутка"
             )
-            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            before_collapse_width = catalog_scroller.evaluate("element => element.clientWidth")
             page.locator("#переключить-меню").click()
-            expect(catalog_scroller).to_have_attribute("data-scroll-position", "none")
+            page.wait_for_function(
+                "width => document.querySelector('[data-page=\\\"раздел-каталог\\\"] .таблица-прокрутка').clientWidth !== width",
+                arg=before_collapse_width,
+            )
+            page.wait_for_function("""element => {
+              const maxScroll = element.scrollWidth - element.clientWidth;
+              const position = maxScroll <= 1 ? 'none'
+                : element.scrollLeft <= 1 ? 'start'
+                  : element.scrollLeft >= maxScroll - 1 ? 'end' : 'middle';
+              return element.dataset.scrollPosition === position;
+            }""", arg=catalog_scroller.element_handle())
             browser.close()
     finally:
         server.shutdown()
