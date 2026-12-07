@@ -12,6 +12,10 @@ from urllib.parse import urlsplit
 import requests
 
 from services.asf_read_only_client import AsfReadOnlyClient
+from services.asf_dashboard_profiles import (
+    create_asf_client_for_bot,
+    get_asf_ipc_scope,
+)
 from steam_inventory import SteamInventoryPaginationError
 
 
@@ -95,8 +99,13 @@ def проверить_доступность_asf() -> tuple[bool, str]:
 
 def получить_статус_бота_asf(имя_бота: str) -> tuple[bool, str]:
     """Read-only status for one ASF bot; reject command-injection characters."""
+    нормализованное_имя = _нормализовать_имя_бота_asf(имя_бота)
+    if нормализованное_имя is None:
+        return False, "Некорректное имя бота ASF."
     try:
-        return _создать_read_only_клиент_asf().get_bot_status(имя_бота)
+        return _создать_read_only_клиент_asf_для_бота(нормализованное_имя).get_bot_status(
+            нормализованное_имя,
+        )
     except ValueError:
         return False, "Параметры ASF IPC заданы некорректно."
 
@@ -108,6 +117,24 @@ def _создать_read_only_клиент_asf() -> AsfReadOnlyClient:
         ПАРОЛЬ_IPC_ASF,
         timeout=ТАЙМАУТ_IPC_ASF,
         transport=requests,
+    )
+
+
+def _создать_read_only_клиент_asf_для_бота(имя_бота: str) -> AsfReadOnlyClient:
+    """Выбрать endpoint для Dashboard/бота без изменения legacy 2FA globals."""
+    нормализованное_имя = _нормализовать_имя_бота_asf(имя_бота)
+    if нормализованное_имя is None:
+        raise ValueError("Имя ASF-профиля для IPC задано некорректно.")
+    scope = get_asf_ipc_scope(нормализованное_имя)
+    if scope == "shared":
+        return _создать_read_only_клиент_asf()
+    if scope != "per-profile":
+        raise ValueError("Настройка отдельного ASF IPC неполная или неоднозначна.")
+    return create_asf_client_for_bot(
+        нормализованное_имя,
+        transport=requests,
+        fallback_url=АДРЕС_IPC_ASF,
+        fallback_password=ПАРОЛЬ_IPC_ASF,
     )
 
 
@@ -137,13 +164,13 @@ def подтвердить_2фа_asf(имя_бота: str) -> tuple[bool, str]:
 def получить_инвентарь_asf(имя_бота: str) -> dict[str, Any]:
     """Прочитать Steam Community 753/6 у одного ASF bot через GET-only IPC."""
     try:
-        return _создать_read_only_клиент_asf().get_inventory(имя_бота)
+        return _создать_read_only_клиент_asf_для_бота(имя_бота).get_inventory(имя_бота)
     except ValueError:
         raise SteamInventoryPaginationError("Параметры ASF IPC заданы некорректно.") from None
 
 
 def проверить_привязку_steamid_asf(имя_бота: str, ожидаемый_steam_id: str) -> dict[str, Any]:
     """Сверить профиль с активным ASF-ботом через один безопасный GET."""
-    return _создать_read_only_клиент_asf().check_steam_id_binding(
+    return _создать_read_only_клиент_asf_для_бота(имя_бота).check_steam_id_binding(
         имя_бота, ожидаемый_steam_id,
     )

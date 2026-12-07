@@ -1,3 +1,12 @@
+## Выбор ASF IPC для профиля Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_asf_dashboard_profiles.py tests/test_steam_asf.py tests/test_steam_asf_identity.py
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_dashboard_browser.py tests/test_updater_deployment_manifest.py
+```
+
+Профиль — **95 passed**; полный набор — **2907 passed, 12 skipped** за 204,27 с. Проверяются два независимых URL и Authentication headers, legacy fallback, fail-closed для частичной/неоднозначной настройки и удалённого HTTP, отсутствие пароля в `repr`/ошибках/API, read-only wrapper-маршрут (включая пробелы в имени), отображение только типа источника в таблице Steam-профилей и включение модуля в updater manifest. Windows demo пересобрана, установлена и прошла smoke-check (код 0); build и installed EXE совпадают по SHA-256. Все endpoints и пароли синтетические; реальный ASF IPC, бот, Steam и торговые действия не запускались.
+
 ## KPI заказов ядра на главной Dashboard — 2026-12-07
 
 ```powershell

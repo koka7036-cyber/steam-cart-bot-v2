@@ -264,3 +264,12 @@ def test_ci_audits_locked_optional_azure_supplier_dependencies():
 
     assert "requirements-supplier-azure-lock.txt" in workflow
     assert "pip_audit -r requirements-supplier-azure-lock.txt" in workflow
+
+
+def test_manifest_includes_asf_dashboard_profiles_module():
+    source = (ROOT / "update_bot.ps1").read_text(encoding="utf-8-sig")
+    manifest = re.search(r"\$ApplicationFiles\s*=\s*@\((.*?)\)", source, re.S)
+    assert manifest
+    assert "services/asf_dashboard_profiles.py" in re.findall(
+        r"'([^']+)'", manifest.group(1),
+    )

@@ -73,7 +73,7 @@ def создать_демо_сервер(*, порт: int = 0):
                 (сегодняшняя_дата - timedelta(days=6 - смещение)).year,
                 (сегодняшняя_дата - timedelta(days=6 - смещение)).month,
                 (сегодняшняя_дата - timedelta(days=6 - смещение)).day,
-                12, tzinfo=timezone.utc,
+                0, tzinfo=timezone.utc,
             ).isoformat(),
         }
         for смещение, (выручка, себестоимость, комиссия) in enumerate(ежедневные_итоги)
@@ -115,11 +115,13 @@ def создать_демо_сервер(*, порт: int = 0):
                     "display_name": "ДЕМО: Основной профиль",
                     "steam_id": "DEMO-STEAM-001",
                     "asf_bot": "DemoPrimary",
+                    "asf_ipc_scope": "demo",
                 },
                 "demo-secondary": {
                     "display_name": "ДЕМО: Резервный профиль",
                     "steam_id": "DEMO-STEAM-002",
                     "asf_bot": "DemoSecondary",
+                    "asf_ipc_scope": "demo",
                 },
             },
         },

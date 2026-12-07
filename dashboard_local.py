@@ -13,6 +13,7 @@ from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from steam_accounts import загрузить_аккаунты
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
+from services.asf_dashboard_profiles import get_asf_ipc_scope
 from local_system_status import (
     компонент_состояния_heartbeat,
     компоненты_локальной_инфраструктуры,
@@ -56,7 +57,15 @@ def создать_локальный_сервер(
     def load_steam_accounts():
         if not steam_accounts_path.is_file():
             return None
-        return загрузить_аккаунты(steam_accounts_path)
+        config = загрузить_аккаунты(steam_accounts_path)
+        accounts = config.get("accounts")
+        if isinstance(accounts, dict):
+            for account in accounts.values():
+                if isinstance(account, dict):
+                    account["asf_ipc_scope"] = get_asf_ipc_scope(
+                        str(account.get("asf_bot", "")),
+                    )
+        return config
 
     def read_steam_inventory(profile_name: str):
         # Импорт и сетевой GET происходят только после явного нажатия кнопки.
