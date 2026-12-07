@@ -654,6 +654,8 @@ _HTML = """<!doctype html>
     }
     @media (max-width: 760px) {
       .пропустить-к-содержимому { left: 8px; }
+      .обзор-тренд .обзор-график svg { height:110px; }
+      .обзор-тренд .обзор-график text { font-size:20px; }
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
       nav[aria-label="Основная навигация"], body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] {
         position:relative; top:auto; z-index:3; display:flex; flex-direction:row; width:100%; height:auto; max-height:none;
@@ -1901,7 +1903,7 @@ function renderOverviewTrend(finance, period) {
   }
 
   const chartWidth = 760;
-  const chartHeight = 260;
+  const chartHeight = 170;
   const plot = { left: 58, right: 16, top: 18, bottom: 42 };
   const plotWidth = chartWidth - plot.left - plot.right;
   const plotHeight = chartHeight - plot.top - plot.bottom;

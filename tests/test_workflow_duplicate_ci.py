@@ -46,3 +46,20 @@ def test_codeql_skips_duplicate_pr_run_for_integration_head():
         "if: github.event_name != 'pull_request' || "
         f"github.head_ref != '{INTEGRATION_BRANCH}'"
     )
+
+
+def test_required_workflows_include_ready_for_review_and_manual_dependency_check():
+    for path in (
+        ".github/workflows/python-checks.yml",
+        ".github/workflows/codeql.yml",
+        ".github/workflows/dependency-review.yml",
+    ):
+        workflow = (ROOT / path).read_text(encoding="utf-8")
+        assert "types: [opened, synchronize, reopened, ready_for_review]" in workflow
+
+    python_checks = (ROOT / ".github/workflows/python-checks.yml").read_text(encoding="utf-8")
+    dependency_job = _job_block(python_checks, "dependency-review-manual")
+    assert "name: Проверить изменения зависимостей" in dependency_job
+    assert "if: github.event_name == 'workflow_dispatch'" in dependency_job
+    assert "base-ref: main" in dependency_job
+    assert "head-ref: ${{ github.ref }}" in dependency_job
