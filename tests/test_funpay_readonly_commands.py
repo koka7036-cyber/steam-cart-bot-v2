@@ -611,6 +611,50 @@ def test_readonly_status_preserves_error_text_without_telegram_markup(handler):
     assert config == {"golden_key": "test-key"}
 
 
+@pytest.mark.parametrize("config", ([], {"golden_key": None}, {"golden_key": []}))
+def test_legacy_funpay_status_handles_malformed_config_without_side_effects(config):
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    tree = ast.parse(read_project_file("bot.py"))
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "check_fp_status"
+    )
+    function.decorator_list = []
+    original_config = deepcopy(config)
+    send = Mock()
+    save = Mock()
+    ping = Mock()
+    namespace = {
+        "DB_FILE": "db.json", "FP_CONFIG_FILE": "config.json",
+        "load_json": lambda path, _default: {"admin_id": 7} if path == "db.json" else config,
+        "_funpay_connection_is_fresh": lambda: False,
+        "is_autostart_enabled": lambda: False,
+        "fp_state": {"user_id": 7, "last_ping": "неизвестно", "last_raise": "неизвестно"},
+        "funpay_ping_and_raise": ping,
+        "build_admin_keyboard": lambda: None,
+        "bot": SimpleNamespace(send_message=send),
+        "save_json": save,
+        "html": html,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["check_fp_status"](
+        SimpleNamespace(
+            chat=SimpleNamespace(id=7, type="private"),
+            from_user=SimpleNamespace(id=7),
+        )
+    )
+
+    send.assert_called_once()
+    assert "конфигурац" in send.call_args.args[1].casefold()
+    assert "не измен" in send.call_args.args[1].casefold()
+    ping.assert_not_called()
+    save.assert_not_called()
+    assert config == original_config
+
+
 @pytest.mark.parametrize("handler", ("get_fp_session", "show_funpay_key_status"))
 def test_missing_funpay_key_guidance_uses_explicit_setup_command(handler):
     from types import SimpleNamespace
