@@ -1,3 +1,14 @@
+## Компоновка фильтров заказов — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_order_filters_use_compact_desktop_grid_and_stack_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Проверены 3 колонки при 1440 px, 2 колонки при 1024 px и 1 колонка при 390 px, доступность подписей и отсутствие горизонтального overflow на узких экранах. Chromium-профиль — **33 passed**, полный набор — **2930 passed, 12 skipped за 222.07 с**. Снимок: `artifacts/dashboard-preview/dashboard-orders.png`. Build и installed Windows EXE имеют одинаковый SHA-256 `FAA9ACC7CDC3CACF35BB64FA2DAA4AA21C65C5589B5ED651732347F67685E9ED`; установленный `--smoke-check` вернул код 0. Проверка использует синтетическое демо; API и бизнес-логика не менялись, бот, ASF и торговые операции не запускались.
+
 ## Русские подписи Web Dashboard — 2026-12-07
 
 Изменения видимых строк проверяются Playwright/Chromium: раздел заказов (`ссылка на сделку`), состояния автоматизации, заголовок и колонка цен, пояснение сравнения поставщиков. Отдельные тесты `supplier_preview.py` проверяют пустой результат, рекомендацию и заголовок каталога только для просмотра.
