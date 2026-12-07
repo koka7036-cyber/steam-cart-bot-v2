@@ -551,6 +551,20 @@ _HTML = """<!doctype html>
     .сравнение-кандидаты { display:grid; gap:9px; margin:12px 0 0; padding:0; list-style:none; }
     .кандидат-поставщика { min-width:0; padding:12px 14px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); color:var(--текст-основной); line-height:1.5; overflow-wrap:anywhere; }
     .сравнение-предупреждение { margin:14px 0 0; padding:12px 14px; border-left:3px solid var(--акцент); border-radius:8px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
+    .таблица-заказов table { min-width:920px; table-layout:fixed; }
+    .таблица-заказов th, .таблица-заказов td { white-space:normal; vertical-align:top; overflow-wrap:anywhere; }
+    .таблица-заказов th:nth-child(1) { width:27%; }
+    .таблица-заказов th:nth-child(2) { width:19%; }
+    .таблица-заказов th:nth-child(3) { width:27%; }
+    .таблица-заказов th:nth-child(4) { width:27%; }
+    .ячейка-заказа, .ячейка-товара, .ячейка-состояния, .ячейка-проверки { display:grid; justify-items:start; gap:6px; min-width:0; }
+    .ячейка-заказа strong, .ячейка-товара strong { color:var(--текст-основной); font-weight:700; }
+    .ячейка-заказа small, .ячейка-товара small, .ячейка-состояния small { color:var(--текст-вторичный); line-height:1.45; }
+    .метка-состояния-заказа { display:inline-flex; align-items:center; max-width:100%; padding:4px 8px; border:1px solid var(--граница); border-radius:999px; background:var(--фон-поля); color:var(--текст-основной); font-size:.8rem; font-weight:650; line-height:1.35; }
+    .ячейка-проверки button { min-height:32px; margin:3px 0 0; padding:5px 10px; border:1px solid var(--граница); background:var(--фон-поля); color:var(--текст-основной); font-size:.8rem; }
+    .строка-истории-заказа td { padding:16px 20px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); }
+    .строка-истории-заказа ul { display:grid; gap:8px; margin:0; }
+    .строка-истории-заказа li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 16px; padding:8px 0; border-bottom:1px solid var(--граница); }
     .профили-диагностика { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
     .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
     .профили-инвентарь { margin-top:14px; }
@@ -682,6 +696,20 @@ _HTML = """<!doctype html>
     @media (max-width: 360px) {
       .система-метрики { grid-template-columns:minmax(0,1fr); }
       .система-секция-заголовок { align-items:flex-start; flex-direction:column; }
+    }
+    @media (max-width: 760px) {
+      .таблица-заказов { overflow:visible; border:0; border-radius:0; }
+      .таблица-заказов table { display:block; min-width:0; width:100%; }
+      .таблица-заказов thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
+      .таблица-заказов tbody { display:grid; gap:10px; }
+      .таблица-заказов tbody tr:not(.строка-истории-заказа) { display:grid; border:1px solid var(--граница); border-radius:11px; background:var(--фон-карточки); }
+      .таблица-заказов tbody tr:not(.строка-истории-заказа) td { display:grid; grid-template-columns:74px minmax(0,1fr); align-items:start; gap:10px; padding:10px 12px; border-bottom:1px solid var(--граница); }
+      .таблица-заказов tbody tr:not(.строка-истории-заказа) td:last-child { border-bottom:0; }
+      .таблица-заказов tbody tr:not(.строка-истории-заказа) td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
+      .ячейка-заказа, .ячейка-товара, .ячейка-состояния, .ячейка-проверки { gap:5px; }
+      .строка-истории-заказа { display:block !important; }
+      .строка-истории-заказа td { display:block; border:1px solid var(--граница); border-radius:10px; }
+      .строка-истории-заказа td::before { content:none; }
     }
   </style>
 </head>
@@ -977,9 +1005,9 @@ _HTML = """<!doctype html>
         </div>
       </div>
       <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
-      <div class="таблица-прокрутка">
-        <table>
-          <thead><tr><th>Источник и площадка</th><th>ID заказа</th><th>ID товара</th><th>Количество</th><th>Состояние</th><th>Статусы площадки и выдачи</th><th>Причина / пояснение</th><th>История</th></tr></thead>
+      <div class="таблица-прокрутка таблица-заказов">
+        <table aria-label="Список заказов">
+          <thead><tr><th scope="col">Заказ</th><th scope="col">Товар</th><th scope="col">Состояние</th><th scope="col">Проверка</th></tr></thead>
           <tbody id="строки-заказов"></tbody>
         </table>
       </div>
@@ -1991,23 +2019,53 @@ function renderOrdersPage() {
   ordersBody.replaceChildren();
   for (const order of filtered.slice(first, first + orderPageSize)) {
     const row = document.createElement('tr');
-    const values = [
-      `${orderSources[order.источник] || 'источник не подтверждён'} · ${order.площадка}`,
-      order.заказ_id, order.товар_id || 'Не сопоставлен', renderCount(order.количество),
-      orderStates[order.состояние] || 'Неизвестно',
-      `Площадка: ${platformOrderStates[order.состояние_площадки] || '—'} · Выдача: ${fulfillmentOrderStates[order.состояние_выдачи] || '—'}`,
-      order.причина || (order.состояние === 'manual_review' || order.состояние === 'delivery_uncertain'
-        ? 'Причина ручной проверки в журнале не сохранена' : '—')
-    ];
-    for (const value of values) {
-      const cell = document.createElement('td');
-      cell.textContent = value;
-      row.append(cell);
-    }
-    const historyCell = document.createElement('td');
+    const orderCell = document.createElement('td');
+    orderCell.dataset.label = 'Заказ';
+    const orderSummary = document.createElement('div');
+    orderSummary.className = 'ячейка-заказа';
+    const source = document.createElement('small');
+    source.textContent = `${orderSources[order.источник] || 'Источник не подтверждён'} · ${order.площадка}`;
+    const orderId = document.createElement('strong');
+    orderId.textContent = order.заказ_id;
+    orderSummary.append(source, orderId);
+    orderCell.append(orderSummary);
+
+    const productCell = document.createElement('td');
+    productCell.dataset.label = 'Товар';
+    const productSummary = document.createElement('div');
+    productSummary.className = 'ячейка-товара';
+    const productId = document.createElement('strong');
+    productId.textContent = order.товар_id || 'Товар не сопоставлен';
+    const quantity = document.createElement('small');
+    quantity.textContent = `${renderCount(order.количество)} шт.`;
+    productSummary.append(productId, quantity);
+    productCell.append(productSummary);
+
+    const stateCell = document.createElement('td');
+    stateCell.dataset.label = 'Состояние';
+    const stateSummary = document.createElement('div');
+    stateSummary.className = 'ячейка-состояния';
+    const state = document.createElement('span');
+    state.className = 'метка-состояния-заказа';
+    state.textContent = orderStates[order.состояние] || 'Состояние неизвестно';
+    const platformState = document.createElement('small');
+    platformState.textContent = `Площадка: ${platformOrderStates[order.состояние_площадки] || 'не подтверждено'}`;
+    const deliveryState = document.createElement('small');
+    deliveryState.textContent = `Выдача: ${fulfillmentOrderStates[order.состояние_выдачи] || 'не подтверждена'}`;
+    stateSummary.append(state, platformState, deliveryState);
+    stateCell.append(stateSummary);
+
+    const reviewCell = document.createElement('td');
+    reviewCell.dataset.label = 'Проверка';
+    const reviewSummary = document.createElement('div');
+    reviewSummary.className = 'ячейка-проверки';
+    const reason = document.createElement('span');
+    reason.textContent = order.причина || (order.состояние === 'manual_review' || order.состояние === 'delivery_uncertain'
+      ? 'Причина ручной проверки в журнале не сохранена' : 'Причина не указана');
+    reviewSummary.append(reason);
     const historyButton = document.createElement('button');
     historyButton.type = 'button';
-    historyButton.textContent = 'Показать';
+    historyButton.textContent = 'История заказа';
     historyButton.setAttribute('aria-label', `История заказа ${order.заказ_id}`);
     historyButton.setAttribute('aria-expanded', 'false');
     historyButton.addEventListener('click', async () => {
@@ -2020,7 +2078,7 @@ function renderOrdersPage() {
       const detailRow = document.createElement('tr');
       detailRow.className = 'строка-истории-заказа';
       const detailCell = document.createElement('td');
-      detailCell.colSpan = 8;
+      detailCell.colSpan = 4;
       const content = document.createElement('div');
       content.textContent = 'Загружаю историю операций…';
       detailCell.append(content);
@@ -2066,8 +2124,9 @@ function renderOrdersPage() {
         content.textContent = 'История операций временно недоступна.';
       }
     });
-    historyCell.append(historyButton);
-    row.append(historyCell);
+    reviewSummary.append(historyButton);
+    reviewCell.append(reviewSummary);
+    row.append(orderCell, productCell, stateCell, reviewCell);
     ordersBody.append(row);
   }
   orderPageLabel.textContent = `Страница ${orderPage} из ${pageCount}`;

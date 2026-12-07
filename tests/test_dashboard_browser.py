@@ -91,12 +91,12 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.locator("#строки-заказов tr").first.wait_for()
             expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
-                "Статусы площадки и выдачи"
+                "Состояние"
             )
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
-                "Причина / пояснение"
+                "Проверка"
             )
-            expect(page.locator("#строки-заказов tr").first).to_contain_text(
+            expect(page.locator("#строки-заказов tr").first.locator("td").nth(3)).to_contain_text(
                 "Получатель Steam не подтверждён"
             )
             page.locator("#поиск-заказов").fill("Получатель Steam")
@@ -116,7 +116,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.screenshot(path=str(screenshot_dir / "dashboard-orders.png"))
             orders_scroller = page.locator("[data-page='раздел-заказы'] .таблица-прокрутка")
             orders_scroller.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
-            expect(page.locator("#строки-заказов tr").first.locator("td").nth(6)).to_have_text(
+            expect(page.locator("#строки-заказов tr").first.locator("td").nth(3)).to_contain_text(
                 "Получатель Steam не подтверждён"
             )
             orders_scroller.screenshot(path=str(screenshot_dir / "dashboard-orders-reasons.png"))
@@ -233,6 +233,70 @@ def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
             assert mobile_columns == 1
             assert page.evaluate(
                 "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+
+            table = page.locator("[data-page='раздел-заказы'] table")
+            expect(table).to_have_attribute("aria-label", "Список заказов")
+            row = page.locator("#строки-заказов tr").first
+            expect(row).to_be_visible()
+            expect(table.locator("thead th")).to_have_text(
+                ["Заказ", "Товар", "Состояние", "Проверка"]
+            )
+            expect(row.locator("td").nth(0)).to_contain_text("DEMO-FP-1001")
+            expect(row.locator("td").nth(0)).to_contain_text("FunPay")
+            expect(row.locator("td").nth(1)).to_contain_text("DEMO-CARD-001")
+            expect(row.locator("td").nth(1)).to_contain_text("1 шт.")
+            expect(row.locator("td").nth(2)).to_contain_text(
+                "Результат выдачи не подтверждён"
+            )
+            expect(row.locator("td").nth(3)).to_contain_text(
+                "Получатель Steam не подтверждён"
+            )
+            expect(row.get_by_role("button", name="История заказа DEMO-FP-1001")).to_be_visible()
+
+            desktop_widths = page.locator(
+                "[data-page='раздел-заказы'] .таблица-прокрутка"
+            ).evaluate("element => ({client: element.clientWidth, scroll: element.scrollWidth})")
+            assert desktop_widths["scroll"] <= desktop_widths["client"]
+            page.screenshot(path=str(screenshot_dir / "dashboard-orders-summary-dark.png"))
+
+            page.get_by_role("button", name="Светлая тема").click()
+            page.screenshot(path=str(screenshot_dir / "dashboard-orders-summary-light.png"))
+            page.get_by_role("button", name="Тёмная тема").click()
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            mobile_widths = page.locator(
+                "[data-page='раздел-заказы'] .таблица-прокрутка"
+            ).evaluate("element => ({client: element.clientWidth, scroll: element.scrollWidth})")
+            assert mobile_widths["scroll"] <= mobile_widths["client"]
+            mobile_order_cell = page.locator("#строки-заказов tr").first.locator("td").first
+            expect(mobile_order_cell).to_have_attribute("data-label", "Заказ")
+            assert mobile_order_cell.evaluate("element => getComputedStyle(element).display") == "grid"
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-orders-summary-mobile.png"),
+                full_page=True,
             )
             browser.close()
     finally:
