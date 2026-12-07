@@ -1,5 +1,11 @@
 # Интеграция ArchiSteamFarm
 
+## 2026-12-08 — строгая проверка ответа read-only IPC
+
+Клиент Dashboard теперь принимает `Success` только если ASF вернул JSON boolean. Ранее Python считал строки вроде `"false"` и число `1` успешным ответом, а отсутствие поля `Success` оставляло наружу содержимое `Result`. Некорректная форма ответа теперь даёт безопасное сообщение «ASF IPC вернул неожиданный формат ответа.» без вывода неподтверждённого результата. Это соответствует JSON-конверту ASF API: [Swagger ASF](https://asf.dov.moe/swagger/).
+
+Целевые проверки клиента и профилей: **36 passed**; интеграционные проверки локальной панели и Steam identity: **31 passed**. Во время проверки обращались только к fake transport; ASF, аккаунты, Steam-сессии и торговые команды не запускались. Риск: ответ несовместимого или изменившегося API будет считаться недоступным до обновления контракта. Откат — вернуть `bool(payload.get("Success", False))` в `services/asf_read_only_client.py`, убрать параметризованный тест и эту запись.
+
 ## 2026-12-08 — уточнение ошибки FreeGamesClaimer и сравнение функций
 
 Сверены два сохранённых smoke-лога для **одинаковых ASF 7.0.1.0, .NET 11.0.0, FreeGamesClaimer 2.0.0.0 и `Enabled=false`**. Generic-сборка (лог `asf-smoke-41038f20749342da930876ad65f2f855`) загрузила `PluginStorage.LoadConfig()` и записала `FreeGamesClaimer ... loaded`; сборка `win-x64` (лог `steamcart-asf-v7010-candidate-smoke-corrected-20261207`) записала `System.MissingMethodException: Attempted to access a missing method.` со стеком `PluginStorage.LoadConfig()` → `OnLoaded()`. В IL `LoadConfig()` обращается к файловому вводу-выводу и `System.Text.Json`, а не к API ASF.
