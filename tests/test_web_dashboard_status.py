@@ -226,12 +226,15 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "catalogSearch" in script
     assert "Заказы магазина" in page
     assert "Загрузить заказы" in page
-    assert "Статусы площадки и выдачи" in page
+    assert all(
+        f'<th scope="col">{heading}</th>' in page
+        for heading in ("Заказ", "Товар", "Состояние", "Проверка")
+    )
     assert 'id="фильтр-площадки-заказов"' in page
     assert 'id="фильтр-состояния-заказов"' in page
     assert "fetch(`/api/orders?${params}`" in script
     assert "ordersBody.replaceChildren()" in script
-    assert "cell.textContent = value" in script
+    assert "orderId.textContent = order.заказ_id" in script
     assert "Ожидает оплаты" in script
     assert "Результат выдачи не подтверждён" in script
     assert "Каталог товаров" in page

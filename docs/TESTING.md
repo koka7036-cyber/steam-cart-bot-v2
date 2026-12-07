@@ -1,3 +1,15 @@
+## Удобный список заказов Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_order_rows_are_scannable_without_desktop_horizontal_scroll
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py::test_orders_and_catalog_tables_have_search_and_pagination_controls
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Результат: целевой тест — **1 passed**; HTML контракт и браузерный профиль — **36 passed**; профиль Chromium — **35 passed**; полный набор — **2932 passed, 12 skipped за 216.66 с**. Первый полный прогон выявил только устаревшие текстовые ожидания восьмиколоночной таблицы в `tests/test_web_dashboard_status.py`; ожидания синхронизированы с четырьмя новыми столбцами, после чего полный набор прошёл. В тесте и UI данные строятся через `textContent`; проверены синтетические записи, история, фильтры, тёмная/светлая темы, 1920 px и мобильный экран 390 px. Снимки — `dashboard-orders-summary-dark.png`, `dashboard-orders-summary-light.png`, `dashboard-orders-summary-mobile.png` в `artifacts/dashboard-preview/`. Windows-приложение собрано и установлено; оба smoke-check завершились кодом 0, SHA-256 сборки и установленной версии совпал (`7FC1F324A026503FD98E43471E853EFB4D7C050773789245328C8D949A6EC485`). Ярлыки — `var/desktop-shortcuts`; предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261207-192916-dd28b0c1`. Приложение закрыто. Ни бот, ни ASF, ни реальные операции не запускались.
+
 ## Страница «Система» и откат Windows-установки — 2026-12-07
 
 ```powershell
