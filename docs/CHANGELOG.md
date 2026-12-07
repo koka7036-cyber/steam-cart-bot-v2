@@ -17,6 +17,14 @@
 
 # 2026-12-07
 
+## 2026-12-08 — установлена обновлённая Windows demo-панель
+
+- Сборка из `main` (`cfbd66e`) установлена в `%LOCALAPPDATA%\Programs\SteamCartManager`; SHA-256 собранного и установленного EXE совпадает: `E209E09AD85CD83D4D18C030751C988C328F11DF0128BEC762A1FD3F3CF1A406`.
+- Smoke-check собранного и установленного EXE завершился кодом 0. Запуск окна: `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`.
+- Предыдущая установка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-005904-a571b1df`; ярлыки демо и локального read-only режима находятся только в `var/desktop-shortcuts` внутри проекта. Новые файлы на Рабочий стол не создавались.
+- Обновлённый обзор проверен в Chromium; desktop-снимок — `artifacts/dashboard-preview/overview-redesign-dark-1920.png`.
+- Откат — восстановить указанную backup-папку в `%LOCALAPPDATA%\Programs\SteamCartManager` после закрытия приложения.
+
 ## Установка актуальной Windows demo-панели
 
 - Сверена `main` (`4a4748acbdef0d696d6f974b257405e2593af91d`), приложение пересобрано и установлено для текущего пользователя.
