@@ -1,3 +1,15 @@
+## Сравнение поставщиков в Web Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD '.superpowers/sdd/2026-12-07-dashboard-supplier-comparison-ui/screenshots'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_compares_saved_supplier_candidates_read_only tests/test_dashboard_local.py::test_local_dashboard_reports_missing_supplier_candidates_without_error
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py::test_dashboard_page_is_russian_and_loads_only_local_script
+py -3.12 -m pytest -q
+```
+
+Chromium-профиль — **33 passed**. Полный набор — **2930 passed, 12 skipped за 218.15 с**; `git diff --check` прошёл. Тесты подтверждают отдельную строку-кандидата, пустой ответ, `aria-live`, bearer/read-only контракт `{"текст": ...}`, обычный текст для HTML-подобного имени и отсутствие внедрённого `<img>`. Снимки `artifacts/dashboard-preview/dashboard-local-suppliers.png` и `dashboard-local-suppliers-mobile.png` просмотрены визуально. Windows build и установленный EXE имеют SHA-256 `90E1F3478316951717F4A692453372313849AB6D0432E95AB3A4FFF3E7790C82`; `--smoke-check` вернул 0. Использованы только синтетические поставщики, без внешнего API, закупки, оплаты, импорта или выдачи.
+
 ## Компоновка фильтров заказов — 2026-12-07
 
 ```powershell

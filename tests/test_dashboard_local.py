@@ -256,6 +256,7 @@ def test_local_dashboard_compares_saved_supplier_candidates_read_only(tmp_path):
         server.server_close()
         thread.join(timeout=2)
 
+    assert set(payload) == {"текст"}
     comparison = payload["текст"]
     assert "Synthetic Supplier" in comparison
     assert "цена 10 RUB" in comparison

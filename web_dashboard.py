@@ -545,6 +545,12 @@ _HTML = """<!doctype html>
     .профили-действия select { display:block; width:100%; margin-top:6px; }
     .профили-кнопки { display:flex; flex-wrap:wrap; gap:8px; }
     .профили-кнопки button { margin:0; }
+    .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
+    .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
+    .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
+    .сравнение-кандидаты { display:grid; gap:9px; margin:12px 0 0; padding:0; list-style:none; }
+    .кандидат-поставщика { min-width:0; padding:12px 14px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-карточки); color:var(--текст-основной); line-height:1.5; overflow-wrap:anywhere; }
+    .сравнение-предупреждение { margin:14px 0 0; padding:12px 14px; border-left:3px solid var(--акцент); border-radius:8px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
     .профили-диагностика { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
     .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
     .профили-инвентарь { margin-top:14px; }
@@ -1086,7 +1092,7 @@ _HTML = """<!doctype html>
     <div class="card">
       <p>Пробное сравнение цен и наличия. Закупки и импорт не выполняются.</p>
       <button id="показать-сравнение" type="button">Показать сравнение</button>
-      <pre id="сравнение-поставщиков">Сравнение ещё не загружено.</pre>
+      <div id="сравнение-поставщиков" class="результат-сравнения-поставщиков" role="status" aria-live="polite">Сравнение ещё не загружено.</div>
     </div>
     <h2>Подключаемые модули</h2>
     <div class="card">
@@ -1312,6 +1318,46 @@ refreshButton.addEventListener('click', () => {
 window.addEventListener('hashchange', () => activateDashboardPage(pageFromLocation()));
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
+function renderSupplierComparison(value) {
+  comparison.replaceChildren();
+  const lines = typeof value === 'string' ? value.split(/\\r?\\n/) : [];
+  const heading = document.createElement('h3');
+  heading.className = 'сравнение-заголовок';
+  heading.textContent = lines.shift()?.trim() || 'Сравнение поставщиков';
+  comparison.append(heading);
+
+  let candidates = null;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('• ')) {
+      if (!candidates) {
+        candidates = document.createElement('ul');
+        candidates.className = 'сравнение-кандидаты';
+        candidates.setAttribute('aria-label', 'Кандидаты поставщиков');
+        comparison.append(candidates);
+      }
+      const item = document.createElement('li');
+      item.className = 'кандидат-поставщика';
+      item.textContent = line.slice(2);
+      candidates.append(item);
+      continue;
+    }
+    const paragraph = document.createElement('p');
+    paragraph.className = line.startsWith('ℹ️')
+      ? 'сравнение-предупреждение'
+      : 'сравнение-сводка';
+    paragraph.textContent = line;
+    comparison.append(paragraph);
+  }
+
+  if (!lines.some(line => line.trim())) {
+    const empty = document.createElement('p');
+    empty.className = 'сравнение-сводка';
+    empty.textContent = 'Нет данных для отображения.';
+    comparison.append(empty);
+  }
+}
 const logsButton = document.querySelector('#обновить-журналы');
 const logsStatus = document.querySelector('#статус-журналов');
 const logsList = document.querySelector('#список-журналов');
@@ -2939,7 +2985,7 @@ comparisonButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
-    comparison.textContent = data.текст;
+    renderSupplierComparison(data.текст);
   } catch {
     comparison.textContent = 'Не удалось получить сравнение поставщиков.';
   }
