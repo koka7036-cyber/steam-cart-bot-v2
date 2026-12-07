@@ -1538,6 +1538,10 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
                 page.set_viewport_size({"width": desktop_width, "height": 1000})
                 trend_scroller.evaluate("el => { el.scrollLeft = 0; }")
                 assert date_cell.evaluate("el => getComputedStyle(el).position") == "static"
+                overview_columns = page.locator(".обзор-сетка").evaluate(
+                    "el => getComputedStyle(el).gridTemplateColumns.split(' ').length"
+                )
+                assert overview_columns == 1, f"{desktop_width=}: {overview_columns=}"
                 assert trend_scroller.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
 

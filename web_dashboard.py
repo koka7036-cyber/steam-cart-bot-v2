@@ -511,6 +511,9 @@ _HTML = """<!doctype html>
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
     .обзор-заказы table { min-width:520px; }
+    @media (min-width:1151px) and (max-width:1200px) {
+      .обзор-сетка { grid-template-columns:minmax(0,1fr); }
+    }
     .обзор-быстрые-ссылки { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
     .обзор-быстрые-ссылки a { display:inline-flex; align-items:center; min-height:36px; padding:7px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font-size:.84rem; text-decoration:none; }
     .обзор-быстрые-ссылки a:hover { border-color:var(--акцент); }
