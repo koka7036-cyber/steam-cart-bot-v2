@@ -611,7 +611,9 @@ def test_readonly_status_preserves_error_text_without_telegram_markup(handler):
     assert config == {"golden_key": "test-key"}
 
 
-def test_legacy_funpay_status_handles_non_object_config_without_side_effects():
+@pytest.mark.parametrize("config", ([], {"golden_key": None}, {"golden_key": []}))
+def test_legacy_funpay_status_handles_malformed_config_without_side_effects(config):
+    from copy import deepcopy
     from types import SimpleNamespace
 
     tree = ast.parse(read_project_file("bot.py"))
@@ -620,7 +622,7 @@ def test_legacy_funpay_status_handles_non_object_config_without_side_effects():
         if isinstance(node, ast.FunctionDef) and node.name == "check_fp_status"
     )
     function.decorator_list = []
-    config = []
+    original_config = deepcopy(config)
     send = Mock()
     save = Mock()
     ping = Mock()
@@ -650,7 +652,7 @@ def test_legacy_funpay_status_handles_non_object_config_without_side_effects():
     assert "не измен" in send.call_args.args[1].casefold()
     ping.assert_not_called()
     save.assert_not_called()
-    assert config == []
+    assert config == original_config
 
 
 @pytest.mark.parametrize("handler", ("get_fp_session", "show_funpay_key_status"))
