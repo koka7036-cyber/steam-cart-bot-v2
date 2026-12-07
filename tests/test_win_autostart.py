@@ -19,6 +19,23 @@ def test_windows_auto_start_uses_scheduled_task_helper_not_registry_toggle():
     assert "toggle_autostart()" in section
 
 
+def test_autostart_installer_requires_opt_in_and_disables_tasks_by_default():
+    installer = Path(__file__).resolve().parents[1] / "install_autostart.ps1"
+    source = installer.read_text(encoding="utf-8-sig")
+
+    default_start = source.index("if (-not $Enable)")
+    default_end = source.index("return", default_start)
+    default_branch = source[default_start:default_end]
+    enable_branch = source[default_end:]
+
+    assert "[switch]$Enable" in source
+    assert enable_branch.count("Register-ScheduledTask") == 2
+    assert "foreach ($name in @($taskName, $watchdogTaskName))" in default_branch
+    assert "Disable-ScheduledTask -TaskName $name" in default_branch
+    assert "Remove-LegacyAutostartValue" in default_branch
+    assert "Register-ScheduledTask" not in default_branch
+
+
 def test_autostart_command_checks_admin_chat_and_user_identity():
     source = BOT_SOURCE.read_text(encoding="utf-8")
     handler = source.split('def handle_toggle_autostart(message):', 1)[1].split(
