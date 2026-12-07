@@ -186,6 +186,40 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
     assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance
 
 
+def test_local_dashboard_reports_update_recovery_marker_read_only(tmp_path, monkeypatch):
+    marker = tmp_path / "update-recovery.marker"
+    marker_content = "private recovery payload sentinel"
+    marker.write_text(marker_content, encoding="utf-8")
+    monkeypatch.setenv("CARDBOT_UPDATE_RECOVERY_MARKER", str(marker))
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="update-recovery-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    components = {item["имя"]: item for item in payload["компоненты"]}
+    recovery = components.get("Восстановление обновления")
+    assert recovery is not None
+    assert recovery["состояние"] == "ошибка"
+    assert "ручная проверка" in recovery["подробности"].lower()
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert str(marker) not in serialized
+    assert marker_content not in serialized
+    assert marker.read_text(encoding="utf-8") == marker_content
+
+
 def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
     database_path = tmp_path / "trading_core.sqlite3"
     store = SQLiteТорговоеХранилище(database_path)

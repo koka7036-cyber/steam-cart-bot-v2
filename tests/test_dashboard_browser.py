@@ -45,6 +45,14 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.get_by_role("link", name="Система", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Аналитика", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Настройки", exact=True)).to_be_visible()
+            page.get_by_role("link", name="Система", exact=True).click()
+            expect(page.locator("#статус-последней-копии")).to_contain_text(
+                "Последняя найденная резервная копия: неизвестно. Демо: последний архив не проверялся."
+            )
+            expect(page.locator("#статус-восстановления-обновлений")).to_contain_text(
+                "Восстановление обновления: неизвестно. Демо: маркер восстановления не проверялся."
+            )
+            page.screenshot(path=str(screenshot_dir / "dashboard-system-health.png"), full_page=True)
             page.get_by_role("link", name="Настройки", exact=True).click()
             expect(page.locator("#настройки-режима")).to_contain_text("Демонстрационный режим")
             expect(page.locator("#настройки-режима")).to_contain_text("Синтетические данные")
