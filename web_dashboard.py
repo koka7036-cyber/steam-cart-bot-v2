@@ -270,6 +270,21 @@ _HTML = """<!doctype html>
       margin-top:-6px; padding:5px 9px; border:1px solid var(--граница); border-radius:999px;
       background:var(--фон-карточки); color:var(--текст-вторичный); font-size:.78rem; line-height:1.35;
     }
+    .панель-фильтров-заказов {
+      display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr);
+      align-items:end; gap:14px; margin:18px 0 12px;
+    }
+    .поле-фильтра-заказов { display:grid; min-width:0; gap:0; }
+    .панель-фильтров-заказов label { margin-bottom:7px; }
+    .панель-фильтров-заказов input,
+    .панель-фильтров-заказов select { width:100%; min-width:0; max-width:none; margin:0; }
+    .поиск-заказов-строка { display:flex; min-width:0; gap:8px; }
+    .поиск-заказов-строка input { flex:1 1 auto; }
+    .поиск-заказов-строка button { flex:0 0 auto; margin:0; white-space:nowrap; }
+    @media (min-width:761px) and (max-width:1180px) {
+      .панель-фильтров-заказов { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .поле-поиска-заказов { grid-column:1 / -1; }
+    }
     @media (max-width: 760px) {
       body { display: block; padding: 16px 14px 36px; }
       body > h1 { margin-top: 14px; }
@@ -279,6 +294,10 @@ _HTML = """<!doctype html>
       form { grid-template-columns: 1fr; }
       form label { grid-column: auto; }
       form button { width: 100%; margin: 0; }
+      .панель-фильтров-заказов { grid-template-columns:minmax(0,1fr); gap:12px; }
+      .поле-поиска-заказов { grid-column:auto; }
+      .поиск-заказов-строка { flex-direction:column; }
+      .поиск-заказов-строка button { width:100%; }
       .card { padding: 15px; }
       h2 { margin-top: 26px; }
     }
@@ -859,27 +878,37 @@ _HTML = """<!doctype html>
     <h2 id="раздел-заказы">Заказы магазина</h2>
     <div class="card">
       <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и ссылка на сделку не отображаются.</p>
-      <label for="фильтр-площадки-заказов">Площадка</label>
-      <input id="фильтр-площадки-заказов" type="text" maxlength="256" placeholder="Все площадки">
-      <label for="фильтр-состояния-заказов">Состояние</label>
-      <select id="фильтр-состояния-заказов">
-        <option value="">Все состояния</option>
-        <option value="new">Новый</option>
-        <option value="awaiting_payment">Ожидает оплаты</option>
-        <option value="paid">Оплачен</option>
-        <option value="processing">В обработке</option>
-        <option value="reserved">Зарезервирован</option>
-        <option value="sending">Выдаётся</option>
-        <option value="delivered">Выдан</option>
-        <option value="completed">Завершён</option>
-        <option value="cancelled">Отменён</option>
-        <option value="refunded">Возврат</option>
-        <option value="manual_review">Ручная проверка</option>
-        <option value="delivery_uncertain">Результат выдачи не подтверждён</option>
-      </select>
-      <label for="поиск-заказов">Поиск по площадке, ID заказа, товара и состояниям</label>
-      <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или площадки">
-      <button id="показать-заказы" type="button">Загрузить заказы</button>
+      <div id="панель-фильтров-заказов" class="панель-фильтров-заказов" role="group" aria-label="Фильтры заказов">
+        <div class="поле-фильтра-заказов">
+          <label for="фильтр-площадки-заказов">Площадка</label>
+          <input id="фильтр-площадки-заказов" type="text" maxlength="256" placeholder="Все площадки">
+        </div>
+        <div class="поле-фильтра-заказов">
+          <label for="фильтр-состояния-заказов">Состояние</label>
+          <select id="фильтр-состояния-заказов">
+            <option value="">Все состояния</option>
+            <option value="new">Новый</option>
+            <option value="awaiting_payment">Ожидает оплаты</option>
+            <option value="paid">Оплачен</option>
+            <option value="processing">В обработке</option>
+            <option value="reserved">Зарезервирован</option>
+            <option value="sending">Выдаётся</option>
+            <option value="delivered">Выдан</option>
+            <option value="completed">Завершён</option>
+            <option value="cancelled">Отменён</option>
+            <option value="refunded">Возврат</option>
+            <option value="manual_review">Ручная проверка</option>
+            <option value="delivery_uncertain">Результат выдачи не подтверждён</option>
+          </select>
+        </div>
+        <div class="поле-фильтра-заказов поле-поиска-заказов">
+          <label for="поиск-заказов">Поиск по площадке, ID заказа, товара и состояниям</label>
+          <div class="поиск-заказов-строка">
+            <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или площадки">
+            <button id="показать-заказы" type="button">Загрузить заказы</button>
+          </div>
+        </div>
+      </div>
       <p id="статус-заказов" role="status" aria-live="polite">Список не загружен.</p>
       <div class="таблица-прокрутка">
         <table>

@@ -195,6 +195,52 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+
+            filters = page.locator("#панель-фильтров-заказов")
+            fields = filters.locator(".поле-фильтра-заказов")
+            expect(fields).to_have_count(3)
+            desktop_columns = filters.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert desktop_columns == 3
+            expect(page.locator("label[for='фильтр-площадки-заказов']")).to_be_visible()
+            expect(page.locator("label[for='фильтр-состояния-заказов']")).to_be_visible()
+            expect(page.locator("label[for='поиск-заказов']")).to_be_visible()
+
+            page.set_viewport_size({"width": 1024, "height": 768})
+            tablet_columns = filters.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert tablet_columns == 2
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            mobile_columns = filters.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert mobile_columns == 1
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
