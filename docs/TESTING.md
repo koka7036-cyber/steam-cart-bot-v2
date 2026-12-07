@@ -1,3 +1,7 @@
+## Ручной повтор GitHub checks
+
+Если GitHub не создал PR-контексты автоматическими событиями, из PowerShell можно повторить workflow на текущей ветке командой `gh workflow run python-checks.yml --ref <имя-ветки>`. Этот запуск выполняет полную регрессию, browser-профиль, Windows-сборку и реальный Dependency Review diff относительно `main`. CodeQL запускается отдельно: `gh workflow run codeql.yml --ref <имя-ветки>`. Результаты проверяйте на head SHA и в правилах защиты `main`; ручной запуск не заменяет проверку кода.
+
 ## Баланс карточек главной Dashboard — 2026-12-08
 
 ```powershell

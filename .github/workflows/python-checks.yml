@@ -180,3 +180,18 @@ jobs:
           assert inspect.iscoroutinefunction(PlayerokAccountListener.start)
           print("Playerok SDK imports verified; listener.start() is async.")
           PY
+
+  dependency-review-manual:
+    name: Проверить изменения зависимостей
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Проверить зависимости ветки относительно main
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          base-ref: main
+          head-ref: ${{ github.ref }}
