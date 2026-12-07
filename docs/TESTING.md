@@ -1,3 +1,7 @@
+## Установка responsive Steam-таблицы — 2026-12-08
+
+`scripts/build_windows_app.ps1` — сборка и скрытый smoke-check завершились успешно. `scripts/install_windows_app.ps1` установил приложение и сохранил предыдущую версию в проекте. SHA-256 собранного/установленного EXE: `5124DC22E370D5C4E2EAE62EC183FC9A4183126756340255EFBAF7D0033898F8`; установленный `--smoke-check` — код 0. После проверки процесса панели и ASF нет. Код уже прошёл Python 3.11/3.12, Dashboard browser, Windows build, CodeQL и Dependency Review в PR #482.
+
 ## Профили Steam на desktop разных размеров — 2026-12-08
 
 Параметризованный Chromium-тест на 1280/1366 px подтверждает читаемую минимальную ширину таблицы 1240 px, наличие локальной горизонтальной прокрутки и отсутствие переполнения документа; тест 1920 px подтверждает полное размещение таблицы без прокрутки. Целевые проверки: **3 passed**; `py -3.12 -m pytest -q tests/test_dashboard_browser.py`: **42 passed за 45,93 с**. Скриншоты `dashboard-steam-profiles-1280.png` и `dashboard-steam-profiles-1366.png` осмотрены. Используются только demo-профили; ASF и аккаунты не запускались. Откат — удалить media-query medium-desktop и соответствующий параметризованный browser-тест.

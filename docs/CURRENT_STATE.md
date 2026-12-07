@@ -1,3 +1,7 @@
+## 2026-12-08 — установлена таблица Steam для desktop-размеров
+
+После PR #482 (`f6a5b0e`) Windows demo пересобрана и установлена через штатные скрипты. SHA-256 сборки и установленного `%LOCALAPPDATA%\Programs\SteamCartManager\SteamCartManager.exe` совпадает: `5124DC22E370D5C4E2EAE62EC183FC9A4183126756340255EFBAF7D0033898F8`; build и installed `--smoke-check` завершились кодом 0. Предыдущая установка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-014218-8f24fb7b`; ярлыки остаются в `var/desktop-shortcuts`. После проверки панели и ASF нет.
+
 ## 2026-12-08 — профиль Steam на ноутбучной и широкой desktop-ширине
 
 Таблица не сжимает текст до нечитаемых слов: на 1280/1366 px использует читаемые 1240 px с боковой прокруткой; подсказка и границы всей страницы проверяются браузером. От 1440 px восемь столбцов помещаются полностью. Chromium browser profile: **42 passed**. Снимки: `artifacts/dashboard-preview/dashboard-steam-profiles-1280.png` и `dashboard-steam-profiles-1366.png`. Откат — удалить media-query 1200–1439 px, параметры теста и screenshots; прежняя 1920 px таблица остаётся.
