@@ -711,6 +711,16 @@ _HTML = """<!doctype html>
       .строка-истории-заказа td { display:block; border:1px solid var(--граница); border-radius:10px; }
       .строка-истории-заказа td::before { content:none; }
     }
+    @media (max-width: 760px) {
+      .таблица-склада { overflow:visible; border:0; border-radius:0; }
+      .таблица-склада table { display:block; min-width:0; width:100%; table-layout:fixed; }
+      .таблица-склада thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
+      .таблица-склада tbody { display:grid; gap:10px; }
+      .таблица-склада tbody tr { display:grid; min-width:0; border:1px solid var(--граница); border-radius:11px; background:var(--фон-карточки); }
+      .таблица-склада tbody td { display:grid; grid-template-columns:120px minmax(0,1fr); align-items:start; gap:10px; min-width:0; padding:10px 12px; border-bottom:1px solid var(--граница); white-space:normal; overflow-wrap:anywhere; }
+      .таблица-склада tbody td:last-child { border-bottom:0; }
+      .таблица-склада tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
+    }
   </style>
 </head>
 <body>
@@ -1062,9 +1072,9 @@ _HTML = """<!doctype html>
       <p id="статус-остатков-склада" role="status" aria-live="polite">Остатки не загружены.</p>
       <label for="поиск-остатков-склада">Поиск по ID товара в загруженном списке</label>
       <input id="поиск-остатков-склада" type="search" maxlength="256" placeholder="Например, DEMO-CARD-001">
-      <div class="таблица-прокрутка">
-        <table>
-          <thead><tr><th>ID товара</th><th>Доступно</th><th>Зарезервировано</th><th>Использовано</th><th>Ручная проверка</th></tr></thead>
+      <div class="таблица-прокрутка таблица-склада таблица-остатков-склада">
+        <table aria-label="Остатки склада по товарам">
+          <thead><tr><th scope="col">ID товара</th><th scope="col">Доступно</th><th scope="col">Зарезервировано</th><th scope="col">Использовано</th><th scope="col">Ручная проверка</th></tr></thead>
           <tbody id="строки-остатков-склада"></tbody>
         </table>
       </div>
@@ -1077,9 +1087,9 @@ _HTML = """<!doctype html>
       <p>Последние события из журнала торгового ядра. Содержимое аудита и ID отдельных единиц не показываются.</p>
       <button id="загрузить-историю-склада" type="button">Загрузить историю</button>
       <p id="статус-истории-склада" role="status" aria-live="polite">История не загружена.</p>
-      <div class="таблица-прокрутка">
-        <table>
-          <thead><tr><th>Время</th><th>Операция</th><th>ID товара</th><th>Количество</th></tr></thead>
+      <div class="таблица-прокрутка таблица-склада таблица-истории-склада">
+        <table aria-label="История складских операций">
+          <thead><tr><th scope="col">Время</th><th scope="col">Операция</th><th scope="col">ID товара</th><th scope="col">Количество</th></tr></thead>
           <tbody id="строки-истории-склада"></tbody>
         </table>
       </div>
@@ -2387,11 +2397,13 @@ function renderInventoryPage() {
   inventoryBody.replaceChildren();
   for (const item of filtered.slice(first, first + inventoryPageSize)) {
     const row = document.createElement('tr');
-    for (const value of [
+    const labels = ['Товар', 'Доступно', 'Зарезервировано', 'Использовано', 'Ручная проверка'];
+    for (const [index, value] of [
       item.товар_id, String(item.доступно), String(item.зарезервировано),
       String(item.использовано), String(item.ручная_проверка)
-    ]) {
+    ].entries()) {
       const cell = document.createElement('td');
+      cell.dataset.label = labels[index];
       cell.textContent = value;
       row.append(cell);
     }
@@ -2440,8 +2452,10 @@ warehouseHistoryButton.addEventListener('click', async () => {
     const data = await response.json();
     for (const item of data.операции) {
       const row = document.createElement('tr');
-      for (const value of [item.дата_время, item.действие, item.товар_id || '—', item.количество ?? '—']) {
+      const labels = ['Время', 'Операция', 'Товар', 'Количество'];
+      for (const [index, value] of [item.дата_время, item.действие, item.товар_id || '—', item.количество ?? '—'].entries()) {
         const cell = document.createElement('td');
+        cell.dataset.label = labels[index];
         cell.textContent = String(value);
         row.append(cell);
       }

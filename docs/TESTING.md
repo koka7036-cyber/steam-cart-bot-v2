@@ -1,3 +1,14 @@
+## Мобильная страница склада Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_warehouse_tables_become_labeled_cards_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Целевой Chromium тест — **1 passed**; весь браузерный профиль — **36 passed за 42.28 с**; полный набор Python — **2933 passed, 12 skipped за 210.42 с**. Тест загружает только синтетические demo-остатки и историю, проверяет доступные имена таблиц, подписи карточек и отсутствие горизонтальной прокрутки при ширине 390 px. Визуальный снимок — `artifacts/dashboard-preview/dashboard-warehouse-mobile.png`. Windows-сборка и установка прошли; SHA-256 совпадает (`9DE68AE694747A067AB8BEB53AC8FA4A5F31E06732AC361275C61CADE35E4EF2`), установленный `--smoke-check` — код 0.
+
 ## Удобный список заказов Dashboard — 2026-12-07
 
 ```powershell
