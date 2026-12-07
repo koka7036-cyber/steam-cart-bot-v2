@@ -138,12 +138,15 @@ class AsfReadOnlyClient:
 
         if not isinstance(payload, dict):
             return False, "ASF IPC вернул неожиданный формат ответа."
+        success = payload.get("Success")
+        if type(success) is not bool:
+            return False, "ASF IPC вернул неожиданный формат ответа."
         result = payload.get("Result", "")
         if isinstance(result, (dict, list)):
             result = str(result)
         else:
             result = str(result or "")
-        return bool(payload.get("Success", False)), result
+        return success, result
 
     def check_availability(self) -> tuple[bool, str]:
         """Выполнить только документированную read-only команду `status`."""

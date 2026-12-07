@@ -201,6 +201,38 @@ def test_read_only_asf_status_does_not_follow_redirect_or_read_its_body():
     response.json.assert_not_called()
 
 
+@pytest.mark.parametrize("payload", [
+    {"Success": "false", "Result": "malformed status"},
+    {"Success": 1, "Result": "malformed status"},
+    {"Success": None, "Result": "malformed status"},
+    {"Result": "missing Success field"},
+])
+def test_read_only_asf_status_requires_boolean_success(payload):
+    client_type = getattr(steam_asf, "AsfReadOnlyClient", None)
+    assert client_type is not None, "Добавьте read-only ASF клиент"
+
+    class Transport:
+        @staticmethod
+        def post(_url, **_kwargs):
+            return SimpleNamespace(
+                status_code=200,
+                raise_for_status=lambda: None,
+                json=lambda: payload,
+            )
+
+        @staticmethod
+        def get(*_args, **_kwargs):
+            raise AssertionError("Для проверки статуса GET не ожидается")
+
+    client = client_type(
+        "https://asf.example.test:1242/Api/Command", transport=Transport(),
+    )
+
+    assert client.check_availability() == (
+        False, "ASF IPC вернул неожиданный формат ответа.",
+    )
+
+
 def test_read_only_asf_bot_status_preserves_legacy_outer_whitespace_normalization():
     client_type = getattr(steam_asf, "AsfReadOnlyClient", None)
     assert client_type is not None, "Добавьте read-only ASF клиент"

@@ -1,3 +1,13 @@
+## Контракт read-only ASF IPC — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_asf.py tests/test_asf_dashboard_profiles.py
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_dashboard_demo.py tests/test_steam_asf_identity.py
+git diff --check
+```
+
+Проверяются корректный boolean `Success`, fail-closed ответы для строки, числа, `null` и отсутствующего поля, а также сохранение локальных Dashboard/Steam identity контрактов. Результаты: **36 passed за 0,24 с** и **31 passed за 9,66 с**. Используется fake transport; рабочий ASF не запускается.
+
 ## Адаптивность desktop-панели 1536/1600 px — 2026-12-08
 
 ```powershell
