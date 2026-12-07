@@ -16,6 +16,10 @@
 
 Windows-приложение собрано и установлено после PR #480. SHA-256 сборки и установленного EXE совпадает: `8474304BDA78CE18F3FC027333E025C4FBB6129691AF2D706AF85E3AEB0230D1`; установленный `--smoke-check` завершился кодом 0. После smoke-check процесс приложения закрыт, ASF не запускалась.
 
+## Установка формата UTC времени склада в Windows demo — 2026-12-08
+
+PR #484 прошёл все GitHub Actions: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. После merge в `main` Windows demo пересобрана и установлена штатными скриптами. Сборочный и установленный EXE совпадают по SHA-256 `C9E368B0FEAC4E1041D92006E8A3231CC9C4947155734CF91DC14AEEEAA87E4F`; оба smoke-check завершились кодом 0. Предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261208-015855-88e2c312`; ярлыки находятся в `var/desktop-shortcuts`. Фактический OneDrive Desktop проверен: файлов Steam Cart Manager и резервных `.lnk` там нет. После smoke-check процесс приложения закрыт, бот и ASF не запускались.
+
 ## Диагностика ASF FreeGamesClaimer — 2026-12-08
 
 Проверка использовала сохранённые артефакты smoke ASF 7.0.1.0 от 2026-12-07; ASF повторно не запускалась. Generic ASF 7.0.1.0/.NET 11 загрузила FreeGamesClaimer 2.0.0.0 и записала `loaded`; OS-specific `win-x64` той же версии получил `MissingMethodException` в `PluginStorage.LoadConfig()`. Отдельный временный `net11.0` harness загрузил ту же `FreeGamesClaimer.dll` через стандартный .NET `AssemblyLoadContext` и вызвал только `LoadConfig()` на синтетическом профиле. Итог: **RESULT=OK Enabled=False**. Harness не загружал ASF, не имел аккаунтов и сетевых вызовов. Первый вариант harness не собрался из-за обращения к защищённым свойствам исключения; диагностический вывод исправлен, итоговый запуск завершился успешно.
