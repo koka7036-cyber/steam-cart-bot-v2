@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -914,7 +915,7 @@ def test_steam_inventory_page_has_explicit_read_only_inventory_action():
     assert 'data-page="раздел-steam-инвентарь"' in _HTML
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML
     assert "Снимок не изменяет общий склад" in _HTML
-    assert "результат ASF сам по себе не подтверждает личность аккаунта" in _HTML
+    assert "ответ ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
 def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary():
@@ -1111,9 +1112,7 @@ def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
                 "Снимок не изменяет общий склад"
             )
 
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
-            page.get_by_role("button", name="Загрузить профили").click()
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
             profile = page.get_by_label("Профиль Steam/ASF")
             expect(profile).to_be_enabled()
             profile.select_option("demo-primary")
@@ -1130,6 +1129,51 @@ def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
                 path=str(screenshot_dir / "dashboard-steam-inventory-mobile.png"),
                 full_page=False,
             )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_inventory_page_loads_local_profiles_without_leaving_page(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    api_requests: list[str] = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on(
+                "request",
+                lambda request: api_requests.append(urlsplit(request.url).path)
+                if urlsplit(request.url).path.startswith("/api/steam/") else None,
+            )
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_disabled()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_enabled()
+            expect(page.locator("#выбор-профиля-инвентаря-steam option")).to_have_count(2)
+            assert (
+                page.locator("#выбор-профиля-инвентаря-steam")
+                .locator("option")
+                .nth(0)
+                .get_attribute("value")
+                == "demo-primary"
+            )
+            assert api_requests == ["/api/steam/accounts"]
+            expect(page.locator("#статус-загрузки-профилей-инвентаря")).to_have_text(
+                "Показано профилей: 2."
+            )
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-inventory-profile-loading.png"))
             browser.close()
     finally:
         server.shutdown()

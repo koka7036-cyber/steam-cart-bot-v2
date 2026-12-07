@@ -590,6 +590,8 @@ _HTML = """<!doctype html>
     .статус-профиля[data-state="mismatch"],.статус-профиля[data-state="offline"] { color:var(--цвет-статус-предупреждение); }
     .статус-профиля[data-state="mismatch"]::before,.статус-профиля[data-state="offline"]::before { background:var(--цвет-статус-предупреждение); }
     .профили-действия { display:grid; grid-template-columns:minmax(220px,.55fr) minmax(0,1fr); gap:16px; align-items:end; }
+    .инвентарь-загрузка-профилей { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0 0 16px; }
+    .инвентарь-загрузка-профилей p { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия select { display:block; width:100%; margin-top:6px; }
     .профили-кнопки { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
@@ -625,6 +627,8 @@ _HTML = """<!doctype html>
     .faq-preview-answer { margin:0; font-weight:650; }
     @media (max-width: 760px) {
       .профили-заголовок { flex-direction:column; }
+      .инвентарь-загрузка-профилей { align-items:stretch; flex-direction:column; }
+      .инвентарь-загрузка-профилей button { width:100%; }
       .профили-метрики { grid-template-columns:1fr; }
       .профили-фильтры,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
       .профили-заголовок .кнопка-загрузки { width:100%; }
@@ -1056,7 +1060,11 @@ _HTML = """<!doctype html>
       <div class="профили-панели">
         <section class="card">
           <div class="обзор-заголовок"><h3>Профиль для просмотра</h3><span>Только чтение</span></div>
-          <p>Загрузите локальные профили на странице «Профили Steam». SteamID64 из конфигурации сверяется отдельно; результат ASF сам по себе не подтверждает личность аккаунта.</p>
+          <p>Список читается из локальной конфигурации только после нажатия. SteamID64 сверяется отдельно; ответ ASF сам по себе не подтверждает личность аккаунта.</p>
+          <div class="инвентарь-загрузка-профилей">
+            <button id="загрузить-профили-инвентаря-steam" class="кнопка-загрузки" type="button">Загрузить локальные профили</button>
+            <p id="статус-загрузки-профилей-инвентаря" role="status" aria-live="polite">Список профилей ещё не загружен.</p>
+          </div>
           <div class="профили-действия">
             <label for="выбор-профиля-инвентаря-steam">Профиль Steam/ASF<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
             <div class="профили-кнопки">
@@ -1680,7 +1688,13 @@ const pricingButton = document.querySelector('#рассчитать-цену');
 const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
 const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
+const steamInventoryLoadProfilesButton = document.querySelector('#загрузить-профили-инвентаря-steam');
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
+const steamInventoryProfilesStatus = document.querySelector('#статус-загрузки-профилей-инвентаря');
+const setSteamAccountsStatus = (message) => {
+  steamAccountsStatus.textContent = message;
+  steamInventoryProfilesStatus.textContent = message;
+};
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const steamAccountStatusCells = new Map();
 const steamAccountFarmingCells = new Map();
@@ -3333,13 +3347,13 @@ function renderSteamAccountFilters() {
     if (!row.hidden) visible += 1;
   }
   const total = steamAccountsBody.children.length;
-  if (total) steamAccountsStatus.textContent = `Найдено: ${visible} из ${total} профилей.`;
+  if (total) setSteamAccountsStatus(`Найдено: ${visible} из ${total} профилей.`);
 }
 steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
 steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
-steamAccountsButton.addEventListener('click', async () => {
+const loadSteamAccounts = async () => {
   const token = tokenInput.value.trim();
-  steamAccountsStatus.textContent = 'Загружаю профили…';
+  setSteamAccountsStatus('Загружаю локальные профили…');
   steamAccountsBody.replaceChildren();
   steamAccountStatusCells.clear();
   steamAccountFarmingCells.clear();
@@ -3358,21 +3372,21 @@ steamAccountsButton.addEventListener('click', async () => {
       cache: 'no-store'
     });
     if (!response.ok) {
-      steamAccountsStatus.textContent = response.status === 401
+      setSteamAccountsStatus(response.status === 401
         ? 'Токен не принят. Повторно запросите состояние.'
-        : 'Список профилей временно недоступен.';
+        : 'Список профилей временно недоступен.');
       return;
     }
     const data = await response.json();
     if (data.связь !== 'не проверена') {
-      steamAccountsStatus.textContent = 'Ответ профилей не прошёл проверку формата.';
+      setSteamAccountsStatus('Ответ профилей не прошёл проверку формата.');
       return;
     }
     const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
     if (accounts.length === 0) {
-      steamAccountsStatus.textContent = data.состояние === 'файл не найден'
+      setSteamAccountsStatus(data.состояние === 'файл не найден'
         ? 'Файл steam_accounts.json не найден.'
-        : 'Настроенных профилей нет.';
+        : 'Настроенных профилей нет.');
       return;
     }
     for (const account of accounts) {
@@ -3438,9 +3452,9 @@ steamAccountsButton.addEventListener('click', async () => {
       option.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
       steamInventoryProfile.append(option);
     }
-    steamAccountsStatus.textContent = steamAccountsBody.children.length
+    setSteamAccountsStatus(steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
-      : 'Профили не прошли проверку формата.';
+      : 'Профили не прошли проверку формата.');
     steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
     steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
@@ -3454,9 +3468,11 @@ steamAccountsButton.addEventListener('click', async () => {
       steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
     }
   } catch {
-    steamAccountsStatus.textContent = 'Не удалось получить профили Steam.';
+    setSteamAccountsStatus('Не удалось получить профили Steam.');
   }
-});
+};
+steamAccountsButton.addEventListener('click', loadSteamAccounts);
+steamInventoryLoadProfilesButton.addEventListener('click', loadSteamAccounts);
 steamIdentityCheckButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
