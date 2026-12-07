@@ -1171,6 +1171,21 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
 
 
 def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
+    supplier_candidates = tmp_path / "supplier_candidates.json"
+    supplier_candidates.write_text(json.dumps([{
+        "supplier": "Synthetic Supplier",
+        "price": "10",
+        "available": 2,
+        "lead_hours": "1",
+        "success": "1",
+        "returns": "0",
+        "risk": "0",
+        "currency": "RUB",
+        "sale_currency": "RUB",
+        "sale_price": "20",
+        "required_quantity": 1,
+    }]), encoding="utf-8")
+    supplier_digest = hashlib.sha256(supplier_candidates.read_bytes()).digest()
     database_path = tmp_path / "trading_core.sqlite3"
     store = SQLiteТорговоеХранилище(database_path)
     store.принять_событие(ТорговоеСобытие(
@@ -1212,6 +1227,24 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             expect(page.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
             )
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
+                "Synthetic Supplier"
+            )
+            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
+                "прибыль 10"
+            )
+            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
+                "Только чтение · DRY RUN"
+            )
+            expect(page.locator("#сравнение-поставщиков")).to_contain_text(
+                "закупка, оплата и передача на склад не выполнялись"
+            )
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-local-suppliers.png"),
+                full_page=True,
+            )
             expect(page.locator("body")).not_to_contain_text("private-event-id")
             expect(page.locator("body")).not_to_contain_text("private-order-id")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -1227,6 +1260,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
         thread.join(timeout=2)
 
     assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
+    assert hashlib.sha256(supplier_candidates.read_bytes()).digest() == supplier_digest
 
 
 def test_demo_shell_has_versioned_snapshot_status_and_notification_center():

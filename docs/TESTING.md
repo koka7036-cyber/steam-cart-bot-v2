@@ -1,3 +1,13 @@
+## Сравнение поставщиков local Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_supplier_preview.py tests/test_web_dashboard_status.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_local_dashboard_renders_read_only_playerok_queue_in_chromium
+py -3.12 -m pytest -q
+```
+
+Результаты: API/Supplier Preview/Web API — **172 passed**; после перевода «Read-only» в «Только чтение» затронутый supplier/local/browser профиль — **76 passed**; полный набор на окончательном коде — **2926 passed, 12 skipped**. Проверены кандидат из локального JSON, точный DRY RUN расчёт, неизменность файла, отсутствие кандидатов, fail-closed ошибка повреждённого JSON и отображение вывода кнопкой на странице. Сборка Windows и установленный EXE имеют одинаковый SHA-256; установленная версия прошла `--smoke-check` (код 0) и визуальную проверку с синтетическим кандидатом. Все записи синтетические; сетевые запросы к поставщикам и операции закупки не выполнялись. Процесс приложения и loopback-порт остановлены после проверки.
+
 ## Центр состояния: резервные копии и восстановление обновления — 2026-12-07
 
 ```powershell
