@@ -721,6 +721,18 @@ _HTML = """<!doctype html>
       .таблица-склада tbody td:last-child { border-bottom:0; }
       .таблица-склада tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
     }
+    .сводка-funpay-заголовок { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
+    .сводка-funpay-заголовок h3 { margin:0; font-size:1.05rem; }
+    .сводка-funpay-источник { margin:8px 0 0; color:var(--текст-вторичный); font-size:.85rem; }
+    .сводка-funpay-метрики { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:18px 0; }
+    .сводка-funpay-метрика { display:grid; align-content:start; gap:9px; min-width:0; padding:16px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); }
+    .сводка-funpay-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
+    .сводка-funpay-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
+    .сводка-funpay-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
+    @media (max-width: 760px) {
+      .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
+      .сводка-funpay-метрика { padding:13px 14px; }
+    }
   </style>
 </head>
 <body>
@@ -897,11 +909,17 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-funpay" hidden>
     <h2 id="раздел-funpay">FunPay</h2>
-    <div class="card">
-      <p>Показан последний локальный снимок состояния; внешние проверки не выполняются.</p>
-      <p>Состояние: <strong id="состояние-funpay">Состояние не подтверждено.</strong></p>
-      <p id="сводка-funpay">Записи журнала заказов: не подтверждено.</p>
-      <p id="подробности-funpay"></p>
+    <div class="card" role="region" aria-label="Сводка FunPay">
+      <div class="сводка-funpay-заголовок">
+        <h3>Состояние и журнал заказов</h3>
+        <span class="метка-снимка">Локальный снимок</span>
+      </div>
+      <p class="сводка-funpay-источник">Внешние проверки не выполняются. Значения показывают последнее сохранённое состояние.</p>
+      <dl class="сводка-funpay-метрики" aria-label="Показатели FunPay">
+        <div class="сводка-funpay-метрика"><dt>Состояние из снимка</dt><dd id="состояние-funpay">Состояние не подтверждено.</dd></div>
+        <div class="сводка-funpay-метрика"><dt>Записи журнала заказов</dt><dd id="сводка-funpay">не подтверждено</dd></div>
+      </dl>
+      <p id="подробности-funpay" class="сводка-funpay-подробности"></p>
     </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
@@ -2983,7 +3001,7 @@ form.addEventListener('submit', async (event) => {
     renderPlatformStatus(
       'funpay',
       componentByPrefix('FunPay'),
-      `Записи журнала заказов: ${renderCount(data.записи_заказов_funpay)}.`
+      renderCount(data.записи_заказов_funpay)
     );
     renderPlatformStatus(
       'playerok',

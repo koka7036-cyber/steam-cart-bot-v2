@@ -72,9 +72,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                     timeout=2000
                 )
             expect(page.locator("#состояние-funpay")).to_have_text("ок")
-            expect(page.locator("#сводка-funpay")).to_have_text(
-                "Записи журнала заказов: 1."
-            )
+            expect(page.locator("#сводка-funpay")).to_have_text("1")
             expect(page.locator("#состояние-playerok")).to_have_text("ок")
             expect(page.locator("#сводка-playerok")).to_contain_text(
                 "готово 1, отложено 0"
@@ -355,6 +353,49 @@ def test_warehouse_tables_become_labeled_cards_on_mobile(tmp_path):
 
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-warehouse-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_funpay_status_summary_is_clear_on_desktop_and_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="FunPay", exact=True).click()
+            summary = page.locator("#сводка-funpay")
+            expect(summary).to_be_visible()
+            expect(page.locator("#состояние-funpay")).to_have_text("ок")
+            expect(summary).to_have_text("1")
+
+            metrics = page.locator(".сводка-funpay-метрики")
+            expect(page.get_by_role("region", name="Сводка FunPay")).to_be_visible()
+            expect(metrics.get_by_text("Состояние из снимка", exact=True)).to_be_visible()
+            expect(metrics.get_by_text("Записи журнала заказов", exact=True)).to_be_visible()
+            expect(metrics.locator("dt")).to_have_count(2)
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 2
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 1
+            expect(page.locator("#подробности-funpay")).to_have_count(1)
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-funpay-status-mobile.png"),
                 full_page=True,
             )
             browser.close()
@@ -1897,7 +1938,7 @@ def test_marketplace_status_sections_fail_closed_when_components_missing():
             )
             assert page.locator("#подробности-funpay img").count() == 0
             expect(page.locator("#сводка-funpay")).to_have_text(
-                "Записи журнала заказов: не подтверждено."
+                "не подтверждено"
             )
             expect(page.locator("#сводка-playerok")).to_have_text(
                 "Сводка очереди не подтверждена."
