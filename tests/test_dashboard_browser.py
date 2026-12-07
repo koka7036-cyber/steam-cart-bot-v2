@@ -1455,91 +1455,90 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             })""")
             assert card_widths["trend"] >= card_widths["orders"] * 0.95
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            page.set_viewport_size({"width": 390, "height": 844})
             trend_scroller = page.locator("#обзор-динамика .таблица-прокрутка")
-            assert trend_scroller.evaluate("el => el.scrollWidth > el.clientWidth")
-            trend_scroller.evaluate("el => { el.scrollIntoView({block: 'center'}); el.scrollLeft = el.scrollWidth; }")
             date_cell = page.locator("#обзор-динамика tbody tr:first-child td:first-child")
             profit_cell = page.locator("#обзор-динамика tbody tr:first-child td:last-child")
-            date_position = date_cell.evaluate("el => getComputedStyle(el).position")
-            assert date_position == "sticky"
-            geometry = page.evaluate("""() => {
-              const scroller = document.querySelector('#обзор-динамика .таблица-прокрутка');
-              const dateHeader = document.querySelector('#обзор-динамика thead th:first-child');
-              const ordersHeader = document.querySelector('#обзор-динамика thead th:nth-child(2)');
-              const date = document.querySelector('#обзор-динамика tbody tr:first-child td:first-child');
-              const profit = document.querySelector('#обзор-динамика tbody tr:first-child td:last-child');
-              const bounds = element => {
-                const rect = element.getBoundingClientRect();
-                return {left: rect.left, right: rect.right};
-              };
-              const dateHeaderRect = dateHeader.getBoundingClientRect();
-              const ordersHeaderRect = ordersHeader.getBoundingClientRect();
-              const overlapX = (Math.max(dateHeaderRect.left, ordersHeaderRect.left)
-                + Math.min(dateHeaderRect.right, ordersHeaderRect.right)) / 2;
-              const headerColor = getComputedStyle(dateHeader).backgroundColor;
-              const alpha = headerColor.match(/\\/\\s*([0-9.]+)\\s*\\)$/);
-              return {
-                scroller: bounds(scroller),
-                dateHeader: bounds(dateHeader),
-                ordersHeader: bounds(ordersHeader),
-                date: bounds(date),
-                profit: bounds(profit),
-                overlapTopIsDateHeader: document.elementFromPoint(overlapX, dateHeaderRect.top + dateHeaderRect.height / 2) === dateHeader,
-                dateHeaderAlpha: alpha ? Number(alpha[1]) : 1,
-                dateBackground: getComputedStyle(date).backgroundColor,
-                horizontalScroll: scroller.scrollLeft,
-                scrollWidth: document.documentElement.scrollWidth,
-                viewportWidth: window.innerWidth
-              };
-            }""")
-            assert geometry["horizontalScroll"] > 0
-            assert geometry["overlapTopIsDateHeader"]
-            assert geometry["dateHeaderAlpha"] == 1
-            assert (
-                geometry["ordersHeader"]["right"] <= geometry["dateHeader"]["right"]
-                or geometry["ordersHeader"]["left"] >= geometry["dateHeader"]["right"]
-            )
-            assert geometry["date"]["left"] >= geometry["scroller"]["left"] - 1
-            assert geometry["profit"]["right"] <= geometry["scroller"]["right"] + 1
-            assert geometry["date"]["right"] <= geometry["profit"]["left"]
-            assert geometry["dateBackground"] != "rgba(0, 0, 0, 0)"
-            assert geometry["scrollWidth"] <= geometry["viewportWidth"]
-            page.screenshot(
-                path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-dark.png"),
-                full_page=True,
-            )
+            def геометрия_финансовой_таблицы():
+                return page.evaluate("""() => {
+                  const scroller = document.querySelector('#обзор-динамика .таблица-прокрутка');
+                  const dateHeader = document.querySelector('#обзор-динамика thead th:first-child');
+                  const date = document.querySelector('#обзор-динамика tbody tr:first-child td:first-child');
+                  const profit = document.querySelector('#обзор-динамика tbody tr:first-child td:last-child');
+                  const bounds = element => {
+                    const rect = element.getBoundingClientRect();
+                    return {left: rect.left, right: rect.right};
+                  };
+                  const opaque = element => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 1;
+                    const context = canvas.getContext('2d', {willReadFrequently: true});
+                    context.fillStyle = getComputedStyle(element).backgroundColor;
+                    context.fillRect(0, 0, 1, 1);
+                    return context.getImageData(0, 0, 1, 1).data[3] === 255;
+                  };
+                  const headers = [...document.querySelectorAll('#обзор-динамика thead th')];
+                  const headerRects = headers.map(header => header.getBoundingClientRect());
+                  const noPartialHeaders = headerRects.every((rect, index) =>
+                    index === 0 || headerRects[index - 1].right <= rect.left + 1);
+                  return {
+                    scroller: bounds(scroller),
+                    dateHeader: bounds(dateHeader),
+                    date: bounds(date),
+                    profit: bounds(profit),
+                    position: getComputedStyle(date).position,
+                    dateHeaderPosition: getComputedStyle(dateHeader).position,
+                    dateOpaque: opaque(date),
+                    noPartialHeaders,
+                    scrollCueOnPinnedDate: getComputedStyle(date).boxShadow.includes('inset'),
+                    scrollPosition: scroller.getAttribute('data-scroll-position'),
+                    horizontalScroll: scroller.scrollLeft,
+                    scrollerWidth: scroller.clientWidth,
+                    scrollWidth: document.documentElement.scrollWidth,
+                    viewportWidth: window.innerWidth
+                  };
+                }""")
 
-            page.locator("#переключить-тему").click()
-            light_background = date_cell.evaluate("el => getComputedStyle(el).backgroundColor")
-            light_header_state = page.evaluate("""() => {
-              const date = document.querySelector('#обзор-динамика thead th:first-child');
-              const orders = document.querySelector('#обзор-динамика thead th:nth-child(2)');
-              const color = getComputedStyle(date).backgroundColor;
-              const alpha = color.match(/\\/\\s*([0-9.]+)\\s*\\)$/);
-              const dateRect = date.getBoundingClientRect();
-              const ordersRect = orders.getBoundingClientRect();
-              const separated = ordersRect.left >= dateRect.right;
-              const covered = ordersRect.right <= dateRect.right;
-              const x = (Math.max(dateRect.left, ordersRect.left)
-                + Math.min(dateRect.right, ordersRect.right)) / 2;
-              const y = dateRect.top + dateRect.height / 2;
-              return {
-                alpha: alpha ? Number(alpha[1]) : 1,
-                noPartialOverlap: separated || covered,
-                overlapTopIsDate: document.elementFromPoint(x, y) === date
-              };
-            }""")
-            assert light_background != "rgba(0, 0, 0, 0)"
-            assert page.locator("html").get_attribute("data-theme") == "light"
-            assert light_header_state["alpha"] == 1
-            assert light_header_state["noPartialOverlap"]
-            assert light_header_state["overlapTopIsDate"]
-            assert date_cell.evaluate("el => getComputedStyle(el).position") == "sticky"
-            page.screenshot(
-                path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-light.png"),
-                full_page=True,
-            )
+            for mobile_width in (360, 375, 390, 430):
+                page.set_viewport_size({"width": mobile_width, "height": 844})
+                assert trend_scroller.evaluate("el => el.scrollWidth > el.clientWidth")
+                trend_scroller.evaluate("el => { el.scrollIntoView({block: 'center'}); el.scrollLeft = el.scrollWidth; }")
+                expect(trend_scroller).to_have_attribute("data-scroll-position", "end")
+                geometry = геометрия_финансовой_таблицы()
+                assert geometry["position"] == "sticky"
+                assert geometry["horizontalScroll"] > 0
+                assert geometry["dateOpaque"]
+                assert geometry["noPartialHeaders"], f"{mobile_width=}: {geometry}"
+                assert geometry["dateHeaderPosition"] == "static"
+                assert geometry["date"]["left"] >= geometry["scroller"]["left"] - 1
+                assert geometry["profit"]["right"] <= geometry["scroller"]["right"] + 1
+                assert geometry["date"]["right"] <= geometry["profit"]["left"]
+                assert geometry["scrollWidth"] <= geometry["viewportWidth"]
+                assert geometry["scrollPosition"] == "end"
+                assert geometry["scrollCueOnPinnedDate"]
+
+                if mobile_width == 390:
+                    page.screenshot(
+                        path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-dark.png"),
+                        full_page=True,
+                    )
+                page.locator("#переключить-тему").click()
+                light_geometry = геометрия_финансовой_таблицы()
+                assert page.locator("html").get_attribute("data-theme") == "light"
+                assert light_geometry["dateOpaque"]
+                assert light_geometry["dateHeaderPosition"] == "static"
+                assert light_geometry["scrollCueOnPinnedDate"]
+                if mobile_width == 390:
+                    page.screenshot(
+                        path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-light.png"),
+                        full_page=True,
+                    )
+                page.locator("#переключить-тему").click()
+
+            for desktop_width in (1151, 1181):
+                page.set_viewport_size({"width": desktop_width, "height": 1000})
+                trend_scroller.evaluate("el => { el.scrollLeft = 0; }")
+                assert date_cell.evaluate("el => getComputedStyle(el).position") == "static"
+                assert trend_scroller.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
 
             page.route(
