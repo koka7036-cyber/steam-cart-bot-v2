@@ -1,5 +1,9 @@
 # Анализ внешних источников
 
+## Плагины ArchiSteamFarm — 2026-12-08
+
+Официальные описания подтверждают различия команд между текущими кандидатами и прежними плагинами: [ASFFreeGames](https://github.com/maxisoft/ASFFreeGames/blob/main/README.md) автоматизирует сбор игр с Reddit, распространяет `addlicense` на вошедшие боты и предоставляет `getip`/настройки F2P и DLC; [FreeGamesClaimer 2.0.0](https://github.com/AnotherAsianDev/ASF-FreeGamesClaimer/releases/tag/v2.0.0) (MIT) использует иной набор параметров и уведомления. Оба варианта способны менять библиотеку аккаунта. [ASFAchievementManager](https://github.com/CatPoweredPlugins/ASFAchievementManager) (Apache-2.0) документирует просмотр (`alist`), установку (`aset`) и сброс (`areset`) достижений; для ASFAchievementUnlocker проверена только загрузка/объявление `unlock` и `lock`, полный паритет неизвестен. Для V7 ASF требует адаптации плагинов к breaking changes; успешная загрузка [ASFEnhance 3.0.0.4](https://github.com/chr233/ASFEnhance/releases) (AGPL-3.0) в пустом профиле не подтверждает совместимость команд/API. Решение: не заменять активный набор без проверки паритета и точной причины `MissingMethodException`. Исходники и DLL сторонних проектов в репозиторий не копировались.
+
 ## Зависимости нативной Windows-оболочки
 
 Для отдельного окна Dashboard выбраны [pywebview](https://github.com/r0x0r/pywebview) (BSD-3-Clause) и [PyInstaller](https://github.com/pyinstaller/pyinstaller) (GPL с исключением для bootloader). Исключение PyInstaller разрешает распространять собранное приложение без публикации кода самого приложения по GPL; условия сторонних включённых библиотек всё равно проверяются отдельно. Версии закреплены в `requirements-desktop.lock.txt`, а lock проверяется `pip-audit`. WebView2 Runtime и .NET Desktop Runtime являются системными зависимостями и не встраиваются в дистрибутив.
