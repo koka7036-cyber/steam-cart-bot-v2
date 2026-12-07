@@ -1,3 +1,7 @@
+## 2026-12-08 — формат даты в истории склада
+
+Мобильный экран истории операций больше не показывает исходный ISO timestamp: заголовок `Время (UTC)`, значение вроде `06.12.2026, 00:00:00`. Форматируется только видимый текст; API и журнал не меняются. Тест выполнен в часовом поясе `Asia/Krasnoyarsk` и сохранил UTC. Полный browser profile: **42 passed**; снимок `artifacts/dashboard-preview/dashboard-warehouse-mobile.png` осмотрен. Ошибочная дата отображается как исходная строка. Откат — убрать `formatWarehouseTimeUtc`, вернуть подпись `Время`, восстановить browser assertions и снимок.
+
 ## 2026-12-08 — установлена таблица Steam для desktop-размеров
 
 После PR #482 (`f6a5b0e`) Windows demo пересобрана и установлена через штатные скрипты. SHA-256 сборки и установленного `%LOCALAPPDATA%\Programs\SteamCartManager\SteamCartManager.exe` совпадает: `5124DC22E370D5C4E2EAE62EC183FC9A4183126756340255EFBAF7D0033898F8`; build и installed `--smoke-check` завершились кодом 0. Предыдущая установка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-014218-8f24fb7b`; ярлыки остаются в `var/desktop-shortcuts`. После проверки панели и ASF нет.

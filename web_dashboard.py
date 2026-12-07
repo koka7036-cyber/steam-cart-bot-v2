@@ -1173,7 +1173,7 @@ _HTML = """<!doctype html>
       <p id="статус-истории-склада" role="status" aria-live="polite">История не загружена.</p>
       <div class="таблица-прокрутка таблица-склада таблица-истории-склада">
         <table aria-label="История складских операций">
-          <thead><tr><th scope="col">Время</th><th scope="col">Операция</th><th scope="col">ID товара</th><th scope="col">Количество</th></tr></thead>
+          <thead><tr><th scope="col">Время (UTC)</th><th scope="col">Операция</th><th scope="col">ID товара</th><th scope="col">Количество</th></tr></thead>
           <tbody id="строки-истории-склада"></tbody>
         </table>
       </div>
@@ -1639,6 +1639,21 @@ const inventoryPageLabel = document.querySelector('#страница-склад�
 const warehouseHistoryButton = document.querySelector('#загрузить-историю-склада');
 const warehouseHistoryStatus = document.querySelector('#статус-истории-склада');
 const warehouseHistoryBody = document.querySelector('#строки-истории-склада');
+const formatWarehouseTimeUtc = (value) => {
+  if (typeof value !== 'string') return String(value);
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  return new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).format(date);
+};
 const marketButton = document.querySelector('#показать-рынок');
 const marketStatus = document.querySelector('#статус-рынка');
 const marketBody = document.querySelector('#строки-рынка');
@@ -2583,8 +2598,8 @@ warehouseHistoryButton.addEventListener('click', async () => {
     const data = await response.json();
     for (const item of data.операции) {
       const row = document.createElement('tr');
-      const labels = ['Время', 'Операция', 'Товар', 'Количество'];
-      for (const [index, value] of [item.дата_время, item.действие, item.товар_id || '—', item.количество ?? '—'].entries()) {
+      const labels = ['Время (UTC)', 'Операция', 'Товар', 'Количество'];
+      for (const [index, value] of [formatWarehouseTimeUtc(item.дата_время), item.действие, item.товар_id || '—', item.количество ?? '—'].entries()) {
         const cell = document.createElement('td');
         cell.dataset.label = labels[index];
         cell.textContent = String(value);
