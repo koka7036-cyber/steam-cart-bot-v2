@@ -386,7 +386,11 @@ _HTML = """<!doctype html>
     .страница { min-width:0; }
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
-    .обзор-пояснение { margin:0 0 18px; color:var(--текст-вторичный); }
+    .обзор-примечания { margin:0 0 18px; color:var(--текст-вторичный); }
+    .обзор-примечания summary { width:fit-content; color:var(--текст); cursor:pointer; font-size:.88rem; }
+    .обзор-примечания summary:focus-visible { outline:2px solid var(--акцент); outline-offset:3px; border-radius:3px; }
+    .обзор-примечания-содержимое { display:grid; gap:5px; max-width:76ch; padding:10px 0 0 14px; }
+    .обзор-примечания-содержимое p { margin:0; color:var(--текст-вторичный); font-size:.84rem; line-height:1.5; }
     .обзор-фильтры { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin:0 0 14px; }
     .обзор-фильтры label { color:var(--текст-вторичный); font-size:.86rem; }
     .обзор-фильтры select { min-width:190px; margin:0; }
@@ -651,7 +655,14 @@ _HTML = """<!doctype html>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
       <h2>Обзор магазина</h2>
-      <p class="обзор-пояснение">Сводка основана на подтверждённых локальных снимках. Сеть и торговые действия не запускаются.</p>
+      <details id="обзор-подробности-сводки" class="обзор-примечания">
+        <summary>Как читать сводку</summary>
+        <div class="обзор-примечания-содержимое">
+          <p>Показатели основаны на подтверждённых локальных снимках; сеть и торговые действия не запускаются.</p>
+          <p>Счётчики заказов учитывают только заказы SQLite ядра, без legacy-журналов площадок.</p>
+          <p>Доступность площадок в сети отдельно не проверялась.</p>
+        </div>
+      </details>
       <div class="обзор-фильтры">
         <label for="период-обзора">Период финансовых показателей</label>
         <select id="период-обзора">

@@ -1221,6 +1221,33 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
+def test_overview_explains_snapshot_scope_on_demand():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            details = page.locator("#обзор-подробности-сводки")
+            expect(details).to_be_visible()
+            expect(details).not_to_have_attribute("open", "")
+            expect(page.locator("#режим-режима")).to_have_text("Демо режим")
+
+            details.locator("summary").click()
+            expect(details).to_contain_text("подтверждённых локальных снимках")
+            expect(details).to_contain_text("заказы SQLite ядра")
+            expect(details).to_contain_text("Доступность площадок в сети отдельно не проверялась")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_fits_minimum_native_window_width(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
