@@ -20,7 +20,15 @@ def test_comparison_renders_nondominated_supplier():
     assert "прибыль 10" in text
     assert "цена продажи: <b>20 RUB</b>" in text
     assert "цена 10 RUB" in text
-    assert "Только чтение · DRY RUN" in text
+    assert "Только для просмотра · пробный расчёт" in text
+
+
+def test_empty_supplier_comparison_uses_russian_read_only_notice():
+    text = build_supplier_comparison([])
+
+    assert "Только для просмотра: закупка и импорт не выполнялись." in text
+    assert "Read-only" not in text
+    assert "DRY RUN" not in text
 
 
 def test_unavailable_candidate_is_excluded():
@@ -102,7 +110,7 @@ def test_supplier_preview_combines_manual_exchange_rate_with_confirmed_unlimited
     ])
 
     assert "курс 90 RUB/USD" in text
-    assert "рекомендация DRY RUN" in text
+    assert "пробный расчёт" in text
     assert "остаток не подтверждён" not in text
 
 
@@ -150,6 +158,7 @@ def test_catalog_preview_shows_ids_and_read_only_notice():
     text = build_supplier_catalog_preview("api", [supplier_item()])
     assert "<code>p1</code>" in text
     assert "10.5 RUB" in text
+    assert "каталог только для просмотра" in text
     assert "закупка не выполнялась" in text
 
 
@@ -179,8 +188,8 @@ def test_supplier_comparison_accepts_explicit_null_unlimited_availability():
     ])
 
     assert "unknown" in text and "остаток не подтверждён" in text
-    assert "confirmed" in text and "рекомендация DRY RUN" in text
-    assert "Только чтение · DRY RUN" in text
+    assert "confirmed" in text and "пробный расчёт" in text
+    assert "Только для просмотра · пробный расчёт" in text
     assert "закупка, оплата" in text
 
 
@@ -191,7 +200,7 @@ def test_supplier_comparison_requires_explicit_confirmation_for_unlimited_stock(
     ])
 
     assert "unconfirmed" in text and "остаток не подтверждён" in text
-    assert "unlimited" in text and "рекомендация DRY RUN" in text
+    assert "unlimited" in text and "пробный расчёт" in text
 
 
 def test_supplier_comparison_uses_wholesale_tier_in_cost_and_explains_the_tier():

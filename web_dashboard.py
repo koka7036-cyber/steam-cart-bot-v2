@@ -858,7 +858,7 @@ _HTML = """<!doctype html>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
     <div class="card">
-      <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и trade URL не отображаются.</p>
+      <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и ссылка на сделку не отображаются.</p>
       <label for="фильтр-площадки-заказов">Площадка</label>
       <input id="фильтр-площадки-заказов" type="text" maxlength="256" placeholder="Все площадки">
       <label for="фильтр-состояния-заказов">Состояние</label>
@@ -976,7 +976,7 @@ _HTML = """<!doctype html>
     </div>
     </section>
     <section class="страница" data-page="раздел-цены" hidden>
-    <h2 id="раздел-цены">Предпросмотр цены — DRY RUN</h2>
+    <h2 id="раздел-цены">Сценарный расчёт цены без изменений</h2>
     <div class="card">
       <p>Сценарные параметры действуют только для этого запроса и не сохраняются. Комиссия поставщика — сумма на единицу; маржа и комиссия продажи — доли от цены. В конкурентном режиме используются только сохранённые снимки, которые могут устареть. Расчёт ничего не публикует.</p>
       <label for="режим-цены">Режим расчёта</label>
@@ -993,7 +993,7 @@ _HTML = """<!doctype html>
       <p id="статус-цен" role="status" aria-live="polite">Ценовой сценарий не рассчитан.</p>
       <div class="таблица-прокрутка">
         <table>
-          <thead><tr><th>Товар</th><th>Цена сейчас</th><th>Себестоимость сценария</th><th>Минимум с маржой</th><th>Минимум рынка</th><th>Снимок рынка UTC</th><th>Цена DRY RUN</th><th>Прибыль по сценарию</th><th>Изменение</th><th>Статус</th></tr></thead>
+          <thead><tr><th>Товар</th><th>Цена сейчас</th><th>Себестоимость сценария</th><th>Минимум с маржой</th><th>Минимум рынка</th><th>Снимок рынка UTC</th><th>Цена в сценарии</th><th>Прибыль по сценарию</th><th>Изменение</th><th>Статус</th></tr></thead>
           <tbody id="строки-цен"></tbody>
         </table>
       </div>
@@ -1055,7 +1055,7 @@ _HTML = """<!doctype html>
     <section class="страница" data-page="раздел-поставщики" hidden>
     <h2 id="раздел-поставщики">Поставщики</h2>
     <div class="card">
-      <p>Сравнение цен и наличия в режиме DRY RUN. Закупки и импорт не выполняются.</p>
+      <p>Пробное сравнение цен и наличия. Закупки и импорт не выполняются.</p>
       <button id="показать-сравнение" type="button">Показать сравнение</button>
       <pre id="сравнение-поставщиков">Сравнение ещё не загружено.</pre>
     </div>
@@ -1068,7 +1068,7 @@ _HTML = """<!doctype html>
     <section class="страница" data-page="раздел-настройки" hidden>
     <h2 id="раздел-настройки">Настройки</h2>
     <div class="card">
-      <p>Параметры режима доступны только для просмотра. Изменение настроек и конфигурации магазина из Dashboard отключено.</p>
+      <p>Параметры режима доступны только для просмотра. Изменение настроек и конфигурации магазина из панели выключено.</p>
       <p id="статус-настроек" role="status" aria-live="polite">Настройки режима ещё не загружены.</p>
       <ul id="настройки-режима"></ul>
     </div>
@@ -1077,15 +1077,15 @@ _HTML = """<!doctype html>
     <h2 id="раздел-автоматизация">Автоматизация</h2>
     <section class="card автоматизация-вступление">
       <span class="автоматизация-метка">Только чтение</span>
-      <p>Здесь показаны только подтверждённые безопасные настройки Dashboard и доступные режимы. Страница не запускает выдачу, публикацию цен, создание лотов или фоновые задачи.</p>
+      <p>Здесь показаны только подтверждённые безопасные настройки панели и доступные режимы. Страница не запускает выдачу, публикацию цен, создание лотов или фоновые задачи.</p>
       <p id="пояснение-состояния-автоматизации" role="status" aria-live="polite">Сверяю безопасные настройки режима…</p>
     </section>
     <div class="автоматизация-сетка" aria-label="Состояния автоматизации">
       <article class="card автоматизация-карточка"><span>Автовыдача</span><strong id="статус-автовыдачи" data-state="unknown">Не подтверждено</strong><small>Изменения заказа и передача товара из этой страницы недоступны.</small></article>
-      <article class="card автоматизация-карточка"><span>Auto Pricing</span><strong id="статус-предпросмотра-цен" data-state="info">Ручной расчёт · DRY RUN</strong><small>Сценарий запускается только вручную в разделе «Цены»; цены автоматически не меняются.</small></article>
+      <article class="card автоматизация-карточка"><span>Расчёт ценообразования</span><strong id="статус-предпросмотра-цен" data-state="info">Ручной пробный расчёт</strong><small>Сценарий запускается только вручную в разделе «Цены»; цены автоматически не меняются.</small></article>
       <article class="card автоматизация-карточка"><span>Изменение реальных цен и лотов</span><strong id="статус-изменения-цен-и-лотов" data-state="unknown">Не подтверждено</strong><small>Состояние публикуется только при подтверждённом безопасном режиме.</small></article>
-      <article class="card автоматизация-карточка"><span>Автосоздание лотов</span><strong id="статус-автосоздания-лотов" data-state="info">Не подключено к Dashboard</strong><small>Управление созданием лотов из панели не подключено.</small></article>
-      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не подтверждено</strong><small>Read-only API панели не публикует состояние планировщика.</small></article>
+      <article class="card автоматизация-карточка"><span>Автосоздание лотов</span><strong id="статус-автосоздания-лотов" data-state="info">Не подключено к панели</strong><small>Управление созданием лотов из панели не подключено.</small></article>
+      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не подтверждено</strong><small>Панель только для чтения не показывает состояние планировщика.</small></article>
     </div>
     <section class="card автоматизация-очередь">
       <h3>Очередь событий Playerok</h3>
@@ -2331,7 +2331,7 @@ pricingButton.addEventListener('click', async () => {
         product.предложенная_цена === null ? '—' : `${product.предложенная_цена} ${product.валюта}`,
         product.прибыль_после_комиссии === null ? '—' : `${product.прибыль_после_комиссии} ${product.валюта}`,
         product.изменение_процентов === null ? '—' : `${product.изменение_процентов}%`,
-        product.статус === 'dry_run' ? 'DRY RUN — требуется ручное решение' : `Остановлено: ${product.причина}`
+        product.статус === 'dry_run' ? 'Пробный расчёт — требуется ручное решение' : `Остановлено: ${product.причина}`
       ];
       for (const value of values) {
         const pricingCell = document.createElement('td');
@@ -2640,7 +2640,7 @@ function renderAutomationSettings(settings) {
   automationDeliveryStatus.dataset.state = 'off';
   automationPricingStatus.textContent = 'Выключено';
   automationPricingStatus.dataset.state = 'off';
-  automationSettingsStatus.textContent = 'Подтверждён безопасный режим Dashboard: автовыдача и публикация изменений выключены.';
+  automationSettingsStatus.textContent = 'Подтверждён безопасный режим панели: автовыдача и публикация изменений выключены.';
 }
 
 async function loadSettings(token) {
@@ -3032,7 +3032,7 @@ steamAccountsButton.addEventListener('click', async () => {
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     steamIdentityCheckButton.disabled = steamAccountsBody.children.length === 0;
     if (steamAccountsBody.children.length) {
-      steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового read-only запроса.';
+      steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
       steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
       steamIdentityCheckStatus.textContent = 'Привязка SteamID64 ещё не проверялась.';
     }
@@ -4054,7 +4054,7 @@ def создать_сервер(
                         if safe_row["снимок_utc"] is not None:
                             datetime.strptime(safe_row["снимок_utc"], "%Y-%m-%dT%H:%M:%SZ")
                         if safe_row["статус"] == "dry_run" and safe_row["предложенная_цена"] is None:
-                            raise ValueError("Цена DRY RUN отсутствует")
+                            raise ValueError("Цена пробного сценария отсутствует")
                         rows.append(safe_row)
                     safe_payload = {
                         "лимит": limit, "обрезано": payload["обрезано"], "режим": mode,

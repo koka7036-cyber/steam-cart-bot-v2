@@ -1,3 +1,15 @@
+## Русские подписи Web Dashboard — 2026-12-07
+
+Изменения видимых строк проверяются Playwright/Chromium: раздел заказов (`ссылка на сделку`), состояния автоматизации, заголовок и колонка цен, пояснение сравнения поставщиков. Отдельные тесты `supplier_preview.py` проверяют пустой результат, рекомендацию и заголовок каталога только для просмотра.
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_preview.py tests/test_dashboard_browser.py::test_demo_dashboard_renders_and_adapts_to_mobile tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states tests/test_dashboard_browser.py::test_local_dashboard_renders_read_only_playerok_queue_in_chromium
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Результат точечного профиля: **66 passed**; Chromium-профиль: **32 passed за 37.49 с**; полный набор Python: **2929 passed, 12 skipped за 220.74 с**. Повторный запуск трёх визуальных сценариев сохранил обновлённые снимки `dashboard-orders.png`, `dashboard-automation.png` и `dashboard-local-suppliers.png` в `artifacts/dashboard-preview`; все три просмотрены. `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1` завершились успешно; SHA-256 build/installed EXE совпал (`001962CE5B39624B448C97BA528FE7AB6DF62957648F3E3C5FD806A4BC15486A`), установленный `--smoke-check` через `Start-Process -Wait` вернул код 0. После проверки процесс закрыт. Для повторного получения снимков перед браузерным запуском задать `$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'`. Используются синтетические demo-данные и локальный read-only сервер; ASF, Telegram-бот, внешние торговые API и реальные операции не запускаются.
+
 ## Компоновка обзора Web Dashboard — 2026-12-07
 
 Тест `test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile` запускает отдельный demo server и проверяет синтетические KPI, две колонки заказов/динамики при 1920 и 2560 px, те же колонки в светлой теме, вертикальную компоновку на 390×844, отсутствие горизонтального переполнения документа и ошибок JavaScript. Визуальные артефакты: `artifacts/dashboard-preview/overview-redesign-dark-1920.png`, `overview-redesign-dark-2560.png`, `overview-redesign-light-1920.png`, `overview-redesign-light-2560.png`, `overview-redesign-mobile.png`. Целевой тест — **1 passed**; весь браузерный файл — **32 passed за 38.19 с**; полный `py -3.12 -m pytest -q` — **2928 passed, 12 skipped за 229.84 с**. Windows build и установленный EXE прошли `--smoke-check` (код 0); SHA-256 обоих — `64C3C9464B76B38AB37DEF2AAA763F10439DCD40EAD1E3ABF6AD72EF5A297913`; предыдущая установка оставлена в backup, приложение закрыто.

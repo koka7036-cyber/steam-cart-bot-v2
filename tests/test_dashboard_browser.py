@@ -85,6 +85,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             page.get_by_role("link", name="Заказы", exact=True).click()
+            expect(page.locator("[data-page='раздел-заказы'] > .card > p").first).to_contain_text(
+                "ссылка на сделку"
+            )
             page.locator("#строки-заказов tr").first.wait_for()
             expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
@@ -760,18 +763,34 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(automation.locator("#статус-автовыдачи")).to_have_text("Выключена")
             expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text("Выключено")
             expect(automation.locator("#статус-предпросмотра-цен")).to_have_text(
-                "Ручной расчёт · DRY RUN"
+                "Ручной пробный расчёт"
+            )
+            expect(automation.locator(".автоматизация-карточка").nth(1).locator("span")).to_have_text(
+                "Расчёт ценообразования"
             )
             expect(automation.locator("#статус-автосоздания-лотов")).to_have_text(
-                "Не подключено к Dashboard"
+                "Не подключено к панели"
             )
             expect(automation.locator("#статус-планировщика")).to_have_text("Не подтверждено")
+            expect(automation.locator(".автоматизация-карточка").nth(4).locator("small")).to_have_text(
+                "Панель только для чтения не показывает состояние планировщика."
+            )
             expect(automation.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
             )
             expect(automation.get_by_role("button")).to_have_count(0)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
+
+            page.get_by_role("link", name="Цены", exact=True).click()
+            pricing = page.locator("[data-page='раздел-цены']")
+            expect(pricing.locator("h2")).to_have_text("Сценарный расчёт цены без изменений")
+            expect(pricing.locator("thead th").nth(6)).to_have_text("Цена в сценарии")
+
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            expect(page.locator("[data-page='раздел-поставщики'] .card > p").first).to_have_text(
+                "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
+            )
 
             page.get_by_role("button", name="Светлая тема").click()
             assert page.locator("html").get_attribute("data-theme") == "light"
@@ -1395,7 +1414,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
                 "прибыль 10"
             )
             expect(page.locator("#сравнение-поставщиков")).to_contain_text(
-                "Только чтение · DRY RUN"
+                "Только для просмотра · пробный расчёт"
             )
             expect(page.locator("#сравнение-поставщиков")).to_contain_text(
                 "закупка, оплата и передача на склад не выполнялись"

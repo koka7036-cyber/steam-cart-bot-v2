@@ -260,7 +260,7 @@ def test_local_dashboard_compares_saved_supplier_candidates_read_only(tmp_path):
     assert "Synthetic Supplier" in comparison
     assert "цена 10 RUB" in comparison
     assert "прибыль 10" in comparison
-    assert "рекомендация DRY RUN" in comparison
+    assert "пробный расчёт" in comparison
     assert "закупка, оплата и передача на склад не выполнялись" in comparison
     assert hashlib.sha256(candidates_path.read_bytes()).digest() == original_digest
 
