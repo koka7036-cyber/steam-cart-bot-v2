@@ -721,17 +721,23 @@ _HTML = """<!doctype html>
       .таблица-склада tbody td:last-child { border-bottom:0; }
       .таблица-склада tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
     }
-    .сводка-funpay-заголовок { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
-    .сводка-funpay-заголовок h3 { margin:0; font-size:1.05rem; }
-    .сводка-funpay-источник { margin:8px 0 0; color:var(--текст-вторичный); font-size:.85rem; }
-    .сводка-funpay-метрики { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:18px 0; }
-    .сводка-funpay-метрика { display:grid; align-content:start; gap:9px; min-width:0; padding:16px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); }
-    .сводка-funpay-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
-    .сводка-funpay-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
-    .сводка-funpay-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
+    .сводка-funpay-заголовок, .сводка-playerok-заголовок { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
+    .сводка-funpay-заголовок h3, .сводка-playerok-заголовок h3 { margin:0; font-size:1.05rem; }
+    .сводка-funpay-источник, .сводка-playerok-источник { margin:8px 0 0; color:var(--текст-вторичный); font-size:.85rem; }
+    .сводка-funpay-метрики, .сводка-playerok-метрики { display:grid; gap:12px; margin:18px 0; }
+    .сводка-funpay-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .сводка-playerok-метрики { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .сводка-funpay-метрика, .сводка-playerok-метрика { display:grid; align-content:start; gap:9px; min-width:0; padding:16px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); }
+    .сводка-funpay-метрика dt, .сводка-playerok-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
+    .сводка-funpay-метрика dd, .сводка-playerok-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
+    .сводка-funpay-подробности, .сводка-playerok-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
-      .сводка-funpay-метрика { padding:13px 14px; }
+      .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
+      .сводка-funpay-метрика, .сводка-playerok-метрика { padding:13px 14px; }
+    }
+    @media (max-width: 360px) {
+      .сводка-playerok-метрики { grid-template-columns:minmax(0,1fr); }
     }
   </style>
 </head>
@@ -924,11 +930,22 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
     <h2 id="раздел-playerok">Playerok</h2>
-    <div class="card">
-      <p>Показан последний локальный снимок состояния; listener не запускается и не опрашивается.</p>
-      <p>Состояние: <strong id="состояние-playerok">Состояние не подтверждено.</strong></p>
-      <p id="сводка-playerok">Сводка очереди не подтверждена.</p>
-      <p id="подробности-playerok"></p>
+    <div class="card" role="region" aria-label="Сводка Playerok">
+      <div class="сводка-playerok-заголовок">
+        <h3>Состояние и очередь событий</h3>
+        <span class="метка-снимка">Локальный снимок</span>
+      </div>
+      <p class="сводка-playerok-источник">Listener не запускается и не опрашивается. Отображаются только сохранённые числа событий, без их содержимого и ID.</p>
+      <dl class="сводка-playerok-метрики" aria-label="Счётчики очереди Playerok">
+        <div class="сводка-playerok-метрика"><dt>Состояние из снимка</dt><dd id="состояние-playerok">Состояние не подтверждено.</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Готово</dt><dd id="счётчик-playerok-готово">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Отложено</dt><dd id="счётчик-playerok-отложено">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Обрабатывается</dt><dd id="счётчик-playerok-обрабатывается">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Ручная проверка</dt><dd id="счётчик-playerok-ручная-проверка">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Завершено</dt><dd id="счётчик-playerok-завершено">не подтверждено</dd></div>
+      </dl>
+      <p id="сводка-playerok" class="сводка-playerok-подробности">Сводка очереди не подтверждена.</p>
+      <p id="подробности-playerok" class="сводка-playerok-подробности"></p>
     </div>
     </section>
     <section class="страница" data-page="раздел-steam" hidden>
@@ -2998,6 +3015,18 @@ form.addEventListener('submit', async (event) => {
       ? `Восстановление обновления: ${updateRecoveryStatus.состояние}. ${updateRecoveryStatus.подробности || ''}`
       : 'Восстановление обновления: не подтверждено.';
     const playerokQueue = data.сводка_очереди;
+    const playerokQueueCounters = [
+      ['готово', 'счётчик-playerok-готово'],
+      ['отложено', 'счётчик-playerok-отложено'],
+      ['обрабатывается', 'счётчик-playerok-обрабатывается'],
+      ['ручная_проверка', 'счётчик-playerok-ручная-проверка'],
+      ['завершено', 'счётчик-playerok-завершено'],
+    ];
+    for (const [field, elementId] of playerokQueueCounters) {
+      document.querySelector(`#${elementId}`).textContent = playerokQueue
+        ? renderCount(playerokQueue[field])
+        : 'не подтверждено';
+    }
     renderPlatformStatus(
       'funpay',
       componentByPrefix('FunPay'),
@@ -3007,8 +3036,7 @@ form.addEventListener('submit', async (event) => {
       'playerok',
       componentByPrefix('Playerok'),
       playerokQueue
-        ? `Сводка очереди: готово ${renderCount(playerokQueue.готово)}, отложено ${renderCount(playerokQueue.отложено)}, ` +
-          `обрабатывается ${renderCount(playerokQueue.обрабатывается)}, ручная проверка ${renderCount(playerokQueue.ручная_проверка)}.`
+        ? 'Сводка содержит агрегированные числа событий из локального снимка.'
         : 'Сводка очереди не подтверждена.'
     );
     renderPlatformStatus(
