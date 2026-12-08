@@ -3478,6 +3478,14 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             ], "поставщики": []},
             "группы_обрезаны": False, "причина": None,
         },
+        {
+            "статус": "готово", "заказов": 1, "валюта": "RUB",
+            "выручка": "100000000000000.29", "себестоимость": "0", "комиссии": "0",
+            "прибыль": "100000000000000.29", "маржа_процентов": "100",
+            "средний_чек": "100000000000000.29",
+            "группы": {"товары": [], "площадки": [], "поставщики": []},
+            "группы_обрезаны": False, "причина": None,
+        },
     ]
 
     try:
@@ -3535,6 +3543,10 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             assert page.locator("#строки-финансов tr").count() == 8
             expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
                 "1e10000 RUB"
+            )
+            button.click()
+            expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
+                "100000000000000.29 RUB"
             )
             browser.close()
     finally:

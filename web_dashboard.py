@@ -3360,9 +3360,6 @@ function renderFinanceGroups(groups, currency, truncated) {
 
 function formatFinanceAmount(value, currency) {
   const raw = String(value);
-  const amount = Number(raw);
-  if (!raw.trim() || !Number.isFinite(amount)) return `${raw} ${currency}`;
-
   let maximumFractionDigits = 2;
   try {
     maximumFractionDigits = new Intl.NumberFormat('ru-RU', {
@@ -3370,6 +3367,11 @@ function formatFinanceAmount(value, currency) {
     }).resolvedOptions().maximumFractionDigits;
   } catch {
     // Unknown currency codes keep the existing code suffix and use two decimals.
+  }
+  const amount = Number(raw);
+  const safeMagnitude = Number.MAX_SAFE_INTEGER / (10 ** maximumFractionDigits);
+  if (!raw.trim() || !Number.isFinite(amount) || Math.abs(amount) > safeMagnitude) {
+    return `${raw} ${currency}`;
   }
   const formatted = new Intl.NumberFormat('ru-RU', { maximumFractionDigits }).format(amount);
   return `${formatted} ${currency}`;
