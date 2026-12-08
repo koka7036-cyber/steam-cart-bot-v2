@@ -84,4 +84,4 @@ def test_metadata_store_writes_atomically_without_touching_account_config(tmp_pa
     assert path.is_file()
     assert config.read_bytes() == config_before
     assert "secret" not in path.read_text(encoding="utf-8")
-    assert list(tmp_path.iterdir()) == [config, path]
+    assert set(tmp_path.iterdir()) == {config, path}
