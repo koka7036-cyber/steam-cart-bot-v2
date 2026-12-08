@@ -647,7 +647,21 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             assert not any("/api/playerok/inbox/" in url for _method, url in request_log)
             page.get_by_role("button", name="Обновить список", exact=True).click()
             expect(page.locator("#статус-чатов-playerok")).to_have_text("Показано чатов: 1.")
-            page.get_by_role("button", name="Открыть чат ДЕМО: Покупатель").click()
+            chat_button = page.get_by_role("button", name="Открыть чат ДЕМО: Покупатель")
+            expect(chat_button).to_have_attribute("aria-pressed", "false")
+            unselected_style = chat_button.evaluate("""element => ({
+              background: getComputedStyle(element).backgroundColor,
+              preview: getComputedStyle(element.querySelector('.playerok-chat-preview')).color,
+            })""")
+            chat_button.focus()
+            page.keyboard.press("Enter")
+            expect(chat_button).to_have_attribute("aria-pressed", "true")
+            selected_style = chat_button.evaluate("""element => ({
+              background: getComputedStyle(element).backgroundColor,
+              preview: getComputedStyle(element.querySelector('.playerok-chat-preview')).color,
+            })""")
+            assert selected_style["background"] != unselected_style["background"]
+            assert selected_style["preview"] == unselected_style["preview"]
             expect(page.locator("#сообщения-чата-playerok")).to_contain_text(
                 "Это синтетический пример; ответ не отправлялся."
             )
