@@ -90,7 +90,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             page.get_by_role("link", name="Заказы", exact=True).click()
-            expect(page.locator(".подсказка-таблиц")).to_be_visible()
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             expect(page.locator("[data-page='раздел-заказы'] > .card > p").first).to_contain_text(
                 "ссылка на сделку"
             )
@@ -250,7 +250,7 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
             )
             assert "synthetic-local-source" not in page.locator("#модули").inner_text()
             page.get_by_role("link", name="Заказы", exact=True).click()
-            expect(page.locator(".подсказка-таблиц")).to_be_visible()
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
             page.get_by_role("link", name="Модули", exact=True).click()
             page.screenshot(path=str(screenshot_dir / "dashboard-local-plugin-catalog.png"), full_page=True)
@@ -636,24 +636,23 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
 
             notice = page.locator(".режим-просмотра")
             expect(notice).to_be_visible()
             hint = page.locator(".подсказка-таблиц")
-            expect(hint).to_be_visible()
-            hint_style = hint.evaluate(
-                """element => ({
-                  display: getComputedStyle(element).display,
-                  borderWidth: getComputedStyle(element).borderWidth,
-                  fontSize: Number.parseFloat(getComputedStyle(element).fontSize),
-                })"""
+            table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
             )
-            assert hint_style["display"] == "inline-flex"
-            assert hint_style["borderWidth"] != "0px"
-            assert hint_style["fontSize"] <= 13
+            assert table_overflows
+            if any(table_overflows):
+                expect(hint).to_be_visible()
+            else:
+                expect(hint).to_be_hidden()
 
             dark_style = notice.evaluate(
                 """element => ({
@@ -680,8 +679,51 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
             assert light_style["pageBackground"] == "none"
             page.screenshot(path=str(screenshot_dir / "dashboard-visual-refresh-light.png"), full_page=True)
 
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            wide_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert wide_table_overflows
+            assert not any(wide_table_overflows), wide_table_overflows
+            expect(hint).to_be_hidden()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-table-hint-wide.png"), full_page=True
+            )
+
             page.set_viewport_size({"width": 390, "height": 844})
             expect(hint).to_be_visible()
+            mobile_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert any(mobile_table_overflows), mobile_table_overflows
+            hint_style = hint.evaluate(
+                """element => ({
+                  display: getComputedStyle(element).display,
+                  borderWidth: getComputedStyle(element).borderWidth,
+                  fontSize: Number.parseFloat(getComputedStyle(element).fontSize),
+                })"""
+            )
+            assert hint_style["display"] == "inline-flex"
+            assert hint_style["borderWidth"] != "0px"
+            assert hint_style["fontSize"] <= 13
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-table-hint-mobile.png"), full_page=True
+            )
+            page.set_viewport_size({"width": 1920, "height": 1080})
+            returned_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert returned_table_overflows
+            if any(returned_table_overflows):
+                expect(hint).to_be_visible()
+            else:
+                expect(hint).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             browser.close()
     finally:
@@ -722,7 +764,7 @@ def test_table_hint_hides_when_status_refresh_fails(tmp_path, failure_mode, erro
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             hint = page.locator(".подсказка-таблиц")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            page.set_viewport_size({"width": 390, "height": 844})
             expect(hint).to_be_visible()
 
             page.locator("#форма-доступа > summary").click()

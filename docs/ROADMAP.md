@@ -1,9 +1,20 @@
+## 2026-12-08 — убирать подсказку таблицы, когда прокрутка не нужна
+
+- [x] Сверять подсказку с измеренным переполнением на 1920×1080 (между браузерами ширина отличается); на 2560×1440 таблицы помещаются, на 390×844 подсказка появляется.
+- [x] Пересчитывать видимость после смены страницы, resize, изменения данных/DOM и открытия подробностей; скрывать при ошибке загрузки.
+- [x] Dashboard browser — **57 passed**; Windows build/installed SHA-256 совпадает (`1D4BE2D4D585435B2FCEEC5D8F33BB84F6B274476B6978C3AFFAC62F3F1D82AF`), smoke-check — код 0.
+- [x] Сохранить и просмотреть desktop/light/mobile снимки; обновить документацию.
+- [x] Учесть разницу ширины таблицы в Windows/Ubuntu; полный Dashboard browser после адаптации — **57 passed за 62,08 с**.
+- [x] По CI устранить безусловное ожидание скрытого состояния при возврате на 1920 px; целевой тест — **1 passed**, полный browser — **57 passed за 62,34 с**.
+- [x] Follow-up `a905c56` отправлен; Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+- [ ] Объединить проверенный PR #523 в `main`.
+
 ## 2026-12-08 — убрать Steam ID из основной строки профиля
 
 - [x] Свернуть полный идентификатор в нативное раскрытие «Показать ID»; поиск и исходные значения не меняются.
 - [x] Проверить mobile и desktop: скрытое/раскрытое состояния доступны, горизонтального переполнения нет; снимки просмотрены.
 - [x] Dashboard browser — **57 passed**; Python — **3008 passed, 13 skipped**; Windows build/installed SHA-256 совпадает (`EAF646086F2C540309E7CE2003C633FC0A9315466D043D5B316F975D00BA763C`), smoke-check — код 0.
-- [ ] Завершить review, commit, push и открыть Draft PR в `main`.
+- [x] PR #522 объединён в `main` коммитом `4773901`; Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK и CodeQL прошли.
 
 ## 2026-12-08 — удобное поле вопроса покупателя
 
@@ -54,7 +65,7 @@
 - [x] Завершить read-only review; замечаний нет.
 - [x] Commit `bb8f40a`, push и Draft PR #520 опубликованы.
 - [x] PR переведён в Ready; Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK, CodeQL и Dependency Review — успешно.
-- [ ] Объединить проверенный PR #520 в `main`.
+- [x] PR #520 объединён в `main` коммитом `546752b`; обязательные проверки прошли.
 
 ## 2026-12-08 — синтетический каталог модулей в деморежиме
 

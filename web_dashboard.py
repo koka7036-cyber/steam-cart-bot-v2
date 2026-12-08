@@ -1568,6 +1568,13 @@ const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
 const tableScrollHint = document.querySelector('.подсказка-таблиц');
+const updateTableScrollHint = () => {
+  const activePage = summary.querySelector('.страница[data-page]:not([hidden])');
+  const hasOverflowingTable = activePage && Array.from(
+    activePage.querySelectorAll('.таблица-прокрутка'),
+  ).some((scroller) => scroller.clientWidth > 0 && scroller.scrollWidth > scroller.clientWidth + 1);
+  tableScrollHint.hidden = summary.hidden || !hasOverflowingTable;
+};
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
 const navigationGroups = Array.from(navigation.querySelectorAll('.группа[data-nav-group]'));
 const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
@@ -1600,6 +1607,7 @@ const scheduleTableScrollPositionUpdate = () => {
   window.requestAnimationFrame(() => {
     tableScrollUpdateScheduled = false;
     updateAllTableScrollPositions();
+    updateTableScrollHint();
   });
 };
 document.addEventListener('scroll', (event) => {
@@ -1610,7 +1618,14 @@ document.addEventListener('scroll', (event) => {
 }, true);
 window.addEventListener('resize', scheduleTableScrollPositionUpdate);
 const tableScrollMutationObserver = new MutationObserver(scheduleTableScrollPositionUpdate);
-tableScrollMutationObserver.observe(summary, {childList: true, subtree: true, characterData: true});
+tableScrollMutationObserver.observe(summary, {
+  attributes: true,
+  attributeFilter: ['class', 'hidden', 'style'],
+  childList: true,
+  subtree: true,
+  characterData: true,
+});
+document.addEventListener('toggle', scheduleTableScrollPositionUpdate, true);
 updateAllTableScrollPositions();
 const updateNavigationScrollCue = () => {
   const isMobile = window.matchMedia('(max-width: 760px)').matches;
@@ -1714,7 +1729,7 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
-  tableScrollHint.hidden = summary.hidden || !page.querySelector('table');
+  updateTableScrollHint();
   updateAllTableScrollPositions();
   const pageHeading = page.querySelector('h2');
   document.querySelector('#заголовок-страницы').textContent = pageHeading?.textContent.trim()
