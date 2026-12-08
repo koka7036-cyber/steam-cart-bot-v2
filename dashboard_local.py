@@ -9,6 +9,7 @@ from financial_preview import load_financial_records
 from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from plugin_manager import прочитать_состояние_модулей
+from plugin_preview import load_plugin_manifests
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
@@ -52,6 +53,7 @@ def создать_локальный_сервер(
     finance_path = root / "financial_records.json"
     market_path = root / "market_history.json"
     trading_db = root / "trading_core.sqlite3"
+    plugin_manifests_path = root / "plugins.json"
     plugin_manager_db = root / "plugin_manager.sqlite3"
     funpay_orders_path = root / "funpay_orders.json"
     playerok_orders_path = root / "playerok_orders.json"
@@ -286,6 +288,7 @@ def создать_локальный_сервер(
         поставщик_сводки_фарма_asf=read_asf_farming_status,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_чата_playerok=read_playerok_inbox,
+        поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),

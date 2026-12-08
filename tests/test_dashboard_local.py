@@ -77,6 +77,59 @@ def test_local_dashboard_reads_installed_plugins_without_exposing_or_changing_pa
     assert прочитать_состояние_модулей(plugin_db)["модули"][0]["код_исполняется"] is False
 
 
+def test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_source_or_creating_db(tmp_path):
+    manifests_path = tmp_path / "plugins.json"
+    manifests_path.write_text(json.dumps([{
+        "название": "Локальный тестовый манифест",
+        "версия": "1.0.0",
+        "автор_источник": "private-manifest-source-sentinel",
+        "контрольная_сумма": "0" * 64,
+        "права": ["catalog.read"],
+        "зависимости": [],
+        "совместимая_версия_проекта": ">=3.0",
+        "лицензия": "MIT",
+    }]), encoding="utf-8")
+    digest_before = hashlib.sha256(manifests_path.read_bytes()).digest()
+    manager_db = tmp_path / "plugin_manager.sqlite3"
+    assert not manager_db.exists()
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="plugin-manifest-test-token-000001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["модули"] == {
+        "доступность": "доступна",
+        "манифесты": [{
+            "название": "Локальный тестовый манифест",
+            "версия": "1.0.0",
+            "статус": "только манифест",
+            "детали": "доверие: требует_проверки; права: catalog.read; зависимости: нет",
+        }],
+        "скрыто": 0,
+    }
+    assert payload["установленные_модули"] == {
+        "доступность": "не настроена", "модули": [], "скрыто": 0,
+    }
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private-manifest-source-sentinel" not in serialized
+    assert "0" * 64 not in serialized
+    assert hashlib.sha256(manifests_path.read_bytes()).digest() == digest_before
+    assert not manager_db.exists()
+
+
 def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path, monkeypatch):
     product = Product(
         product_id="LOCAL-1", category="Steam", name="Локальный товар",

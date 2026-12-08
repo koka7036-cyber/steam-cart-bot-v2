@@ -1,3 +1,15 @@
+## Локальный каталог манифестов модулей — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_source_or_creating_db tests/test_dashboard_local.py::test_local_dashboard_reads_installed_plugins_without_exposing_or_changing_packages
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-local-plugin-catalog'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_local_dashboard_displays_manifest_from_explicit_data_directory
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Целевые API проверки — **2 passed**, локальный Chromium-сценарий — **1 passed**. Полный Python-набор — **3004 passed, 13 skipped за 233,36 с**. Снимок проверен визуально: показываются метка только для чтения, уровень доверия и описание разрешений; источник и хэш отсутствуют. Windows EXE собран, установлен и проверен в `--smoke-check` (код 0); build/installed SHA-256 совпал (`CE2FF365BEA0642AB56919CBC139125C0030A516B84B3D83BA2358BA53624C44`). Smoke-check не оставил работающего процесса. Тестовые файлы создаются во временном каталоге; реальные данные и бот/ASF не используются.
+
 ## Синтетический каталог модулей Dashboard — 2026-12-08
 
 ```powershell
