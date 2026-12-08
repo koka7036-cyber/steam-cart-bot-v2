@@ -1,3 +1,15 @@
+## Локальные группы и роли Steam-профилей — 2026-12-08
+
+Проверять изменение командами:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_account_metadata.py tests/test_dashboard_local.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Новый локальный контракт проверяет несущий файл, round-trip, пустые/невалидные значения, неизвестный профиль, дублирующие ключи, повреждение, временные файлы и неизменность `steam_accounts.json`. Также проверяются нормализация пробелов в имени профиля и отказ при совпадении имён после нормализации. Browser acceptance проверяет авторизованное сохранение в local режиме, синтетическую demo без POST, отсутствие вызовов ASF, XSS-like значение как текст и отсутствие мобильного горизонтального переполнения. Скриншоты находятся в `artifacts/dashboard-preview/steam-account-metadata-review/`. Финальный связанный набор (metadata, local, demo, browser и HTTP) — **183 passed за 106,67 с**.
+
 ## Сетка действий инвентаря Steam — 2026-12-08
 
 ```powershell
