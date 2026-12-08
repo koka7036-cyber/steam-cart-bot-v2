@@ -1,3 +1,12 @@
+## Контекстная подсказка таблиц — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+```
+
+Chromium подтвердил фактическое состояние полос прокрутки: на 1920×1080 домашние таблицы помещаются и подсказка скрыта; на 390×844 есть переполнение, поэтому подсказка показана. Проверен пересчёт после изменения ширины и скрытие при ошибке загрузки. Целевые сценарии — **5 passed**; полный браузерный набор — **57 passed за 62,36 с**. Desktop, light и mobile снимки находятся в `artifacts/dashboard-preview/contextual-table-hint/` и просмотрены. Windows build/installed SHA-256 совпадает (`1D4BE2D4D585435B2FCEEC5D8F33BB84F6B274476B6978C3AFFAC62F3F1D82AF`); установленный smoke-check завершился кодом **0**, процесса после него нет. Предыдущая установка — `var/desktop-app-backups/SteamCartManager.backup-20261208-214015-d564637b`. Бот, ASF, `C:\CardBot` и торговые действия не запускались.
+
 ## Steam ID в раскрываемых подробностях — 2026-12-08
 
 ```powershell
