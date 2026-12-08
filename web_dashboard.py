@@ -830,6 +830,39 @@ _HTML = """<!doctype html>
     @media (max-width: 360px) {
       .сводка-playerok-метрики { grid-template-columns:minmax(0,1fr); }
     }
+    .диалог-поиска-разделов {
+      width:min(620px,calc(100vw - 28px)); max-height:min(78vh,680px); margin:min(13vh,128px) auto auto; padding:0;
+      overflow:hidden; border:1px solid var(--граница); border-radius:18px; background:var(--фон-карточки);
+      color:var(--текст-основной); box-shadow:0 28px 90px rgb(0 0 0 / 42%);
+    }
+    .визуально-скрытый { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+    .диалог-поиска-разделов::backdrop { background:rgb(5 7 9 / 64%); backdrop-filter:blur(3px); }
+    .поиск-заголовок { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:22px 24px 14px; }
+    .поиск-заголовок h2 { margin:0; font-size:1.12rem; }
+    .поиск-заголовок p { margin:5px 0 0; font-size:.84rem; }
+    .поиск-закрыть { display:grid; place-items:center; flex:0 0 34px; width:34px; height:34px; padding:0; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); color:inherit; font:inherit; font-size:1.2rem; cursor:pointer; }
+    .поиск-поле { display:flex; align-items:center; gap:10px; margin:0 24px; padding:0 13px; border:1px solid color-mix(in srgb,var(--акцент) 55%,var(--граница)); border-radius:12px; background:var(--фон-поля); }
+    .поиск-поле svg { width:18px; height:18px; flex:0 0 18px; fill:none; stroke:var(--текст-вторичный); stroke-width:1.8; stroke-linecap:round; }
+    .поиск-поле input { min-width:0; flex:1; margin:0; padding:13px 0; border:0; outline:0; background:transparent; color:inherit; font:inherit; }
+    .поиск-поле input:focus-visible { outline:0; }
+    .поиск-поле:focus-within { outline:3px solid color-mix(in srgb,var(--акцент) 35%,transparent); outline-offset:2px; }
+    .поиск-резюме { min-height:20px; margin:13px 24px 7px; color:var(--текст-вторичный); font-size:.78rem; }
+    .поиск-результаты { display:grid; gap:5px; max-height:min(48vh,400px); padding:0 14px 14px; overflow:auto; }
+    .поиск-результат { display:flex; align-items:center; justify-content:space-between; gap:14px; width:100%; min-height:48px; padding:9px 12px; border:1px solid transparent; border-radius:10px; background:transparent; color:inherit; text-align:left; font:inherit; cursor:pointer; }
+    .поиск-результат:hover,.поиск-результат:focus-visible { border-color:var(--граница); outline:0; background:color-mix(in srgb,var(--акцент) 11%,var(--фон-поля)); }
+    .поиск-результат strong { font-size:.9rem; font-weight:650; }
+    .поиск-результат span { color:var(--текст-вторичный); font-size:.75rem; }
+    .поиск-подсказка-клавиш { display:flex; justify-content:flex-end; gap:14px; padding:11px 24px; border-top:1px solid var(--граница); color:var(--текст-вторичный); font-size:.73rem; }
+    .кнопки-панели button.кнопка-поиска { gap:8px; }
+    .кнопка-поиска kbd { padding:2px 5px; border:1px solid var(--граница); border-radius:5px; color:var(--текст-вторичный); font:inherit; font-size:.68rem; }
+    @media (max-width: 760px) {
+      .поиск-заголовок { padding:18px 18px 12px; }
+      .поиск-поле { margin-inline:18px; }
+      .поиск-резюме { margin-inline:18px; }
+      .поиск-результаты { padding-inline:10px; }
+      .поиск-подсказка-клавиш { padding-inline:18px; }
+      .кнопка-поиска kbd { display:none; }
+    }
   </style>
 </head>
 <body>
@@ -894,6 +927,7 @@ _HTML = """<!doctype html>
     <div class="кнопки-панели">
       <span id="режим-режима">Локально · только чтение</span>
       <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
+      <button id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
       <button id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
       <details id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
       <div class="контейнер-уведомлений"><button id="кнопка-уведомлений" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="центр-уведомлений"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Уведомления</span><span id="счётчик-уведомлений" aria-live="polite" hidden>0</span></button><section id="центр-уведомлений" role="region" aria-label="Уведомления" hidden><h2>Требуют внимания</h2><ul id="список-уведомлений"></ul></section></div>
@@ -901,6 +935,17 @@ _HTML = """<!doctype html>
       <button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button>
     </div>
   </header>
+  <dialog id="диалог-поиска-разделов" class="диалог-поиска-разделов" aria-labelledby="заголовок-быстрого-перехода">
+    <div class="поиск-заголовок">
+      <div><h2 id="заголовок-быстрого-перехода">Быстрый переход</h2><p>Найдите нужный раздел по названию или группе.</p></div>
+      <button id="закрыть-поиск-разделов" class="поиск-закрыть" type="button" aria-label="Закрыть поиск">×</button>
+    </div>
+    <label class="визуально-скрытый" for="поиск-разделов">Найти раздел</label>
+    <div class="поиск-поле"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><input id="поиск-разделов" type="search" autocomplete="off" placeholder="Например, Steam или склад"></div>
+    <p id="поиск-разделов-резюме" class="поиск-резюме" aria-live="polite">Введите запрос, чтобы найти раздел.</p>
+    <div id="результаты-поиска-разделов" class="поиск-результаты" aria-label="Результаты поиска"></div>
+    <div class="поиск-подсказка-клавиш"><span><kbd>Ctrl K</kbd> открыть поиск</span><span><kbd>Esc</kbd> закрыть</span></div>
+  </dialog>
   <main id="основное-содержимое" class="рабочая-область" tabindex="-1">
   <h1 id="заголовок-страницы">Обзор магазина</h1>
   <p class="режим-просмотра">Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
@@ -1497,6 +1542,12 @@ const notificationButton = document.querySelector('#кнопка-уведомл�
 const notificationCenter = document.querySelector('#центр-уведомлений');
 const notificationList = document.querySelector('#список-уведомлений');
 const notificationCount = document.querySelector('#счётчик-уведомлений');
+const navigationSearchButton = document.querySelector('#открыть-поиск-разделов');
+const navigationSearchDialog = document.querySelector('#диалог-поиска-разделов');
+const navigationSearchInput = document.querySelector('#поиск-разделов');
+const navigationSearchSummary = document.querySelector('#поиск-разделов-резюме');
+const navigationSearchResults = document.querySelector('#результаты-поиска-разделов');
+const navigationSearchCloseButton = document.querySelector('#закрыть-поиск-разделов');
 const readPreference = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const writePreference = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Хранилище браузера может быть отключено. */ } };
 const setNavigationGroupExpanded = (group, expanded, persist = true) => {
@@ -1581,6 +1632,61 @@ navigation.addEventListener('click', (event) => {
     ? 'главная'
     : document.getElementById(decodeURIComponent(link.hash.slice(1)))?.closest('.страница')?.dataset.page;
   activateDashboardPage(pageName || 'главная', true);
+});
+const normalizedNavigationText = (value) => String(value || '').trim().toLocaleLowerCase('ru-RU');
+const renderNavigationSearchResults = () => {
+  const query = normalizedNavigationText(navigationSearchInput.value);
+  const matchingLinks = navigationLinks.map((link) => {
+    const name = link.querySelector('.название-ссылки')?.textContent.trim()
+      || link.getAttribute('aria-label') || link.textContent.trim();
+    const group = link.closest('.группа[data-nav-group]');
+    const groupLabel = group?.dataset.groupLabel || group?.getAttribute('aria-label') || '';
+    return {link, name, groupLabel};
+  }).filter((entry) => normalizedNavigationText(`${entry.name} ${entry.groupLabel}`).includes(query));
+  navigationSearchResults.replaceChildren();
+  for (const entry of matchingLinks) {
+    const result = document.createElement('button');
+    result.type = 'button';
+    result.className = 'поиск-результат';
+    result.dataset.searchResult = 'true';
+    result.setAttribute('aria-label', `${entry.groupLabel} · ${entry.name}`);
+    const title = document.createElement('strong');
+    title.textContent = entry.name;
+    const group = document.createElement('span');
+    group.textContent = entry.groupLabel;
+    result.append(title, group);
+    result.addEventListener('click', () => {
+      entry.link.click();
+      navigationSearchDialog.close();
+    });
+    navigationSearchResults.append(result);
+  }
+  if (!query) navigationSearchSummary.textContent = 'Введите запрос, чтобы найти раздел.';
+  else if (!matchingLinks.length) navigationSearchSummary.textContent = 'Разделы не найдены.';
+  else navigationSearchSummary.textContent = `Найдено разделов: ${matchingLinks.length}.`;
+};
+const openNavigationSearch = () => {
+  if (!navigationSearchDialog.open) navigationSearchDialog.showModal();
+  navigationSearchInput.value = '';
+  renderNavigationSearchResults();
+  navigationSearchInput.focus();
+};
+navigationSearchButton.addEventListener('click', openNavigationSearch);
+navigationSearchCloseButton.addEventListener('click', () => navigationSearchDialog.close());
+navigationSearchInput.addEventListener('input', renderNavigationSearchResults);
+navigationSearchDialog.addEventListener('click', (event) => {
+  if (event.target === navigationSearchDialog) navigationSearchDialog.close();
+});
+navigationSearchDialog.addEventListener('close', () => {
+  navigationSearchInput.value = '';
+  renderNavigationSearchResults();
+  navigationSearchButton.focus();
+});
+document.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase('ru-RU') === 'k') {
+    event.preventDefault();
+    openNavigationSearch();
+  }
 });
 themeButton.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
 sidebarButton.addEventListener('click', () => setSidebarCollapsed(document.body.dataset.sidebar !== 'collapsed'));

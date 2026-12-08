@@ -811,6 +811,83 @@ def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
     {"width": 1440, "height": 900},
     {"width": 390, "height": 844},
 ])
+def test_global_navigation_search_filters_and_activates_page(viewport, tmp_path):
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport=viewport)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            page.keyboard.press("Control+k")
+            dialog = page.get_by_role("dialog", name="Быстрый переход")
+            expect(dialog).to_be_visible()
+            search = dialog.get_by_role("searchbox", name="Найти раздел")
+            expect(search).to_be_focused()
+            search_label = dialog.locator("label[for='поиск-разделов']")
+            expect(search_label).to_have_css("position", "absolute")
+            assert search_label.bounding_box()["width"] <= 1
+            assert search_label.bounding_box()["height"] <= 1
+            search.fill("профили steam")
+            result = dialog.get_by_role("button", name="Steam и ASF · Профили Steam", exact=True)
+            expect(result).to_be_visible()
+            expect(dialog.locator("[data-search-result]")).to_have_count(1)
+
+            search.fill("несуществующий раздел")
+            expect(dialog.get_by_text("Разделы не найдены.", exact=True)).to_be_visible()
+            search.fill("профили steam")
+            page.screenshot(
+                path=str(screenshot_dir / f"dashboard-navigation-search-{viewport['width']}.png")
+            )
+            result.click()
+
+            expect(dialog).to_be_hidden()
+            expect(page.locator("[data-page='раздел-steam-аккаунты']")).to_be_visible()
+            expect(page.locator("nav a[href='#раздел-steam-аккаунты']")).to_have_attribute(
+                "aria-current", "page"
+            )
+
+            page.keyboard.press("Control+k")
+            expect(dialog).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(dialog).to_be_hidden()
+            if viewport["width"] >= 761:
+                page.get_by_role("button", name="Светлая тема", exact=True).click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "light")
+                page.locator("#открыть-поиск-разделов").click()
+                expect(dialog).to_be_visible()
+                search.fill("профили steam")
+                light_surface = dialog.evaluate("element => getComputedStyle(element).backgroundColor")
+                expected_surface = page.locator("html").evaluate("""element => {
+                  const probe = document.createElement('span');
+                  probe.style.color = getComputedStyle(element).getPropertyValue('--фон-карточки').trim();
+                  document.body.append(probe);
+                  const color = getComputedStyle(probe).color;
+                  probe.remove();
+                  return color;
+                }""")
+                assert light_surface == expected_surface
+                page.screenshot(
+                    path=str(screenshot_dir / "dashboard-navigation-search-light-1440.png")
+                )
+                page.get_by_role("button", name="Закрыть поиск").click()
+                expect(dialog).to_be_hidden()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("viewport", [
+    {"width": 1440, "height": 900},
+    {"width": 390, "height": 844},
+])
 def test_first_keyboard_tab_offers_skip_link_to_main_content(viewport):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
