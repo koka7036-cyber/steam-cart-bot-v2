@@ -884,6 +884,47 @@ def test_global_navigation_search_filters_and_activates_page(viewport, tmp_path)
         thread.join(timeout=2)
 
 
+def test_global_navigation_search_supports_arrow_and_enter_keys():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            page.keyboard.press("Control+k")
+            dialog = page.get_by_role("dialog", name="Быстрый переход")
+            search = dialog.get_by_role("searchbox", name="Найти раздел")
+            search.fill("steam")
+            results = dialog.locator("[data-search-result]")
+            expect(results).to_have_count(3)
+            first_result = results.nth(0)
+            second_result = results.nth(1)
+
+            page.keyboard.press("ArrowDown")
+            expect(first_result).to_be_focused()
+            page.keyboard.press("ArrowDown")
+            expect(second_result).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(first_result).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(search).to_be_focused()
+
+            page.keyboard.press("Enter")
+            expect(dialog).to_be_hidden()
+            expect(page.locator("nav a[href='#раздел-steam']")).to_have_attribute(
+                "aria-current", "page"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 @pytest.mark.parametrize("viewport", [
     {"width": 1440, "height": 900},
     {"width": 390, "height": 844},
