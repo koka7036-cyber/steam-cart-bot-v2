@@ -169,7 +169,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install optional Playerok SDK
-        run: python -m pip install --disable-pip-version-check -r requirements-playerok.txt
+        run: python -m pip install --disable-pip-version-check pytest==9.2.0 -r requirements-playerok.txt
+      - name: Verify Playerok chat reads with a fake transport
+        run: python -m pytest -q tests/test_playerok_sdk_chat_contract.py
       - name: Verify read-only SDK imports and async listener contract
         run: |
           python - <<'PY'
