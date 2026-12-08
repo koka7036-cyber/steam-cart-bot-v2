@@ -77,6 +77,37 @@ def test_local_dashboard_reads_installed_plugins_without_exposing_or_changing_pa
     assert прочитать_состояние_модулей(plugin_db)["модули"][0]["код_исполняется"] is False
 
 
+def test_local_dashboard_uses_configured_data_directory_for_playerok_sdk_runtime(tmp_path, monkeypatch):
+    import services.playerok_chat_reader as reader_module
+
+    calls = []
+
+    def fake_inbox_provider(view, chat_id=None, *, каталог_данных=None):
+        calls.append((view, chat_id, каталог_данных))
+        return {"чаты": []}
+
+    monkeypatch.setattr(reader_module, "поставщик_чата_playerok", fake_inbox_provider)
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="playerok-data-directory-test-token-000001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/playerok/inbox/chats",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["чаты"] == []
+    assert calls == [("чаты", None, tmp_path.resolve())]
+
+
 def test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_source_or_creating_db(tmp_path):
     manifests_path = tmp_path / "plugins.json"
     manifests_path.write_text(json.dumps([{
