@@ -1759,6 +1759,7 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   if (link) revealActiveNavigationLink();
   writePreference('steam-cart-page', page.dataset.page);
   if (updateLocation) {
+    window.scrollTo(0, 0);
     const target = page.dataset.page === 'главная' ? 'сводка' : page.dataset.page;
     history.replaceState(null, '', `#${target}`);
   }
