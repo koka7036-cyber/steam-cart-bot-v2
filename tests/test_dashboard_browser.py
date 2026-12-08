@@ -236,11 +236,14 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
             expect(modules_page.locator("#статус-модулей")).to_have_text(
                 "Только просмотр манифестов; код не запускается."
             )
-            expect(modules_page.locator("#модули")).to_contain_text(
-                "Локальный пример модуля 1.0.0 — только манифест"
+            local_module = modules_page.locator("#модули > .карточка-манифеста").first
+            expect(local_module.get_by_role("heading", name="Локальный пример модуля")).to_be_visible()
+            expect(local_module.get_by_text("Версия 1.0.0", exact=True)).to_be_visible()
+            expect(local_module.locator(".карточка-манифеста-статус")).to_have_text(
+                "Только манифест"
             )
-            expect(modules_page.locator("#модули")).to_contain_text(
-                "доверие: требует_проверки"
+            expect(local_module.locator("dd")).to_have_text(
+                ["Требует проверки", "Catalog.read", "Нет"]
             )
             expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
                 "Локальная база менеджера ещё не создана."
@@ -1947,8 +1950,11 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
                 "Только просмотр манифестов; код не запускается."
             )
             expect(modules_page.locator("#модули")).to_have_count(1)
-            expect(modules_page.locator("#модули")).to_contain_text(
-                "ДЕМО: пример модуля 1.0.0 — только манифест"
+            demo_module = modules_page.locator("#модули > .карточка-манифеста").first
+            expect(demo_module.get_by_role("heading", name="ДЕМО: пример модуля")).to_be_visible()
+            expect(demo_module.get_by_text("Версия 1.0.0", exact=True)).to_be_visible()
+            expect(demo_module.locator(".карточка-манифеста-статус")).to_have_text(
+                "Только манифест"
             )
             expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
                 "Локальная база менеджера ещё не создана."
@@ -1959,6 +1965,53 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             assert page.locator("html").get_attribute("data-theme") == "light"
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.set_viewport_size({"width": 2560, "height": 1440})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Модули", exact=True).click()
+
+            card = page.locator("#модули > .карточка-манифеста").first
+            expect(card.get_by_role("heading", name="ДЕМО: пример модуля")).to_be_visible()
+            expect(card.get_by_text("Версия 1.0.0", exact=True)).to_be_visible()
+            expect(card.locator(".карточка-манифеста-статус")).to_have_text("Только манифест")
+            expect(card.locator("dt")).to_have_text(["Доверие", "Права", "Зависимости"])
+            expect(card.locator("dd")).to_have_text(["Требует проверки", "Нет", "Нет"])
+            expect(page.locator("#статус-модулей")).to_contain_text("код не запускается")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert card.locator("dl").evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 3
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog-cards-desktop.png"), full_page=True)
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert card.locator("dl").evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 2
+            orphan_delta = card.locator("dl").evaluate(
+                "node => Math.abs(node.getBoundingClientRect().left + node.getBoundingClientRect().width / 2 - (node.lastElementChild.getBoundingClientRect().left + node.lastElementChild.getBoundingClientRect().width / 2))"
+            )
+            assert orphan_delta <= 1
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog-cards-mobile.png"), full_page=True)
+            page.set_viewport_size({"width": 320, "height": 780})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             browser.close()
     finally:

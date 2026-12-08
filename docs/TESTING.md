@@ -1,3 +1,19 @@
+## Карточки каталога модулей — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/module-card-polish'
+py -3.12 -m pytest -q tests/test_plugin_preview.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_local_dashboard_displays_manifest_from_explicit_data_directory tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states tests/test_dashboard_local.py::test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_source_or_creating_db
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+Целевой набор `test_plugin_preview.py` — **15 passed**; целевой demo Chromium — **1 passed**; совместимые локальный/demo browser/API проверки — **3 passed**; полный набор Python — **3008 passed, 13 skipped за 169,17 с**. Первая полная регрессия до обновления старых ожиданий завершилась с 3 ошибками; после согласования их с новым DOM и расширенным совместимым API повторный полный прогон прошёл. В браузере проверены desktop 1920×1080, mobile 390×844 и узкий экран 320 px; центрирование третьего параметра и отсутствие горизонтального переполнения подтверждены. Снимки просмотрены визуально: `artifacts/dashboard-preview/module-card-polish/`. Windows-сборка и установка успешны; SHA-256 обеих копий — `2FC7800BC41D5A0C8A4E7574AD468264C8E4FB377C597AC66112174522A937E9`; установленный smoke-check — код 0, процесса не осталось. Backup установки: `var/desktop-app-backups/SteamCartManager.backup-20261208-200343-5b9f6bbb`.
+
 ## Баланс последней KPI-карточки на телефоне — 2026-12-08
 
 ```powershell

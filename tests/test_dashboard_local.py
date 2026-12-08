@@ -117,6 +117,9 @@ def test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_s
             "версия": "1.0.0",
             "статус": "только манифест",
             "детали": "доверие: требует_проверки; права: catalog.read; зависимости: нет",
+            "доверие": "требует проверки",
+            "права": "catalog.read",
+            "зависимости": "нет",
         }],
         "скрыто": 0,
     }

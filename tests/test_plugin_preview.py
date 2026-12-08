@@ -47,7 +47,13 @@ def test_catalog_returns_read_only_summary_and_redacts_manifest_fields():
     assert catalog["доступность"] == "доступна"
     assert [item["статус"] for item in catalog["манифесты"]] == ["только манифест", "отклонён"]
     assert "catalog.read" in catalog["манифесты"][0]["детали"]
+    assert catalog["манифесты"][0]["доверие"] == "требует проверки"
+    assert catalog["манифесты"][0]["права"] == "catalog.read"
+    assert catalog["манифесты"][0]["зависимости"] == "нет"
     assert "неподдерживаемые права" in catalog["манифесты"][1]["детали"]
+    assert catalog["манифесты"][1]["доверие"] == "требует проверки"
+    assert catalog["манифесты"][1]["права"] == "custom.unknown"
+    assert catalog["манифесты"][1]["зависимости"] == "нет"
     assert secret not in json.dumps(catalog, ensure_ascii=False)
 
 
