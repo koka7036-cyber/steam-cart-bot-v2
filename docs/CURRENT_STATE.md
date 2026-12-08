@@ -1,6 +1,6 @@
-## 2026-12-08 — локальная demo обновлена после PR #504
+## 2026-12-08 — локальная demo обновлена с клавиатурным поиском
 
-Windows-приложение собрано из объединённого в `main` изменения поиска разделов и установлено в `%LOCALAPPDATA%\Programs\SteamCartManager`. SHA-256 сборки и установленного EXE совпадает (`194F4CDB39704259D962C7CA590F9923A16A00A48D30FF07CE64E9E9284EA78E`); установленный `--smoke-check` завершился с кодом 0. Снимки браузерной проверки: `artifacts/dashboard-preview/navigation-search/`. Команда запуска: `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`. Резервная копия предыдущей установки: `var/desktop-app-backups/SteamCartManager.backup-20261208-123745-f1366865`; ярлыки хранятся в `var/desktop-shortcuts`. Приложение закрыто; Steam Cart Bot и ASF не запускались.
+Windows-приложение собрано из кода с клавиатурной навигацией по поиску разделов и установлено в `%LOCALAPPDATA%\Programs\SteamCartManager`. SHA-256 сборки и установленного EXE совпадает (`07F24B76867A22DA2041B3A06E9228DCA63926434E546B15AF44E92B3BAB4630`); установленный `--smoke-check` завершился с кодом 0. Снимки Chromium: `artifacts/dashboard-preview/navigation-keyboard/`. Команда запуска: `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`. Резервная копия предыдущей установки: `var/desktop-app-backups/SteamCartManager.backup-20261208-130243-be0e28a7`; ярлыки хранятся в `var/desktop-shortcuts`. Приложение закрыто; Steam Cart Bot и ASF не запускались.
 
 ## 2026-12-08 — быстрый поиск разделов Dashboard
 
