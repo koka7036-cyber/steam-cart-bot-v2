@@ -5,6 +5,7 @@
 - [x] Dashboard browser — **57 passed**; Windows build/installed SHA-256 совпадает (`1D4BE2D4D585435B2FCEEC5D8F33BB84F6B274476B6978C3AFFAC62F3F1D82AF`), smoke-check — код 0.
 - [x] Сохранить и просмотреть desktop/light/mobile снимки; обновить документацию.
 - [x] Учесть разницу ширины таблицы в Windows/Ubuntu; полный Dashboard browser после адаптации — **57 passed за 62,08 с**.
+- [x] По CI устранить безусловное ожидание скрытого состояния при возврате на 1920 px; целевой тест — **1 passed**, полный browser — **57 passed за 62,34 с**.
 - [ ] Отправить follow-up commit и дождаться итоговых GitHub Actions PR #523.
 
 ## 2026-12-08 — убрать Steam ID из основной строки профиля

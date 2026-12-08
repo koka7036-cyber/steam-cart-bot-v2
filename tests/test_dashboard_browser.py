@@ -714,7 +714,16 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
                 path=str(screenshot_dir / "dashboard-table-hint-mobile.png"), full_page=True
             )
             page.set_viewport_size({"width": 1920, "height": 1080})
-            expect(hint).to_be_hidden()
+            returned_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert returned_table_overflows
+            if any(returned_table_overflows):
+                expect(hint).to_be_visible()
+            else:
+                expect(hint).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             browser.close()
     finally:
