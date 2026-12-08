@@ -163,7 +163,11 @@ def создать_локальный_сервер(
         # Импорт SDK и сетевой GET происходят только после явного запроса панели.
         from services.playerok_chat_reader import поставщик_чата_playerok
 
-        return поставщик_чата_playerok(view, chat_id)
+        return поставщик_чата_playerok(
+            view,
+            chat_id,
+            каталог_данных=root,
+        )
 
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(

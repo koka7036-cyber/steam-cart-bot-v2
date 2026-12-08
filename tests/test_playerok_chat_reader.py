@@ -1,6 +1,12 @@
 """Контракт read-only чтения чатов Playerok с fake-клиентом."""
 
-from types import SimpleNamespace
+import asyncio
+import logging
+from pathlib import Path
+import shutil
+import sys
+import threading
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -103,3 +109,205 @@ def test_missing_token_and_invalid_chat_id_are_rejected_before_client_creation()
         reader.читать_сообщения("chat-001\n")
 
     assert calls == []
+
+
+def test_missing_sdk_ca_file_uses_certifi_in_project_scoped_tempdir(tmp_path, monkeypatch):
+    package_dir = tmp_path / "site-packages" / "PyPlayerokAPI"
+    package_dir.mkdir(parents=True)
+    shared_temp = tmp_path / "shared-temp"
+    shared_temp.mkdir()
+    shared_certificate = shared_temp / "cacert.pem"
+    sentinel = b"shared certificate must remain untouched"
+    shared_certificate.write_bytes(sentinel)
+    certifi_bundle = tmp_path / "certifi" / "cacert.pem"
+    certifi_bundle.parent.mkdir()
+    certifi_bundle.write_bytes(b"trusted CA bundle")
+
+    transport = ModuleType("PyPlayerokAPI.transport")
+    original_tempfile = SimpleNamespace(gettempdir=lambda: str(shared_temp))
+    transport.tempfile = original_tempfile
+    transport.shutil = shutil
+    transport.__file__ = str(package_dir / "transport.py")
+    created_paths = []
+
+    class FakeAccountClient:
+        def __init__(self, *, token, requests_timeout, request_max_retries):
+            assert token == "fake-token"
+            assert requests_timeout == 8
+            assert request_max_retries == 1
+            target = Path(transport.tempfile.gettempdir()) / "cacert.pem"
+            transport.shutil.copyfile(package_dir / "cacert.pem", target)
+            created_paths.append(target)
+
+        async def close(self):
+            return None
+
+    account = ModuleType("PyPlayerokAPI.account")
+    account.AccountClient = FakeAccountClient
+    package = ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.transport", transport)
+    monkeypatch.setitem(sys.modules, "certifi", SimpleNamespace(where=lambda: str(certifi_bundle)))
+
+    from services.playerok_chat_reader import создать_sdk_клиент_playerok
+
+    client = создать_sdk_клиент_playerok("fake-token", project_root=tmp_path)
+    assert len(created_paths) == 1
+    certificate_copy = created_paths[0]
+    assert tmp_path / "var" / "runtime" / "playerok-inbox" in certificate_copy.parents
+    assert certificate_copy.read_bytes() == b"trusted CA bundle"
+    assert transport.tempfile is original_tempfile
+    assert transport.shutil is shutil
+
+    asyncio.run(client.close())
+
+    assert not certificate_copy.exists()
+    assert shared_certificate.read_bytes() == sentinel
+
+
+def test_sdk_debug_log_does_not_expose_playerok_token(caplog):
+    secret = "private-fake-token"
+    logger = logging.getLogger("playerokapi")
+
+    class FakeClient:
+        async def get_chats(self, **_kwargs):
+            logger.debug("request authorization=%s", secret)
+            return SimpleNamespace(chats=[])
+
+        async def close(self):
+            return None
+
+    reader = _reader_type()(lambda _token: FakeClient(), token=secret)
+
+    with caplog.at_level(logging.DEBUG, logger="playerokapi"):
+        reader.читать_чаты()
+
+    assert secret not in caplog.text
+    assert "***REDACTED***" in caplog.text
+
+
+def test_provider_places_sdk_runtime_in_configured_project_data(tmp_path, monkeypatch):
+    import services.playerok_chat_reader as reader_module
+
+    seen = []
+
+    class FakeClient:
+        async def get_chats(self, **_kwargs):
+            return SimpleNamespace(chats=[])
+
+        async def close(self):
+            return None
+
+    def fake_client_factory(token, *, project_root=None):
+        seen.append((token, project_root))
+        return FakeClient()
+
+    monkeypatch.setenv("PLAYEROK_TOKEN", "fake-token")
+    monkeypatch.setattr(
+        reader_module,
+        "создать_sdk_клиент_playerok",
+        fake_client_factory,
+    )
+
+    assert reader_module.поставщик_чата_playerok(
+        "чаты", каталог_данных=tmp_path,
+    ) == {"чаты": []}
+    assert seen == [("fake-token", tmp_path)]
+
+
+def test_concurrent_sdk_construction_restores_original_transport_modules(tmp_path, monkeypatch):
+    package_dir = tmp_path / "site-packages" / "PyPlayerokAPI"
+    package_dir.mkdir(parents=True)
+    shared_temp = tmp_path / "shared-temp"
+    shared_temp.mkdir()
+    certifi_bundle = tmp_path / "certifi" / "cacert.pem"
+    certifi_bundle.parent.mkdir()
+    certifi_bundle.write_bytes(b"trusted CA bundle")
+    first_constructor_entered = threading.Event()
+    release_first_constructor = threading.Event()
+    second_tempfile_read = threading.Event()
+    second_lock_attempted = threading.Event()
+    errors = []
+
+    class TrackingTransport(ModuleType):
+        def __getattribute__(self, name):
+            if name == "tempfile" and threading.current_thread().name == "second-sdk-constructor":
+                second_tempfile_read.set()
+            return super().__getattribute__(name)
+
+    transport = TrackingTransport("PyPlayerokAPI.transport")
+    original_tempfile = SimpleNamespace(gettempdir=lambda: str(shared_temp))
+    transport.tempfile = original_tempfile
+    transport.shutil = shutil
+    transport.__file__ = str(package_dir / "transport.py")
+
+    class TrackingLock:
+        def __init__(self):
+            self._lock = threading.Lock()
+
+        def __enter__(self):
+            if threading.current_thread().name == "second-sdk-constructor":
+                second_lock_attempted.set()
+            self._lock.acquire()
+            return self
+
+        def __exit__(self, _exc_type, _exc_value, _traceback):
+            self._lock.release()
+
+    import services.playerok_chat_reader as reader_module
+
+    monkeypatch.setattr(reader_module, "_SDK_CONSTRUCTOR_LOCK", TrackingLock())
+
+    class FakeAccountClient:
+        def __init__(self, *, token, requests_timeout, request_max_retries):
+            if token == "first-token":
+                first_constructor_entered.set()
+                if not release_first_constructor.wait(timeout=5):
+                    raise TimeoutError("Тест не освободил первый конструктор")
+            target = Path(transport.tempfile.gettempdir()) / "cacert.pem"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            transport.shutil.copyfile(package_dir / "cacert.pem", target)
+
+        async def close(self):
+            return None
+
+    account = ModuleType("PyPlayerokAPI.account")
+    account.AccountClient = FakeAccountClient
+    package = ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.transport", transport)
+    monkeypatch.setitem(sys.modules, "certifi", SimpleNamespace(where=lambda: str(certifi_bundle)))
+
+    from services.playerok_chat_reader import создать_sdk_клиент_playerok
+
+    def create_and_close(token):
+        try:
+            client = reader_module.создать_sdk_клиент_playerok(token, project_root=tmp_path)
+            asyncio.run(client.close())
+        except Exception as error:  # noqa: BLE001 - собирать ошибку фонового тестового потока
+            errors.append(error)
+
+    first = threading.Thread(target=create_and_close, args=("first-token",), name="first-sdk-constructor")
+    second = threading.Thread(target=create_and_close, args=("second-token",), name="second-sdk-constructor")
+    first.start()
+    observed_stale_read = False
+    try:
+        assert first_constructor_entered.wait(timeout=2)
+        second.start()
+        assert second_lock_attempted.wait(timeout=2)
+        observed_stale_read = second_tempfile_read.is_set()
+    finally:
+        release_first_constructor.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert not errors
+    assert not observed_stale_read
+    assert transport.tempfile is original_tempfile
+    assert transport.shutil is shutil

@@ -2,15 +2,76 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
+import importlib
 import inspect
+import logging
 import os
 from collections.abc import Callable
+from pathlib import Path
+import tempfile
+from threading import RLock
+from types import SimpleNamespace
 from typing import Any
 
 
 _LIMIT_CHATS = 24
 _LIMIT_MESSAGES = 24
 _TIMEOUT_SECONDS = 20
+_SDK_CONSTRUCTOR_LOCK = RLock()
+
+
+class _TokenLogFilter(logging.Filter):
+    def __init__(self, token: str) -> None:
+        super().__init__()
+        self._token = token
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        if self._token in message:
+            record.msg = message.replace(self._token, "***REDACTED***")
+            record.args = ()
+        return True
+
+
+@contextmanager
+def _маскировать_токен_в_логах(token: str):
+    logger = logging.getLogger("playerokapi")
+    token_filter = _TokenLogFilter(token)
+    logger.addFilter(token_filter)
+    try:
+        yield
+    finally:
+        logger.removeFilter(token_filter)
+
+
+class _SdkClientLease:
+    """Удерживает временный CA bundle до закрытия транспорта SDK."""
+
+    def __init__(self, client: Any, temporary_directory: tempfile.TemporaryDirectory) -> None:
+        if not callable(getattr(client, "close", None)):
+            temporary_directory.cleanup()
+            raise ValueError("SDK-клиент Playerok не поддерживает закрытие транспорта")
+        self._client = client
+        self._temporary_directory = temporary_directory
+        self._closed = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            result = self._client.close()
+            if inspect.isawaitable(result):
+                await result
+        finally:
+            self._temporary_directory.cleanup()
 
 
 class PlayerokChatReader:
@@ -130,26 +191,110 @@ class PlayerokChatReader:
                     await closed
             return result
 
-        return asyncio.run(run())
+        with _маскировать_токен_в_логах(self._token):
+            return asyncio.run(run())
 
 
-def создать_sdk_клиент_playerok(token: str) -> Any:
-    """Лениво создать официальный по метаданным, неофициальный по статусу SDK-клиент."""
-    from PyPlayerokAPI.account import AccountClient
-
-    return AccountClient(
-        token=token,
-        requests_timeout=8,
-        request_max_retries=1,
+def создать_sdk_клиент_playerok(
+    token: str,
+    *,
+    project_root: str | Path | None = None,
+) -> Any:
+    """Лениво создать SDK-клиент с временным CA bundle внутри проекта."""
+    account_module = importlib.import_module("PyPlayerokAPI.account")
+    transport_module = importlib.import_module("PyPlayerokAPI.transport")
+    runtime_root = (
+        Path(project_root).resolve()
+        if project_root is not None
+        else Path(__file__).resolve().parents[1]
+    ) / "var" / "runtime" / "playerok-inbox"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    temporary_directory = tempfile.TemporaryDirectory(
+        prefix="playerok-", dir=str(runtime_root),
     )
 
+    module_path = getattr(transport_module, "__file__", None)
+    packaged_ca = (
+        Path(module_path).resolve().with_name("cacert.pem")
+        if isinstance(module_path, str)
+        else None
+    )
+    try:
+        with _SDK_CONSTRUCTOR_LOCK:
+            original_tempfile = getattr(transport_module, "tempfile", None)
+            original_shutil = getattr(transport_module, "shutil", None)
+            if original_tempfile is None or not callable(
+                getattr(original_tempfile, "gettempdir", None)
+            ):
+                raise ValueError("SDK-транспорт Playerok не поддерживает временный каталог")
 
-def поставщик_чата_playerok(вид: str, chat_id: str | None = None) -> dict[str, Any]:
+            original_copyfile = getattr(original_shutil, "copyfile", None)
+            had_tempfile = hasattr(transport_module, "tempfile")
+            had_shutil = hasattr(transport_module, "shutil")
+
+            def copyfile(source: object, destination: object, *args: Any, **kwargs: Any):
+                source_path = Path(os.fsdecode(source))
+                if (
+                    packaged_ca is not None
+                    and source_path.resolve() == packaged_ca
+                    and not packaged_ca.is_file()
+                ):
+                    certifi = importlib.import_module("certifi")
+                    source = certifi.where()
+                    if not Path(source).is_file():
+                        raise FileNotFoundError("Пакет certifi не содержит CA bundle")
+                return original_copyfile(source, destination, *args, **kwargs)
+
+            class _ShutilProxy:
+                def __getattr__(self, name: str) -> Any:
+                    return getattr(original_shutil, name)
+
+                def copyfile(self, source: object, destination: object, *args: Any, **kwargs: Any):
+                    if not callable(original_copyfile):
+                        raise ValueError("SDK-транспорт Playerok не поддерживает копирование сертификата")
+                    return copyfile(source, destination, *args, **kwargs)
+
+            transport_module.tempfile = SimpleNamespace(
+                gettempdir=lambda: temporary_directory.name,
+            )
+            if had_shutil:
+                transport_module.shutil = _ShutilProxy()
+            try:
+                client = account_module.AccountClient(
+                    token=token,
+                    requests_timeout=8,
+                    request_max_retries=1,
+                )
+            finally:
+                if had_tempfile:
+                    transport_module.tempfile = original_tempfile
+                else:
+                    delattr(transport_module, "tempfile")
+                if had_shutil:
+                    transport_module.shutil = original_shutil
+                elif hasattr(transport_module, "shutil"):
+                    delattr(transport_module, "shutil")
+        return _SdkClientLease(client, temporary_directory)
+    except Exception:
+        temporary_directory.cleanup()
+        raise
+
+
+def поставщик_чата_playerok(
+    вид: str,
+    chat_id: str | None = None,
+    *,
+    каталог_данных: str | Path | None = None,
+) -> dict[str, Any]:
     """Создать клиента только при явном HTTP-действии Dashboard."""
     token = os.environ.get("PLAYEROK_TOKEN", "").strip()
     if not token:
         raise ValueError("PLAYEROK_TOKEN не настроен")
-    reader = PlayerokChatReader(создать_sdk_клиент_playerok, token=token)
+    client_factory = lambda value: создать_sdk_клиент_playerok(
+        value,
+        project_root=каталог_данных,
+    )
+    reader = PlayerokChatReader(client_factory, token=token)
     if вид == "чаты" and chat_id is None:
         return reader.читать_чаты()
     if вид == "сообщения" and chat_id is not None:
