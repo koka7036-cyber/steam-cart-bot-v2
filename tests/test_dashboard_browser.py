@@ -2255,6 +2255,71 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
         thread.join(timeout=2)
 
 
+def test_dashboard_services_snapshot_wraps_below_heading_on_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir = screenshot_dir / "mobile-snapshot-heading"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            snapshot = page.locator("#обзор-снимок")
+            expect(snapshot).to_contain_text("Снимок:")
+
+            for width in (320, 360, 390, 430):
+                page.set_viewport_size({"width": width, "height": 844})
+                layout = page.evaluate("""() => {
+                  const heading = document.querySelector('#обзор-снимок').previousElementSibling;
+                  const snapshot = document.querySelector('#обзор-снимок');
+                  const text = document.createRange();
+                  text.selectNodeContents(snapshot);
+                  const headingRect = heading.getBoundingClientRect();
+                  const snapshotRect = snapshot.getBoundingClientRect();
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    headingBottom: headingRect.bottom,
+                    snapshotTop: snapshotRect.top,
+                    snapshotLines: text.getClientRects().length,
+                  };
+                }""")
+                assert layout["overflow"] is False, layout
+                assert layout["headingBottom"] <= layout["snapshotTop"] + 1, layout
+                assert layout["snapshotLines"] == 1, layout
+
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-overview-service-snapshot-mobile.png"),
+                full_page=True,
+            )
+
+            page.set_viewport_size({"width": 1280, "height": 900})
+            desktop = page.evaluate("""() => {
+              const heading = document.querySelector('#обзор-снимок').previousElementSibling;
+              const snapshot = document.querySelector('#обзор-снимок');
+              const headingRect = heading.getBoundingClientRect();
+              const snapshotRect = snapshot.getBoundingClientRect();
+              return {
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+                sameRow: headingRect.top < snapshotRect.bottom
+                  && snapshotRect.top < headingRect.bottom,
+                afterHeading: snapshotRect.left >= headingRect.right,
+              };
+            }""")
+            assert desktop["overflow"] is False, desktop
+            assert desktop["sameRow"] is True, desktop
+            assert desktop["afterHeading"] is True, desktop
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

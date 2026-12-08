@@ -811,6 +811,7 @@ _HTML = """<!doctype html>
       .автоматизация-метка { grid-row:auto; width:fit-content; }
       .автоматизация-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заголовок { align-items:flex-start; }
+      .обзор-заголовок-сервисов { flex-direction:column; gap:4px; }
       .система-карточка { gap:18px; padding:15px; }
       .система-шапка { align-items:flex-start; padding:15px; }
       .система-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
@@ -1055,7 +1056,7 @@ _HTML = """<!doctype html>
       </div>
       <div class="обзор-сетка">
         <section class="card обзор-блок">
-          <div class="обзор-заголовок"><h3>Состояние сервисов</h3><span id="обзор-снимок">Ожидает загрузки</span></div>
+          <div class="обзор-заголовок обзор-заголовок-сервисов"><h3>Состояние сервисов</h3><span id="обзор-снимок">Ожидает загрузки</span></div>
           <p class="обзор-не-live">Последний локальный снимок; доступность площадок в сети отдельно не проверялась.</p>
           <div id="обзор-площадки" class="обзор-сервисы"></div>
         </section>

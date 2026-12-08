@@ -1,3 +1,20 @@
+## Мобильная метка времени главной Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_services_snapshot_wraps_below_heading_on_mobile
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+До CSS-изменения целевой браузерный тест воспроизвёл перенос ISO-времени в две строки рядом с заголовком. После правки Chromium проверил 320/360/390/430 px: заголовок выше времени, время в одну строку, документ не переполняет viewport; на 1280 px оба элемента сохраняют одну горизонтальную строку. Снимок сохранён в `artifacts/dashboard-preview/mobile-snapshot-heading/dashboard-overview-service-snapshot-mobile.png` и просмотрен.
+
+Целевой тест — **1 passed**; весь браузерный профиль — **56 passed за 60,07 с**; полный набор Python — **3007 passed, 13 skipped за 172,31 с**. Сборка Windows и установленный EXE имеют одинаковый SHA-256 `B6B1CA4165ED887AAFEA801AE0680B476A0B92594D31C0656078605E3F8295CD`; установленный `--smoke-check` — код 0, процесса после него нет. PyInstaller сообщил об отсутствующих необязательных `pycparser.lextab` и `pycparser.yacctab`; сборка и smoke-check завершились успешно. `git diff --check` прошёл. Внешние интеграции, бот, ASF, данные `C:\CardBot` и реальные операции не запускались.
+
 ## Контекстные подсказки Dashboard — 2026-12-08
 
 ```powershell
