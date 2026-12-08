@@ -1783,7 +1783,7 @@ def test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll(tm
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "steam-id-details"
     screenshot_dir.mkdir(parents=True, exist_ok=True)
     try:
         with sync_playwright() as playwright_driver:
@@ -1797,6 +1797,15 @@ def test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll(tm
             page.get_by_role("button", name="Загрузить профили").click()
             row = page.locator("#строки-профилей-steam tr").first
             expect(row).to_be_visible()
+            identifier_cell = row.locator("td").nth(1)
+            identifier_details = identifier_cell.locator("details")
+            expect(identifier_details.locator("summary")).to_have_text("Показать ID")
+            expect(identifier_details.locator("code")).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            identifier_details.locator("summary").click()
+            expect(identifier_details.locator("code")).to_be_visible()
+            expect(identifier_details.locator("code")).to_have_text("DEMO-STEAM-001")
+            identifier_details.locator("summary").click()
 
             labels = row.locator("td").evaluate_all(
                 "cells => cells.map(cell => getComputedStyle(cell, '::before').content)"
@@ -1847,11 +1856,18 @@ def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(tmp_pa
             )
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("button", name="Загрузить профили").click()
+            identifier_cell = page.locator("#строки-профилей-steam tr").first.locator("td").nth(1)
+            identifier_details = identifier_cell.locator("details")
+            expect(identifier_details.locator("summary")).to_have_text("Показать ID")
+            expect(identifier_details.locator("code")).to_be_hidden()
+            identifier_details.locator("summary").click()
+            expect(identifier_details.locator("code")).to_have_text("DEMO-STEAM-001")
+            identifier_details.locator("summary").click()
             dimensions = page.locator(".профили-таблица").evaluate(
                 "scroller => ({container: scroller.clientWidth, table: scroller.querySelector('table').scrollWidth})"
             )
             assert dimensions["table"] <= dimensions["container"], dimensions
-            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "steam-id-details"
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_dir / "dashboard-steam-profiles-wide.png"), full_page=True)
             browser.close()

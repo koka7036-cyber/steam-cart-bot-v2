@@ -1,9 +1,16 @@
+## 2026-12-08 — убрать Steam ID из основной строки профиля
+
+- [x] Свернуть полный идентификатор в нативное раскрытие «Показать ID»; поиск и исходные значения не меняются.
+- [x] Проверить mobile и desktop: скрытое/раскрытое состояния доступны, горизонтального переполнения нет; снимки просмотрены.
+- [x] Dashboard browser — **57 passed**; Python — **3008 passed, 13 skipped**; Windows build/installed SHA-256 совпадает (`EAF646086F2C540309E7CE2003C633FC0A9315466D043D5B316F975D00BA763C`), smoke-check — код 0.
+- [ ] Завершить review, commit, push и открыть Draft PR в `main`.
+
 ## 2026-12-08 — удобное поле вопроса покупателя
 
 - [x] Увеличить только поле ручного вопроса в черновике ответа до минимальных 120 px; вертикальное изменение размера сохранено.
 - [x] Проверить desktop 1440×900 и mobile 390×844 без переполнения; desktop/mobile снимки сохранены и просмотрены.
 - [x] Полный Dashboard browser — **57 passed**; Python — **3008 passed, 13 skipped**; Windows build/installed SHA-256 совпал (`61953C97ADCF9ADB413481B059218426E28C9119DB34A6DBF16CF9868CB5C759`), installed smoke-check — код 0, процесс остановлен.
-- [ ] Завершить review, commit, push и открыть Draft PR в `main`.
+- [x] PR #521 объединён в `main`; Python checks, Dashboard browser, Windows build и CodeQL после merge прошли.
 
 ## 2026-12-08 — центрирование последней KPI-карточки на телефоне
 

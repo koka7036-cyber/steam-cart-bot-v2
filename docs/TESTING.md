@@ -1,3 +1,13 @@
+## Steam ID в раскрываемых подробностях — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll tests/test_dashboard_browser.py::test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+```
+
+Проверены скрытое состояние и раскрытие исходного значения на телефоне и desktop; проверено отсутствие переполнения на мобильной ширине. Полный browser-набор — **57 passed**, полный Python-набор — **3008 passed, 13 skipped за 234,41 с**. Снимки: `artifacts/dashboard-preview/steam-id-details/`.
+
 ## Поле вопроса покупателя — 2026-12-08
 
 ```powershell
