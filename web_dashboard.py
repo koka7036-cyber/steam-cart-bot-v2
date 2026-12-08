@@ -759,6 +759,9 @@ _HTML = """<!doctype html>
       .обзор-метрика { grid-column:auto; }
       .обзор-метрика:nth-child(5):nth-last-child(3),
       .обзор-метрика:nth-child(7):last-child { grid-column:auto; }
+      .обзор-метрика:nth-child(7):last-child {
+        grid-column:1 / -1; width:calc(50% - 7px); justify-self:center;
+      }
       .обзор-тренд .обзор-график svg { height:110px; }
       .обзор-тренд .обзор-график text { font-size:20px; }
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
