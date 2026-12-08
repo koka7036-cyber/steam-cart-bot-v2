@@ -308,11 +308,38 @@ _HTML = """<!doctype html>
     ul { list-style: none; padding: 0; margin: 16px 0 0; }
     li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 13px 0; border-bottom: 1px solid var(--граница); }
     li small { flex-basis: 100%; color: var(--текст-вторичный); }
+    #модули { display: grid; gap: 12px; }
+    #модули > .карточка-манифеста {
+      display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 12px;
+      padding: 14px; border: 1px solid var(--граница); border-radius: 12px;
+      background: var(--фон-карточки);
+    }
+    .карточка-манифеста-шапка { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+    .карточка-манифеста-шапка h4 { flex: 1 1 220px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+    .карточка-манифеста-версия, .карточка-манифеста-статус {
+      display: inline-flex; align-items: center; min-height: 28px; padding: 4px 9px;
+      border: 1px solid var(--граница); border-radius: 999px; color: var(--текст-вторичный);
+      background: var(--фон-поля); font-size: .82rem; font-weight: 650;
+    }
+    .карточка-манифеста-статус { border-color: color-mix(in srgb, var(--акцент) 50%, var(--граница)); color: var(--текст-основной); }
+    .карточка-манифеста-статус[data-status="rejected"] { border-color: var(--цвет-статус-ошибка); color: var(--цвет-статус-ошибка); }
+    .карточка-манифеста-поля { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+    .карточка-манифеста-поля > div {
+      min-width: 0; padding: 9px 10px; border: 1px solid var(--граница); border-radius: 9px;
+      background: var(--фон-поля);
+    }
+    .карточка-манифеста-поля dt { color: var(--текст-вторичный); font-size: .76rem; }
+    .карточка-манифеста-поля dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 620; }
+    .карточка-манифеста-ошибка { margin: 0; color: var(--текст-вторичный); overflow-wrap: anywhere; }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
     .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="end"] { box-shadow: inset 15px 0 11px -13px var(--акцент); }
     @media (max-width: 760px) {
+      .карточка-манифеста-поля { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .карточка-манифеста-поля > div:last-child:nth-child(odd) {
+        grid-column: 1 / -1; justify-self: center; width: calc((100% - 8px) / 2);
+      }
       .таблица-прокрутка--динамика table {
         min-width: 420px; border-collapse: separate; border-spacing: 0;
       }
@@ -3661,7 +3688,44 @@ form.addEventListener('submit', async (event) => {
       pluginStatus.textContent = 'Только просмотр манифестов; код не запускается.';
       for (const plugin of data.модули.манифесты) {
         const item = document.createElement('li');
-        item.textContent = `${plugin.название} ${plugin.версия} — ${plugin.статус}: ${plugin.детали}`;
+        item.className = 'карточка-манифеста';
+        const header = document.createElement('div');
+        header.className = 'карточка-манифеста-шапка';
+        const title = document.createElement('h4');
+        title.textContent = plugin.название;
+        const version = document.createElement('span');
+        version.className = 'карточка-манифеста-версия';
+        version.textContent = `Версия ${plugin.версия}`;
+        const status = document.createElement('span');
+        status.className = 'карточка-манифеста-статус';
+        status.textContent = plugin.статус === 'отклонён' ? 'Отклонён' : 'Только манифест';
+        if (plugin.статус === 'отклонён') status.dataset.status = 'rejected';
+        header.append(title, version, status);
+        const fields = document.createElement('dl');
+        fields.className = 'карточка-манифеста-поля';
+        for (const [label, rawValue] of [
+          ['Доверие', plugin.доверие],
+          ['Права', plugin.права],
+          ['Зависимости', plugin.зависимости],
+        ]) {
+          const field = document.createElement('div');
+          const term = document.createElement('dt');
+          term.textContent = label;
+          const description = document.createElement('dd');
+          const value = typeof rawValue === 'string' ? rawValue : 'Не указано';
+          description.textContent = value.length
+            ? value[0].toLocaleUpperCase('ru-RU') + value.slice(1)
+            : value;
+          field.append(term, description);
+          fields.append(field);
+        }
+        item.append(header, fields);
+        if (plugin.статус === 'отклонён') {
+          const error = document.createElement('p');
+          error.className = 'карточка-манифеста-ошибка';
+          error.textContent = plugin.детали;
+          item.append(error);
+        }
         pluginList.append(item);
       }
       if (data.модули.скрыто > 0) {

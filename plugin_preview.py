@@ -30,6 +30,21 @@ def _safe_catalog_field(value: object, limit: int) -> str:
     return text
 
 
+def _safe_catalog_list_field(value: object, limit: int = 180) -> str:
+    if not isinstance(value, (tuple, list)):
+        return "не удалось проверить"
+    if not value:
+        return "нет"
+    items = [
+        _safe_catalog_field(item, 80)
+        for item in value[:20]
+        if isinstance(item, str)
+    ]
+    if not items:
+        return "не удалось проверить"
+    return _safe_catalog_field(", ".join(items), limit)
+
+
 def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -81,8 +96,14 @@ def build_plugin_catalog(
     for raw in raw_manifests[:30]:
         name = raw.get("название", "неизвестный") if isinstance(raw, dict) else "неизвестный"
         version = raw.get("версия", "") if isinstance(raw, dict) else ""
+        trust = "не удалось проверить"
+        permissions = _safe_catalog_list_field(raw.get("права", ())) if isinstance(raw, dict) else trust
+        dependencies = _safe_catalog_list_field(raw.get("зависимости", ())) if isinstance(raw, dict) else trust
         try:
             manifest = _manifest(raw)
+            trust = _safe_catalog_field(manifest.уровень_риска.value.replace("_", " "), 64)
+            permissions = _safe_catalog_list_field(manifest.права)
+            dependencies = _safe_catalog_list_field(manifest.зависимости)
             registry.зарегистрировать(manifest)
             name = manifest.название
             version = manifest.версия
@@ -101,6 +122,9 @@ def build_plugin_catalog(
                 "версия": _safe_catalog_field(version, 32),
                 "статус": status,
                 "детали": _safe_catalog_field(details, 300),
+                "доверие": trust,
+                "права": permissions,
+                "зависимости": dependencies,
             }
         )
     return {
