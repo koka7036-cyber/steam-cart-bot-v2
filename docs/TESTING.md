@@ -1,3 +1,23 @@
+## Формат среднего чека — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_finance_average_check_is_displayed_with_two_decimal_places tests/test_dashboard_browser.py::test_finance_profit_chart_handles_extremes_limits_and_empty_data
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Первый прогон нового теста подтвердил дефект (`14.28571428571428571428571429 RUB`); после исправления отображается `14,29 RUB`. Предельные `1e10000` и конечное `100000000000000.29` сохраняются без потери точности или преобразования в `Infinity`. Целевые проверки — **2 passed**; полный набор `test_dashboard_demo.py` и `test_dashboard_browser.py` — **67 passed за 69,90 с**; `git diff --check` чистый. Снимок проверки — `artifacts/dashboard-preview/finance-average-check.png`.
+
+## Переход FunPay к общему журналу заказов — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py::test_funpay_summary_opens_the_filtered_unified_order_list
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Новая кнопка на странице FunPay открывает общий список заказов с фильтром площадки. Demo-провайдер теперь учитывает фильтры, включая метку «(демо)». Проверки `test_dashboard_demo.py` и Dashboard browser — **66 passed за 68,07 с**; `git diff --check` чистый. Скриншоты состояния FunPay и отфильтрованного списка визуально проверены и сохранены в `artifacts/dashboard-preview/funpay-overview-demo.png` и `artifacts/dashboard-preview/funpay-order-view-demo.png` (локальные артефакты). Сетевые интеграции и торговые операции не запускались.
+
 ## Переход между разделами после прокрутки — 2026-12-09
 
 ```powershell

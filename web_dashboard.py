@@ -933,6 +933,8 @@ _HTML = """<!doctype html>
     .сводка-funpay-метрика dt, .сводка-playerok-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
     .сводка-funpay-метрика dd, .сводка-playerok-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
     .сводка-funpay-подробности, .сводка-playerok-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
+    .сводка-funpay-действия { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--граница); }
+    .сводка-funpay-действия p { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
       .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
@@ -1176,6 +1178,10 @@ _HTML = """<!doctype html>
         <div class="сводка-funpay-метрика"><dt>Записи журнала заказов</dt><dd id="сводка-funpay">не подтверждено</dd></div>
       </dl>
       <p id="подробности-funpay" class="сводка-funpay-подробности"></p>
+      <div class="сводка-funpay-действия">
+        <p>Подробные записи находятся в общем журнале заказов; источник остаётся локальным.</p>
+        <button id="показать-заказы-funpay" type="button">Показать заказы FunPay</button>
+      </div>
     </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
@@ -2765,6 +2771,12 @@ ordersButton.addEventListener('click', async () => {
   }
 });
 
+document.querySelector('#показать-заказы-funpay').addEventListener('click', () => {
+  document.querySelector('#фильтр-площадки-заказов').value = 'FunPay';
+  activateDashboardPage('раздел-заказы', true);
+  ordersButton.click();
+});
+
 orderSearch.addEventListener('input', () => {
   orderPage = 1;
   renderOrdersPage();
@@ -3346,6 +3358,25 @@ function renderFinanceGroups(groups, currency, truncated) {
   }
 }
 
+function formatFinanceAmount(value, currency) {
+  const raw = String(value);
+  let maximumFractionDigits = 2;
+  try {
+    maximumFractionDigits = new Intl.NumberFormat('ru-RU', {
+      style: 'currency', currency
+    }).resolvedOptions().maximumFractionDigits;
+  } catch {
+    // Unknown currency codes keep the existing code suffix and use two decimals.
+  }
+  const amount = Number(raw);
+  const safeMagnitude = Number.MAX_SAFE_INTEGER / (10 ** maximumFractionDigits);
+  if (!raw.trim() || !Number.isFinite(amount) || Math.abs(amount) > safeMagnitude) {
+    return `${raw} ${currency}`;
+  }
+  const formatted = new Intl.NumberFormat('ru-RU', { maximumFractionDigits }).format(amount);
+  return `${formatted} ${currency}`;
+}
+
 for (const [dimension, group] of Object.entries(financeGroups)) {
   group.search.addEventListener('input', () => {
     group.page = 1;
@@ -3510,7 +3541,7 @@ financeButton.addEventListener('click', async () => {
       ['Комиссии', `${data.комиссии} ${data.валюта}`],
       ['Прибыль', `${data.прибыль} ${data.валюта}`],
       ['Маржа', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
-      ['Средний чек', data.средний_чек === null ? '—' : `${data.средний_чек} ${data.валюта}`]
+      ['Средний чек', data.средний_чек === null ? '—' : formatFinanceAmount(data.средний_чек, data.валюта)]
     ];
     for (const [label, value] of summary) {
       const row = document.createElement('tr');
