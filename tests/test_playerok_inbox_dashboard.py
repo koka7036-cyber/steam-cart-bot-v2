@@ -150,6 +150,54 @@ def test_sdk_certificate_copy_stays_inside_project_and_is_removed(tmp_path, monk
     assert transport.tempfile is original_tempfile_binding
 
 
+def test_reader_uses_certifi_bundle_when_pypi_package_omits_sdk_ca_file(tmp_path, monkeypatch):
+    import shutil
+
+    package_dir = tmp_path / "site-packages" / "PyPlayerokAPI"
+    package_dir.mkdir(parents=True)
+    certifi_bundle = tmp_path / "certifi" / "cacert.pem"
+    certifi_bundle.parent.mkdir()
+    certifi_bundle.write_bytes(b"trusted CA bundle")
+    monkeypatch.setitem(sys.modules, "certifi", SimpleNamespace(where=lambda: str(certifi_bundle)))
+
+    transport = ModuleType("PyPlayerokAPI.transport")
+    transport.__file__ = str(package_dir / "transport.py")
+    original_tempfile_binding = SimpleNamespace(gettempdir=lambda: str(tmp_path))
+    transport.tempfile = original_tempfile_binding
+    original_shutil_binding = shutil
+    transport.shutil = original_shutil_binding
+    captured_paths: list[Path] = []
+
+    class _SdkClient(_FakeClient):
+        def __init__(self, *, token: str, requests_timeout: int, request_max_retries: int):
+            super().__init__()
+            assert token == "fake-token"
+            assert requests_timeout == 10
+            assert request_max_retries == 1
+            target = Path(transport.tempfile.gettempdir()) / "cacert.pem"
+            transport.shutil.copyfile(package_dir / "cacert.pem", target)
+            captured_paths.append(target)
+
+    account = ModuleType("PyPlayerokAPI.account")
+    account.AccountClient = _SdkClient
+    package = ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account.__path__ = []
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.transport", transport)
+
+    reader = PlayerokInboxReader(lambda: "fake-token", project_root=tmp_path)
+    result = reader.получить_чаты()
+
+    assert result["источник"] == "Playerok"
+    assert len(captured_paths) == 1
+    assert tmp_path in captured_paths[0].parents
+    assert not captured_paths[0].exists()
+    assert transport.tempfile is original_tempfile_binding
+    assert transport.shutil is original_shutil_binding
+
+
 def test_reader_does_not_expose_sdk_error_details_or_token():
     secret = "private-fake-token"
 

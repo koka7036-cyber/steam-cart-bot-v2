@@ -191,9 +191,35 @@ class PlayerokInboxReader:
             with TemporaryDirectory(prefix="playerok-", dir=runtime_root) as private_temp:
                 with _ЗАМОК_КОНСТРУКТОРА_SDK:
                     original_tempfile = transport_module.tempfile
+                    original_shutil = getattr(transport_module, "shutil", None)
                     transport_module.tempfile = SimpleNamespace(
                         gettempdir=lambda: private_temp,
                     )
+                    if original_shutil is not None and callable(
+                        getattr(original_shutil, "copyfile", None)
+                    ):
+                        original_copyfile = original_shutil.copyfile
+
+                        def copyfile(source: object, destination: object, *args: Any, **kwargs: Any):
+                            source_path = Path(os.fsdecode(source))
+                            module_path = getattr(transport_module, "__file__", None)
+                            packaged_ca = (
+                                Path(module_path).resolve().with_name("cacert.pem")
+                                if isinstance(module_path, str)
+                                else None
+                            )
+                            if (
+                                packaged_ca is not None
+                                and source_path.resolve() == packaged_ca
+                                and not packaged_ca.is_file()
+                            ):
+                                certifi = importlib.import_module("certifi")
+                                source = certifi.where()
+                                if not Path(source).is_file():
+                                    raise FileNotFoundError("Пакет certifi не содержит CA bundle")
+                            return original_copyfile(source, destination, *args, **kwargs)
+
+                        transport_module.shutil = SimpleNamespace(copyfile=copyfile)
                     try:
                         client = client_type(
                             token=token,
@@ -202,6 +228,8 @@ class PlayerokInboxReader:
                         )
                     finally:
                         transport_module.tempfile = original_tempfile
+                        if original_shutil is not None:
+                            transport_module.shutil = original_shutil
                 try:
                     yield client
                 finally:

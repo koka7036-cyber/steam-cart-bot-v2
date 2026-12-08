@@ -6,9 +6,9 @@
 
 - Ранее изученная [документация PlayerokAPI](https://playerokapi.readthedocs.io/ru/latest/account.html) относится к другому пакету. README [PyPlayerokAPI](https://github.com/kekch127/PyPlayerokAPI/blob/master/README.md) называет его отдельной переработанной реализацией, а не форком; методы первого проекта нельзя переносить на второй по совпадению имён.
 - В исходнике версии `1.1.5` [`account/chat.py`](https://github.com/kekch127/PyPlayerokAPI/blob/00da3420d86c00ec46d570ed6a8b77c8834a5a42/PyPlayerokAPI/account/chat.py) `get_chats` и `get_chat_messages` ограничивают `count` значением 24 и вызывают transport с `method="get"`; `mark_chat_as_read` и `send_message` используют POST. Это граница SDK, не доказательство отсутствия серверных побочных эффектов при GET.
-- `AccountClient(token=...)` создаёт `Transport`; его конструктор копирует `cacert.pem` в фиксированный `%TEMP%/cacert.pem`, а `close()` закрывает сессию, но не удаляет копию. Панель временно переопределяет только `PyPlayerokAPI.transport.tempfile` на уникальную папку внутри каталога данных проекта, затем восстанавливает привязку и удаляет папку после закрытия клиента.
+- `AccountClient(token=...)` создаёт `Transport`; его конструктор копирует `cacert.pem` в фиксированный `%TEMP%/cacert.pem`, а `close()` закрывает сессию, но не удаляет копию. Панель направляет копию в уникальную папку внутри каталога данных проекта и удаляет её после закрытия клиента. В опубликованных wheel/sdist файл `cacert.pem` отсутствует; только при отсутствии ожидаемого файла адаптер берёт CA bundle из `certifi`, сохраняя TLS-проверку и не изменяя site-packages.
 - Интеграция использует только `get_chats(count=24)` и `get_chat_messages(chat_id, count=24)`, вызываемые вручную. Listener не стартует, отдельные действия `mark_chat_as_read`/`send_message` и загрузка файлов не вызываются. Токен берётся из `PLAYEROK_TOKEN`, не возвращается в API, а SDK DEBUG-сообщения проходят временный фильтр маскировки.
-- GitHub исходник закреплён на коммите версии 1.1.5; соответствие опубликованного PyPI wheel/sdist этому исходнику ещё не подтверждено. Live-побочные эффекты GET также не проверялись. Пакет остаётся неофициальным; FunPay inbox не подключён.
+- SHA-256 PyPI wheel `68e6ad5bb92669f132f0ad8cee4af7040e63a1a0f969bcf0fcac3a0b43cf5ac7` и sdist `4f8f55bdf851de19958c95daa2813236dd94ce7ea1313802b8b833f0de29b483` совпадают с [официальным JSON PyPI](https://pypi.org/pypi/pyplayerokapi/1.1.5/json). После нормализации CRLF все Python-файлы обоих артефактов совпадают с upstream-коммитом `00da3420d86c00ec46d570ed6a8b77c8834a5a42`; в них отсутствует `cacert.pem`. Sdist также не содержит `requirements.txt`, хотя `setup.py` читает его безусловно, поэтому source build завершается ошибкой. `requirements-playerok.txt` ограничен wheel-дистрибутивом. PyPI указывает отсутствие provenance. Live-побочные эффекты GET остаются непроверенными. Пакет неофициальный; FunPay inbox не подключён.
 
 ### FunPay
 
@@ -17,7 +17,7 @@
 
 ### Безопасная граница и дальнейшая работа
 
-В Dashboard есть ручной просмотр inbox Playerok, а ответы покупателям остаются только локальными черновиками. Установка optional SDK, live-запросы к Playerok/FunPay и данные аккаунтов не использовались при тестах. Перед live-допуском остаются проверка wheel/sdist, анализ побочных эффектов GET и отдельный подтверждённый контракт FunPay.
+В Dashboard есть ручной просмотр inbox Playerok, а ответы покупателям остаются только локальными черновиками. Установка SDK в рабочее окружение, live-запросы к Playerok/FunPay и данные аккаунтов не использовались при тестах. CA fallback проверяется fake SDK. Перед live-допуском остаются анализ побочных эффектов GET и отдельный подтверждённый контракт FunPay.
 
 ## Плагины ArchiSteamFarm — 2026-12-08
 

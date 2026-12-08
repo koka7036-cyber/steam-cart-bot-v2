@@ -1290,4 +1290,10 @@ py -3.12 -m pytest -q tests/test_playerok_inbox_dashboard.py tests/test_dashboar
 git diff --check
 ```
 
-Целевые Dashboard модули: **75 passed**; полный набор Python 3.12: **2980 passed, 12 skipped за 228.13 с**. Снимки: `artifacts/dashboard-preview/dashboard-playerok-inbox-demo.png` и `dashboard-playerok-inbox-demo-mobile.png`; desktop 1440×900 и mobile 390×844 визуально просмотрены. Все автоматизированные тесты используют synthetic данные и fake SDK; внешний аккаунт и credentials не подключались. Остаются непроверенными побочные эффекты GET на сервере Playerok и совпадение PyPI wheel/sdist с upstream исходником.
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_inbox_dashboard.py tests/test_dashboard_demo.py tests/test_dashboard_local.py tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+py -3.12 -m pip download --no-deps --dest var/runtime/playerok-sdk-audit/wheel-only -r requirements-playerok.txt
+```
+
+Целевые Dashboard/SDK модули — **76 passed за 62.18 с**; полный набор Python 3.12 — **2981 passed, 12 skipped за 216.84 с**. CA fallback тест до исправления воспроизводился как **1 failed**, после исправления — **1 passed**. Проверка requirements скачала только wheel. SHA-256 wheel и sdist совпали с PyPI JSON; после нормализации CRLF Python-код сверился с upstream commit. Sdist содержит `setup.py`, который читает отсутствующий `requirements.txt`, и потому не собирается. Снимки desktop 1440×900 и mobile 390×844 визуально просмотрены. Тесты используют synthetic данные и fake SDK; внешний аккаунт и credentials не подключались. Побочные эффекты GET на сервере Playerok остаются непроверенными.
