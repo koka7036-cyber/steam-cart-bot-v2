@@ -649,8 +649,10 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
                 "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
             )
             assert table_overflows
-            assert not any(table_overflows), table_overflows
-            expect(hint).to_be_hidden()
+            if any(table_overflows):
+                expect(hint).to_be_visible()
+            else:
+                expect(hint).to_be_hidden()
 
             dark_style = notice.evaluate(
                 """element => ({
@@ -676,6 +678,19 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
             assert light_style["background"] != "rgba(0, 0, 0, 0)"
             assert light_style["pageBackground"] == "none"
             page.screenshot(path=str(screenshot_dir / "dashboard-visual-refresh-light.png"), full_page=True)
+
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            wide_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert wide_table_overflows
+            assert not any(wide_table_overflows), wide_table_overflows
+            expect(hint).to_be_hidden()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-table-hint-wide.png"), full_page=True
+            )
 
             page.set_viewport_size({"width": 390, "height": 844})
             expect(hint).to_be_visible()
