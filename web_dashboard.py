@@ -347,6 +347,7 @@ _HTML = """<!doctype html>
       margin-top:-6px; padding:5px 9px; border:1px solid var(--граница); border-radius:999px;
       background:var(--фон-карточки); color:var(--текст-вторичный); font-size:.78rem; line-height:1.35;
     }
+    .подсказка-таблиц[hidden] { display:none; }
     .панель-фильтров-заказов {
       display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr);
       align-items:end; gap:14px; margin:18px 0 12px;
@@ -1014,7 +1015,7 @@ _HTML = """<!doctype html>
   <main id="основное-содержимое" class="рабочая-область" tabindex="-1">
   <h1 id="заголовок-страницы">Обзор магазина</h1>
   <p class="режим-просмотра">Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
-  <p class="подсказка-таблиц">Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
+  <p class="подсказка-таблиц" hidden>Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
   <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
@@ -1532,6 +1533,7 @@ const tokenInput = document.querySelector('#токен');
 const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
+const tableScrollHint = document.querySelector('.подсказка-таблиц');
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
 const navigationGroups = Array.from(navigation.querySelectorAll('.группа[data-nav-group]'));
 const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
@@ -1678,6 +1680,7 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
+  tableScrollHint.hidden = summary.hidden || !page.querySelector('table');
   updateAllTableScrollPositions();
   const pageHeading = page.querySelector('h2');
   document.querySelector('#заголовок-страницы').textContent = pageHeading?.textContent.trim()
@@ -3562,6 +3565,7 @@ form.addEventListener('submit', async (event) => {
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Состояние временно недоступно.';
       summary.hidden = true;
+      tableScrollHint.hidden = true;
       if (response.status === 401) accessDetails.open = true;
       return;
     }
@@ -3693,7 +3697,7 @@ form.addEventListener('submit', async (event) => {
     lastOverviewToken = token;
     lastOverviewSnapshot = data;
     await loadHomeOverview(token, data);
-    message.textContent = 'Обзор панели загружен.';
+    message.textContent = 'Снимок состояния обновлён.';
     snapshotStatus.textContent = 'Снимок получен';
     snapshotStatus.dataset.state = 'ok';
     accessDetails.open = false;
@@ -3709,6 +3713,7 @@ form.addEventListener('submit', async (event) => {
     }
   } catch {
     summary.hidden = true;
+    tableScrollHint.hidden = true;
     navigation.hidden = true;
     message.textContent = 'Не удалось подключиться к локальной панели.';
     snapshotStatus.textContent = 'Снимок недоступен';

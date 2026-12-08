@@ -1,3 +1,15 @@
+## Контекстные подсказки Dashboard — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+Полный браузерный набор — **55 passed за 59,10 с**; полный Python-набор — **3006 passed, 13 skipped за 235,57 с**. Chromium проверяет видимость подсказки на разделах с таблицами и без них, до загрузки, после HTTP-ошибки и после потери соединения; тексты ошибок сохраняются. Также проверен одинаковый статус успеха в общем и Steam-сценариях. Windows-сборка и установка прошли; SHA-256 build/installed совпадает (`2B60454E34064D5161A654DF2D3E736BA227E428F4598258A64F528007CB8B47`), установленный `--smoke-check` — код 0; процессов после проверки не осталось. Backup установки: `var/desktop-app-backups/SteamCartManager.backup-20261208-181159-edaadb8f`. Реальные интеграции, бот, ASF и торговые операции не запускались.
+
 ## Локальный каталог манифестов модулей — 2026-12-08
 
 ```powershell

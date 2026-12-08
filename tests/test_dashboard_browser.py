@@ -90,6 +90,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             page.get_by_role("link", name="Заказы", exact=True).click()
+            expect(page.locator(".подсказка-таблиц")).to_be_visible()
             expect(page.locator("[data-page='раздел-заказы'] > .card > p").first).to_contain_text(
                 "ссылка на сделку"
             )
@@ -152,11 +153,8 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["navigationPosition"] == "sticky"
             assert desktop["financeRows"] >= 5
             assert desktop["orderRows"] == 2
-            expect(page.get_by_text(
-                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
-                exact=True,
-            )).to_be_visible()
             page.get_by_role("link", name="Главная", exact=True).click()
+            expect(page.locator(".подсказка-таблиц")).to_be_visible()
             page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
             page.locator("#форма-доступа").evaluate("element => element.open = false")
@@ -187,10 +185,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             navigation.evaluate("element => { element.scrollLeft = 0; }")
             expect(scroll_cue).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile-viewport.png"))
-            expect(page.get_by_text(
-                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
-                exact=True,
-            )).to_be_visible()
+            expect(page.locator(".подсказка-таблиц")).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
             browser.close()
@@ -229,12 +224,15 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             expect(page.locator("#режим-режима")).to_have_text("Локально · только чтение")
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             page.locator("#форма-доступа > summary").click()
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#сообщение")).to_have_text("Снимок состояния обновлён.")
             page.get_by_role("link", name="Модули", exact=True).click()
 
             modules_page = page.locator("[data-page='раздел-модули']")
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             expect(modules_page.locator("#статус-модулей")).to_have_text(
                 "Только просмотр манифестов; код не запускается."
             )
@@ -248,7 +246,10 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
                 "Локальная база менеджера ещё не создана."
             )
             assert "synthetic-local-source" not in page.locator("#модули").inner_text()
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            expect(page.locator(".подсказка-таблиц")).to_be_visible()
             assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            page.get_by_role("link", name="Модули", exact=True).click()
             page.screenshot(path=str(screenshot_dir / "dashboard-local-plugin-catalog.png"), full_page=True)
             browser.close()
     finally:
@@ -679,6 +680,54 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
             page.set_viewport_size({"width": 390, "height": 844})
             expect(hint).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    ("failure_mode", "error_message"),
+    [
+        ("http_error", "Состояние временно недоступно."),
+        ("connection_lost", "Не удалось подключиться к локальной панели."),
+    ],
+)
+def test_table_hint_hides_when_status_refresh_fails(tmp_path, failure_mode, error_message):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    status_requests = 0
+
+    def fail_second_status_request(route):
+        nonlocal status_requests
+        status_requests += 1
+        if status_requests == 1:
+            route.continue_()
+            return
+        if failure_mode == "http_error":
+            route.fulfill(status=503, content_type="application/json", body="{}")
+            return
+        route.abort()
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/status", fail_second_status_request)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            hint = page.locator(".подсказка-таблиц")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            expect(hint).to_be_visible()
+
+            page.locator("#форма-доступа > summary").click()
+            page.get_by_role("button", name="Обновить состояние").click()
+
+            expect(page.locator("#сводка")).to_be_hidden()
+            expect(hint).to_be_hidden()
+            expect(page.locator("#сообщение")).to_have_text(error_message)
             browser.close()
     finally:
         server.shutdown()
@@ -1207,7 +1256,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             ))
             page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            expect(page.locator("#сообщение")).to_have_text("Обзор панели загружен.")
+            expect(page.locator("#сообщение")).to_have_text("Снимок состояния обновлён.")
             assert requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
