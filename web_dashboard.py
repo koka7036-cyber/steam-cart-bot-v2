@@ -520,8 +520,9 @@ _HTML = """<!doctype html>
     .обзор-фильтры label { color:var(--текст-вторичный); font-size:.86rem; }
     .обзор-фильтры select { min-width:190px; margin:0; border-radius:var(--радиус-элемента); }
     .обзор-фильтры span { color:var(--текст-вторичный); font-size:.78rem; }
-    .обзор-метрики { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:18px 0; }
-    .обзор-метрика { position:relative; isolation:isolate; display:flex; flex-direction:column; gap:10px; min-width:0; min-height:128px; padding:19px 20px; overflow:hidden; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:var(--радиус-панели); background:linear-gradient(145deg,color-mix(in srgb,var(--фон-карточки) 94%,var(--акцент) 6%),var(--фон-карточки) 72%); box-shadow:var(--тень-панели); }
+    .обзор-метрики { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:14px; margin:18px 0; }
+    .обзор-метрика { grid-column:span 2; position:relative; isolation:isolate; display:flex; flex-direction:column; gap:10px; min-width:0; min-height:128px; padding:19px 20px; overflow:hidden; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:var(--радиус-панели); background:linear-gradient(145deg,color-mix(in srgb,var(--фон-карточки) 94%,var(--акцент) 6%),var(--фон-карточки) 72%); box-shadow:var(--тень-панели); }
+    .обзор-метрика:nth-child(5):nth-last-child(3) { grid-column:2 / span 2; }
     .обзор-метрика::after { position:absolute; z-index:-1; top:-38px; right:-34px; width:116px; height:116px; border-radius:50%; background:color-mix(in srgb,var(--акцент) 10%,transparent); content:""; filter:blur(3px); }
     .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; line-height:1.4; }
     .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.4rem,2vw,1.9rem); line-height:1.14; letter-spacing:-.035em; }
@@ -743,13 +744,20 @@ _HTML = """<!doctype html>
       .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
     }
     @media (max-width: 1150px) {
-      .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .обзор-метрики { grid-template-columns:repeat(4,minmax(0,1fr)); }
+      .обзор-метрика { grid-column:span 2; }
+      .обзор-метрика:nth-child(5):nth-last-child(3) { grid-column:span 2; }
+      .обзор-метрика:nth-child(7):last-child { grid-column:2 / span 2; }
       .автоматизация-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заказы { grid-column:auto; }
     }
     @media (max-width: 760px) {
       .пропустить-к-содержимому { left: 8px; }
+      .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .обзор-метрика { grid-column:auto; }
+      .обзор-метрика:nth-child(5):nth-last-child(3),
+      .обзор-метрика:nth-child(7):last-child { grid-column:auto; }
       .обзор-тренд .обзор-график svg { height:110px; }
       .обзор-тренд .обзор-график text { font-size:20px; }
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
