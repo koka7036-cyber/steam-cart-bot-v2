@@ -36,7 +36,8 @@
 - [x] Учесть различие реальной ширины таблицы между Windows и Ubuntu при 1920 px; проверять состояние по измеренному overflow и отдельно закрепить desktop 2560 px.
 - [x] Повторить полный Dashboard browser после тестовой корректировки — **57 passed за 62,08 с**.
 - [x] По CI устранить финальное безусловное ожидание скрытого состояния после возврата на 1920 px; целевой тест — **1 passed**, полный browser — **57 passed за 62,34 с**.
-- [ ] Отправить follow-up commit и дождаться зелёного CI PR #523.
+- [x] Отправить follow-up `a905c56`; GitHub Actions для Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+- [ ] Объединить проверенный PR #523 в `main`.
 
 ## Откат
 

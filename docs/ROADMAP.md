@@ -6,7 +6,8 @@
 - [x] Сохранить и просмотреть desktop/light/mobile снимки; обновить документацию.
 - [x] Учесть разницу ширины таблицы в Windows/Ubuntu; полный Dashboard browser после адаптации — **57 passed за 62,08 с**.
 - [x] По CI устранить безусловное ожидание скрытого состояния при возврате на 1920 px; целевой тест — **1 passed**, полный browser — **57 passed за 62,34 с**.
-- [ ] Отправить follow-up commit и дождаться итоговых GitHub Actions PR #523.
+- [x] Follow-up `a905c56` отправлен; Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+- [ ] Объединить проверенный PR #523 в `main`.
 
 ## 2026-12-08 — убрать Steam ID из основной строки профиля
 
