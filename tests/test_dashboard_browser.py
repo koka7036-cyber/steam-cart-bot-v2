@@ -710,6 +710,9 @@ def test_playerok_inbox_demo_loads_only_after_manual_click_and_never_sends(tmp_p
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
 
+            expect(page.locator("#playerok-inbox-title").locator("..")).to_contain_text(
+                "Возможные побочные эффекты чтения на стороне Playerok требуют отдельной live-проверки"
+            )
             assert not any("/api/playerok/inbox/" in url for _, url in request_log)
             page.get_by_role("button", name="Обновить список чатов", exact=True).click()
             expect(page.locator("#playerok-inbox-status")).to_contain_text("Загружено чатов: 1")
