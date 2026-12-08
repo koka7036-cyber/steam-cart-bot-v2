@@ -1011,7 +1011,7 @@ def test_steam_inventory_page_has_explicit_read_only_inventory_action():
     assert "ответ ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
-def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary():
+def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1064,7 +1064,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             expect(page.locator("#строки-профилей-steam tr:nth-child(2) td[data-label='Фарм и уровень']"))\
                 .to_have_text("Фарм активен · игр сейчас: 1 · в очереди: 2 · уровень не получен")
             assert requests == [{"профиль": "demo-secondary"}]
-            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", "artifacts/dashboard-preview"))
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_dir / "dashboard-asf-farming-readonly.png"), full_page=True)
             page.get_by_role("link", name="Профили Steam", exact=True).click()
@@ -1095,7 +1095,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
         thread.join(timeout=2)
 
 
-def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system():
+def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1130,7 +1130,7 @@ def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system():
             assert page.locator("body").evaluate(
                 "element => element.scrollWidth <= document.documentElement.clientWidth"
             )
-            screenshot_dir = Path("artifacts/dashboard-preview/asf-dotnet-runtime-status")
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_dir / "asf-dotnet-runtime-desktop.png"), full_page=True)
 
