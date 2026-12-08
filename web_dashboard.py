@@ -769,10 +769,16 @@ _HTML = """<!doctype html>
     body[data-sidebar="collapsed"] nav .группа-переключатель { justify-content:center; min-height:30px; padding:0; }
     body[data-sidebar="collapsed"] nav .группа-заголовок { padding:0; }
     body[data-sidebar="collapsed"] nav a { justify-content:center; padding-inline:4px; font-size:0; }
-    @media (min-width: 761px) and (max-width: 1350px) {
-      .верхняя-панель { flex-wrap:wrap; justify-content:flex-start; gap:8px; padding:8px clamp(16px,2vw,28px); }
+    @media (min-width: 761px) and (max-width: 1750px) {
+      .верхняя-панель { grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:8px clamp(16px,2vw,28px); }
       .бренд-приложения { width:100%; }
       .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
+    }
+    @media (min-width: 1151px) and (max-width: 1750px) {
+      .обзор-метрики { grid-template-columns:repeat(4,minmax(0,1fr)); }
+      .обзор-метрика { grid-column:span 2; }
+      .обзор-метрика:nth-child(5):nth-last-child(3) { grid-column:span 2; }
+      .обзор-метрика:nth-child(7):last-child { grid-column:2 / span 2; }
     }
     @media (max-width: 1150px) {
       .обзор-метрики { grid-template-columns:repeat(4,minmax(0,1fr)); }

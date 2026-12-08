@@ -16,6 +16,7 @@ from typing import Any
 _РАЗМЕР_ПО_УМОЛЧАНИЮ = (1440, 900)
 _МИНИМАЛЬНЫЙ_РАЗМЕР = (960, 640)
 _МАКСИМАЛЬНЫЙ_РАЗМЕР = (3840, 2160)
+_ЗАПАС_ДЛЯ_РАМКИ_И_ПАНЕЛИ_ЗАДАЧ = 48
 _ТАЙМАУТ_СЕРВЕРА = 0.25
 
 
@@ -62,6 +63,28 @@ def _прочитать_размер_окна(путь: Path) -> tuple[int, int]
     except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
         pass
     return _РАЗМЕР_ПО_УМОЛЧАНИЮ
+
+
+def _получить_размер_экрана() -> tuple[int, int] | None:
+    if os.name != "nt":
+        return None
+    try:
+        user32 = ctypes.windll.user32
+        return int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
+    except (AttributeError, OSError):
+        return None
+
+
+def _ограничить_размер_окна_экраном(
+    ширина: int, высота: int, размер_экрана: tuple[int, int] | None
+) -> tuple[int, int]:
+    if размер_экрана is None:
+        return ширина, высота
+    пределы = tuple(
+        max(минимум, размер - _ЗАПАС_ДЛЯ_РАМКИ_И_ПАНЕЛИ_ЗАДАЧ)
+        for размер, минимум in zip(размер_экрана, _МИНИМАЛЬНЫЙ_РАЗМЕР)
+    )
+    return min(ширина, пределы[0]), min(высота, пределы[1])
 
 
 def _сохранить_размер_окна(путь: Path, ширина: int, высота: int) -> None:
@@ -130,6 +153,9 @@ def main(argv: list[str] | None = None) -> int:
         журнал = _настроить_журнал(каталог_приложения)
         путь_окна = каталог_приложения / "window.json"
         ширина, высота = _прочитать_размер_окна(путь_окна)
+        ширина, высота = _ограничить_размер_окна_экраном(
+            ширина, высота, _получить_размер_экрана()
+        )
 
         if аргументы.local:
             сервер, токен = создать_локальный_сервер(Path(аргументы.data_dir), порт=0)
@@ -146,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
             адрес,
             width=ширина,
             height=высота,
+            x=0,
+            y=0,
             min_size=_МИНИМАЛЬНЫЙ_РАЗМЕР,
             resizable=True,
             text_select=True,
