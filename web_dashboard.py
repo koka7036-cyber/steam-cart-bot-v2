@@ -459,12 +459,12 @@ _HTML = """<!doctype html>
     nav a:hover, nav a[aria-current="page"] { color:inherit; background:color-mix(in srgb, var(--акцент) 12%, var(--фон-карточки)); }
     nav a[aria-current="page"] { box-shadow:inset 3px 0 var(--акцент); font-weight:680; }
     .оболочка { grid-column:2; min-width:0; min-height:100vh; display:flex; flex-direction:column; }
-    .верхняя-панель { position:sticky; top:0; z-index:4; display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px; padding:0 clamp(20px,3vw,48px); border-bottom:1px solid var(--граница); background:color-mix(in srgb,var(--фон-приложения) 92%,transparent); backdrop-filter:blur(16px); }
+    .верхняя-панель { position:sticky; top:0; z-index:4; display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:16px; min-height:68px; padding:0 clamp(20px,3vw,48px); border-bottom:1px solid var(--граница); background:color-mix(in srgb,var(--фон-приложения) 92%,transparent); backdrop-filter:blur(16px); }
     .бренд-приложения { display:flex; align-items:center; gap:10px; min-width:0; }
     .значок-приложения { display:grid; place-items:center; flex:0 0 34px; width:34px; height:34px; border-radius:10px; background:var(--акцент); color:#17191c; font-size:.78rem; font-weight:800; }
     .название-приложения { font-size:.96rem; font-weight:760; white-space:nowrap; }
     .версия-приложения { padding:3px 7px; border:1px solid var(--граница); border-radius:999px; color:var(--текст-вторичный); font-size:.7rem; font-weight:650; }
-    .кнопки-панели { display:flex; align-items:center; gap:8px; }
+    .кнопки-панели { display:flex; min-width:0; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; }
     .кнопки-панели button, #форма-доступа > summary { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; margin:0; padding:7px 11px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-карточки); color:inherit; font:inherit; font-size:.82rem; cursor:pointer; }
     .кнопки-панели button:hover, #форма-доступа > summary:hover { border-color:color-mix(in srgb,var(--акцент) 60%,var(--граница)); }
     .кнопки-панели .кнопка-обновления { border-color:transparent; background:var(--акцент); color:#17191c; font-weight:700; }
@@ -782,7 +782,7 @@ _HTML = """<!doctype html>
         overflow:visible; clip:auto; white-space:normal; border:0;
       }
       .оболочка { min-height:calc(100vh - 68px); }
-      .верхняя-панель { min-height:60px; flex-wrap:wrap; gap:8px; padding:8px 14px; }
+      .верхняя-панель { min-height:60px; grid-template-columns:minmax(0,1fr); gap:8px; padding:8px 14px; }
       .бренд-приложения { width:100%; }
       .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
       .кнопки-панели button, #форма-доступа > summary { min-width:36px; padding:7px 8px; }

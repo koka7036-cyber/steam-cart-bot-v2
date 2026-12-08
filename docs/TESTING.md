@@ -1,3 +1,15 @@
+## Верхняя панель Dashboard — проверка desktop и mobile — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/header-spacing'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_desktop_header_brand_and_mode_badges_do_not_overlap
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+До изменения целевой тест воспроизводил наложение на 1440 px: версия занимала `x=497.30..529.22`, режим начинался на `x=491.77` (пересечение **5,53 px**). После перехода на grid тест прошёл на 1024–1920 px, mobile не переполняет viewport; полный набор Chromium — **52 passed за 56,51 с**. Build/installed EXE совпадают по SHA-256 `933E417D482B950068FA86C6E12B4E9310BCFC914BD0633284006939DC18E2B6`, installed smoke-check — код 0.
+
 ## Выбор чата Playerok в Dashboard — 2026-12-08
 
 ```powershell
