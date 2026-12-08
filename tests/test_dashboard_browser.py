@@ -2007,6 +2007,11 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                   const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
                   const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
                   const main = document.querySelector('.рабочая-область').getBoundingClientRect();
+                  const metrics = document.querySelector('.обзор-метрики');
+                  const metricsRect = metrics.getBoundingClientRect();
+                  const metricCards = [...metrics.querySelectorAll('.обзор-метрика')];
+                  const fifth = metricCards[4].getBoundingClientRect();
+                  const last = metricCards[6].getBoundingClientRect();
                   return {
                     overflow: document.documentElement.scrollWidth > window.innerWidth,
                     orders: {left: orders.left, top: orders.top, right: orders.right,
@@ -2014,6 +2019,10 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                     trend: {left: trend.left, top: trend.top, right: trend.right,
                             bottom: trend.bottom, width: trend.width, height: trend.height},
                     mainWidth: main.width,
+                    metricTracks: getComputedStyle(metrics).gridTemplateColumns.split(' ').length,
+                    metricLeftMargin: fifth.left - metricsRect.left,
+                    metricRightMargin: metricsRect.right - last.right,
+                    metricWidthsMatch: Math.abs(metricCards[0].getBoundingClientRect().width - fifth.width) < 1.5,
                     trendChartViewBox: document.querySelector('#обзор-динамика svg').getAttribute('viewBox'),
                     ordersTrendHeightDelta: Math.abs(orders.height - trend.height),
                   };
@@ -2021,6 +2030,9 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 assert layout["overflow"] is False
                 assert abs(layout["orders"]["top"] - layout["trend"]["top"]) < 12
                 assert layout["trendChartViewBox"] == "0 0 760 170"
+                assert layout["metricTracks"] == 8
+                assert layout["metricWidthsMatch"] is True, layout
+                assert abs(layout["metricLeftMargin"] - layout["metricRightMargin"]) <= 1.5
                 assert layout["ordersTrendHeightDelta"] <= 64
                 assert layout["orders"]["right"] < layout["trend"]["left"]
                 assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
@@ -2030,6 +2042,27 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                     path=str(screenshot_dir / f"overview-redesign-dark-{width}.png"),
                     full_page=True,
                 )
+
+            page.set_viewport_size({"width": 1024, "height": 900})
+            tablet_metrics = page.evaluate("""() => {
+              const grid = document.querySelector('.обзор-метрики');
+              const bounds = grid.getBoundingClientRect();
+              const cards = [...grid.querySelectorAll('.обзор-метрика')]
+                .map(card => card.getBoundingClientRect());
+              return {
+                tracks: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+                lastLeftMargin: cards[6].left - bounds.left,
+                lastRightMargin: bounds.right - cards[6].right,
+                widthsMatch: Math.abs(cards[0].width - cards[6].width) < 1.5,
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+              };
+            }""")
+            assert tablet_metrics["tracks"] == 4
+            assert tablet_metrics["widthsMatch"] is True
+            assert abs(tablet_metrics["lastLeftMargin"] - tablet_metrics["lastRightMargin"]) <= 1.5
+            assert tablet_metrics["overflow"] is False
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(path=str(screenshot_dir / "dashboard-kpi-balance-1024.png"), full_page=True)
 
             page.locator("#переключить-тему").click()
             expect(page.locator("html")).to_have_attribute("data-theme", "light")
@@ -2078,6 +2111,8 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 ).fontSize),
                 gridColumns: getComputedStyle(document.querySelector('#сводка .обзор-сетка'))
                   .gridTemplateColumns.trim().split(' ').filter(Boolean).length,
+                metricColumns: getComputedStyle(document.querySelector('.обзор-метрики'))
+                  .gridTemplateColumns.trim().split(' ').filter(Boolean).length,
               };
             }""")
             assert mobile_layout["overflow"] is False
@@ -2085,6 +2120,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
             assert mobile_layout["chartHeight"] >= 105
             assert mobile_layout["chartFontSize"] >= 18
             assert mobile_layout["gridColumns"] == 1
+            assert mobile_layout["metricColumns"] == 2
             page.screenshot(path=str(screenshot_dir / "overview-redesign-mobile.png"), full_page=True)
             assert browser_errors == []
             browser.close()

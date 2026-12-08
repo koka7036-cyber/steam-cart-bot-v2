@@ -1357,3 +1357,17 @@ py -3.12 -m pytest -q
 Целевой Chromium тест — **1 passed**; профиль браузера — **38 passed за 44.82 с**; полный набор — **2935 passed, 12 skipped за 217.85 с**. Полный первый прогон показал, что demo сам запускает загрузку нескольких разделов после получения overview; тест теперь ждёт эти локальные синтетические снимки до начала измерения запросов от навигации. Проверены агрегаты `1/0/0/1/3`, сетка 3/2/1, отсутствие переполнения при 390 px и отсутствие API-запроса при переходе в Playerok. Снимок `artifacts/dashboard-preview/dashboard-playerok-queue-mobile.png` просмотрен.
 
 Сборка Windows и установленный EXE имеют одинаковый SHA-256 `04B1C9B215F68BCCC314AB9289A0EA3BC896FCCB2B186E2086CF72B5C907A8AD`; установленный `--smoke-check` — код 0. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261207-205710-40955e88`; оба ярлыка остаются в `var/desktop-shortcuts`. Рабочий стол не содержит `.lnk.backup-*`. Приложение закрыто; бот, ASF и реальные операции не запускались.
+## Баланс KPI Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-kpi-balance'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+До CSS-изменения тест подтвердил четыре колонки вместо восьми; при первом варианте правила планшетный breakpoint создавал третью неявную колонку. После корректировки тест проверил 1920/2560 px (равная ширина и симметричные поля), 1024 px (две карточки в ряду, последняя по центру) и 390 px (две колонки без переполнения). Целевой тест — **1 passed**, браузерный набор — **52 passed за 56,96 с**, полный набор — **3002 passed, 13 skipped за 230,63 с**. Визуальные снимки лежат в `artifacts/dashboard-preview/dashboard-kpi-balance/`.
+
+Windows build/installed EXE SHA-256: `1C442452CBB887FC203D5DCBF605208EABAC4549590C44B5A45F2021C936EAEC`; установленный `--smoke-check` — код 0. PyInstaller предупредил о необязательных `pycparser.lextab` и `pycparser.yacctab`, несмотря на успешную сборку и smoke-check.
