@@ -39,7 +39,8 @@
 - [x] Собрать/установить Windows-приложение; SHA-256 build/installed совпал, установленный smoke-check — код 0.
 - [x] Завершить read-only review; замечаний нет.
 - [x] Commit `bb8f40a`, push и Draft PR #520 опубликованы.
-- [ ] Дождаться CI, проверить обязательные статусы и завершить проверенный PR.
+- [x] PR переведён в Ready; Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK, CodeQL и Dependency Review — успешно.
+- [ ] Объединить проверенный PR #520 в `main`.
 
 ## 2026-12-08 — синтетический каталог модулей в деморежиме
 
