@@ -2769,6 +2769,38 @@ def test_dashboard_home_surfaces_component_warnings_without_local_details():
         thread.join(timeout=2)
 
 
+def test_navigation_returns_page_to_top_after_scrolling():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1648, "height": 907})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            expect(page.locator("[data-page='раздел-steam-аккаунты']")).to_be_visible()
+            page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            previous_scroll = page.evaluate("window.scrollY")
+            assert previous_scroll > 0
+
+            automation_link = page.get_by_role("link", name="Автоматизация", exact=True)
+            automation_link.click()
+            expect(automation_link).to_have_attribute("aria-current", "page")
+            assert page.evaluate("window.scrollY") == 0
+            heading_geometry = page.locator("#раздел-автоматизация").evaluate("""heading => ({
+              top: heading.getBoundingClientRect().top,
+              headerBottom: document.querySelector('.верхняя-панель').getBoundingClientRect().bottom,
+            })""")
+            assert heading_geometry["top"] >= heading_geometry["headerBottom"]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
