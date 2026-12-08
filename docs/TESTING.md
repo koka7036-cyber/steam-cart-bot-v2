@@ -1,3 +1,14 @@
+## Обзор источников аналитики — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_analytics_hub_opens_existing_read_only_sections_without_mutations
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/analytics-hub'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Целевой Chromium-сценарий сначала падал: раздел аналитики не содержал карточек. После реализации он прошёл; полный `tests/test_dashboard_browser.py` — **62 passed за 68,30 с**. Тест проверяет пять переходов, активный пункт меню, фокус рабочей области, отсутствие запросов не-GET/HEAD, настольную и мобильную ширины. Локальные снимки `dashboard-analytics-hub-desktop.png` и `dashboard-analytics-hub-mobile.png` просмотрены и не входят в Git. Проверка использует локальный demo-сервер и синтетические данные; торговые сервисы и реальные операции не затрагиваются.
+
 ## Формат среднего чека — 2026-12-09
 
 ```powershell

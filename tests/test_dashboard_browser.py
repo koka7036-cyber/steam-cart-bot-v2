@@ -2828,6 +2828,60 @@ def test_navigation_returns_page_to_top_after_scrolling():
         thread.join(timeout=2)
 
 
+def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            mutations = []
+            page.on(
+                "request",
+                lambda request: mutations.append((request.method, request.url))
+                if request.method not in {"GET", "HEAD"} else None,
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Аналитика", exact=True).click()
+
+            analytics = page.locator('[data-page="раздел-аналитика"]')
+            expect(analytics).to_be_visible()
+            expect(analytics.locator(".карточка-источника-аналитики")).to_have_count(5)
+            expect(analytics).to_contain_text("Новые расчёты здесь не выполняются")
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-analytics-hub-desktop.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-analytics-hub-mobile.png"), full_page=True)
+
+            destinations = (
+                ("Открыть финансовый отчёт", "раздел-финансы", "Финансы"),
+                ("Открыть список заказов", "раздел-заказы", "Заказы магазина"),
+                ("Открыть склад", "раздел-склад", "Остатки склада торгового ядра"),
+                ("Открыть снимки рынка", "раздел-рынок", "Рыночные снимки"),
+                ("Открыть сравнение поставщиков", "раздел-поставщики", "Поставщики"),
+            )
+            for link_name, page_id, heading in destinations:
+                analytics.get_by_role("link", name=link_name, exact=True).click()
+                expect(page.locator(f"#{page_id}")).to_be_visible()
+                expect(page.locator("#заголовок-страницы")).to_have_text(heading)
+                expect(page.locator(f'nav a[href="#{page_id}"]')).to_have_attribute("aria-current", "page")
+                expect(page.locator("#основное-содержимое")).to_be_focused()
+                page.get_by_role("link", name="Аналитика", exact=True).click()
+                expect(analytics).to_be_visible()
+
+            assert mutations == []
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
