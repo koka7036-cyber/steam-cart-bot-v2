@@ -1,3 +1,18 @@
+## Синтетический каталог модулей Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-demo-module-catalog'
+py -3.12 -m pytest -q tests/test_dashboard_demo.py::test_demo_server_exposes_only_synthetic_orders_and_products
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Обе целевые проверки сначала завершились ожидаемым RED: API отдавал `модули: null`, а браузер показывал «Каталог модулей не подключён». После добавления синтетического провайдера API-тест и целевой Chromium-сценарий прошли (**по 1 passed**); полный browser-профиль — **52 passed за 57,16 с**; полный набор Python — **3002 passed, 13 skipped за 231,99 с**.
+
+Визуальный снимок `artifacts/dashboard-preview/dashboard-demo-module-catalog/dashboard-module-catalog.png` проверен: пример явно помечен «ДЕМО», имеет статус «только манифест», интерфейс говорит, что код не запускался; установленная база по-прежнему не настроена. Сборка Windows и установленный EXE совпадают по SHA-256 (`7574BE3DE8ADB991598E0A645229E062F6D1F56FEABB2AE30FEC228FB2531C2A`), smoke-check — код 0. Резервная копия: `var/desktop-app-backups/SteamCartManager.backup-20261208-165353-032a181e`. Реальные плагины, бот, ASF и внешние операции не запускались.
+
 ## Каталог модулей на отдельной странице Dashboard — 2026-12-08
 
 Проверки:
