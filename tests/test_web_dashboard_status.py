@@ -179,7 +179,7 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "component.подробности" in script
     assert "details.textContent" in script
     assert "Записи в журнале заказов FunPay" in page
-    assert "Подключаемые модули" in page
+    assert "Каталог подключаемых модулей" in page
     assert "Установленные модули" in page
     assert "установленные_модули" in script
     assert "код не запускается" in script

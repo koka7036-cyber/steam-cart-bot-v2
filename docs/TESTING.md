@@ -1,3 +1,19 @@
+## Каталог модулей на отдельной странице Dashboard — 2026-12-08
+
+Проверки:
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-module-catalog'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Целевой Chromium-сценарий — **1 passed**; браузерный набор — **52 passed за 56,80 с**; полный Python-набор — **3002 passed, 13 skipped за 227,94 с**. Первый полный прогон выявил устаревшее ожидание строки «Подключаемые модули» в smoke-тесте русскоязычной страницы: заголовок каталога теперь «Каталог подключаемых модулей». Ожидание синхронизировано с видимым заголовком, целевой smoke-тест после правки прошёл (**1 passed**), повторный полный набор прошёл.
+
+Снимок `artifacts/dashboard-preview/dashboard-module-catalog/dashboard-module-catalog.png` визуально проверен: каталог находится на странице «Модули» под списком установленных модулей, а поставщики не содержат каталог. Windows demo пересобрана и установлена; build/installed SHA-256 совпадает (`C5F1C0CF0E501FD88B396DF729110D4A39E6CFB5B9AD8992B7E26C73862261A0`), установленный `--smoke-check` вернул код 0. Откатная копия: `var/desktop-app-backups/SteamCartManager.backup-20261208-161735-a1a7aac3`. Изменение не затрагивает backend, API, торговые данные, бота или ASF.
+
 ## Верхняя панель Dashboard — проверка desktop и mobile — 2026-12-08
 
 ```powershell
