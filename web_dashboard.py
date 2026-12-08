@@ -645,6 +645,9 @@ _HTML = """<!doctype html>
     .профили-фильтры label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-фильтры input,.профили-фильтры select { display:block; width:100%; margin-top:6px; }
     .профили-таблица table { min-width:1240px; }
+    .профили-идентификатор { min-width:0; }
+    .профили-идентификатор summary { color:var(--акцент); cursor:pointer; font-weight:650; }
+    .профили-идентификатор code { display:block; margin-top:6px; overflow-wrap:anywhere; color:var(--текст-вторичный); font:.84rem/1.4 Consolas,"Courier New",monospace; }
     @media (min-width: 1440px) {
       .профили-таблица table { width:100%; min-width:0; table-layout:fixed; }
       .профили-таблица th,.профили-таблица td { white-space:normal; overflow-wrap:anywhere; }
@@ -3970,7 +3973,18 @@ const loadSteamAccounts = async () => {
       for (const [label, value] of profileValues) {
         const cell = document.createElement('td');
         cell.dataset.label = label;
-        cell.textContent = value;
+        if (label === 'SteamID64 из конфигурации') {
+          const identifier = document.createElement('details');
+          identifier.className = 'профили-идентификатор';
+          const summary = document.createElement('summary');
+          summary.textContent = 'Показать ID';
+          const code = document.createElement('code');
+          code.textContent = value;
+          identifier.append(summary, code);
+          cell.append(identifier);
+        } else {
+          cell.textContent = value;
+        }
         row.append(cell);
         if (label === 'Фарм и уровень') steamAccountFarmingCells.set(account.имя, cell);
         if (label === 'Группа и роль') steamAccountMetadataCells.set(account.имя, cell);
