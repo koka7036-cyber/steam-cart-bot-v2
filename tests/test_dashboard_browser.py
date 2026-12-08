@@ -722,6 +722,46 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
         thread.join(timeout=2)
 
 
+def test_desktop_header_brand_and_mode_badges_do_not_overlap(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            for width in (1024, 1280, 1366, 1440, 1536, 1920):
+                page.set_viewport_size({"width": width, "height": 900})
+                version_box = page.locator("#версия-приложения").bounding_box()
+                mode_box = page.locator("#режим-режима").bounding_box()
+                header_box = page.locator(".верхняя-панель").bounding_box()
+                controls_box = page.locator(".кнопки-панели").bounding_box()
+
+                assert version_box is not None
+                assert mode_box is not None
+                assert header_box is not None
+                assert controls_box is not None
+                assert version_box["x"] + version_box["width"] <= mode_box["x"]
+                assert controls_box["x"] + controls_box["width"] <= header_box["x"] + header_box["width"]
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                if width == 1440:
+                    page.screenshot(path=str(screenshot_dir / "dashboard-header-spacing-desktop.png"), full_page=True)
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-header-spacing-mobile.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_mobile_navigation_restores_selected_section_into_view():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
