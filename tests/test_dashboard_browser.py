@@ -1826,9 +1826,18 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(pricing.locator("thead th").nth(6)).to_have_text("Цена в сценарии")
 
             page.get_by_role("link", name="Поставщики", exact=True).click()
-            expect(page.locator("[data-page='раздел-поставщики'] .card > p").first).to_have_text(
+            suppliers_page = page.locator("[data-page='раздел-поставщики']")
+            expect(suppliers_page.locator(".card > p").first).to_have_text(
                 "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
             )
+            expect(suppliers_page.locator("#статус-модулей, #модули")).to_have_count(0)
+
+            page.get_by_role("link", name="Модули", exact=True).click()
+            modules_page = page.locator("[data-page='раздел-модули']")
+            expect(modules_page.get_by_role("heading", name="Каталог подключаемых модулей")).to_be_visible()
+            expect(modules_page.locator("#статус-модулей")).to_be_visible()
+            expect(modules_page.locator("#модули")).to_have_count(1)
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog.png"), full_page=True)
 
             page.get_by_role("button", name="Светлая тема").click()
             assert page.locator("html").get_attribute("data-theme") == "light"
