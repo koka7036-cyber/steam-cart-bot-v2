@@ -6,6 +6,7 @@ import hmac
 from html.parser import HTMLParser
 import json
 import os
+import re
 import threading
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -34,6 +35,7 @@ _MAX_ORDERS_PER_RESPONSE = 100
 _MAX_INVENTORY_PRODUCTS_PER_RESPONSE = 100
 _MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
 _MAX_STEAM_ACCOUNTS_PER_RESPONSE = 100
+_DOTNET_RUNTIME_VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
 _MARKET_ROW_FIELDS = {
     "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
     "минимальная_цена", "валюта_рынка", "предложений", "доступно",
@@ -637,6 +639,10 @@ _HTML = """<!doctype html>
     .строка-истории-заказа li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 16px; padding:8px 0; border-bottom:1px solid var(--граница); }
     .профили-диагностика { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
     .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
+    .профили-dotnet { display:grid; gap:8px; margin-top:14px; padding:12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); }
+    .профили-dotnet h4,.профили-dotnet p { margin:0; }
+    .профили-dotnet p { color:var(--текст-вторичный); font-size:.84rem; }
+    .профили-dotnet button { justify-self:start; }
     .профили-инвентарь { margin-top:14px; }
     .профили-инвентарь h3 { margin:0 0 10px; }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
@@ -1107,6 +1113,12 @@ _HTML = """<!doctype html>
             <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
             <p id="состояние-фарма-asf" role="status" aria-live="polite">Состояние фарма ещё не запрашивалось.</p>
             <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
+          </div>
+          <div class="профили-dotnet">
+            <h4>Среда .NET для ASF</h4>
+            <p>Проверяются только стандартные каталоги общего .NET runtime 11.0. ASF не запускается; автономная сборка может включать runtime отдельно.</p>
+            <button id="проверить-dotnet-asf" type="button">Проверить .NET 11.0</button>
+            <p id="состояние-dotnet-asf" role="status" aria-live="polite">Среда .NET ещё не проверялась.</p>
           </div>
         </section>
         <section class="card профили-инвентарь">
@@ -1808,6 +1820,8 @@ const steamIdentityCheckButton = document.querySelector('#проверить-п�
 const steamIdentityCheckStatus = document.querySelector('#статус-привязки-steam-asf');
 const steamFarmingButton = document.querySelector('#проверить-фарм-asf');
 const steamFarmingStatus = document.querySelector('#состояние-фарма-asf');
+const steamDotnetButton = document.querySelector('#проверить-dotnet-asf');
+const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
 document.querySelector('#режим-режима').textContent = demoAutoLoad
@@ -3739,6 +3753,48 @@ steamFarmingButton.addEventListener('click', async () => {
     steamFarmingStatus.textContent = 'Не удалось получить состояние фарма ASF.';
   }
 });
+steamDotnetButton.addEventListener('click', async () => {
+  steamDotnetButton.disabled = true;
+  steamDotnetStatus.textContent = 'Проверяю стандартные каталоги .NET; ASF не запускается…';
+  try {
+    const response = await fetch('/api/system/dotnet-runtime', {
+      method: 'GET',
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamDotnetStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно войдите в панель.'
+        : 'Проверка среды .NET временно недоступна.';
+      return;
+    }
+    const data = await response.json();
+    if (typeof data.проверено !== 'boolean'
+      || typeof data.net_11_установлен !== 'boolean'
+      || !Array.isArray(data.версии)
+      || !data.версии.every(version => typeof version === 'string'
+        && /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(version))
+      || data.net_11_установлен !== data.версии.some(version => version.startsWith('11.0.'))) {
+      steamDotnetStatus.textContent = 'Ответ диагностики .NET не прошёл проверку формата.';
+      return;
+    }
+    const versions = data.версии.length ? data.версии.join(', ') : 'версии runtime не обнаружены';
+    if (demoAutoLoad) {
+      steamDotnetStatus.textContent = `Демо: пример установленного .NET — ${versions}. Система пользователя не сканировалась.`;
+    } else if (!data.проверено) {
+      steamDotnetStatus.textContent = 'Проверка стандартных каталогов .NET для ASF недоступна на этой ОС.';
+    } else if (data.net_11_установлен) {
+      steamDotnetStatus.textContent = `Обнаружена общая среда .NET 11.0. Версии: ${versions}. Сборка ASF и IPC не проверялись.`;
+    } else {
+      steamDotnetStatus.textContent = `Общая среда Microsoft.NETCore.App 11.0 не найдена в стандартных каталогах Windows (${versions}). Это не исключает автономную сборку ASF.`;
+    }
+  } catch {
+    steamDotnetStatus.textContent = 'Не удалось прочитать состояние стандартных каталогов .NET.';
+  } finally {
+    steamDotnetButton.disabled = false;
+  }
+});
+
 steamInventoryButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -3809,6 +3865,7 @@ def создать_сервер(
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -3865,6 +3922,8 @@ def создать_сервер(
         raise ValueError("Источник проверки SteamID64 ASF должен быть вызываемым")
     if поставщик_сводки_фарма_asf is not None and not callable(поставщик_сводки_фарма_asf):
         raise ValueError("Источник сводки фарма ASF должен быть вызываемым")
+    if поставщик_среды_dotnet is not None and not callable(поставщик_среды_dotnet):
+        raise ValueError("Источник проверки среды .NET должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -3935,6 +3994,44 @@ def создать_сервер(
                 return
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path == "/api/system/dotnet-runtime":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры проверки среды .NET не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_среды_dotnet is None:
+                    self._ответ(503, "Проверка среды .NET временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    payload = поставщик_среды_dotnet()
+                    versions = payload.get("версии") if isinstance(payload, dict) else None
+                    if (
+                        not isinstance(payload, dict)
+                        or set(payload) != {"проверено", "версии", "net_11_установлен"}
+                        or type(payload.get("проверено")) is not bool
+                        or type(payload.get("net_11_установлен")) is not bool
+                        or not isinstance(versions, list)
+                        or len(versions) > 64
+                        or any(
+                            not isinstance(version, str)
+                            or len(version) > 32
+                            or _DOTNET_RUNTIME_VERSION.fullmatch(version) is None
+                            for version in versions
+                        )
+                        or len(set(versions)) != len(versions)
+                        or payload["net_11_установлен"] != any(
+                            version.startswith("11.0.") for version in versions
+                        )
+                    ):
+                        raise ValueError("Неподтверждённый результат диагностики .NET")
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно проверить среду .NET".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/steam/accounts":
                 if not self._авторизован():
