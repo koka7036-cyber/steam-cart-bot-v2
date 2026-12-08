@@ -4,8 +4,9 @@
 
 ### Playerok
 
-- Документация сторонней библиотеки [PlayerokAPI](https://playerokapi.readthedocs.io/ru/latest/account.html) описывает чтение списка чатов (`get_chats` с курсором), отдельного чата и сообщений (`get_chat_messages` с курсором). `mark_chat_as_read` и `send_message` существуют отдельно; их вызов не нужен для отображения входящих.
-- Это не официальная документация платформы. Репозиторий использует необязательный пакет `PyPlayerokAPI==1.1.5`; соответствие документации текущему закреплённому пакету и отсутствие побочных эффектов чтения ещё не проверены контрактными тестами. Поэтому рабочую интеграцию inbox нельзя объявлять готовой.
+- Ранее изученная [документация PlayerokAPI](https://playerokapi.readthedocs.io/ru/latest/account.html) относится к другому пакету. README [PyPlayerokAPI](https://github.com/kekch127/PyPlayerokAPI/blob/master/README.md) называет его отдельной переработанной реализацией, а не форком; методы первого проекта нельзя переносить на второй по совпадению имён.
+- В upstream [`PyPlayerokAPI/account/chat.py`](https://github.com/kekch127/PyPlayerokAPI/blob/master/PyPlayerokAPI/account/chat.py) `get_chats`, `get_chat` и `get_chat_messages` вызывают `transport.request(method="get", ...)`; `mark_chat_as_read` и `send_message` используют POST. Это кодовая граница библиотеки, но не доказательство серверного отсутствия побочных эффектов GET. README описывает `PlayerokAccountListener.start()` как потоковый listener — его нельзя запускать из локального Dashboard.
+- Репозиторий закрепляет `PyPlayerokAPI==1.1.5`; опубликованный PyPI артефакт ещё не сопоставлен с изученной версией GitHub, контрактные тесты на точной сборке не написаны. Источник неофициальный, поэтому интеграция inbox пока не готова.
 
 ### FunPay
 
