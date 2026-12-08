@@ -1,3 +1,9 @@
+## 2026-12-09 — обновление cryptography 51 заблокировано Azure/MSAL
+
+Dependabot PR #510 закрыт без merge: PyPI metadata для `msal==1.39.0` задаёт `cryptography<51`, а Azure Supplier lock включает MSAL через `azure-identity`. В изолированной временной среде `pip-compile` с `cryptography==51.0.1` завершился `ResolutionImpossible`; CI устанавливает основной и Azure locks в одном окружении. Проверки PR #510 также падали на двух ожиданиях старой версии, поэтому зелёной совместимости 51.0.1 проектом не подтверждено.
+
+Текущие locks оставлены на `cryptography==50.0.2`, runbook и базовое требование — на `cryptography>=41.0`. Блокер отслеживается в [Issue #532](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/532); повторить обновление после совместимого MSAL выпуска либо отдельного проверенного решения изоляции. Резолвер работал только во временной среде; production, Azure services и секреты не затрагивались.
+
 ## 2026-12-09 — безопасно подготовить TLS для ручного чтения Playerok
 
 Если закреплённый wheel PyPlayerokAPI 1.1.5 не содержит ожидаемый SDK-файл `cacert.pem`, адаптер использует `certifi==2026.11.20` без отключения TLS-проверки. Копия живёт только в `var/runtime/playerok-inbox` заданного каталога данных (в local-режиме обычно `C:\CardBot`) и удаляется при закрытии клиента. Во время ручного запроса точный токен заменяется на `***REDACTED***` в логах `playerokapi`. Профильные проверки Playerok и local Dashboard: **30 passed, 1 skipped**; пропущен контрактный тест, требующий неустановленный локально пакет PyPlayerokAPI. Полная регрессия `py -3.12 -m pytest -q`: **3018 passed, 13 skipped за 231,45 с**. PR #529 объединён в `main` коммитом `133a2308`; все обязательные проверки PR и post-merge Actions, включая optional Playerok SDK smoke, завершились успешно.
