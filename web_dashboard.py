@@ -853,6 +853,7 @@ _HTML = """<!doctype html>
     .поиск-результат strong { font-size:.9rem; font-weight:650; }
     .поиск-результат span { color:var(--текст-вторичный); font-size:.75rem; }
     .поиск-подсказка-клавиш { display:flex; justify-content:flex-end; gap:14px; padding:11px 24px; border-top:1px solid var(--граница); color:var(--текст-вторичный); font-size:.73rem; }
+    .поиск-подсказка-клавиш kbd { padding:2px 5px; border:1px solid var(--граница); border-radius:5px; color:var(--текст-вторичный); font:inherit; font-size:.68rem; }
     .кнопки-панели button.кнопка-поиска { gap:8px; }
     .кнопка-поиска kbd { padding:2px 5px; border:1px solid var(--граница); border-radius:5px; color:var(--текст-вторичный); font:inherit; font-size:.68rem; }
     @media (max-width: 760px) {
@@ -944,7 +945,7 @@ _HTML = """<!doctype html>
     <div class="поиск-поле"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><input id="поиск-разделов" type="search" autocomplete="off" placeholder="Например, Steam или склад"></div>
     <p id="поиск-разделов-резюме" class="поиск-резюме" aria-live="polite">Введите запрос, чтобы найти раздел.</p>
     <div id="результаты-поиска-разделов" class="поиск-результаты" aria-label="Результаты поиска"></div>
-    <div class="поиск-подсказка-клавиш"><span><kbd>Ctrl K</kbd> открыть поиск</span><span><kbd>Esc</kbd> закрыть</span></div>
+    <div class="поиск-подсказка-клавиш"><span><kbd>↑</kbd>/<kbd>↓</kbd> перемещаться</span><span><kbd>Enter</kbd> открыть</span><span><kbd>Esc</kbd> закрыть</span></div>
   </dialog>
   <main id="основное-содержимое" class="рабочая-область" tabindex="-1">
   <h1 id="заголовок-страницы">Обзор магазина</h1>
@@ -1665,6 +1666,19 @@ const renderNavigationSearchResults = () => {
   else if (!matchingLinks.length) navigationSearchSummary.textContent = 'Разделы не найдены.';
   else navigationSearchSummary.textContent = `Найдено разделов: ${matchingLinks.length}.`;
 };
+const navigationSearchResultButtons = () => [...navigationSearchResults.querySelectorAll('button[data-search-result]')];
+const moveNavigationSearchFocus = (direction) => {
+  const results = navigationSearchResultButtons();
+  if (!results.length) return;
+  const activeIndex = results.indexOf(document.activeElement);
+  if (activeIndex === -1) {
+    if (direction > 0) results[0].focus();
+    return;
+  }
+  const nextIndex = activeIndex + direction;
+  if (nextIndex < 0) navigationSearchInput.focus();
+  else if (nextIndex < results.length) results[nextIndex].focus();
+};
 const openNavigationSearch = () => {
   if (!navigationSearchDialog.open) navigationSearchDialog.showModal();
   navigationSearchInput.value = '';
@@ -1674,6 +1688,20 @@ const openNavigationSearch = () => {
 navigationSearchButton.addEventListener('click', openNavigationSearch);
 navigationSearchCloseButton.addEventListener('click', () => navigationSearchDialog.close());
 navigationSearchInput.addEventListener('input', renderNavigationSearchResults);
+navigationSearchDialog.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    moveNavigationSearchFocus(event.key === 'ArrowDown' ? 1 : -1);
+    return;
+  }
+  if (event.key === 'Enter' && document.activeElement === navigationSearchInput) {
+    const firstResult = navigationSearchResultButtons()[0];
+    if (firstResult) {
+      event.preventDefault();
+      firstResult.click();
+    }
+  }
+});
 navigationSearchDialog.addEventListener('click', (event) => {
   if (event.target === navigationSearchDialog) navigationSearchDialog.close();
 });

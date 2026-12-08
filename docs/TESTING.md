@@ -1,13 +1,13 @@
-## Быстрый поиск Dashboard — 2026-12-08
+## Клавиатурный быстрый поиск Dashboard — 2026-12-08
 
 ```powershell
-$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/navigation-search'
-py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_global_navigation_search_filters_and_activates_page
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/navigation-keyboard'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_global_navigation_search_filters_and_activates_page tests/test_dashboard_browser.py::test_global_navigation_search_supports_arrow_and_enter_keys
 Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
 git diff --check
 ```
 
-Результат целевого набора: **2 passed**; полный `tests/test_dashboard_browser.py`: **50 passed за 53,92 с**. Chromium проверил `Ctrl+K`, перевод фокуса в поле, фильтрацию по названию/группе, сообщение без результатов, переход на существующую страницу, активную ссылку, закрытие `Esc` и открытие кнопкой. Снимки сделаны в тёмной desktop/mobile теме и светлой desktop теме и осмотрены визуально. `py_compile web_dashboard.py` и `git diff --check` прошли. Бот, ASF, площадки и торговые операции не запускались.
+Целевой набор — **3 passed**; полный `tests/test_dashboard_browser.py` — **51 passed за 55,78 с**. Chromium проверил `Ctrl+K`, фильтрацию по названию/группе, сообщение без результатов, движение `↑`/`↓`, возврат фокуса в поле, открытие первого результата через `Enter`, активацию мышью и закрытие `Esc`. Снимки тёмной desktop/mobile и светлой desktop темы осмотрены визуально в `artifacts/dashboard-preview/navigation-keyboard/`. Полный браузерный набор запускался без `DASHBOARD_SCREENSHOT_DIR`; три ранее изменённых ASF-снимка сверены по SHA-256 и не изменились. `git diff --check` прошёл. Бот, ASF, площадки и торговые операции не запускались.
 
 Проверки ASF используют `tmp_path` и по умолчанию не обновляют изображения в проекте. Задайте `DASHBOARD_SCREENSHOT_DIR` только если намеренно обновляете локальные снимки; используйте отдельную папку, чтобы не затронуть чужие изменения.
 
