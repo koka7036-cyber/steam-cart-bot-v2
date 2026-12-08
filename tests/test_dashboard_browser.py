@@ -743,7 +743,7 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     request_log = []
-    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "buyer-question-textarea"
     screenshot_dir.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -789,6 +789,11 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             product = page.get_by_label("Товар для черновика ответа")
             expect(product).to_have_value("DEMO-CARD-001")
             question = page.get_by_label("Вопрос покупателя")
+            assert question.evaluate("element => element.getBoundingClientRect().height") >= 120
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert question.evaluate("element => element.getBoundingClientRect().height") >= 120
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.set_viewport_size({"width": 1440, "height": 900})
             question.fill("Сколько стоит?")
             page.get_by_role("button", name="Составить черновик", exact=True).click()
             expect(page.locator("#faq-preview-answer")).to_have_text(
@@ -800,6 +805,9 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             expect(page.locator("#faq-preview-status")).to_contain_text("не отправлен")
             page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
             page.screenshot(path=str(screenshot_dir / "dashboard-buyer-message-drafts.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.screenshot(path=str(screenshot_dir / "dashboard-buyer-message-drafts-mobile.png"), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 900})
 
             question.fill("Есть в наличии?")
             page.get_by_role("button", name="Составить черновик", exact=True).click()

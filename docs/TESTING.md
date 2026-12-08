@@ -1,3 +1,11 @@
+## Поле вопроса покупателя — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local
+```
+
+Проверка сначала упала на исходной высоте 51 px; после CSS-правки целевой тест прошёл. Полный browser-набор — **57 passed**, полный Python-набор — **3008 passed, 13 skipped за 234,98 с**. Проверка утверждает высоту не менее 120 px на desktop 1440 px и телефоне 390 px, а также отсутствие горизонтального переполнения. Снимки сохраняются в `artifacts/dashboard-preview/buyer-question-textarea/`.
+
 ## Карточки каталога модулей — 2026-12-08
 
 ```powershell

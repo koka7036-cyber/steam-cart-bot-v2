@@ -722,7 +722,7 @@ _HTML = """<!doctype html>
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
     .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
-    .faq-preview-form textarea { resize:vertical; }
+    .faq-preview-form textarea { min-height:7.5rem; resize:vertical; }
     .faq-preview-answer { margin:0; font-weight:650; }
     .playerok-inbox-grid { display:grid; grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr); gap:14px; margin-top:14px; }
     .playerok-inbox-pane { min-width:0; border:1px solid var(--граница); border-radius:12px; padding:12px; }
