@@ -625,7 +625,13 @@ _HTML = """<!doctype html>
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
     .faq-preview-form textarea { resize:vertical; }
     .faq-preview-answer { margin:0; font-weight:650; }
+    .playerok-inbox-grid { display:grid; grid-template-columns:minmax(240px,.85fr) minmax(0,1.15fr); gap:16px; margin-top:12px; }
+    .playerok-chat-list,.playerok-message-list { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; }
+    .playerok-chat-list li,.playerok-message-list li { border:1px solid var(--граница); border-radius:10px; padding:10px 12px; overflow-wrap:anywhere; }
+    .playerok-chat-list small,.playerok-message-list small { display:block; color:var(--текст-вторичный); margin-bottom:5px; }
+    .playerok-message-list p { margin:0; white-space:pre-wrap; }
     @media (max-width: 760px) {
+      .playerok-inbox-grid { grid-template-columns:minmax(0,1fr); }
       .профили-заголовок { flex-direction:column; }
       .инвентарь-загрузка-профилей { align-items:stretch; flex-direction:column; }
       .инвентарь-загрузка-профилей button { width:100%; }
@@ -1163,9 +1169,26 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-сообщения" hidden>
       <h2 id="раздел-сообщения">Сообщения покупателей</h2>
+      <section class="card" aria-labelledby="playerok-inbox-title">
+        <h3 id="playerok-inbox-title">Входящие чаты Playerok</h3>
+        <p>Список и сообщения загружаются только вручную, до 24 записей за запрос. Панель не вызывает отдельное действие «прочитать чат», не загружает вложения и не отправляет ответы. Возможные побочные эффекты чтения на стороне Playerok требуют отдельной live-проверки. В демо показываются синтетические данные.</p>
+        <div class="playerok-inbox-grid">
+          <div>
+            <button id="playerok-inbox-refresh" type="button">Обновить список чатов</button>
+            <p id="playerok-inbox-status" role="status" aria-live="polite">Запрос ещё не выполнялся.</p>
+            <label for="playerok-inbox-chat">Выберите чат</label>
+            <select id="playerok-inbox-chat" disabled><option value="">Сначала обновите список чатов</option></select>
+            <button id="playerok-inbox-load-messages" type="button" disabled>Загрузить сообщения</button>
+          </div>
+          <div>
+            <h4>Сообщения выбранного чата</h4>
+            <ol id="playerok-inbox-messages" class="playerok-message-list" aria-live="polite"></ol>
+          </div>
+        </div>
+      </section>
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Входящие сообщения FunPay и Playerok не загружаются. Введите вопрос вручную: черновик строится только по локальному каталогу, не отправляется и требует проверки оператором.</p>
+        <p>Входящие сообщения FunPay пока не подключены. Введите вопрос вручную: черновик строится только по локальному каталогу, не отправляется и требует проверки оператором.</p>
         <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
           <label for="faq-preview-product">Товар для черновика ответа</label>
@@ -1661,6 +1684,12 @@ const faqPreviewQuestion = document.querySelector('#faq-preview-question');
 const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
 const faqPreviewStatus = document.querySelector('#faq-preview-status');
 const faqPreviewAnswer = document.querySelector('#faq-preview-answer');
+const playerokInboxRefresh = document.querySelector('#playerok-inbox-refresh');
+const playerokInboxStatus = document.querySelector('#playerok-inbox-status');
+const playerokInboxChat = document.querySelector('#playerok-inbox-chat');
+const playerokInboxLoadMessages = document.querySelector('#playerok-inbox-load-messages');
+const playerokInboxMessages = document.querySelector('#playerok-inbox-messages');
+let playerokInboxChats = [];
 const inventoryButton = document.querySelector('#показать-остатки-склада');
 const inventoryStatus = document.querySelector('#статус-остатков-склада');
 const inventoryBody = document.querySelector('#строки-остатков-склада');
@@ -2518,6 +2547,117 @@ faqPreviewForm.addEventListener('submit', async event => {
     faqPreviewStatus.textContent = data.сообщение;
   } catch {
     faqPreviewStatus.textContent = 'Не удалось связаться с локальным каталогом.';
+  }
+});
+
+playerokInboxRefresh.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  playerokInboxRefresh.disabled = true;
+  playerokInboxStatus.textContent = 'Запрашиваю список чатов Playerok…';
+  playerokInboxMessages.replaceChildren();
+  playerokInboxChats = [];
+  playerokInboxChat.replaceChildren(new Option('Список пока не загружен', ''));
+  playerokInboxChat.disabled = true;
+  playerokInboxLoadMessages.disabled = true;
+  try {
+    const response = await fetch('/api/playerok/inbox/chats', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: '{}',
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      playerokInboxStatus.textContent = response.status === 401
+        ? 'Токен панели не принят. Повторно запросите список чатов.'
+        : response.status === 503
+          ? 'Playerok недоступен или не настроен. Проверьте конфигурацию и повторите запрос.'
+          : 'Не удалось получить список чатов Playerok.';
+      return;
+    }
+    const data = await response.json();
+    if (!['Playerok', 'синтетические данные'].includes(data.источник)
+      || !Array.isArray(data.чаты) || data.чаты.length > 24
+      || data.чаты.some(chat => typeof chat.chat_id !== 'string'
+        || !chat.chat_id || chat.chat_id.length > 256
+        || typeof chat.последнее_сообщение_от !== 'string'
+        || typeof chat.последнее_сообщение !== 'string'
+        || typeof chat.дата_последнего_сообщения !== 'string'
+        || !Number.isInteger(chat.непрочитано) || chat.непрочитано < 0)) {
+      playerokInboxStatus.textContent = 'Ответ Playerok не прошёл проверку формата.';
+      return;
+    }
+    playerokInboxChats = data.чаты;
+    playerokInboxChat.replaceChildren(new Option('Выберите чат', ''));
+    for (const chat of playerokInboxChats) {
+      const lastMessage = chat.последнее_сообщение || 'Нет текстового превью';
+      const label = `${chat.последнее_сообщение_от} · ${lastMessage.slice(0, 90)} · непрочитано: ${chat.непрочитано}`;
+      playerokInboxChat.append(new Option(label, chat.chat_id));
+    }
+    playerokInboxChat.disabled = playerokInboxChats.length === 0;
+    playerokInboxLoadMessages.disabled = true;
+    playerokInboxStatus.textContent = playerokInboxChats.length
+      ? `Загружено чатов: ${playerokInboxChats.length}. Источник: ${data.источник}. Данные хранятся только в памяти этой страницы.`
+      : `Чатов не найдено. Источник: ${data.источник}.`;
+  } catch {
+    playerokInboxStatus.textContent = 'Не удалось связаться с локальной панелью Playerok.';
+  } finally {
+    playerokInboxRefresh.disabled = false;
+  }
+});
+
+playerokInboxChat.addEventListener('change', () => {
+  playerokInboxLoadMessages.disabled = !playerokInboxChat.value;
+  playerokInboxMessages.replaceChildren();
+});
+
+playerokInboxLoadMessages.addEventListener('click', async () => {
+  const token = tokenInput.value.trim();
+  const chatId = playerokInboxChat.value;
+  if (!chatId) return;
+  playerokInboxLoadMessages.disabled = true;
+  playerokInboxStatus.textContent = 'Запрашиваю сообщения выбранного чата…';
+  playerokInboxMessages.replaceChildren();
+  try {
+    const response = await fetch('/api/playerok/inbox/messages', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId }),
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      playerokInboxStatus.textContent = response.status === 401
+        ? 'Токен панели не принят. Повторно запросите сообщения.'
+        : response.status === 503
+          ? 'Не удалось прочитать сообщения Playerok. Проверьте настройки и повторите запрос.'
+          : 'Не удалось получить сообщения выбранного чата.';
+      return;
+    }
+    const data = await response.json();
+    if (!['Playerok', 'синтетические данные'].includes(data.источник)
+      || data.chat_id !== chatId
+      || !Array.isArray(data.сообщения) || data.сообщения.length > 24
+      || data.сообщения.some(message => typeof message.автор !== 'string'
+        || typeof message.текст !== 'string' || message.текст.length > 2000
+        || typeof message.создано !== 'string')) {
+      playerokInboxStatus.textContent = 'Сообщения не прошли проверку формата.';
+      return;
+    }
+    for (const message of data.сообщения) {
+      const item = document.createElement('li');
+      const meta = document.createElement('small');
+      meta.textContent = message.создано
+        ? `${message.автор} · ${formatWarehouseTimeUtc(message.создано)} UTC`
+        : message.автор;
+      const text = document.createElement('p');
+      text.textContent = message.текст || 'Текст отсутствует; вложения не загружаются.';
+      item.append(meta, text);
+      playerokInboxMessages.append(item);
+    }
+    playerokInboxStatus.textContent = `Загружено сообщений: ${data.сообщения.length}. Источник: ${data.источник}. Отдельные действия с чатом не выполнялись.`;
+  } catch {
+    playerokInboxStatus.textContent = 'Не удалось связаться с локальной панелью Playerok.';
+  } finally {
+    playerokInboxLoadMessages.disabled = !playerokInboxChat.value;
   }
 });
 
@@ -3684,6 +3824,8 @@ def создать_сервер(
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_чатов_playerok: Callable[[], dict[str, Any]] | None = None,
+    поставщик_сообщений_playerok: Callable[[str], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -4682,6 +4824,8 @@ def создать_сервер(
                 "/api/steam/asf-identity-check",
                 "/api/steam/asf-farming-status",
                 "/api/catalog/faq-preview",
+                "/api/playerok/inbox/chats",
+                "/api/playerok/inbox/messages",
             }:
                 self._метод_запрещён()
                 return
@@ -4690,6 +4834,106 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path in {"/api/playerok/inbox/chats", "/api/playerok/inbox/messages"}:
+                is_chat_list = path.endswith("/chats")
+                provider = поставщик_чатов_playerok if is_chat_list else поставщик_сообщений_playerok
+                if provider is None:
+                    self._ответ(503, "Чтение чатов Playerok временно недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                raw_length = self.headers.get("Content-Length", "")
+                if (
+                    content_type != "application/json"
+                    or not raw_length.isascii()
+                    or not raw_length.isdigit()
+                    or len(raw_length) > 5
+                ):
+                    self._ответ(400, "Некорректный запрос чатов Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                length = int(raw_length)
+                if not 1 <= length <= 4096:
+                    self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(request_data, dict):
+                        raise ValueError("Ожидался JSON-объект")
+                    if is_chat_list:
+                        if request_data:
+                            raise ValueError("Для списка чатов не нужны параметры")
+                        chat_id = None
+                    else:
+                        chat_id = request_data.get("chat_id")
+                        if (
+                            set(request_data) != {"chat_id"}
+                            or not isinstance(chat_id, str)
+                            or not chat_id.strip()
+                            or len(chat_id) > 256
+                            or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in chat_id)
+                        ):
+                            raise ValueError("Некорректный ID чата")
+                except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+                    self._ответ(400, "Некорректный запрос чатов Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    raw_payload = provider() if is_chat_list else provider(chat_id)
+                    source = raw_payload.get("источник") if isinstance(raw_payload, dict) else None
+                    if source not in {"Playerok", "синтетические данные"}:
+                        raise ValueError("Источник чатов не подтверждён")
+                    if is_chat_list:
+                        chats = raw_payload.get("чаты")
+                        expected_fields = {
+                            "chat_id", "последнее_сообщение_от", "последнее_сообщение",
+                            "дата_последнего_сообщения", "непрочитано",
+                        }
+                        if not isinstance(chats, list) or len(chats) > 24:
+                            raise ValueError("Неподтверждённый список чатов")
+                        rows = []
+                        for chat in chats:
+                            if not isinstance(chat, dict) or set(chat) != expected_fields:
+                                raise ValueError("Неподтверждённая сводка чата")
+                            chat_key = chat["chat_id"]
+                            unread = chat["непрочитано"]
+                            if (
+                                not isinstance(chat_key, str) or not chat_key.strip()
+                                or len(chat_key) > 256
+                                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in chat_key)
+                                or isinstance(unread, bool) or not isinstance(unread, int) or unread < 0
+                            ):
+                                raise ValueError("Некорректная сводка чата")
+                            rows.append({
+                                "chat_id": chat_key,
+                                "последнее_сообщение_от": str(chat["последнее_сообщение_от"])[:100],
+                                "последнее_сообщение": str(chat["последнее_сообщение"])[:180],
+                                "дата_последнего_сообщения": str(chat["дата_последнего_сообщения"])[:80],
+                                "непрочитано": min(unread, 1_000_000),
+                            })
+                        payload = {"источник": source, "чаты": rows}
+                    else:
+                        messages = raw_payload.get("сообщения")
+                        if (
+                            set(raw_payload) != {"источник", "chat_id", "сообщения"}
+                            or raw_payload.get("chat_id") != chat_id
+                            or not isinstance(messages, list)
+                            or len(messages) > 24
+                        ):
+                            raise ValueError("Неподтверждённый список сообщений")
+                        rows = []
+                        for message in messages:
+                            if not isinstance(message, dict) or set(message) != {"автор", "текст", "создано"}:
+                                raise ValueError("Неподтверждённое сообщение")
+                            rows.append({
+                                "автор": str(message["автор"])[:100],
+                                "текст": str(message["текст"])[:2000],
+                                "создано": str(message["создано"])[:80],
+                            })
+                        payload = {"источник": source, "chat_id": chat_id, "сообщения": rows}
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/faq-preview":
                 if поставщик_каталога is None:

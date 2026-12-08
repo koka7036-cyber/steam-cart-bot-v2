@@ -178,6 +178,93 @@ def test_demo_faq_preview_routes_stock_question_to_operator_without_claiming_ava
     assert "12" not in payload["сообщение"]
 
 
+def test_demo_playerok_inbox_returns_synthetic_chats_and_messages_only_on_request():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {
+        "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+        "Content-Type": "application/json",
+    }
+    try:
+        chats_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/playerok/inbox/chats",
+            data=b"{}", method="POST", headers=headers,
+        )
+        with urllib.request.urlopen(chats_request, timeout=2) as response:
+            chats = json.loads(response.read().decode("utf-8"))
+
+        messages_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/playerok/inbox/messages",
+            data=json.dumps({"chat_id": "DEMO-PO-CHAT-001"}).encode("utf-8"),
+            method="POST", headers=headers,
+        )
+        with urllib.request.urlopen(messages_request, timeout=2) as response:
+            messages = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert chats == {
+        "источник": "синтетические данные",
+        "чаты": [{
+            "chat_id": "DEMO-PO-CHAT-001",
+            "последнее_сообщение_от": "ДЕМО: Покупатель Playerok",
+            "последнее_сообщение": "ДЕМО: Подскажите, товар доступен?",
+            "дата_последнего_сообщения": "2026-12-08T00:00:00Z",
+            "непрочитано": 1,
+        }],
+    }
+    assert messages == {
+        "источник": "синтетические данные",
+        "chat_id": "DEMO-PO-CHAT-001",
+        "сообщения": [{
+            "автор": "ДЕМО: Покупатель Playerok",
+            "текст": "ДЕМО: Подскажите, товар доступен?",
+            "создано": "2026-12-08T00:00:00Z",
+        }],
+    }
+
+
+def test_playerok_inbox_requires_panel_token_and_rejects_malformed_chat_id():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}/api/playerok/inbox"
+    try:
+        unauthenticated = urllib.request.Request(
+            f"{base}/chats", data=b"{}", method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(unauthenticated, timeout=2)
+        assert error.value.code == 401
+
+        malformed = urllib.request.Request(
+            f"{base}/messages",
+            data=json.dumps({"chat_id": "DEMO-PO-001\nextra"}).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+                "Content-Type": "application/json",
+            },
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(malformed, timeout=2)
+        assert error.value.code == 400
+        assert "DEMO-PO-001" not in error.value.read().decode("utf-8")
+
+        read_as_get = urllib.request.Request(f"{base}/chats", method="GET")
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(read_as_get, timeout=2)
+        assert error.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_demo_faq_preview_requires_auth_and_rejects_unknown_product():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

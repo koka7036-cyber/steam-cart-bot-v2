@@ -1283,3 +1283,11 @@ py -3.12 -m pytest -q
 Целевой Chromium тест — **1 passed**; профиль браузера — **38 passed за 44.82 с**; полный набор — **2935 passed, 12 skipped за 217.85 с**. Полный первый прогон показал, что demo сам запускает загрузку нескольких разделов после получения overview; тест теперь ждёт эти локальные синтетические снимки до начала измерения запросов от навигации. Проверены агрегаты `1/0/0/1/3`, сетка 3/2/1, отсутствие переполнения при 390 px и отсутствие API-запроса при переходе в Playerok. Снимок `artifacts/dashboard-preview/dashboard-playerok-queue-mobile.png` просмотрен.
 
 Сборка Windows и установленный EXE имеют одинаковый SHA-256 `04B1C9B215F68BCCC314AB9289A0EA3BC896FCCB2B186E2086CF72B5C907A8AD`; установленный `--smoke-check` — код 0. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261207-205710-40955e88`; оба ярлыка остаются в `var/desktop-shortcuts`. Рабочий стол не содержит `.lnk.backup-*`. Приложение закрыто; бот, ASF и реальные операции не запускались.
+## Ручной inbox Playerok — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_playerok_inbox_dashboard.py tests/test_dashboard_demo.py::test_demo_playerok_inbox_returns_synthetic_chats_and_messages_only_on_request tests/test_dashboard_demo.py::test_playerok_inbox_requires_panel_token_and_rejects_malformed_chat_id tests/test_dashboard_local.py::test_local_dashboard_playerok_inbox_is_lazy_and_missing_token_is_safe tests/test_dashboard_browser.py::test_buyer_message_draft_page_shows_only_local_draft_and_operator_handoff tests/test_dashboard_browser.py::test_playerok_inbox_demo_loads_only_after_manual_click_and_never_sends
+git diff --check
+```
+
+Целевые Dashboard модули: **75 passed**; полный набор Python 3.12: **2980 passed, 12 skipped за 228.13 с**. Снимки: `artifacts/dashboard-preview/dashboard-playerok-inbox-demo.png` и `dashboard-playerok-inbox-demo-mobile.png`; desktop 1440×900 и mobile 390×844 визуально просмотрены. Все автоматизированные тесты используют synthetic данные и fake SDK; внешний аккаунт и credentials не подключались. Остаются непроверенными побочные эффекты GET на сервере Playerok и совпадение PyPI wheel/sdist с upstream исходником.

@@ -671,7 +671,7 @@ def test_buyer_message_draft_page_shows_only_local_draft_and_operator_handoff(tm
             assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 2
             expect(page.locator("[data-page='раздел-сообщения']")).to_be_visible()
             expect(page.locator("[data-page='раздел-сообщения']")).to_contain_text(
-                "Входящие сообщения FunPay и Playerok не загружаются"
+                "Входящие сообщения FunPay пока не подключены"
             )
             page.get_by_role("link", name="Каталог", exact=True).click()
             expect(page.locator("[data-page='раздел-каталог']")).to_be_visible()
@@ -682,6 +682,60 @@ def test_buyer_message_draft_page_shows_only_local_draft_and_operator_handoff(tm
             expect(page.locator("#faq-preview-form")).to_be_visible()
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-buyer-message-drafts-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_playerok_inbox_demo_loads_only_after_manual_click_and_never_sends(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request_log = []
+    page_errors = []
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: request_log.append((request.method, request.url)))
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+
+            assert not any("/api/playerok/inbox/" in url for _, url in request_log)
+            page.get_by_role("button", name="Обновить список чатов", exact=True).click()
+            expect(page.locator("#playerok-inbox-status")).to_contain_text("Загружено чатов: 1")
+            expect(page.locator("#playerok-inbox-status")).to_contain_text("синтетические данные")
+            page.locator("#playerok-inbox-chat").select_option("DEMO-PO-CHAT-001")
+            page.get_by_role("button", name="Загрузить сообщения", exact=True).click()
+            expect(page.locator("#playerok-inbox-messages li p")).to_have_text(
+                "ДЕМО: Подскажите, товар доступен?"
+            )
+            expect(page.locator("#playerok-inbox-status")).to_contain_text("Отдельные действия с чатом не выполнялись")
+            assert page.locator("#playerok-inbox-messages img, #playerok-inbox-messages script").count() == 0
+            page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+            page.screenshot(path=str(screenshot_dir / "dashboard-playerok-inbox-demo.png"), full_page=True)
+
+            inbox_requests = [
+                (method, url) for method, url in request_log if "/api/playerok/inbox/" in url
+            ]
+            assert [method for method, _url in inbox_requests] == ["POST", "POST"]
+            assert [url.rsplit("/", 1)[-1] for _method, url in inbox_requests] == ["chats", "messages"]
+            assert all("send" not in url and "reply" not in url for _method, url in inbox_requests)
+            assert not page_errors
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(page.locator("#playerok-inbox-messages li p")).to_be_visible()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-playerok-inbox-demo-mobile.png"),
                 full_page=True,
             )
             browser.close()

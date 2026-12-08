@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import threading
 import time
 import urllib.error
@@ -186,6 +187,40 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         "доступно": 3, "зарезервировано": 0, "использовано": 0, "ручная_проверка": 0,
     }
     assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance
+
+
+def test_local_dashboard_playerok_inbox_is_lazy_and_missing_token_is_safe(tmp_path, monkeypatch):
+    monkeypatch.delenv("PLAYEROK_TOKEN", raising=False)
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="playerok-inbox-dashboard-token-000001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/", timeout=2) as response:
+            page = response.read().decode("utf-8")
+        assert "Входящие чаты Playerok" in page
+        assert not any(name.startswith("PyPlayerokAPI") for name in sys.modules)
+
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/playerok/inbox/chats",
+            data=b"{}", method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        assert error.value.code == 503
+        response_text = error.value.read().decode("utf-8")
+        assert response_text == "Не удалось безопасно прочитать чаты Playerok"
+        assert not any(name.startswith("PyPlayerokAPI") for name in sys.modules)
+        assert not (tmp_path / "var" / "runtime").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_local_dashboard_reports_update_recovery_marker_read_only(tmp_path, monkeypatch):

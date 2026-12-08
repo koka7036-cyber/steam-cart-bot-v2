@@ -131,6 +131,18 @@ def создать_локальный_сервер(
 
         return get_farming_status_for_dashboard(str(account["asf_bot"]))
 
+    def read_playerok_chats():
+        # Сеть и получение PLAYEROK_TOKEN начинаются только по ручному запросу панели.
+        from integrations.playerok_inbox_dashboard import PlayerokInboxReader
+
+        return PlayerokInboxReader(project_root=root).получить_чаты()
+
+    def read_playerok_messages(chat_id: str):
+        # Читаются только последние сообщения выбранного чата; отметки о прочтении нет.
+        from integrations.playerok_inbox_dashboard import PlayerokInboxReader
+
+        return PlayerokInboxReader(project_root=root).получить_сообщения(chat_id)
+
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
         core_rows = прочитать_снимки_заказов(
             trading_db, лимит=100, площадка=None, состояние=None
@@ -251,6 +263,8 @@ def создать_локальный_сервер(
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
         поставщик_сводки_фарма_asf=read_asf_farming_status,
+        поставщик_чатов_playerok=read_playerok_chats,
+        поставщик_сообщений_playerok=read_playerok_messages,
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),
