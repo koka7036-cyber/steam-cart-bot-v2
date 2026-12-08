@@ -627,11 +627,13 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
         thread.join(timeout=2)
 
 
-def test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff(tmp_path):
+def test_buyer_message_draft_page_shows_only_local_draft_and_operator_handoff(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     request_log = []
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
 
     try:
         with sync_playwright() as playwright_driver:
@@ -640,8 +642,7 @@ def test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff(tmp_pat
             page.on("request", lambda request: request_log.append((request.method, request.url)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Каталог", exact=True).click()
-            page.locator("#строки-каталога tr").first.wait_for()
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
 
             product = page.get_by_label("Товар для черновика ответа")
             expect(product).to_have_value("DEMO-CARD-001")
@@ -656,7 +657,7 @@ def test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff(tmp_pat
             )
             expect(page.locator("#faq-preview-status")).to_contain_text("не отправлен")
             page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
-            page.screenshot(path=str(tmp_path / "dashboard-faq-preview.png"), full_page=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-buyer-message-drafts.png"), full_page=True)
 
             question.fill("Есть в наличии?")
             page.get_by_role("button", name="Составить черновик", exact=True).click()
@@ -668,6 +669,21 @@ def test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff(tmp_pat
             assert not any("message" in url or "reply" in url for _, url in request_log)
             assert all(method != "GET" for method, url in request_log if "faq-preview" in url)
             assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 2
+            expect(page.locator("[data-page='раздел-сообщения']")).to_be_visible()
+            expect(page.locator("[data-page='раздел-сообщения']")).to_contain_text(
+                "Входящие сообщения FunPay и Playerok не загружаются"
+            )
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            expect(page.locator("[data-page='раздел-каталог']")).to_be_visible()
+            expect(page.locator("[data-page='раздел-каталог'] #faq-preview-form")).to_have_count(0)
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(page.locator("#faq-preview-form")).to_be_visible()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-buyer-message-drafts-mobile.png"),
+                full_page=True,
+            )
             browser.close()
     finally:
         server.shutdown()

@@ -816,6 +816,7 @@ _HTML = """<!doctype html>
       <a href="#сводка" aria-label="Главная" title="Главная"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3.5 10 8.5-7 8.5 7"/><path d="M5.5 9v11h5v-6h3v6h5V9"/></svg><span class="название-ссылки">Главная</span></a>
       <a href="#раздел-система" aria-label="Система" title="Система"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span class="название-ссылки">Система</span></a>
       <a href="#раздел-заказы" aria-label="Заказы" title="Заказы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3.5h8l4 4V20H7z"/><path d="M15 3.5V8h4M10 12h6M10 16h6"/></svg><span class="название-ссылки">Заказы</span></a>
+      <a href="#раздел-сообщения" aria-label="Сообщения покупателей" title="Сообщения покупателей"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5h16v11H9l-5 3v-14Z"/><path d="M8 9h8M8 13h5"/></svg><span class="название-ссылки">Сообщения покупателей</span></a>
       <a href="#раздел-каталог" aria-label="Каталог" title="Каталог"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg><span class="название-ссылки">Каталог</span></a>
       <a href="#раздел-склад" aria-label="Склад" title="Склад"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span class="название-ссылки">Склад</span></a>
       </div>
@@ -1158,9 +1159,14 @@ _HTML = """<!doctype html>
         <span id="страница-каталога" aria-live="polite">Страница 1 из 1</span>
         <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
       </div>
+    </div>
+    </section>
+    <section class="страница" data-page="раздел-сообщения" hidden>
+      <h2 id="раздел-сообщения">Сообщения покупателей</h2>
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Проверка использует только поля локального каталога. Она не читает наличие на площадке и не отправляет сообщение.</p>
+        <p>Входящие сообщения FunPay и Playerok не загружаются. Введите вопрос вручную: черновик строится только по локальному каталогу, не отправляется и требует проверки оператором.</p>
+        <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
           <label for="faq-preview-product">Товар для черновика ответа</label>
           <select id="faq-preview-product" required disabled>
@@ -1173,7 +1179,6 @@ _HTML = """<!doctype html>
         <p id="faq-preview-status" role="status" aria-live="polite">Черновик ещё не создавался.</p>
         <p id="faq-preview-answer" class="faq-preview-answer"></p>
       </section>
-    </div>
     </section>
     <section class="страница" data-page="раздел-склад" hidden>
     <h2 id="раздел-склад">Остатки склада торгового ядра</h2>
