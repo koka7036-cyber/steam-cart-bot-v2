@@ -1,3 +1,20 @@
+## Баланс последней KPI-карточки на телефоне — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/mobile-kpi-orphan'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+Проверка сначала упала на старом расположении влево: при 320 px центр последней карточки отклонялся на 76,5 px. После CSS-правки тест проверил 320/360/390/430 px: ширина последней карточки совпадает с первой с допуском 1,5 px, центр — с сеткой; переполнения нет. Существующие проверки сохранили раскладку 1024/1920/2560 px. Снимок сохранён и осмотрен: `artifacts/dashboard-preview/mobile-kpi-orphan/dashboard-home-kpi-orphan-mobile.png`.
+
+Целевой тест — **1 passed**; весь браузерный профиль — **56 passed за 59,45 с**; Python — **3007 passed, 13 skipped за 179,15 с**. Windows build и installed EXE совпадают по SHA-256 `21DBB916FF456C1C7C48145DA897701009A2CA44A507DC2A9541B8308AED9171`; установленный `--smoke-check` — код 0 и не оставил процесса. PyInstaller выдал предупреждения об опциональных `pycparser.lextab` и `pycparser.yacctab`; сборка завершилась успешно. Торговые интеграции и реальные операции не запускались.
+
 ## Мобильная метка времени главной Dashboard — 2026-12-08
 
 ```powershell

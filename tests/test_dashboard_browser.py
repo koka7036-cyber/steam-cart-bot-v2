@@ -2246,7 +2246,30 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
             assert mobile_layout["chartFontSize"] >= 18
             assert mobile_layout["gridColumns"] == 1
             assert mobile_layout["metricColumns"] == 2
+            for width in (320, 360, 390, 430):
+                page.set_viewport_size({"width": width, "height": 844})
+                metric_layout = page.evaluate("""() => {
+                  const grid = document.querySelector('.обзор-метрики');
+                  const bounds = grid.getBoundingClientRect();
+                  const cards = [...grid.querySelectorAll('.обзор-метрика')]
+                    .map(card => card.getBoundingClientRect());
+                  const last = cards[cards.length - 1];
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    centerDelta: Math.abs((last.left + last.right) / 2
+                      - (bounds.left + bounds.right) / 2),
+                    widthDelta: Math.abs(last.width - cards[0].width),
+                  };
+                }""")
+                assert metric_layout["overflow"] is False, metric_layout
+                assert metric_layout["centerDelta"] <= 1.5, metric_layout
+                assert metric_layout["widthDelta"] <= 1.5, metric_layout
+            page.set_viewport_size({"width": 390, "height": 844})
             page.screenshot(path=str(screenshot_dir / "overview-redesign-mobile.png"), full_page=True)
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-home-kpi-orphan-mobile.png"),
+                full_page=True,
+            )
             assert browser_errors == []
             browser.close()
     finally:
