@@ -1835,8 +1835,16 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             page.get_by_role("link", name="Модули", exact=True).click()
             modules_page = page.locator("[data-page='раздел-модули']")
             expect(modules_page.get_by_role("heading", name="Каталог подключаемых модулей")).to_be_visible()
-            expect(modules_page.locator("#статус-модулей")).to_be_visible()
+            expect(modules_page.locator("#статус-модулей")).to_have_text(
+                "Только просмотр манифестов; код не запускается."
+            )
             expect(modules_page.locator("#модули")).to_have_count(1)
+            expect(modules_page.locator("#модули")).to_contain_text(
+                "ДЕМО: пример модуля 1.0.0 — только манифест"
+            )
+            expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
+                "Локальная база менеджера ещё не создана."
+            )
             page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog.png"), full_page=True)
 
             page.get_by_role("button", name="Светлая тема").click()
