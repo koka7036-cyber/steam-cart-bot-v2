@@ -10,4 +10,4 @@
 - [x] Подключить провайдер только в `dashboard_local.py`.
 - [x] Обновить документацию SDK, состояние, changelog, roadmap и тестирование.
 - [x] Прогнать целевые тесты, визуально сверить существующую страницу и полный профиль проверки.
-- [ ] Выполнить read-only review, commit, push и Draft PR в `main`.
+- [x] Выполнить read-only review, commit, push и открыть Draft PR #516 в `main`.
