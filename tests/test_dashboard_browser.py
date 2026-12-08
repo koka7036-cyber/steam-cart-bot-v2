@@ -200,6 +200,65 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
         thread.join(timeout=2)
 
 
+def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path):
+    manifests_path = tmp_path / "plugins.json"
+    manifests_path.write_text(json.dumps([{
+        "название": "Локальный пример модуля",
+        "версия": "1.0.0",
+        "автор_источник": "synthetic-local-source",
+        "контрольная_сумма": "0" * 64,
+        "права": ["catalog.read"],
+        "зависимости": [],
+        "совместимая_версия_проекта": ">=3.0",
+        "лицензия": "MIT",
+    }]), encoding="utf-8")
+    original_digest = hashlib.sha256(manifests_path.read_bytes()).digest()
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-plugin-catalog-browser-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page.locator("#режим-режима")).to_have_text("Локально · только чтение")
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Модули", exact=True).click()
+
+            modules_page = page.locator("[data-page='раздел-модули']")
+            expect(modules_page.locator("#статус-модулей")).to_have_text(
+                "Только просмотр манифестов; код не запускается."
+            )
+            expect(modules_page.locator("#модули")).to_contain_text(
+                "Локальный пример модуля 1.0.0 — только манифест"
+            )
+            expect(modules_page.locator("#модули")).to_contain_text(
+                "доверие: требует_проверки"
+            )
+            expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
+                "Локальная база менеджера ещё не создана."
+            )
+            assert "synthetic-local-source" not in page.locator("#модули").inner_text()
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            page.screenshot(path=str(screenshot_dir / "dashboard-local-plugin-catalog.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert hashlib.sha256(manifests_path.read_bytes()).digest() == original_digest
+
+
 def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
