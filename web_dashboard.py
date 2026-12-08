@@ -3358,6 +3358,23 @@ function renderFinanceGroups(groups, currency, truncated) {
   }
 }
 
+function formatFinanceAmount(value, currency) {
+  const raw = String(value);
+  const amount = Number(raw);
+  if (!raw.trim() || !Number.isFinite(amount)) return `${raw} ${currency}`;
+
+  let maximumFractionDigits = 2;
+  try {
+    maximumFractionDigits = new Intl.NumberFormat('ru-RU', {
+      style: 'currency', currency
+    }).resolvedOptions().maximumFractionDigits;
+  } catch {
+    // Unknown currency codes keep the existing code suffix and use two decimals.
+  }
+  const formatted = new Intl.NumberFormat('ru-RU', { maximumFractionDigits }).format(amount);
+  return `${formatted} ${currency}`;
+}
+
 for (const [dimension, group] of Object.entries(financeGroups)) {
   group.search.addEventListener('input', () => {
     group.page = 1;
@@ -3522,7 +3539,7 @@ financeButton.addEventListener('click', async () => {
       ['Комиссии', `${data.комиссии} ${data.валюта}`],
       ['Прибыль', `${data.прибыль} ${data.валюта}`],
       ['Маржа', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
-      ['Средний чек', data.средний_чек === null ? '—' : `${data.средний_чек} ${data.валюта}`]
+      ['Средний чек', data.средний_чек === null ? '—' : formatFinanceAmount(data.средний_чек, data.валюта)]
     ];
     for (const [label, value] of summary) {
       const row = document.createElement('tr');

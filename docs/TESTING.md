@@ -1,3 +1,13 @@
+## Формат среднего чека — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_finance_average_check_is_displayed_with_two_decimal_places tests/test_dashboard_browser.py::test_finance_profit_chart_handles_extremes_limits_and_empty_data
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Первый прогон нового теста подтвердил дефект (`14.28571428571428571428571429 RUB`); после исправления отображается `14,29 RUB`. Предельное значение `1e10000` сохраняется без преобразования в `Infinity`. Целевые проверки — **2 passed**; полный набор `test_dashboard_demo.py` и `test_dashboard_browser.py` — **67 passed за 69,20 с**; `git diff --check` чистый. Снимок проверки — `artifacts/dashboard-preview/finance-average-check.png`.
+
 ## Переход FunPay к общему журналу заказов — 2026-12-09
 
 ```powershell

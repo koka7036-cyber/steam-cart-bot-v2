@@ -3533,6 +3533,30 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
                 "Диаграмма недоступна: числовые значения выходят за допустимый диапазон."
             )
             assert page.locator("#строки-финансов tr").count() == 8
+            expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
+                "1e10000 RUB"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_finance_average_check_is_displayed_with_two_decimal_places():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Финансы", exact=True).click()
+            page.get_by_role("button", name="Загрузить отчёт", exact=True).click()
+
+            average_row = page.locator("#строки-финансов tr").filter(has_text="Средний чек")
+            expect(average_row.locator("td")).to_have_text("14,29 RUB")
             browser.close()
     finally:
         server.shutdown()
