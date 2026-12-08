@@ -1,3 +1,8 @@
+## 2026-12-09 — отложить cryptography 51 до поддержки Azure/MSAL
+
+- Проверка Dependabot PR #510 обнаружила несовместимость: `msal==1.39.0` требует `cryptography<51`; `pip-compile` отказался собирать Azure lock с `cryptography==51.0.1`.
+- PR #510 закрыт без merge, runtime и Azure locks оставлены на `50.0.2`; блокер записан в Issue #532. Обновить после upstream-совместимости либо проверенной изоляции.
+
 ## 2026-12-09 — изолировать CA bundle SDK Playerok
 
 - Для PyPlayerokAPI 1.1.5 добавлен fallback на закреплённый пакет `certifi==2026.11.20`, если wheel не содержит ожидаемый `cacert.pem`; TLS-проверка остаётся включённой.
