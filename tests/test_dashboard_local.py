@@ -412,6 +412,182 @@ def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
         thread.join(timeout=2)
 
 
+def test_local_dashboard_saves_profile_metadata_without_changing_account_config(tmp_path):
+    import urllib.error
+
+    token = "steam-account-metadata-test-token-0001"
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "active": "main",
+        "accounts": {"main": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+            "password": "never expose",
+        }},
+    }), encoding="utf-8")
+    config_before = config_path.read_bytes()
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def post(payload, *, authorized=True):
+        headers = {"Content-Type": "application/json"}
+        if authorized:
+            headers["Authorization"] = f"Bearer {actual_token}"
+        request = urllib.request.Request(
+            f"{base}/api/steam/account-metadata",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            method="POST",
+            headers=headers,
+        )
+        return urllib.request.urlopen(request, timeout=2)
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unauthorized:
+            post({"профиль": "main", "группа": "Основные", "роль": "Фарм"}, authorized=False)
+        assert unauthorized.value.code == 401
+
+        with post({"профиль": "main", "группа": "Основные", "роль": "Фарм"}) as response:
+            assert response.status == 200
+            assert json.loads(response.read().decode("utf-8")) == {
+                "группа": "Основные", "роль": "Фарм",
+            }
+
+        accounts_request = urllib.request.Request(
+            f"{base}/api/steam/accounts",
+            headers={"Authorization": f"Bearer {actual_token}"},
+        )
+        with urllib.request.urlopen(accounts_request, timeout=2) as response:
+            accounts = json.loads(response.read().decode("utf-8"))
+        assert accounts["аккаунты"][0]["группа"] == "Основные"
+        assert accounts["аккаунты"][0]["роль"] == "Фарм"
+        assert "never expose" not in json.dumps(accounts)
+        assert config_path.read_bytes() == config_before
+
+        with pytest.raises(urllib.error.HTTPError) as unknown_profile:
+            post({"профиль": "removed", "группа": "Основные", "роль": "Фарм"})
+        assert unknown_profile.value.code == 404
+        with pytest.raises(urllib.error.HTTPError) as extra_field:
+            post({"профиль": "main", "группа": "Основные", "роль": "Фарм", "steam_id": "x"})
+        assert extra_field.value.code == 400
+        assert json.loads((tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8"))["accounts"] == {
+            "main": {"группа": "Основные", "роль": "Фарм"},
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_normalizes_whitespace_profile_key_for_metadata(tmp_path):
+    token = "steam-account-metadata-whitespace-test-001"
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "accounts": {" main ": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    original_config = config_path.read_bytes()
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": f"Bearer {actual_token}"}
+    try:
+        save = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/account-metadata",
+            data=json.dumps({"профиль": "main", "группа": "Основные", "роль": "Фарм"}).encode("utf-8"),
+            method="POST",
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(save, timeout=2) as response:
+            assert response.status == 200
+        listing = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/accounts", headers=headers,
+        )
+        with urllib.request.urlopen(listing, timeout=2) as response:
+            account = json.loads(response.read().decode("utf-8"))["аккаунты"][0]
+        assert account["имя"] == "main"
+        assert account["группа"] == "Основные"
+        assert account["роль"] == "Фарм"
+        assert config_path.read_bytes() == original_config
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_rejects_profile_keys_ambiguous_after_normalization(tmp_path):
+    token = "steam-account-metadata-collision-test-001"
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "accounts": {
+            "main": {
+                "display_name": "Основной",
+                "steam_id": "76561198000000001",
+                "asf_bot": "primary-asf",
+            },
+            " main ": {
+                "display_name": "Резервный",
+                "steam_id": "76561198000000002",
+                "asf_bot": "secondary-asf",
+            },
+        },
+    }), encoding="utf-8")
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/accounts",
+        headers={"Authorization": f"Bearer {actual_token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as failure:
+            urllib.request.urlopen(request, timeout=2)
+        assert failure.value.code == 503
+        assert not (tmp_path / "steam_account_metadata.json").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_does_not_replace_corrupted_profile_metadata(tmp_path):
+    import urllib.error
+
+    token = "steam-account-metadata-corrupt-token-0001"
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "accounts": {"main": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    path = tmp_path / "steam_account_metadata.json"
+    path.write_text("{broken", encoding="utf-8")
+    original = path.read_bytes()
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/account-metadata",
+        data=json.dumps({"профиль": "main", "группа": "Основные", "роль": "Фарм"}).encode("utf-8"),
+        method="POST",
+        headers={"Authorization": f"Bearer {actual_token}", "Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as failure:
+            urllib.request.urlopen(request, timeout=2)
+        assert failure.value.code == 503
+        assert path.read_bytes() == original
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request(tmp_path, monkeypatch):
     import steam_asf
 

@@ -1238,7 +1238,10 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             browser_errors: list[str] = []
+            metadata_posts: list[str] = []
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.on("request", lambda request: metadata_posts.append(request.method)
+                if urlsplit(request.url).path == "/api/steam/account-metadata" else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Профили Steam", exact=True).click()
@@ -1248,6 +1251,9 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             expect(page.locator("#строки-профилей-steam")).to_contain_text(
                 "IPC: \u0414\u0435\u043c\u043e IPC",
             )
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основные · ДЕМО: Фарм")
+            expect(page.locator("#сохранить-метки-профиля-steam")).to_be_disabled()
+            assert metadata_posts == []
             screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_dir / "dashboard-steam-accounts-ipc.png"))
@@ -1273,6 +1279,102 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypatch):
+    import steam_asf
+
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "active": "main",
+        "accounts": {"main": {
+            "display_name": "Основной профиль",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    config_before = hashlib.sha256(config_path.read_bytes()).digest()
+    asf_calls = []
+    for name in (
+        "get_bot_status_for_dashboard",
+        "check_steam_id_binding_for_dashboard",
+        "get_farming_status_for_dashboard",
+        "get_inventory_for_dashboard",
+    ):
+        monkeypatch.setattr(steam_asf, name, lambda *args, _name=name: asf_calls.append(_name))
+
+    token = "local-steam-account-labels-browser-token-0001"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    browser_errors: list[str] = []
+    api_paths: list[str] = []
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.on("request", lambda request: api_paths.append(urlsplit(request.url).path))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
+
+            page.locator("#группа-профиля-steam").fill("Основные")
+            page.locator("#роль-профиля-steam").fill("Фарм")
+            page.get_by_role("button", name="Сохранить группу и роль").click()
+            expect(page.locator("#статус-меток-профиля-steam")).to_have_text(
+                "Группа и роль сохранены локально.",
+            )
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("Основные · Фарм")
+            assert json.loads(
+                (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
+            ) == {"version": 1, "accounts": {"main": {"группа": "Основные", "роль": "Фарм"}}}
+            assert hashlib.sha256(config_path.read_bytes()).digest() == config_before
+            assert not any(path.startswith("/api/steam/asf-") for path in api_paths)
+            assert asf_calls == []
+
+            page.evaluate("() => { document.activeElement?.blur(); window.scrollTo(0, 0); }")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-account-groups-desktop.png"),
+                full_page=True,
+            )
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(page.locator("#форма-меток-профиля-steam")).to_be_visible()
+            page.evaluate("() => { document.activeElement?.blur(); window.scrollTo(0, 0); }")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-account-groups-mobile.png"),
+                full_page=True,
+            )
+            page.set_viewport_size({"width": 1440, "height": 1000})
+
+            page.locator("#группа-профиля-steam").fill("<img src=x onerror=alert(1)>")
+            page.get_by_role("button", name="Сохранить группу и роль").click()
+            expect(page.locator("#статус-меток-профиля-steam")).to_have_text(
+                "Группа и роль сохранены локально.",
+            )
+            expect(page.locator("#строки-профилей-steam")).to_contain_text(
+                "<img src=x onerror=alert(1)> · Фарм",
+            )
+            assert page.locator("#строки-профилей-steam img").count() == 0
+            assert json.loads(
+                (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
+            )["accounts"]["main"]["группа"] == "<img src=x onerror=alert(1)>"
+            assert hashlib.sha256(config_path.read_bytes()).digest() == config_before
+
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
             browser.close()
     finally:
         server.shutdown()
@@ -1526,7 +1628,7 @@ def test_automation_dashboard_fails_closed_for_incomplete_settings(tmp_path):
         thread.join(timeout=2)
 
 
-def test_steam_account_table_distinguishes_unavailable_fields_from_empty_values(tmp_path):
+def test_steam_account_table_shows_synthetic_labels_and_unavailable_runtime_fields(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1544,7 +1646,7 @@ def test_steam_account_table_distinguishes_unavailable_fields_from_empty_values(
             expect(header).to_contain_text("Группа и роль")
             expect(header).to_contain_text("Инвентарь")
             expect(page.locator("#строки-профилей-steam tr:first-child")).to_contain_text(
-                "Группа и роль не заданы"
+                "ДЕМО: Основные · ДЕМО: Фарм"
             )
             expect(page.locator(".пояснение-неполных-данных")).to_contain_text(
                 "прочерк не означают нулевой остаток"

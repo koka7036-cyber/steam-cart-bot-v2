@@ -102,9 +102,14 @@ def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, An
             "steam_id": account.get("steam_id"),
             "asf_bot": account.get("asf_bot"),
         }
+        metadata_values = {
+            "группа": (account.get("группа", ""), 64),
+            "роль": (account.get("роль", ""), 48),
+        }
         if "asf_ipc_scope" in account:
             values["asf_ipc_scope"] = account["asf_ipc_scope"]
-        for field_name, value in values.items():
+        for field_name in ("имя", "отображаемое_имя", "steam_id", "asf_bot"):
+            value = values[field_name]
             if (
                 not isinstance(value, str)
                 or not value.strip()
@@ -113,6 +118,15 @@ def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, An
             ):
                 raise ValueError(f"Источник профилей вернул некорректное поле {field_name}")
             values[field_name] = value.strip()
+        for field_name, (value, limit) in metadata_values.items():
+            if (
+                not isinstance(value, str)
+                or len(value) > limit
+                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value)
+            ):
+                raise ValueError(f"Источник профилей вернул некорректное поле {field_name}")
+            if value.strip():
+                values[field_name] = value.strip()
         if "asf_ipc_scope" in values and values["asf_ipc_scope"] not in {
             "shared", "per-profile", "not-configured", "demo",
         }:
@@ -542,6 +556,11 @@ _HTML = """<!doctype html>
     .профили-заголовок p { margin:0; max-width:760px; }
     .профили-заголовок .кнопка-загрузки { flex:0 0 auto; }
     .профили-метрики { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0 20px; }
+    .профили-метки { display:grid; grid-template-columns:minmax(180px,1.1fr) repeat(2,minmax(160px,1fr)) auto; align-items:end; gap:12px; margin:14px 0; padding:15px; border:1px solid var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 62%,var(--фон-карточки)); }
+    .профили-метки label { min-width:0; margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    .профили-метки input,.профили-метки select { display:block; width:100%; min-width:0; margin-top:6px; }
+    .профили-метки button { min-height:40px; white-space:nowrap; }
+    .профили-метки p { grid-column:1 / -1; margin:0; color:var(--текст-вторичный); font-size:.82rem; line-height:1.45; }
     .профили-метрика { min-width:0; padding:14px 16px; border:1px solid var(--граница); border-radius:12px; background:linear-gradient(145deg,color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки)),var(--фон-карточки) 70%); }
     .профили-метрика span,.профили-метрика small { display:block; color:var(--текст-вторичный); font-size:.8rem; }
     .профили-метрика strong { display:block; margin:6px 0 3px; font-size:1.16rem; }
@@ -630,8 +649,9 @@ _HTML = """<!doctype html>
       .инвентарь-загрузка-профилей { align-items:stretch; flex-direction:column; }
       .инвентарь-загрузка-профилей button { width:100%; }
       .профили-метрики { grid-template-columns:1fr; }
-      .профили-фильтры,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
+      .профили-фильтры,.профили-метки,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
       .профили-заголовок .кнопка-загрузки { width:100%; }
+      .профили-метки button { width:100%; white-space:normal; }
       .профили-таблица { overflow:visible; border:0; border-radius:0; }
       .профили-таблица table { display:block; width:100%; min-width:0; table-layout:fixed; }
       .профили-таблица thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
@@ -1037,6 +1057,13 @@ _HTML = """<!doctype html>
           <div class="профили-метрика"><span>Связь SteamID64 / ASF</span><strong id="состояние-привязки-профилей-steam">Не проверена</strong><small>Проверяется отдельно для выбранного профиля</small></div>
           <div class="профили-метрика"><span>Инвентарь</span><strong id="состояние-инвентаря-профилей-steam">Не загружен</strong><small>Снимок не меняет общий склад</small></div>
         </div>
+        <form id="форма-меток-профиля-steam" class="профили-метки">
+          <label for="профиль-меток-steam">Профиль<select id="профиль-меток-steam" disabled required></select></label>
+          <label for="группа-профиля-steam">Группа магазина<input id="группа-профиля-steam" type="text" maxlength="64" autocomplete="off" disabled></label>
+          <label for="роль-профиля-steam">Роль профиля<input id="роль-профиля-steam" type="text" maxlength="48" autocomplete="off" disabled></label>
+          <button id="сохранить-метки-профиля-steam" type="submit" disabled>Сохранить группу и роль</button>
+          <p id="статус-меток-профиля-steam" role="status" aria-live="polite">Метки группы и роли пока не назначены. Сохранение доступно только в локальном режиме.</p>
+        </form>
         <div class="профили-фильтры">
           <label for="поиск-профилей-steam">Поиск профилей Steam<input id="поиск-профилей-steam" type="search" maxlength="128" placeholder="Имя, SteamID64 или профиль ASF"></label>
           <label for="фильтр-статуса-профилей-steam">Состояние связи<select id="фильтр-статуса-профилей-steam">
@@ -1052,7 +1079,7 @@ _HTML = """<!doctype html>
             <tbody id="строки-профилей-steam"></tbody>
           </table>
         </div>
-        <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группы, роли и уровень пока не загружаются. Статус фарма и инвентарь запрашиваются отдельно и только по нажатию.</p>
+        <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группа и роль являются локальными метками Steam Cart Manager и не влияют на ASF или торговый выбор профиля. Статус фарма и инвентарь запрашиваются отдельно и только по нажатию.</p>
       </section>
     </section>
     <section class="страница" data-page="раздел-steam-инвентарь" hidden>
@@ -1703,6 +1730,69 @@ const setSteamAccountsStatus = (message) => {
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const steamAccountStatusCells = new Map();
 const steamAccountFarmingCells = new Map();
+const steamAccountMetadataForm = document.querySelector('#форма-меток-профиля-steam');
+const steamAccountMetadataProfile = document.querySelector('#профиль-меток-steam');
+const steamAccountMetadataGroup = document.querySelector('#группа-профиля-steam');
+const steamAccountMetadataRole = document.querySelector('#роль-профиля-steam');
+const steamAccountMetadataSubmit = document.querySelector('#сохранить-метки-профиля-steam');
+const steamAccountMetadataStatus = document.querySelector('#статус-меток-профиля-steam');
+const steamAccountMetadataCells = new Map();
+const steamAccountMetadataRecords = new Map();
+let steamAccountMetadataEditable = false;
+const renderSteamAccountMetadata = (accountName) => {
+  const metadata = steamAccountMetadataRecords.get(accountName) || {группа: '', роль: ''};
+  steamAccountMetadataGroup.value = metadata.группа;
+  steamAccountMetadataRole.value = metadata.роль;
+};
+steamAccountMetadataProfile.addEventListener('change', () => {
+  renderSteamAccountMetadata(steamAccountMetadataProfile.value);
+});
+steamAccountMetadataForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const profile = steamAccountMetadataProfile.value;
+  if (!steamAccountMetadataEditable || !profile) return;
+  steamAccountMetadataSubmit.disabled = true;
+  steamAccountMetadataStatus.textContent = 'Сохраняю локальные метки профиля…';
+  try {
+    const response = await fetch('/api/steam/account-metadata', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenInput.value.trim()}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        профиль: profile,
+        группа: steamAccountMetadataGroup.value,
+        роль: steamAccountMetadataRole.value
+      }),
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamAccountMetadataStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите доступ.'
+        : 'Не удалось сохранить метки профиля.';
+      return;
+    }
+    const data = await response.json();
+    if (typeof data.группа !== 'string' || typeof data.роль !== 'string'
+      || data.группа.length > 64 || data.роль.length > 48) {
+      steamAccountMetadataStatus.textContent = 'Подтверждение сохранения не прошло проверку.';
+      return;
+    }
+    const metadata = {группа: data.группа, роль: data.роль};
+    steamAccountMetadataRecords.set(profile, metadata);
+    const cell = steamAccountMetadataCells.get(profile);
+    if (cell) cell.textContent = metadata.группа || metadata.роль
+      ? [metadata.группа, metadata.роль].filter(Boolean).join(' · ')
+      : 'Группа и роль не заданы';
+    steamAccountMetadataStatus.textContent = 'Группа и роль сохранены локально.';
+    renderSteamAccountFilters();
+  } catch {
+    steamAccountMetadataStatus.textContent = 'Не удалось сохранить метки профиля.';
+  } finally {
+    steamAccountMetadataSubmit.disabled = !steamAccountMetadataEditable;
+  }
+});
 const steamAccountSearch = document.querySelector('#поиск-профилей-steam');
 const steamAccountIdentityFilter = document.querySelector('#фильтр-статуса-профилей-steam');
 const steamAccountCount = document.querySelector('#количество-профилей-steam');
@@ -3368,6 +3458,15 @@ const loadSteamAccounts = async () => {
   steamAsfStatusButton.disabled = true;
   steamIdentityCheckButton.disabled = true;
   steamFarmingButton.disabled = true;
+  steamAccountMetadataEditable = false;
+  steamAccountMetadataProfile.disabled = true;
+  steamAccountMetadataGroup.disabled = true;
+  steamAccountMetadataRole.disabled = true;
+  steamAccountMetadataSubmit.disabled = true;
+  steamAccountMetadataProfile.replaceChildren();
+  steamAccountMetadataCells.clear();
+  steamAccountMetadataRecords.clear();
+  steamAccountMetadataStatus.textContent = 'Загрузите профили, чтобы управлять локальными метками.';
   steamAccountCount.textContent = '—';
   steamIdentityOverview.textContent = 'Не проверена';
   steamInventoryOverview.textContent = 'Не загружен';
@@ -3383,10 +3482,12 @@ const loadSteamAccounts = async () => {
       return;
     }
     const data = await response.json();
-    if (data.связь !== 'не проверена') {
+    if (data.связь !== 'не проверена'
+      || !['demo', 'local_read_only'].includes(data.режим)) {
       setSteamAccountsStatus('Ответ профилей не прошёл проверку формата.');
       return;
     }
+    steamAccountMetadataEditable = data.режим === 'local_read_only';
     const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
     if (accounts.length === 0) {
       setSteamAccountsStatus(data.состояние === 'файл не найден'
@@ -3397,7 +3498,11 @@ const loadSteamAccounts = async () => {
     for (const account of accounts) {
       if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot', 'asf_ipc_scope'].some(
         (key) => typeof account[key] !== 'string'
-      )) continue;
+      ) || (account.группа !== undefined && typeof account.группа !== 'string')
+        || (account.роль !== undefined && typeof account.роль !== 'string')
+        || (account.группа || '').length > 64 || (account.роль || '').length > 48) continue;
+      const metadata = {группа: account.группа || '', роль: account.роль || ''};
+      steamAccountMetadataRecords.set(account.имя, metadata);
       const row = document.createElement('tr');
       const profileName = account.отображаемое_имя || account.имя;
       const profileCell = document.createElement('td');
@@ -3430,7 +3535,9 @@ const loadSteamAccounts = async () => {
         ['SteamID64 из конфигурации', account.steam_id],
         ['Подключение', 'Не проверено'],
         ['Фарм и уровень', 'Фарм: не проверено · уровень: не получен'],
-        ['Группа и роль', 'Группа и роль не заданы'],
+        ['Группа и роль', metadata.группа || metadata.роль
+          ? [metadata.группа, metadata.роль].filter(Boolean).join(' · ')
+          : 'Группа и роль не заданы'],
         ['Инвентарь', 'Не загружен · карточки/наборы/резервы: —'],
         ['Синхронизация и ошибки', 'Нет снимка · ошибки не проверены'],
       ];
@@ -3440,6 +3547,7 @@ const loadSteamAccounts = async () => {
         cell.textContent = value;
         row.append(cell);
         if (label === 'Фарм и уровень') steamAccountFarmingCells.set(account.имя, cell);
+        if (label === 'Группа и роль') steamAccountMetadataCells.set(account.имя, cell);
       }
       const statusCell = document.createElement('td');
       statusCell.dataset.label = 'Связь SteamID64 / ASF';
@@ -3456,6 +3564,10 @@ const loadSteamAccounts = async () => {
       option.value = account.имя;
       option.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
       steamInventoryProfile.append(option);
+      const metadataOption = document.createElement('option');
+      metadataOption.value = account.имя;
+      metadataOption.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
+      steamAccountMetadataProfile.append(metadataOption);
     }
     setSteamAccountsStatus(steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
@@ -3466,6 +3578,18 @@ const loadSteamAccounts = async () => {
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     steamIdentityCheckButton.disabled = steamAccountsBody.children.length === 0;
     steamFarmingButton.disabled = steamAccountsBody.children.length === 0;
+    const canEditMetadata = steamAccountMetadataEditable && steamAccountsBody.children.length > 0;
+    steamAccountMetadataProfile.disabled = steamAccountsBody.children.length === 0;
+    steamAccountMetadataGroup.disabled = !canEditMetadata;
+    steamAccountMetadataRole.disabled = !canEditMetadata;
+    steamAccountMetadataSubmit.disabled = !canEditMetadata;
+    if (steamAccountMetadataProfile.options.length) {
+      steamAccountMetadataProfile.value = steamAccountMetadataProfile.options[0].value;
+      renderSteamAccountMetadata(steamAccountMetadataProfile.value);
+    }
+    steamAccountMetadataStatus.textContent = canEditMetadata
+      ? 'Метки хранятся отдельно и не меняют Steam, ASF или маршрутизацию заказов.'
+      : 'Демо: синтетические метки доступны для просмотра, сохранение отключено.';
     if (steamAccountsBody.children.length) {
       steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
       steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
@@ -3680,6 +3804,7 @@ def создать_сервер(
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
+    сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
@@ -3728,6 +3853,10 @@ def создать_сервер(
         raise ValueError("Источник журналов должен быть вызываемым")
     if поставщик_аккаунтов_steam is not None and not callable(поставщик_аккаунтов_steam):
         raise ValueError("Источник профилей Steam должен быть вызываемым")
+    if сохранитель_метаданных_аккаунта_steam is not None and not callable(
+        сохранитель_метаданных_аккаунта_steam,
+    ):
+        raise ValueError("Источник сохранения меток профиля должен быть вызываемым")
     if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
     if поставщик_статуса_asf is not None and not callable(поставщик_статуса_asf):
@@ -4681,6 +4810,7 @@ def создать_сервер(
                 "/api/steam/asf-status",
                 "/api/steam/asf-identity-check",
                 "/api/steam/asf-farming-status",
+                "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
             }:
                 self._метод_запрещён()
@@ -4690,6 +4820,89 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/steam/account-metadata":
+                if (
+                    режим_панели != "local_read_only"
+                    or сохранитель_метаданных_аккаунта_steam is None
+                    or поставщик_аккаунтов_steam is None
+                ):
+                    self._ответ(
+                        409,
+                        "В этом режиме метки профилей не сохраняются".encode("utf-8"),
+                        "text/plain; charset=utf-8",
+                    )
+                    return
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                raw_length = self.headers.get("Content-Length", "")
+                if (
+                    content_type != "application/json"
+                    or not raw_length.isascii()
+                    or not raw_length.isdigit()
+                    or len(raw_length) > 5
+                ):
+                    self._ответ(400, "Некорректный запрос меток профиля".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                length = int(raw_length)
+                if not 1 <= length <= 2048:
+                    self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(request_data, dict) or set(request_data) != {
+                        "профиль", "группа", "роль",
+                    }:
+                        raise ValueError("Неожиданные поля запроса")
+                    profile_name = request_data["профиль"]
+                    group = request_data["группа"]
+                    role = request_data["роль"]
+                    if (
+                        not isinstance(profile_name, str)
+                        or not profile_name.strip()
+                        or len(profile_name) > 80
+                        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
+                        or not isinstance(group, str)
+                        or len(group) > 64
+                        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in group)
+                        or not isinstance(role, str)
+                        or len(role) > 48
+                        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in role)
+                    ):
+                        raise ValueError("Недопустимое значение метки профиля")
+                except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                    self._ответ(400, "Некорректные данные профиля Steam".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    snapshot = _снимок_профилей_steam(
+                        поставщик_аккаунтов_steam(), режим_панели,
+                    )
+                except Exception:
+                    self._ответ(503, "Профили Steam временно недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if not any(item["имя"] == profile_name for item in snapshot["аккаунты"]):
+                    self._ответ(404, "Профиль Steam не найден".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = сохранитель_метаданных_аккаунта_steam(
+                        profile_name.strip(), group, role,
+                    )
+                    if (
+                        not isinstance(result, dict)
+                        or set(result) != {"группа", "роль"}
+                        or result.get("группа") != group.strip()
+                        or result.get("роль") != role.strip()
+                    ):
+                        raise ValueError("Подтверждение сохранения меток не совпало")
+                    body = json.dumps(
+                        result, ensure_ascii=False, separators=(",", ":"),
+                    ).encode("utf-8")
+                except ValueError:
+                    self._ответ(400, "Метки профиля не прошли проверку".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Не удалось сохранить метки профиля".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/faq-preview":
                 if поставщик_каталога is None:

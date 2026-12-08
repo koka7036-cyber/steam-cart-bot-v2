@@ -13,6 +13,7 @@ from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
+from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from services.asf_dashboard_profiles import get_asf_ipc_scope
 from local_system_status import (
@@ -55,6 +56,9 @@ def создать_локальный_сервер(
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
+    steam_account_metadata = SteamAccountMetadataStore(
+        root / "steam_account_metadata.json",
+    )
 
     def load_steam_accounts():
         if not steam_accounts_path.is_file():
@@ -62,12 +66,33 @@ def создать_локальный_сервер(
         config = загрузить_аккаунты(steam_accounts_path)
         accounts = config.get("accounts")
         if isinstance(accounts, dict):
+            normalized_names = {name: str(name).strip() for name in accounts}
+            if (
+                any(not name for name in normalized_names.values())
+                or len(set(normalized_names.values())) != len(normalized_names)
+            ):
+                raise ValueError("Имена профилей Steam повторяются после нормализации.")
+            metadata = steam_account_metadata.read(normalized_names.values())
             for account in accounts.values():
                 if isinstance(account, dict):
                     account["asf_ipc_scope"] = get_asf_ipc_scope(
                         str(account.get("asf_bot", "")),
                     )
+            for name, account in accounts.items():
+                if isinstance(account, dict):
+                    labels = metadata.get(normalized_names[name], {})
+                    account["группа"] = labels.get("группа", "")
+                    account["роль"] = labels.get("роль", "")
         return config
+
+    def save_steam_account_metadata(profile_name: str, group: str, role: str):
+        config = load_steam_accounts()
+        accounts = config.get("accounts") if isinstance(config, dict) else None
+        if not isinstance(accounts, dict):
+            raise ValueError("Профили Steam недоступны.")
+        return steam_account_metadata.save(
+            profile_name, group, role, accounts.keys(),
+        )
 
     def read_steam_inventory(profile_name: str):
         # Импорт и сетевой GET происходят только после явного нажатия кнопки.
@@ -247,6 +272,7 @@ def создать_локальный_сервер(
         ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
+        сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
