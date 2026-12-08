@@ -917,3 +917,46 @@ def test_local_dashboard_exposes_only_the_selected_asf_ipc_scope(tmp_path, monke
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_dotnet_runtime_check_is_authorized_and_runs_only_on_explicit_get(tmp_path, monkeypatch):
+    import dashboard_local
+
+    calls = []
+
+    def provider():
+        calls.append("called")
+        return {
+            "проверено": True,
+            "версии": ["8.0.12", "11.0.0"],
+            "net_11_установлен": True,
+        }
+
+    monkeypatch.setattr(dashboard_local, "прочитать_состояние_dotnet", provider)
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="dotnet-runtime-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/system/dotnet-runtime"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unauthorized:
+            urllib.request.urlopen(url, timeout=2)
+        assert unauthorized.value.code == 401
+        assert calls == []
+
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert payload == {
+            "проверено": True,
+            "версии": ["8.0.12", "11.0.0"],
+            "net_11_установлен": True,
+        }
+        assert calls == ["called"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

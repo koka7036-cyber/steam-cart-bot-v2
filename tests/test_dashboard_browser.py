@@ -1018,6 +1018,68 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
         thread.join(timeout=2)
 
 
+def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            expect(page.locator("#состояние-dotnet-asf")).to_have_text(
+                "Среда .NET ещё не проверялась."
+            )
+            assert not any("/api/system/dotnet-runtime" in url for _method, url in requests)
+
+            button = page.get_by_role("button", name="Проверить .NET 11.0")
+            button.click()
+            expect(page.locator("#состояние-dotnet-asf")).to_contain_text(
+                "Демо: пример установленного .NET — 11.0.0"
+            )
+            expect(page.locator("#состояние-dotnet-asf")).to_contain_text(
+                "Система пользователя не сканировалась"
+            )
+            runtime_requests = [
+                (method, url) for method, url in requests
+                if "/api/system/dotnet-runtime" in url
+            ]
+            assert len(runtime_requests) == 1
+            assert runtime_requests[0][0] == "GET"
+            assert page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            screenshot_dir = Path("artifacts/dashboard-preview/asf-dotnet-runtime-status")
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "asf-dotnet-runtime-desktop.png"), full_page=True)
+
+            mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
+            mobile_page.goto(
+                f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded",
+            )
+            mobile_page.locator("#сводка").wait_for(state="visible")
+            mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            mobile_page.get_by_role("button", name="Проверить .NET 11.0").click()
+            expect(mobile_page.locator("#состояние-dotnet-asf")).to_contain_text(
+                "Система пользователя не сканировалась"
+            )
+            assert mobile_page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            mobile_page.screenshot(
+                path=str(screenshot_dir / "asf-dotnet-runtime-mobile.png"), full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

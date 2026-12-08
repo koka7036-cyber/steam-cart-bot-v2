@@ -1,3 +1,14 @@
+## Диагностика .NET для ASF — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dotnet_runtime_diagnostics.py tests/test_dashboard_local.py::test_dotnet_runtime_check_is_authorized_and_runs_only_on_explicit_get tests/test_dashboard_browser.py::test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system
+git diff --check
+```
+
+Целевой набор: **5 passed**. Дополнительно связанные Python local проверки — **22 passed**, полный Dashboard Chromium профиль — **48 passed**. Unit-тесты используют временные каталоги и проверяют обнаружение `11.0`, числовую сортировку версий, пропуск preview/невалидных имён и отсутствие путей в ответе. Local API проверяет отказ без bearer и отсутствие вызова provider до авторизованного GET. Chromium подтверждает, что demo endpoint запрашивается только после кнопки, сообщает о синтетических данных и не сканирует систему пользователя; проверяются desktop/mobile ширины. `py_compile` и `git diff --check` прошли.
+
+Windows-сборка и установка прошли. SHA-256 build/installed совпадает (`2C795238B449791C2535CDFD2D28EAC726E30E8F016A1877C15DB53D7C448B27`); installed smoke-check — код 0. Предыдущая версия сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-115420-d81f3187`; ярлыки находятся в `var/desktop-shortcuts`. Приложение закрыто после проверки; бот и ASF не запускались.
+
 ## Локальные группы и роли Steam-профилей — 2026-12-08
 
 Проверять изменение командами:

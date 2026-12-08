@@ -16,6 +16,7 @@ from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from services.asf_dashboard_profiles import get_asf_ipc_scope
+from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
 from local_system_status import (
     компонент_состояния_heartbeat,
     компоненты_локальной_инфраструктуры,
@@ -277,6 +278,7 @@ def создать_локальный_сервер(
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
         поставщик_сводки_фарма_asf=read_asf_farming_status,
+        поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),
