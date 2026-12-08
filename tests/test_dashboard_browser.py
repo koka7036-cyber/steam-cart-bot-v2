@@ -309,6 +309,33 @@ def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
         thread.join(timeout=2)
 
 
+def test_funpay_summary_opens_the_filtered_unified_order_list():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="FunPay", exact=True).click()
+            expect(page.locator("#сводка-funpay")).to_have_text("1")
+            page.get_by_role("button", name="Показать заказы FunPay", exact=True).click(timeout=1000)
+
+            expect(page.locator("[data-page='раздел-заказы']")).to_be_visible()
+            expect(page.locator("#фильтр-площадки-заказов")).to_have_value("FunPay")
+            rows = page.locator("#строки-заказов tr")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("DEMO-FP-1001")
+            expect(rows.first).to_contain_text("FunPay")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

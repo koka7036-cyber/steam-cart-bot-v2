@@ -120,10 +120,21 @@ def создать_демо_сервер(*, порт: int = 0):
             ]}
         raise ValueError("В демо доступен только синтетический диалог")
 
+    def получить_заказы_демо(limit: int, platform: str | None, state: str | None):
+        def platform_id(value: str) -> str:
+            return value.strip().removesuffix(" (демо)").casefold()
+
+        filtered = tuple(
+            order for order in orders
+            if (platform is None or platform_id(order.площадка) == platform_id(platform))
+            and (state is None or order.состояние == state)
+        )
+        return filtered[:limit]
+
     return создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
-        поставщик_заказов=lambda limit, _platform, _state: orders[:limit],
+        поставщик_заказов=получить_заказы_демо,
         поставщик_сводки_заказов=lambda: {
             "в_работе": sum(order.состояние in {
                 СостояниеЗаказа.ОПЛАЧЕН.value,

@@ -1,3 +1,13 @@
+## Переход FunPay к общему журналу заказов — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py::test_funpay_summary_opens_the_filtered_unified_order_list
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Новая кнопка на странице FunPay открывает общий список заказов с фильтром площадки. Demo-провайдер теперь учитывает фильтры, включая метку «(демо)». Проверки `test_dashboard_demo.py` и Dashboard browser — **66 passed за 68,07 с**; `git diff --check` чистый. Скриншоты состояния FunPay и отфильтрованного списка визуально проверены и сохранены в `artifacts/dashboard-preview/funpay-overview-demo.png` и `artifacts/dashboard-preview/funpay-order-view-demo.png` (локальные артефакты). Сетевые интеграции и торговые операции не запускались.
+
 ## Переход между разделами после прокрутки — 2026-12-09
 
 ```powershell

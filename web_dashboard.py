@@ -933,6 +933,8 @@ _HTML = """<!doctype html>
     .сводка-funpay-метрика dt, .сводка-playerok-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
     .сводка-funpay-метрика dd, .сводка-playerok-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
     .сводка-funpay-подробности, .сводка-playerok-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
+    .сводка-funpay-действия { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--граница); }
+    .сводка-funpay-действия p { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
       .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
@@ -1176,6 +1178,10 @@ _HTML = """<!doctype html>
         <div class="сводка-funpay-метрика"><dt>Записи журнала заказов</dt><dd id="сводка-funpay">не подтверждено</dd></div>
       </dl>
       <p id="подробности-funpay" class="сводка-funpay-подробности"></p>
+      <div class="сводка-funpay-действия">
+        <p>Подробные записи находятся в общем журнале заказов; источник остаётся локальным.</p>
+        <button id="показать-заказы-funpay" type="button">Показать заказы FunPay</button>
+      </div>
     </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
@@ -2763,6 +2769,12 @@ ordersButton.addEventListener('click', async () => {
     orderPageLabel.textContent = 'Страница 1 из 1';
     ordersStatus.textContent = 'Не удалось получить список заказов.';
   }
+});
+
+document.querySelector('#показать-заказы-funpay').addEventListener('click', () => {
+  document.querySelector('#фильтр-площадки-заказов').value = 'FunPay';
+  activateDashboardPage('раздел-заказы', true);
+  ordersButton.click();
 });
 
 orderSearch.addEventListener('input', () => {
