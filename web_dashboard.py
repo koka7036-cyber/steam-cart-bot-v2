@@ -977,6 +977,15 @@ _HTML = """<!doctype html>
       .поиск-подсказка-клавиш { padding-inline:18px; }
       .кнопка-поиска kbd { display:none; }
     }
+    .аналитика-источники { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:16px; }
+    .карточка-источника-аналитики { display:flex; flex-direction:column; align-items:flex-start; gap:9px; min-width:0; margin:0; }
+    .карточка-источника-аналитики h3 { margin:0; font-size:1rem; }
+    .карточка-источника-аналитики p { margin:0; color:var(--текст-вторичный); font-size:.86rem; line-height:1.5; }
+    .карточка-источника-аналитики .кнопка-перехода { display:inline-flex; align-items:center; min-height:36px; margin-top:auto; padding:7px 11px; border:1px solid var(--граница); border-radius:9px; color:var(--текст-основной); font-size:.82rem; font-weight:650; text-decoration:none; }
+    .карточка-источника-аналитики .кнопка-перехода:hover { border-color:color-mix(in srgb,var(--акцент) 60%,var(--граница)); background:color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)); }
+    .карточка-источника-аналитики .кнопка-перехода:focus-visible { outline:3px solid var(--акцент); outline-offset:2px; }
+    .аналитика-пояснение { margin:14px 0 0; color:var(--текст-вторичный); font-size:.82rem; }
+    @media (max-width:760px) { .аналитика-источники { grid-template-columns:minmax(0,1fr); } }
   </style>
 </head>
 <body>
@@ -1470,8 +1479,36 @@ _HTML = """<!doctype html>
     </div>
     </section>
     <section class="страница" data-page="раздел-аналитика" hidden>
-    <h2 id="раздел-аналитика">Аналитика</h2>
-      <div class="card"><p>Сводные показатели доступны в разделе «Финансы» после загрузки отчёта.</p></div>
+    <h2 id="раздел-аналитика">Аналитика магазина</h2>
+      <p>Переходы к проверенным источникам финансовых, заказных, складских и рыночных данных.</p>
+      <div class="аналитика-источники" aria-label="Разделы аналитики">
+        <article class="card карточка-источника-аналитики">
+          <h3>Финансы и прибыль</h3>
+          <p>Подтверждённая выручка, себестоимость и прибыль с разбивкой по товарам, площадкам и поставщикам.</p>
+          <a class="кнопка-перехода" href="#раздел-финансы" data-dashboard-page="раздел-финансы">Открыть финансовый отчёт</a>
+        </article>
+        <article class="card карточка-источника-аналитики">
+          <h3>Заказы</h3>
+          <p>Список заказов, фильтры по состоянию и доступная история операций.</p>
+          <a class="кнопка-перехода" href="#раздел-заказы" data-dashboard-page="раздел-заказы">Открыть список заказов</a>
+        </article>
+        <article class="card карточка-источника-аналитики">
+          <h3>Склад</h3>
+          <p>Доступные, зарезервированные и использованные товары, а также история складских операций.</p>
+          <a class="кнопка-перехода" href="#раздел-склад" data-dashboard-page="раздел-склад">Открыть склад</a>
+        </article>
+        <article class="card карточка-источника-аналитики">
+          <h3>Рыночные снимки</h3>
+          <p>Только сохранённые снимки конкурентов. Сетевой поиск и изменение цен не запускаются.</p>
+          <a class="кнопка-перехода" href="#раздел-рынок" data-dashboard-page="раздел-рынок">Открыть снимки рынка</a>
+        </article>
+        <article class="card карточка-источника-аналитики">
+          <h3>Поставщики</h3>
+          <p>Сравнение подтверждённой цены и наличия в пробном режиме; закупки и импорт выключены.</p>
+          <a class="кнопка-перехода" href="#раздел-поставщики" data-dashboard-page="раздел-поставщики">Открыть сравнение поставщиков</a>
+        </article>
+      </div>
+      <p class="аналитика-пояснение">Новые расчёты здесь не выполняются: периоды, валюты и источники остаются на специализированных страницах.</p>
     </section>
     <section class="страница" data-page="раздел-финансы" hidden>
     <h2 id="раздел-финансы">Финансы</h2>
@@ -1786,6 +1823,15 @@ navigation.addEventListener('click', (event) => {
     ? 'главная'
     : document.getElementById(decodeURIComponent(link.hash.slice(1)))?.closest('.страница')?.dataset.page;
   activateDashboardPage(pageName || 'главная', true);
+});
+document.querySelectorAll('a[data-dashboard-page]').forEach((link) => {
+  link.addEventListener('click', (event) => {
+    const pageName = link.dataset.dashboardPage;
+    if (!dashboardPages.some((page) => page.dataset.page === pageName)) return;
+    event.preventDefault();
+    activateDashboardPage(pageName, true);
+    document.querySelector('#основное-содержимое').focus({preventScroll: true});
+  });
 });
 const normalizedNavigationText = (value) => String(value || '').trim().toLocaleLowerCase('ru-RU');
 const renderNavigationSearchResults = () => {
