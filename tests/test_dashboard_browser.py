@@ -907,7 +907,16 @@ def test_desktop_header_brand_and_mode_badges_do_not_overlap(tmp_path):
                 assert mode_box is not None
                 assert header_box is not None
                 assert controls_box is not None
-                assert version_box["x"] + version_box["width"] <= mode_box["x"]
+                version_right = version_box["x"] + version_box["width"]
+                mode_right = mode_box["x"] + mode_box["width"]
+                version_bottom = version_box["y"] + version_box["height"]
+                mode_bottom = mode_box["y"] + mode_box["height"]
+                assert (
+                    version_right <= mode_box["x"]
+                    or mode_right <= version_box["x"]
+                    or version_bottom <= mode_box["y"]
+                    or mode_bottom <= version_box["y"]
+                )
                 assert controls_box["x"] + controls_box["width"] <= header_box["x"] + header_box["width"]
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 if width == 1440:
@@ -1507,6 +1516,46 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             assert len(inventory_requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_disabled_actions_use_muted_visual_state():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            disabled_style = page.locator("#проверить-статус-asf").evaluate("""button => {
+              const root = getComputedStyle(document.documentElement);
+              const probe = document.createElement('span');
+              document.body.appendChild(probe);
+              probe.style.backgroundColor = root.getPropertyValue('--фон-поля').trim();
+              const field = getComputedStyle(probe).backgroundColor;
+              probe.style.color = root.getPropertyValue('--текст-вторичный').trim();
+              const secondary = getComputedStyle(probe).color;
+              probe.remove();
+              return {
+                background: getComputedStyle(button).backgroundColor,
+                color: getComputedStyle(button).color,
+                opacity: getComputedStyle(button).opacity,
+                disabled: button.disabled,
+                field,
+                secondary,
+              };
+            }""")
+            assert disabled_style["disabled"] is True
+            assert disabled_style["background"] == disabled_style["field"]
+            assert disabled_style["color"] == disabled_style["secondary"]
+            assert disabled_style["opacity"] == "1"
             browser.close()
     finally:
         server.shutdown()
@@ -2287,6 +2336,27 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                     full_page=True,
                 )
 
+            page.set_viewport_size({"width": 1628, "height": 887})
+            compact_layout = page.evaluate("""() => {
+              const header = document.querySelector('.верхняя-панель');
+              const controls = document.querySelector('.кнопки-панели').getBoundingClientRect();
+              const metrics = document.querySelector('.обзор-метрики');
+              return {
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+                headerRows: getComputedStyle(header).gridTemplateColumns.split(' ').length,
+                controlsInsideHeader: controls.right <= header.getBoundingClientRect().right,
+                metricTracks: getComputedStyle(metrics).gridTemplateColumns.split(' ').length,
+              };
+            }""")
+            assert compact_layout["overflow"] is False
+            assert compact_layout["headerRows"] == 1, compact_layout
+            assert compact_layout["controlsInsideHeader"] is True, compact_layout
+            assert compact_layout["metricTracks"] == 4, compact_layout
+            page.screenshot(
+                path=str(screenshot_dir / "overview-redesign-compact-window-1628.png"),
+                full_page=True,
+            )
+
             page.set_viewport_size({"width": 1024, "height": 900})
             tablet_metrics = page.evaluate("""() => {
               const grid = document.querySelector('.обзор-метрики');
@@ -2843,7 +2913,7 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
             )
             assert set(routes) <= set(target_ids)
 
-            for width, height in ((1920, 1080), (2560, 1440)):
+            for width, height in ((1648, 907), (1920, 1080), (2560, 1440)):
                 page.set_viewport_size({"width": width, "height": height})
                 for href in routes:
                     link = page.locator(f'nav[aria-label="Основная навигация"] a[href="{href}"]')
