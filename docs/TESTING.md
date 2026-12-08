@@ -1,3 +1,15 @@
+## Inbox Playerok — 2026-12-08
+
+```powershell
+py -3.12 -m pip install pytest==9.2.0 -r requirements-playerok.txt
+py -3.12 -m pytest -q tests/test_playerok_sdk_chat_contract.py tests/test_playerok_chat_reader.py tests/test_web_dashboard_playerok_inbox.py
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_web_dashboard_status.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Fake transport on the exact `PyPlayerokAPI==1.1.5` wheel: **1 passed**. It records the read-only `viewer` GraphQL query (POST), profile/list/chat reads (GET), expected chat ID filters, and absence of the `markChatAsRead`/`createChatMessage` operations. Reader/HTTP/local Dashboard checks: **124 passed**; Chromium Dashboard: **124 passed**. Opening the page issues no inbox API request; a demo chat is loaded only after explicit button presses. Desktop/mobile screenshots are in `artifacts/dashboard-preview/playerok-inbox/`. The repository regression at this stage: **3001 passed, 13 skipped**; the exact SDK contract is also run separately in the `playerok-sdk-smoke` Actions job. No live Playerok request was sent. The remote side effects of read queries have not been independently verified.
+
 ## Клавиатурный быстрый поиск Dashboard — 2026-12-08
 
 ```powershell

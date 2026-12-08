@@ -627,7 +627,7 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
         thread.join(timeout=2)
 
 
-def test_buyer_message_draft_page_shows_only_local_draft_and_operator_handoff(tmp_path):
+def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -643,6 +643,23 @@ def test_buyer_message_draft_page_shows_only_local_draft_and_operator_handoff(tm
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+
+            assert not any("/api/playerok/inbox/" in url for _method, url in request_log)
+            page.get_by_role("button", name="Обновить список", exact=True).click()
+            expect(page.locator("#статус-чатов-playerok")).to_have_text("Показано чатов: 1.")
+            page.get_by_role("button", name="Открыть чат ДЕМО: Покупатель").click()
+            expect(page.locator("#сообщения-чата-playerok")).to_contain_text(
+                "Это синтетический пример; ответ не отправлялся."
+            )
+            expect(page.locator(".playerok-message-date").first).to_have_css("display", "block")
+            page.screenshot(path=str(screenshot_dir / "dashboard-playerok-inbox-demo.png"), full_page=True)
+            assert [
+                (method, urlsplit(url).path)
+                for method, url in request_log if "/api/playerok/inbox/" in url
+            ] == [
+                ("GET", "/api/playerok/inbox/chats"),
+                ("GET", "/api/playerok/inbox/messages"),
+            ]
 
             product = page.get_by_label("Товар для черновика ответа")
             expect(product).to_have_value("DEMO-CARD-001")
@@ -666,12 +683,12 @@ def test_buyer_message_draft_page_shows_only_local_draft_and_operator_handoff(tm
                 "Наличие на площадке не подтверждено"
             )
             expect(page.locator("#faq-preview-status")).to_contain_text("оператору")
-            assert not any("message" in url or "reply" in url for _, url in request_log)
+            assert all(method == "GET" for method, url in request_log if "/api/playerok/inbox/" in url)
             assert all(method != "GET" for method, url in request_log if "faq-preview" in url)
             assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 2
             expect(page.locator("[data-page='раздел-сообщения']")).to_be_visible()
             expect(page.locator("[data-page='раздел-сообщения']")).to_contain_text(
-                "Входящие сообщения FunPay и Playerok не загружаются"
+                "Для FunPay входящие сообщения не загружаются"
             )
             page.get_by_role("link", name="Каталог", exact=True).click()
             expect(page.locator("[data-page='раздел-каталог']")).to_be_visible()
