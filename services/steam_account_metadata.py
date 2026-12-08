@@ -156,4 +156,4 @@ class SteamAccountMetadataStore:
                     except OSError:
                         pass
                 raise SteamAccountMetadataStorageError("Не удалось сохранить локальные группы Steam.") from error
-            return {"группа": cleaned_group, "роль": cleaned_role}\n
+            return {"группа": cleaned_group, "роль": cleaned_role}
