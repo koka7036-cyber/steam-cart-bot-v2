@@ -699,7 +699,8 @@ _HTML = """<!doctype html>
     .playerok-inbox-pane { min-width:0; border:1px solid var(--граница); border-radius:12px; padding:12px; }
     .playerok-inbox-pane h4 { margin:0 0 10px; }
     .playerok-inbox-list,.playerok-inbox-messages { display:grid; gap:8px; max-height:420px; overflow:auto; }
-    .playerok-chat-button { display:grid; gap:4px; width:100%; text-align:left; white-space:normal; }
+    .playerok-chat-button { display:grid; gap:4px; width:100%; text-align:left; white-space:normal; background:var(--фон-поля); color:var(--текст-основной); border-color:var(--граница); }
+    .playerok-chat-button[aria-pressed="true"] { border-color:var(--акцент); background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); }
     .playerok-chat-preview,.playerok-message-date { color:var(--текст-вторичный); font-size:.82rem; }
     .playerok-message-date { display:block; margin-top:3px; }
     .playerok-message { overflow-wrap:anywhere; border-bottom:1px solid var(--граница); padding:8px 0; }
@@ -2940,6 +2941,7 @@ playerokInboxButton.addEventListener('click', async () => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'playerok-chat-button';
+      button.setAttribute('aria-pressed', 'false');
       button.setAttribute('aria-label', `Открыть чат ${chat.заголовок}`);
       const heading = document.createElement('strong');
       heading.textContent = chat.заголовок;
@@ -2950,7 +2952,12 @@ playerokInboxButton.addEventListener('click', async () => {
       date.className = 'playerok-chat-preview';
       date.textContent = chat.дата;
       button.append(heading, preview, date);
-      button.addEventListener('click', () => loadPlayerokMessages(chat.чат_id));
+      button.addEventListener('click', () => {
+        for (const otherButton of playerokInboxList.querySelectorAll('.playerok-chat-button')) {
+          otherButton.setAttribute('aria-pressed', String(otherButton === button));
+        }
+        loadPlayerokMessages(chat.чат_id);
+      });
       playerokInboxList.append(button);
     }
     playerokInboxStatus.textContent = `Показано чатов: ${data.чаты.length}.`;

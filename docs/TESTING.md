@@ -1,3 +1,15 @@
+## Выбор чата Playerok в Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/playerok-inbox'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Целевой Chromium-сценарий — **1 passed**; браузерный набор — **51 passed за 55,53 с**. Тест проверяет начальное `aria-pressed="false"`, выбор клавишей Enter, изменённый фон выбранной карточки и неизменный цвет подписи предпросмотра; снимки desktop/mobile сохраняются в `artifacts/dashboard-preview/playerok-inbox/`. Windows demo пересобрана и установлена; build/installed SHA-256 совпадает (`E3B8BF6CDE9314EFAA0A3873728B5B9555A87F351191E6D9CDD561DBA26FC220`), installed `--smoke-check` вернул код 0.
+
 ## Inbox Playerok — 2026-12-08
 
 ```powershell
