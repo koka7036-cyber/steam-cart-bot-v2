@@ -1523,6 +1523,46 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
         thread.join(timeout=2)
 
 
+def test_disabled_actions_use_muted_visual_state():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            disabled_style = page.locator("#проверить-статус-asf").evaluate("""button => {
+              const root = getComputedStyle(document.documentElement);
+              const probe = document.createElement('span');
+              document.body.appendChild(probe);
+              probe.style.backgroundColor = root.getPropertyValue('--фон-поля').trim();
+              const field = getComputedStyle(probe).backgroundColor;
+              probe.style.color = root.getPropertyValue('--текст-вторичный').trim();
+              const secondary = getComputedStyle(probe).color;
+              probe.remove();
+              return {
+                background: getComputedStyle(button).backgroundColor,
+                color: getComputedStyle(button).color,
+                opacity: getComputedStyle(button).opacity,
+                disabled: button.disabled,
+                field,
+                secondary,
+              };
+            }""")
+            assert disabled_style["disabled"] is True
+            assert disabled_style["background"] == disabled_style["field"]
+            assert disabled_style["color"] == disabled_style["secondary"]
+            assert disabled_style["opacity"] == "1"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

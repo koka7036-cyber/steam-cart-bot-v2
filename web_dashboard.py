@@ -304,7 +304,13 @@ _HTML = """<!doctype html>
       transition: filter .16s ease, transform .16s ease;
     }
     button:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
-    button:disabled { opacity: .48; cursor: not-allowed; }
+    button:disabled {
+      background: var(--фон-поля);
+      color: var(--текст-вторичный);
+      border-color: var(--граница);
+      opacity: 1;
+      cursor: not-allowed;
+    }
     ul { list-style: none; padding: 0; margin: 16px 0 0; }
     li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; padding: 13px 0; border-bottom: 1px solid var(--граница); }
     li small { flex-basis: 100%; color: var(--текст-вторичный); }
