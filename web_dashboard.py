@@ -3250,7 +3250,7 @@ form.addEventListener('submit', async (event) => {
     lastOverviewToken = token;
     lastOverviewSnapshot = data;
     await loadHomeOverview(token, data);
-    message.textContent = 'Состояние получено.';
+    message.textContent = 'Обзор панели загружен.';
     snapshotStatus.textContent = 'Снимок получен';
     snapshotStatus.dataset.state = 'ok';
     accessDetails.open = false;

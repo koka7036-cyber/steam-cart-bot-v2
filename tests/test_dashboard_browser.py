@@ -959,6 +959,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             ))
             page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#сообщение")).to_have_text("Обзор панели загружен.")
             assert requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
@@ -982,6 +983,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             expect(page.locator("#состояние-фарма-asf")).to_contain_text(
                 "Фарм активен · игр сейчас: 1 · в очереди: 2"
             )
+            expect(page.locator("#статус-asf")).to_contain_text("Статус ASF ещё не запрашивался.")
             expect(page.locator("#строки-профилей-steam tr:nth-child(2) td[data-label='Фарм и уровень']"))\
                 .to_have_text("Фарм активен · игр сейчас: 1 · в очереди: 2 · уровень не получен")
             assert requests == [{"профиль": "demo-secondary"}]
