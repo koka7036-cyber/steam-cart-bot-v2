@@ -48,6 +48,23 @@ def test_registry_revalidates_on_read_and_forgets_revoked_session():
     assert registry.get(ACCOUNT_A) is None
 
 
+def test_registry_reports_registered_session_without_revalidating_cookie():
+    calls = 0
+
+    def validate(_steam_id, _cookie):
+        nonlocal calls
+        calls += 1
+        return calls == 1
+
+    registry = SteamSessionRegistry(validate)
+    registry.register(ACCOUNT_A, COOKIE_A)
+
+    assert registry.содержит_зарегистрированную_сессию(ACCOUNT_A) is True
+    assert registry.содержит_зарегистрированную_сессию(ACCOUNT_A) is True
+    assert registry.содержит_зарегистрированную_сессию(ACCOUNT_B) is False
+    assert calls == 1
+
+
 def test_registry_stores_multiple_profiles_and_hides_cookies_from_repr():
     registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
     session_a = registry.register(ACCOUNT_A, COOKIE_A)
