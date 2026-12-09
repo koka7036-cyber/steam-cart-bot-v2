@@ -4,6 +4,8 @@
 
 Проверки `tests/test_dashboard_demo.py tests/test_dashboard_local.py tests/test_dashboard_browser.py tests/test_asf_log_diagnostics.py` — **106 passed за 85,09 с**. Отдельная целевая проверка — **18 passed за 4,37 с**; `py_compile` и `git diff --check` прошли. Независимый обзор выявил и помог устранить пропуск родительских ссылок, гонку подмены файла, сетевой UNC путь и неоднозначность `FileNotFoundException`. На Windows сравнение `ctime` между путём и дескриптором давало ложный отказ; сравнение ограничено стабильностью открытого дескриптора. На момент диагностики файл ASF был изменён 2026-12-04; этот старый журнал не показывает, запущена ли ASF сейчас. Возможные упоминания модулей не доказывают причину ошибки.
 
+Код зафиксирован коммитом `36a1ab4` в ветке `codex/asf-log-diagnostics-20261209`; открыт Draft PR [#535](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/535). GitHub Actions для Python 3.11/3.12, браузерной панели, Windows-сборки/smoke-check, Playerok SDK fake smoke, аудита зависимостей и CodeQL завершились успешно. PR не объединён; текущая несовместимость ASF-плагинов из Issue #62 остаётся открытой.
+
 Откат: убрать поставщик в `dashboard_local.py` и `dashboard_demo.py`, endpoint и кнопку из `web_dashboard.py`, затем удалить `services/asf_log_diagnostics.py` и связанные тесты. Продолжить диагностику текущей ASF только после появления свежего журнала; не менять установку, плагины, сессии и настройки ASF.
 
 ## 2026-12-09 — обзор источников аналитики Dashboard
