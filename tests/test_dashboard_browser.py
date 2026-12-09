@@ -1168,7 +1168,8 @@ def test_global_navigation_search_supports_arrow_and_enter_keys():
             search = dialog.get_by_role("searchbox", name="Найти раздел")
             search.fill("steam")
             results = dialog.locator("[data-search-result]")
-            expect(results).to_have_count(3)
+            expect(results).to_have_count(4)
+            expect(results.filter(has_text="Плагины ASF")).to_have_count(1)
             first_result = results.nth(0)
             second_result = results.nth(1)
 
@@ -1543,6 +1544,110 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
             ]
             assert len(log_requests) == 1
             assert log_requests[0][0] == "GET"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugins_page_queries_only_on_click_and_renders_plugin_names_as_text():
+    from system_status import собрать_снимок
+
+    token = "asf-plugins-browser-test-token-00000001"
+    requested_plugins = []
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_аккаунтов_steam=lambda: {
+            "accounts": {"primary": {
+                "display_name": "Основной",
+                "steam_id": "76561198000000001",
+                "asf_bot": "PrimaryBot",
+                "asf_ipc_scope": "shared",
+            }},
+        },
+        поставщик_плагинов_asf=lambda profile: (
+            requested_plugins.append(profile)
+            or [{"название": "<img src=x onerror=alert(1)>", "версия": "1.2.3"}]
+        ),
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
+
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            assert requested_plugins == []
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("primary")
+            assert requested_plugins == []
+
+            page.get_by_role("button", name="Загрузить список плагинов").click()
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(1)
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Показано плагинов: 1")
+            assert page.locator("#строки-плагинов-asf img").count() == 0
+            assert "<img src=x onerror=alert(1)>" in page.locator("#строки-плагинов-asf").inner_text()
+            plugin_requests = [
+                (method, url) for method, url in requests
+                if "/api/steam/asf-plugins" in url
+            ]
+            assert len(plugin_requests) == 1
+            assert plugin_requests[0][0] == "GET"
+            assert "profile=primary" in plugin_requests[0][1]
+            assert requested_plugins == ["primary"]
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_asf_plugins_page_shows_synthetic_list_after_explicit_click():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
+
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
+            assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
+            page.get_by_role("button", name="Загрузить список плагинов").click()
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(2)
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text(
+                "Демо · синтетический список"
+            )
+            expect(page.locator("#строки-плагинов-asf")).to_contain_text("ДЕМО: ASFEnhance")
+            plugin_requests = [
+                (method, url) for method, url in requests
+                if "/api/steam/asf-plugins" in url
+            ]
+            assert len(plugin_requests) == 1
+            assert plugin_requests[0][0] == "GET"
             browser.close()
     finally:
         server.shutdown()
