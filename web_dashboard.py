@@ -8,6 +8,7 @@ import json
 import os
 import re
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +26,7 @@ from services.sqlite_trading_read_model import (
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
+from services.asf_read_only_client import safe_asf_plugin_field
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -724,6 +726,9 @@ _HTML = """<!doctype html>
     .профили-действия select { display:block; width:100%; margin-top:6px; }
     .профили-кнопки { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
     .профили-кнопки button { min-width:0; margin:0; white-space:normal; }
+    .плагины-asf-кнопки { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
+    .плагины-asf-кнопки button { min-width:190px; margin:0; }
+    .плагины-asf-примечание { margin:14px 0 0; color:var(--текст-вторичный); font-size:.82rem; }
     .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
     .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
     .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
@@ -774,6 +779,8 @@ _HTML = """<!doctype html>
       .инвентарь-загрузка-профилей button { width:100%; }
       .профили-метрики { grid-template-columns:1fr; }
       .профили-фильтры,.профили-метки,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
+      .плагины-asf-кнопки { display:grid; grid-template-columns:1fr; }
+      .плагины-asf-кнопки button { width:100%; min-width:0; }
       .профили-заголовок .кнопка-загрузки { width:100%; }
       .профили-метки button { width:100%; white-space:normal; }
       .профили-таблица { overflow:visible; border:0; border-radius:0; }
@@ -1041,6 +1048,7 @@ _HTML = """<!doctype html>
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
       <a href="#раздел-steam-инвентарь" aria-label="Инвентарь Steam" title="Инвентарь Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 5v4h8V5M8 13h3M8 16h8"/></svg><span class="название-ссылки">Инвентарь Steam</span></a>
+      <a href="#раздел-steam-плагины-asf" aria-label="Плагины ASF" title="Плагины ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 10h4v4h-4z"/></svg><span class="название-ссылки">Плагины ASF</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="автоматизация" data-group-label="Автоматизация" aria-label="Автоматизация">
@@ -1330,6 +1338,24 @@ _HTML = """<!doctype html>
             <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
           </div>
         </section>
+      </div>
+    </section>
+    <section class="страница" data-page="раздел-steam-плагины-asf" hidden>
+      <h2 id="раздел-steam-плагины-asf">Плагины ASF</h2>
+      <p class="подсказка-режима">Показывается список, который уже загружен выбранным экземпляром ASF. Просмотр не устанавливает, не обновляет и не запускает плагины.</p>
+      <div class="card">
+        <div class="профили-действия">
+          <label for="выбор-профиля-плагинов-asf">Профиль Steam / ASF<select id="выбор-профиля-плагинов-asf" disabled><option value="">Сначала загрузите профили</option></select></label>
+          <div class="плагины-asf-кнопки">
+            <button id="загрузить-профили-asf" type="button">Загрузить профили ASF</button>
+            <button id="загрузить-плагины-asf" type="button" disabled>Загрузить список плагинов</button>
+          </div>
+        </div>
+        <p id="статус-плагинов-asf" role="status" aria-live="polite">Список ASF-плагинов ещё не запрашивался.</p>
+        <div class="таблица-прокрутка">
+          <table><thead><tr><th>Название</th><th>Версия</th></tr></thead><tbody id="строки-плагинов-asf"></tbody></table>
+        </div>
+        <p class="плагины-asf-примечание">ASF проверяется только после нажатия кнопки. В панели отображаются только название и версия; пути, настройки и данные IPC не передаются.</p>
       </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
@@ -2100,6 +2126,13 @@ const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
 const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
 const steamInventoryLoadProfilesButton = document.querySelector('#загрузить-профили-инвентаря-steam');
+const asfPluginsLoadProfilesButton = document.querySelector('#загрузить-профили-asf');
+const asfPluginsProfile = document.querySelector('#выбор-профиля-плагинов-asf');
+const asfPluginsButton = document.querySelector('#загрузить-плагины-asf');
+const asfPluginsStatus = document.querySelector('#статус-плагинов-asf');
+const asfPluginsBody = document.querySelector('#строки-плагинов-asf');
+let steamAccountsLoadGeneration = 0;
+let asfPluginsRequestGeneration = 0;
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamInventoryProfilesStatus = document.querySelector('#статус-загрузки-профилей-инвентаря');
 const setSteamAccountsStatus = (message) => {
@@ -4013,9 +4046,16 @@ function renderSteamAccountFilters() {
 steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
 steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
 const loadSteamAccounts = async () => {
+  const requestGeneration = ++steamAccountsLoadGeneration;
+  asfPluginsRequestGeneration += 1;
   const token = tokenInput.value.trim();
   setSteamAccountsStatus('Загружаю локальные профили…');
   steamAccountsBody.replaceChildren();
+  asfPluginsProfile.replaceChildren();
+  asfPluginsProfile.disabled = true;
+  asfPluginsButton.disabled = true;
+  asfPluginsBody.replaceChildren();
+  asfPluginsStatus.textContent = 'Загружаю локальные профили для ASF…';
   steamAccountStatusCells.clear();
   steamAccountFarmingCells.clear();
   steamInventoryProfile.replaceChildren();
@@ -4041,24 +4081,33 @@ const loadSteamAccounts = async () => {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (requestGeneration !== steamAccountsLoadGeneration) return;
     if (!response.ok) {
-      setSteamAccountsStatus(response.status === 401
+      const errorMessage = response.status === 401
         ? 'Токен не принят. Повторно запросите состояние.'
-        : 'Список профилей временно недоступен.');
+        : 'Список профилей временно недоступен.';
+      setSteamAccountsStatus(errorMessage);
+      asfPluginsStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние и загрузите профили ASF.'
+        : 'Не удалось загрузить профили ASF. Повторите запрос.';
       return;
     }
     const data = await response.json();
+    if (requestGeneration !== steamAccountsLoadGeneration) return;
     if (data.связь !== 'не проверена'
       || !['demo', 'local_read_only'].includes(data.режим)) {
       setSteamAccountsStatus('Ответ профилей не прошёл проверку формата.');
+      asfPluginsStatus.textContent = 'Список профилей ASF не прошёл проверку формата.';
       return;
     }
     steamAccountMetadataEditable = data.режим === 'local_read_only';
     const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
     if (accounts.length === 0) {
-      setSteamAccountsStatus(data.состояние === 'файл не найден'
+      const emptyMessage = data.состояние === 'файл не найден'
         ? 'Файл steam_accounts.json не найден.'
-        : 'Настроенных профилей нет.');
+        : 'Настроенных профилей нет.';
+      setSteamAccountsStatus(emptyMessage);
+      asfPluginsStatus.textContent = emptyMessage;
       return;
     }
     for (const account of accounts) {
@@ -4141,6 +4190,10 @@ const loadSteamAccounts = async () => {
       option.value = account.имя;
       option.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
       steamInventoryProfile.append(option);
+      const asfPluginOption = document.createElement('option');
+      asfPluginOption.value = account.имя;
+      asfPluginOption.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
+      asfPluginsProfile.append(asfPluginOption);
       const metadataOption = document.createElement('option');
       metadataOption.value = account.имя;
       metadataOption.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
@@ -4151,6 +4204,11 @@ const loadSteamAccounts = async () => {
       : 'Профили не прошли проверку формата.');
     steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
+    asfPluginsProfile.disabled = steamAccountsBody.children.length === 0;
+    asfPluginsButton.disabled = steamAccountsBody.children.length === 0 || !asfPluginsProfile.value;
+    asfPluginsStatus.textContent = steamAccountsBody.children.length
+      ? 'Профили загружены. Выберите профиль и запросите список ASF-плагинов.'
+      : 'Профили не прошли проверку формата.';
     steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     steamIdentityCheckButton.disabled = steamAccountsBody.children.length === 0;
@@ -4174,11 +4232,82 @@ const loadSteamAccounts = async () => {
       steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
     }
   } catch {
+    if (requestGeneration !== steamAccountsLoadGeneration) return;
     setSteamAccountsStatus('Не удалось получить профили Steam.');
+    asfPluginsStatus.textContent = 'Не удалось загрузить профили ASF. Проверьте подключение панели и повторите запрос.';
   }
 };
 steamAccountsButton.addEventListener('click', loadSteamAccounts);
 steamInventoryLoadProfilesButton.addEventListener('click', loadSteamAccounts);
+asfPluginsLoadProfilesButton.addEventListener('click', loadSteamAccounts);
+asfPluginsProfile.addEventListener('change', () => {
+  asfPluginsRequestGeneration += 1;
+  asfPluginsBody.replaceChildren();
+  asfPluginsStatus.textContent = asfPluginsProfile.value
+    ? 'Профиль изменён. Запросите список плагинов заново.'
+    : 'Выберите профиль ASF.';
+  asfPluginsButton.disabled = asfPluginsProfile.disabled || !asfPluginsProfile.value;
+});
+asfPluginsButton.addEventListener('click', async () => {
+  const profile = asfPluginsProfile.value;
+  if (!profile) return;
+  const requestGeneration = ++asfPluginsRequestGeneration;
+  const requestIsCurrent = () => (
+    requestGeneration === asfPluginsRequestGeneration
+    && profile === asfPluginsProfile.value
+  );
+  asfPluginsButton.disabled = true;
+  asfPluginsStatus.textContent = 'Запрашиваю список плагинов ASF…';
+  asfPluginsBody.replaceChildren();
+  try {
+    const query = new URLSearchParams({profile}).toString();
+    const response = await fetch(`/api/steam/asf-plugins?${query}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
+      cache: 'no-store'
+    });
+    if (!requestIsCurrent()) return;
+    if (!response.ok) {
+      asfPluginsStatus.textContent = response.status === 503
+        ? 'ASF недоступна или список плагинов не удалось прочитать.'
+        : 'Не удалось получить список плагинов ASF.';
+      return;
+    }
+    const data = await response.json();
+    if (!requestIsCurrent()) return;
+    if (!data || !['demo', 'local_read_only'].includes(data.режим)
+      || data.только_чтение !== true || !Array.isArray(data.плагины)
+      || data.плагины.length > 256 || data.плагины.some((plugin) => (
+        !plugin || typeof plugin.название !== 'string' || !plugin.название.trim()
+        || plugin.название.length > 128 || typeof plugin.версия !== 'string'
+        || !plugin.версия.trim() || plugin.версия.length > 64
+      ))) {
+      asfPluginsStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
+      return;
+    }
+    for (const plugin of data.плагины) {
+      const row = document.createElement('tr');
+      const nameCell = document.createElement('td');
+      const versionCell = document.createElement('td');
+      nameCell.textContent = plugin.название;
+      versionCell.textContent = plugin.версия;
+      row.append(nameCell, versionCell);
+      asfPluginsBody.append(row);
+    }
+    if (data.плагины.length === 0) {
+      asfPluginsStatus.textContent = data.режим === 'demo'
+        ? 'Демо: список синтетический; установленные плагины ASF не запрашиваются.'
+        : 'ASF не вернула загруженных плагинов.';
+    } else {
+      asfPluginsStatus.textContent = `${data.режим === 'demo' ? 'Демо · синтетический список. ' : ''}Показано плагинов: ${data.плагины.length}.`;
+    }
+  } catch {
+    if (requestIsCurrent()) {
+      asfPluginsStatus.textContent = 'Не удалось прочитать список плагинов ASF.';
+    }
+  } finally {
+    if (requestIsCurrent()) asfPluginsButton.disabled = !profile;
+  }
+});
 steamIdentityCheckButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -4520,6 +4649,24 @@ def _безопасная_сводка_журнала_asf(payload: object) -> di
     }
 
 
+def _снимок_плагинов_asf(payload: object, mode: str) -> dict[str, Any]:
+    if mode not in {"demo", "local_read_only"} or not isinstance(payload, (tuple, list)):
+        raise ValueError("Неверный список плагинов ASF")
+    if len(payload) > 256:
+        raise ValueError("Неверный список плагинов ASF")
+    plugins: list[dict[str, str]] = []
+    for item in payload:
+        if not isinstance(item, dict) or set(item) != {"название", "версия"}:
+            raise ValueError("Неверный список плагинов ASF")
+        name, version = item["название"], item["версия"]
+        safe_name = safe_asf_plugin_field(name)
+        safe_version = safe_asf_plugin_field(version, version=True)
+        if safe_name is None or safe_version is None:
+            raise ValueError("Неверный список плагинов ASF")
+        plugins.append({"название": safe_name, "версия": safe_version})
+    return {"режим": mode, "только_чтение": True, "плагины": plugins}
+
+
 def создать_сервер(
     поставщик_снимка: Callable[[], СнимокСостояния],
     токен: str,
@@ -4545,6 +4692,7 @@ def создать_сервер(
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
+    поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
@@ -4608,6 +4756,8 @@ def создать_сервер(
         raise ValueError("Источник проверки среды .NET должен быть вызываемым")
     if поставщик_сводки_журнала_asf is not None and not callable(поставщик_сводки_журнала_asf):
         raise ValueError("Источник сводки журнала ASF должен быть вызываемым")
+    if поставщик_плагинов_asf is not None and not callable(поставщик_плагинов_asf):
+        raise ValueError("Источник списка плагинов ASF должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -4678,6 +4828,44 @@ def создать_сервер(
                 return
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
+                return
+            if path == "/api/steam/asf-plugins":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(
+                        urlsplit(self.path).query,
+                        keep_blank_values=True,
+                        strict_parsing=True,
+                    )
+                    profiles = params.get("profile")
+                    if (
+                        set(params) != {"profile"}
+                        or not isinstance(profiles, list)
+                        or len(profiles) != 1
+                        or not profiles[0].strip()
+                        or len(profiles[0]) > 80
+                        or any(unicodedata.category(char).startswith("C") for char in profiles[0])
+                    ):
+                        raise ValueError("Invalid ASF profile query")
+                except (TypeError, ValueError):
+                    self._ответ(400, "Параметр профиля ASF задан некорректно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_плагинов_asf is None:
+                    self._ответ(503, "Список плагинов ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    payload = _снимок_плагинов_asf(
+                        поставщик_плагинов_asf(profiles[0]), режим_панели,
+                    )
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 64 * 1024:
+                        raise ValueError("ASF plugin response too large")
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно прочитать список плагинов ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path in {"/api/playerok/inbox/chats", "/api/playerok/inbox/messages"}:
                 if not self._авторизован():

@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import math
+import re
+import unicodedata
 from typing import Any, Type
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -14,10 +17,40 @@ from steam_inventory import SteamInventoryPaginationError
 
 _COMMAND_SUFFIX = "/Api/Command"
 _TIMEOUT_SECONDS = 15
+_MAX_ASF_PLUGINS_RESPONSE_BYTES = 64 * 1024
+_ASF_PLUGIN_NAME = re.compile(r"[\w .()+-]+\Z", re.UNICODE)
+_ASF_PLUGIN_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
+_ASF_PLUGIN_SECRET_WORD = re.compile(
+    r"(?i)(?:bearer|token|secret|password|credential|cookie|api[_ -]?key)"
+)
+_ASF_PLUGIN_TOKEN = re.compile(r"(?i)(?<![A-Za-z0-9])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9])")
 
 
 class _AsfIdentityReadError(ValueError):
     """Тип для ошибок IPC identity, не смешиваемый с ошибками JSON decoder."""
+
+
+class _AsfPluginReadError(ValueError):
+    """Безопасная ошибка чтения списка ASF-плагинов."""
+
+
+def safe_asf_plugin_field(value: Any, *, version: bool = False) -> str | None:
+    """Проверить видимое имя или версию ASF без передачи путей и секретов."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip()
+    if not normalized or any(unicodedata.category(char).startswith("C") for char in normalized):
+        return None
+    if _ASF_PLUGIN_SECRET_WORD.search(normalized) or _ASF_PLUGIN_TOKEN.search(normalized):
+        return None
+    if version:
+        return normalized if _ASF_PLUGIN_VERSION.fullmatch(normalized) else None
+    if (
+        len(normalized) > 128
+        or _ASF_PLUGIN_NAME.fullmatch(normalized) is None
+    ):
+        return None
+    return normalized
 
 
 def _safe_address(address: str) -> bool:
@@ -269,6 +302,78 @@ class AsfReadOnlyClient:
             "подключено": True,
             "совпадает": matches,
         }
+
+    def get_plugins(self) -> list[dict[str, str]]:
+        """Прочитать из ASF только разрешённые поля названия и версии плагинов."""
+        url = self._get_url(
+            "/Api/Plugins",
+            _AsfPluginReadError,
+            "Адрес ASF IPC для списка плагинов задан некорректно.",
+        )
+        response = None
+        try:
+            response = self._transport.get(
+                url,
+                headers=self._headers(),
+                timeout=self._timeout,
+                allow_redirects=False,
+                stream=True,
+            )
+            status_code = getattr(response, "status_code", None)
+            if type(status_code) is not int or not 200 <= status_code < 300:
+                raise _AsfPluginReadError("ASF IPC вернул неожиданный HTTP-статус.")
+            response.raise_for_status()
+            content_length = getattr(response, "headers", {}).get("Content-Length")
+            if content_length is not None:
+                if not isinstance(content_length, str) or not content_length.isascii() or not content_length.isdecimal():
+                    raise _AsfPluginReadError("ASF IPC вернул некорректный размер ответа.")
+                if len(content_length) > 5 or int(content_length) > _MAX_ASF_PLUGINS_RESPONSE_BYTES:
+                    raise _AsfPluginReadError("Ответ ASF со списком плагинов слишком большой.")
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=8192):
+                if not isinstance(chunk, bytes):
+                    raise _AsfPluginReadError("ASF IPC вернул некорректный ответ.")
+                if len(body) + len(chunk) > _MAX_ASF_PLUGINS_RESPONSE_BYTES:
+                    raise _AsfPluginReadError("Ответ ASF со списком плагинов слишком большой.")
+                body.extend(chunk)
+            payload = json.loads(bytes(body).decode("utf-8"))
+        except _AsfPluginReadError:
+            raise
+        except requests.RequestException as exc:
+            raise _AsfPluginReadError(
+                f"Не удалось прочитать список плагинов ASF: {type(exc).__name__}."
+            ) from None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise _AsfPluginReadError("ASF IPC вернул некорректный JSON.") from None
+        except Exception as exc:
+            raise _AsfPluginReadError(
+                f"Не удалось прочитать список плагинов ASF: {type(exc).__name__}."
+            ) from None
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception:
+                    pass
+        if (
+            not isinstance(payload, dict)
+            or type(payload.get("Success")) is not bool
+            or payload["Success"] is not True
+            or not isinstance(payload.get("Result"), list)
+            or len(payload["Result"]) > 256
+        ):
+            raise _AsfPluginReadError("ASF IPC вернул некорректный список плагинов.")
+
+        plugins: list[dict[str, str]] = []
+        for item in payload["Result"]:
+            if not isinstance(item, dict):
+                raise _AsfPluginReadError("ASF IPC вернул некорректный список плагинов.")
+            name = safe_asf_plugin_field(item.get("Name"))
+            version = safe_asf_plugin_field(item.get("Version"), version=True)
+            if name is None or version is None:
+                raise _AsfPluginReadError("ASF IPC вернул некорректный список плагинов.")
+            plugins.append({"название": name, "версия": version})
+        return plugins
 
     def get_farming_status(self, bot_name: str) -> dict[str, Any]:
         """Return only allowlisted connection and card-farming status fields."""

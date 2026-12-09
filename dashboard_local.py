@@ -160,6 +160,19 @@ def создать_локальный_сервер(
 
         return get_farming_status_for_dashboard(str(account["asf_bot"]))
 
+    def read_asf_plugins(profile_name: str):
+        # Список загруженных плагинов читается через IPC только по явному запросу панели.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import get_plugins_for_dashboard
+
+        return get_plugins_for_dashboard(str(account["asf_bot"]))
+
     def read_playerok_inbox(view: str, chat_id: str | None = None):
         # Импорт SDK и сетевой GET происходят только после явного запроса панели.
         from services.playerok_chat_reader import поставщик_чата_playerok
@@ -293,6 +306,7 @@ def создать_локальный_сервер(
         поставщик_сводки_фарма_asf=read_asf_farming_status,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
+        поставщик_плагинов_asf=read_asf_plugins,
         поставщик_чата_playerok=read_playerok_inbox,
         поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(

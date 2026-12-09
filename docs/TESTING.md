@@ -1561,3 +1561,21 @@ git diff --check
 До CSS-изменения тест подтвердил четыре колонки вместо восьми; при первом варианте правила планшетный breakpoint создавал третью неявную колонку. После корректировки тест проверил 1920/2560 px (равная ширина и симметричные поля), 1024 px (две карточки в ряду, последняя по центру) и 390 px (две колонки без переполнения). Целевой тест — **1 passed**, браузерный набор — **52 passed за 56,96 с**, полный набор — **3002 passed, 13 skipped за 230,63 с**. Визуальные снимки лежат в `artifacts/dashboard-preview/dashboard-kpi-balance/`.
 
 Windows build/installed EXE SHA-256: `1C442452CBB887FC203D5DCBF605208EABAC4549590C44B5A45F2021C936EAEC`; установленный `--smoke-check` — код 0. PyInstaller предупредил о необязательных `pycparser.lextab` и `pycparser.yacctab`, несмотря на успешную сборку и smoke-check.
+
+## Просмотр ASF-плагинов — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_asf_plugins.py tests/test_steam_asf.py tests/test_dashboard_local.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Результат целевого и связанного набора — **127 passed за 85,24 с**. Fake ASF transport проверяет только GET `/Api/Plugins`, bearer заголовок, отключённые redirects, allowlist `Name`/`Version`, malformed response и границы длины. Loopback-тесты проверяют авторизацию, ровно один профиль, demo-синтетический ответ и то, что выбранный профиль связан с правильным ASF-ботом без изменения `steam_accounts.json`. Chromium проверяет отсутствие запроса до клика, GET только после клика, вывод имени как текста и отсутствие горизонтального переполнения при 390 px. Полный набор `py -3.12 -m pytest -q` — **3052 passed, 13 skipped за 252,59 с**. `verify_no_tracked_secrets.py`, `verify_no_tracked_runtime_files.py`, `verify_line_endings.py` и `git diff --check` — **успешно**. Реальный ASF, бот, Steam и внешние API не запускались.
+
+## Повторная проверка замечаний ASF review — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_asf_plugins.py tests/test_steam_asf.py tests/test_dashboard_local.py tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Связанный набор после исправлений — **141 passed за 92,45 с**; полный набор — **3066 passed, 13 skipped за 267,34 с**. Добавлены проверки `stream=True`, предела тела 64 КиБ с `Content-Length` и без него, закрытия ответа, отклонения путей/credential-подобных названий и неверных версий, очистки таблицы и игнорирования позднего ответа после переключения профиля, объяснения ошибки авторизации. Реальная ASF, бот и торговые операции не запускались. GitHub CI для нового head ещё ожидает отправки коммита.
