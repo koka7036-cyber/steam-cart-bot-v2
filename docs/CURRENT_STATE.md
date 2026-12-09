@@ -1,3 +1,7 @@
+## 2026-12-10 — проверка ASFFreeGames 1.9.0
+
+В пустой изолированной ASF 7.0.1.0/.NET 11.0.0 пакет ASFFreeGames v1.9.0 завершился `ReflectionTypeLoadException`/`TypeLoadException` при `InitPlugins()`. Это подтверждает неудачную загрузку данной версии; конкретный отсутствующий тип не установлен. Production ASF и пользовательские данные не менялись, процесс остановлен. Полный протокол и хеши — [`docs/EVIDENCE/2026-12-10-asffreegames-19-asf7010-smoke.md`](EVIDENCE/2026-12-10-asffreegames-19-asf7010-smoke.md).
+
 ## 2026-12-09 — проверка сборки ASFAchievementManager для ASF 7.0.1.0
 
 Изолированно проверен официальный исходник ASFAchievementManager commit `a292b94a1164723c7f940aae303e19f744d3a2b1` против ASF 7.0.1.0/.NET 11. Reference ASF собрался, плагин завершился 10 ошибками несовместимого API ASF V7; DLL не получена. Подробные версии, команды и символы ошибок записаны в [`docs/EVIDENCE/2026-12-09-asfachievementmanager-asf-701-build.md`](EVIDENCE/2026-12-09-asfachievementmanager-asf-701-build.md). Production ASF, плагины, BotForge, учётные данные, аккаунты, автозапуск и торговые операции не затрагивались.
