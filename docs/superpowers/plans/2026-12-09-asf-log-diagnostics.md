@@ -62,7 +62,7 @@
 
 - [x] Записать, что журнал на ПК обновлён 4 декабря 2026 года; он не является свежей проверкой ASF.
 - [x] Документировать команду целевых тестов, их фактический результат, ограничения и откат.
-- [x] Завершить code review, финальный `git diff --check`, коммит, push рабочей ветки и Draft PR: PR #535 открыт, GitHub Actions и CodeQL успешны; PR оставлен черновиком.
+- [x] Завершить code review, финальный `git diff --check`, коммит и push; PR #535 переведён в готовый к ревью и объединён в `main` коммитом `3267be5`. Проверки PR прошли; post-merge Actions для Python 3.11/3.12, Dashboard browser, Windows-сборки/smoke-check, Playerok SDK, PowerShell и CodeQL завершились успешно. Dependency Review не запускался после merge.
 
 ## Самопроверка плана
 
