@@ -84,6 +84,18 @@ class SteamSessionRegistry:
                 return None
             return session
 
+    def содержит_зарегистрированную_сессию(self, steamid64: str) -> bool:
+        """Check the in-memory registration without exposing or revalidating its cookie.
+
+        This only reports that registration succeeded previously; it does not
+        prove the Steam session is still live. Use ``get`` at an operation
+        boundary that requires current validation.
+        """
+        account = self._steamid64(steamid64)
+        with self._lock:
+            session = self._sessions.get(account)
+            return session is not None and session.steamid64 == account
+
     def remove(self, steamid64: str) -> bool:
         account = self._steamid64(steamid64)
         with self._lock:

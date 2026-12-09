@@ -1,0 +1,79 @@
+$ErrorActionPreference = 'Stop'
+
+$repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$testRoot = Join-Path $env:TEMP ("steam-cart-install-test-$([guid]::NewGuid().ToString('N'))")
+$originalLocalAppData = $env:LOCALAPPDATA
+$testLocalAppData = Join-Path $testRoot 'local-app-data'
+$sourceDirectory = Join-Path $testRoot 'project\dist\windows\SteamCartManager'
+$scriptDirectory = Join-Path $testRoot 'project\scripts'
+$oldInstallation = Join-Path $testLocalAppData 'Programs\SteamCartManager'
+$newExecutableContent = 'test-install-new-executable'
+$oldExecutableContent = 'test-install-old-executable'
+
+try {
+    New-Item -ItemType Directory -Path $sourceDirectory, $scriptDirectory, $oldInstallation -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $sourceDirectory 'assets') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), $newExecutableContent)
+    [System.IO.File]::WriteAllText((Join-Path $oldInstallation 'SteamCartManager.exe'), $oldExecutableContent)
+    [System.IO.File]::WriteAllText((Join-Path $oldInstallation 'previous-version.txt'), 'rollback copy')
+
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\install_windows_app.ps1') -Destination $scriptDirectory
+    @'
+param([string]$ProjectRoot, [string]$ProgramPath, [string]$DataDirectory)
+$shortcutDirectory = Join-Path $ProjectRoot 'var\desktop-shortcuts'
+New-Item -ItemType Directory -Path $shortcutDirectory -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Demo.lnk') -Value $ProgramPath
+Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Local Data.lnk') -Value $DataDirectory
+'@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'create_windows_shortcuts.ps1') -Encoding utf8
+
+    $env:LOCALAPPDATA = $testLocalAppData
+    $installerLog = Join-Path $testRoot 'installer-output.log'
+    $installerErrors = Join-Path $testRoot 'installer-errors.log'
+    $installerProcess = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1')) `
+        -PassThru `
+        -Wait `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog `
+        -RedirectStandardError $installerErrors
+    if ($installerProcess.ExitCode -ne 0) {
+        $errorText = if (Test-Path -LiteralPath $installerErrors) { Get-Content -LiteralPath $installerErrors -Raw } else { '' }
+        throw "Установка в изолированной тестовой папке завершилась с кодом $($installerProcess.ExitCode): $errorText"
+    }
+    Get-Content -LiteralPath $installerLog
+
+    $installedExecutable = Join-Path $testLocalAppData 'Programs\SteamCartManager\SteamCartManager.exe'
+    if ([System.IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent) {
+        throw 'Новая сборка не установлена в каталог пользователя.'
+    }
+
+    $backupDirectory = Join-Path $testRoot 'project\var\desktop-app-backups'
+    $backups = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -ErrorAction Stop)
+    if ($backups.Count -ne 1) {
+        throw "Ожидалась одна резервная копия в папке проекта, найдено: $($backups.Count)."
+    }
+    if ([System.IO.File]::ReadAllText((Join-Path $backups[0].FullName 'previous-version.txt')) -ne 'rollback copy') {
+        throw 'Резервная копия не содержит прежнюю установленную версию.'
+    }
+    if ([System.IO.File]::ReadAllText((Join-Path $backups[0].FullName 'SteamCartManager.exe')) -ne $oldExecutableContent) {
+        throw 'Исполняемый файл резервной копии не совпадает с прежней версией.'
+    }
+
+    $shortcuts = @(Get-ChildItem -LiteralPath (Join-Path $testRoot 'project\var\desktop-shortcuts') -Filter '*.lnk')
+    if ($shortcuts.Count -ne 2) {
+        throw "Ожидались два ярлыка внутри проекта, найдено: $($shortcuts.Count)."
+    }
+    Write-Host 'PASS: новая версия установлена, предыдущая сохранена в var\desktop-app-backups.'
+}
+finally {
+    $env:LOCALAPPDATA = $originalLocalAppData
+    $tempPrefix = [System.IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\steam-cart-install-test-'
+    $resolvedTestRoot = [System.IO.Path]::GetFullPath($testRoot)
+    if (-not $resolvedTestRoot.StartsWith($tempPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Проверочная папка выходит за пределы временного каталога; автоматическая очистка отменена.'
+    }
+    if (Test-Path -LiteralPath $resolvedTestRoot) {
+        Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force
+    }
+}

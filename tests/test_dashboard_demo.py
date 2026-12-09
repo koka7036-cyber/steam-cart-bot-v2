@@ -2,6 +2,8 @@ import json
 import threading
 import urllib.request
 
+import pytest
+
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 
 
@@ -39,6 +41,13 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         thread.join(timeout=2)
 
     assert status["компоненты"][0]["имя"] == "Демо режим"
+    assert status["модули"]["доступность"] == "доступна"
+    assert len(status["модули"]["манифесты"]) == 1
+    assert status["модули"]["манифесты"][0]["название"] == "ДЕМО: пример модуля"
+    assert status["модули"]["манифесты"][0]["статус"] == "только манифест"
+    assert status["установленные_модули"] == {
+        "доступность": "не настроена", "модули": [], "скрыто": 0,
+    }
     assert status["сводка_склада_ядра"] == {
         "доступно": 8, "зарезервировано": 2, "использовано": 1,
         "ручная_проверка": 1,
@@ -80,3 +89,196 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "сообщение_asf": "ДЕМО: DemoPrimary работает (синтетический ответ).",
         "связь_steamid64": "не подтверждена",
     }
+
+
+def test_demo_asf_farming_status_is_synthetic_and_not_connected_to_asf():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-farming-status",
+        data=json.dumps({"профиль": "demo-primary"}).encode("utf-8"), method="POST",
+        headers={
+            "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "профиль_asf": "DemoPrimary",
+        "подключено": False,
+        "состояние_фарма": "демо",
+        "игр_сейчас": 1,
+        "игр_в_очереди": 2,
+    }
+
+
+def test_demo_asf_log_diagnostics_never_reads_system_log(tmp_path, monkeypatch):
+    log_dir = tmp_path / "botforge-panel" / "logs" / "asf"
+    log_dir.mkdir(parents=True)
+    (log_dir / "asf.log").write_text(
+        "TypeLoadException private-secret\n", encoding="utf-8",
+    )
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/system/asf-log-diagnostics",
+        headers={"Authorization": f"Bearer {_ДЕМО_ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["состояние"] == "демо_недоступно"
+    assert "private-secret" not in json.dumps(payload, ensure_ascii=False)
+    assert "TypeLoadException" not in json.dumps(payload, ensure_ascii=False)
+
+
+def test_demo_faq_preview_returns_catalog_answer_and_never_claims_to_send_it():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/catalog/faq-preview",
+            data=json.dumps({
+                "товар_id": "DEMO-CARD-001",
+                "вопрос": "Сколько стоит?",
+            }).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "ответ": "В локальном каталоге указана цена: 100.00 RUB.",
+        "требуется_оператор": False,
+        "не_отправлено": True,
+        "сообщение": "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой.",
+    }
+
+
+def test_demo_faq_preview_routes_stock_question_to_operator_without_claiming_availability():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/catalog/faq-preview",
+            data=json.dumps({
+                "товар_id": "DEMO-CARD-001",
+                "вопрос": "Есть в наличии?",
+            }).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload == {
+        "ответ": None,
+        "требуется_оператор": True,
+        "не_отправлено": True,
+        "сообщение": "Наличие на площадке не подтверждено каталогом. Передайте вопрос оператору; черновик не отправлен.",
+    }
+    assert "12" not in payload["сообщение"]
+
+
+def test_demo_faq_preview_requires_auth_and_rejects_unknown_product():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/catalog/faq-preview"
+    body = json.dumps({"товар_id": "DEMO-CARD-001", "вопрос": "Сколько стоит?"}).encode("utf-8")
+    try:
+        unauthenticated = urllib.request.Request(
+            url, data=body, method="POST", headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(unauthenticated, timeout=2)
+        assert error.value.code == 401
+
+        unknown = urllib.request.Request(
+            url,
+            data=json.dumps({"товар_id": "UNKNOWN", "вопрос": "Сколько стоит?"}).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+                "Content-Type": "application/json",
+            },
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(unknown, timeout=2)
+        assert error.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_faq_preview_rejects_extra_fields_and_query_without_echoing_data():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {
+        "Authorization": f"Bearer {_ДЕМО_ТОКЕН}",
+        "Content-Type": "application/json",
+    }
+    base_url = f"http://127.0.0.1:{server.server_port}/api/catalog/faq-preview"
+    try:
+        request = urllib.request.Request(
+            base_url,
+            data=json.dumps({
+                "товар_id": "DEMO-CARD-001",
+                "вопрос": "Сколько стоит?",
+                "частный_текст": "не показывать",
+            }).encode("utf-8"),
+            method="POST",
+            headers=headers,
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        assert error.value.code == 400
+        assert "не показывать" not in error.value.read().decode("utf-8")
+
+        request = urllib.request.Request(
+            f"{base_url}?debug=1",
+            data=json.dumps({"товар_id": "DEMO-CARD-001", "вопрос": "Сколько стоит?"}).encode("utf-8"),
+            method="POST",
+            headers=headers,
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        assert error.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

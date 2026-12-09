@@ -9,10 +9,16 @@ from financial_preview import load_financial_records
 from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from plugin_manager import прочитать_состояние_модулей
+from plugin_preview import load_plugin_manifests
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
+from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
+from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
+from services.asf_dashboard_profiles import get_asf_ipc_scope
+from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
+from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
     компоненты_локальной_инфраструктуры,
@@ -48,15 +54,49 @@ def создать_локальный_сервер(
     finance_path = root / "financial_records.json"
     market_path = root / "market_history.json"
     trading_db = root / "trading_core.sqlite3"
+    plugin_manifests_path = root / "plugins.json"
     plugin_manager_db = root / "plugin_manager.sqlite3"
     funpay_orders_path = root / "funpay_orders.json"
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
+    supplier_candidates_path = root / "supplier_candidates.json"
+    steam_account_metadata = SteamAccountMetadataStore(
+        root / "steam_account_metadata.json",
+    )
 
     def load_steam_accounts():
         if not steam_accounts_path.is_file():
             return None
-        return загрузить_аккаунты(steam_accounts_path)
+        config = загрузить_аккаунты(steam_accounts_path)
+        accounts = config.get("accounts")
+        if isinstance(accounts, dict):
+            normalized_names = {name: str(name).strip() for name in accounts}
+            if (
+                any(not name for name in normalized_names.values())
+                or len(set(normalized_names.values())) != len(normalized_names)
+            ):
+                raise ValueError("Имена профилей Steam повторяются после нормализации.")
+            metadata = steam_account_metadata.read(normalized_names.values())
+            for account in accounts.values():
+                if isinstance(account, dict):
+                    account["asf_ipc_scope"] = get_asf_ipc_scope(
+                        str(account.get("asf_bot", "")),
+                    )
+            for name, account in accounts.items():
+                if isinstance(account, dict):
+                    labels = metadata.get(normalized_names[name], {})
+                    account["группа"] = labels.get("группа", "")
+                    account["роль"] = labels.get("роль", "")
+        return config
+
+    def save_steam_account_metadata(profile_name: str, group: str, role: str):
+        config = load_steam_accounts()
+        accounts = config.get("accounts") if isinstance(config, dict) else None
+        if not isinstance(accounts, dict):
+            raise ValueError("Профили Steam недоступны.")
+        return steam_account_metadata.save(
+            profile_name, group, role, accounts.keys(),
+        )
 
     def read_steam_inventory(profile_name: str):
         # Импорт и сетевой GET происходят только после явного нажатия кнопки.
@@ -67,10 +107,10 @@ def создать_локальный_сервер(
         account = accounts.get(profile_name) if isinstance(accounts, dict) else None
         if not isinstance(account, dict):
             raise ValueError("Профиль Steam не найден")
-        from steam_asf import получить_инвентарь_asf
+        from steam_asf import get_inventory_for_dashboard
 
         bot_name = str(account["asf_bot"])
-        page = получить_инвентарь_asf(bot_name)
+        page = get_inventory_for_dashboard(bot_name)
         return summarize_asf_inventory(
             page,
             profile_name=profile_name,
@@ -88,9 +128,9 @@ def создать_локальный_сервер(
         account = accounts.get(profile_name) if isinstance(accounts, dict) else None
         if not isinstance(account, dict):
             return False, "Профиль Steam не найден."
-        from steam_asf import получить_статус_бота_asf
+        from steam_asf import get_bot_status_for_dashboard
 
-        return получить_статус_бота_asf(str(account["asf_bot"]))
+        return get_bot_status_for_dashboard(str(account["asf_bot"]))
 
     def check_asf_steam_identity(profile_name: str):
         # Реальный GET выполняется только по отдельному явному запросу панели.
@@ -101,10 +141,46 @@ def создать_локальный_сервер(
         account = accounts.get(profile_name) if isinstance(accounts, dict) else None
         if not isinstance(account, dict):
             raise ValueError("Профиль Steam не найден")
-        from steam_asf import проверить_привязку_steamid_asf
+        from steam_asf import check_steam_id_binding_for_dashboard
 
-        return проверить_привязку_steamid_asf(
+        return check_steam_id_binding_for_dashboard(
             str(account["asf_bot"]), str(account["steam_id"]),
+        )
+
+    def read_asf_farming_status(profile_name: str):
+        # Структурированное read-only GET выполняется только по явному запросу панели.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import get_farming_status_for_dashboard
+
+        return get_farming_status_for_dashboard(str(account["asf_bot"]))
+
+    def read_asf_plugins(profile_name: str):
+        # Список загруженных плагинов читается через IPC только по явному запросу панели.
+        config = load_steam_accounts()
+        if not isinstance(config, dict):
+            raise ValueError("Профили Steam недоступны")
+        accounts = config.get("accounts")
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import get_plugins_for_dashboard
+
+        return get_plugins_for_dashboard(str(account["asf_bot"]))
+
+    def read_playerok_inbox(view: str, chat_id: str | None = None):
+        # Импорт SDK и сетевой GET происходят только после явного запроса панели.
+        from services.playerok_chat_reader import поставщик_чата_playerok
+
+        return поставщик_чата_playerok(
+            view,
+            chat_id,
+            каталог_данных=root,
         )
 
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
@@ -121,9 +197,9 @@ def создать_локальный_сервер(
         )
 
     def snapshot():
-        backup_component, _ = компоненты_локальной_инфраструктуры(
+        backup_component, update_component = компоненты_локальной_инфраструктуры(
             backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
-            update_recovery_marker=None,
+            update_recovery_marker=os.getenv("CARDBOT_UPDATE_RECOVERY_MARKER"),
         )
         try:
             warehouse = прочитать_сводку_склада(trading_db)
@@ -180,6 +256,7 @@ def создать_локальный_сервер(
                 ),
             ),
             backup_component,
+            update_component,
         ]
         queue_summary = СводкаОчереди(**queue_counts) if queue_counts is not None else None
         return собрать_снимок(
@@ -217,11 +294,21 @@ def создать_локальный_сервер(
             max_change_percent=max_change,
             limit=limit,
         ),
+        поставщик_сравнения=lambda: build_supplier_comparison(
+            load_supplier_candidates(supplier_candidates_path)
+        ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
+        сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
+        поставщик_сводки_фарма_asf=read_asf_farming_status,
+        поставщик_среды_dotnet=прочитать_состояние_dotnet,
+        поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
+        поставщик_плагинов_asf=read_asf_plugins,
+        поставщик_чата_playerok=read_playerok_inbox,
+        поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),

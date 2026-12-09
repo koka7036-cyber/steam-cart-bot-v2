@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -16,7 +17,7 @@ from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сер�
 from dashboard_local import создать_локальный_сервер
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import ТорговоеСобытие
-from web_dashboard import _HTML
+from web_dashboard import _HTML, создать_сервер
 
 
 def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
@@ -30,7 +31,11 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            context = browser.new_context(
+                viewport={"width": 1440, "height": 1000},
+                timezone_id="Asia/Krasnoyarsk",
+            )
+            page = context.new_page()
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
@@ -41,10 +46,22 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#строки-истории-склада tr").first).to_contain_text(
                 "Поступление на склад"
             )
+            expect(page.locator(".таблица-истории-склада thead th").first).to_have_text("Время (UTC)")
+            expect(page.locator("#строки-истории-склада tr:first-child td:first-child")).to_have_text(
+                "06.12.2026, 00:00:00"
+            )
             expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Система", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Аналитика", exact=True)).to_be_visible()
             expect(page.get_by_role("link", name="Настройки", exact=True)).to_be_visible()
+            page.get_by_role("link", name="Система", exact=True).click()
+            expect(page.locator("#статус-последней-копии")).to_contain_text(
+                "Последняя найденная резервная копия: неизвестно. Демо: последний архив не проверялся."
+            )
+            expect(page.locator("#статус-восстановления-обновлений")).to_contain_text(
+                "Восстановление обновления: неизвестно. Демо: маркер восстановления не проверялся."
+            )
+            page.screenshot(path=str(screenshot_dir / "dashboard-system-health.png"), full_page=True)
             page.get_by_role("link", name="Настройки", exact=True).click()
             expect(page.locator("#настройки-режима")).to_contain_text("Демонстрационный режим")
             expect(page.locator("#настройки-режима")).to_contain_text("Синтетические данные")
@@ -64,28 +81,28 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                     timeout=2000
                 )
             expect(page.locator("#состояние-funpay")).to_have_text("ок")
-            expect(page.locator("#сводка-funpay")).to_have_text(
-                "Записи журнала заказов: 1."
-            )
+            expect(page.locator("#сводка-funpay")).to_have_text("1")
             expect(page.locator("#состояние-playerok")).to_have_text("ок")
-            expect(page.locator("#сводка-playerok")).to_contain_text(
-                "готово 1, отложено 0"
-            )
+            expect(page.locator("#счётчик-playerok-готово")).to_have_text("1")
             expect(page.locator("#состояние-steam")).to_have_text("неизвестно")
             expect(page.locator("#сводка-steam")).to_have_text(
                 "Доступные Steam-сеты: 12."
             )
 
             page.get_by_role("link", name="Заказы", exact=True).click()
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
+            expect(page.locator("[data-page='раздел-заказы'] > .card > p").first).to_contain_text(
+                "ссылка на сделку"
+            )
             page.locator("#строки-заказов tr").first.wait_for()
             expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
-                "Статусы площадки и выдачи"
+                "Состояние"
             )
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
-                "Причина / пояснение"
+                "Проверка"
             )
-            expect(page.locator("#строки-заказов tr").first).to_contain_text(
+            expect(page.locator("#строки-заказов tr").first.locator("td").nth(3)).to_contain_text(
                 "Получатель Steam не подтверждён"
             )
             page.locator("#поиск-заказов").fill("Получатель Steam")
@@ -105,7 +122,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.screenshot(path=str(screenshot_dir / "dashboard-orders.png"))
             orders_scroller = page.locator("[data-page='раздел-заказы'] .таблица-прокрутка")
             orders_scroller.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
-            expect(page.locator("#строки-заказов tr").first.locator("td").nth(6)).to_have_text(
+            expect(page.locator("#строки-заказов tr").first.locator("td").nth(3)).to_contain_text(
                 "Получатель Steam не подтверждён"
             )
             orders_scroller.screenshot(path=str(screenshot_dir / "dashboard-orders-reasons.png"))
@@ -136,11 +153,8 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["navigationPosition"] == "sticky"
             assert desktop["financeRows"] >= 5
             assert desktop["orderRows"] == 2
-            expect(page.get_by_text(
-                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
-                exact=True,
-            )).to_be_visible()
             page.get_by_role("link", name="Главная", exact=True).click()
+            expect(page.locator(".подсказка-таблиц")).to_be_visible()
             page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
             page.locator("#форма-доступа").evaluate("element => element.open = false")
@@ -171,12 +185,773 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             navigation.evaluate("element => { element.scrollLeft = 0; }")
             expect(scroll_cue).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile-viewport.png"))
-            expect(page.get_by_text(
-                "Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.",
-                exact=True,
-            )).to_be_visible()
+            expect(page.locator(".подсказка-таблиц")).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
             assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path):
+    manifests_path = tmp_path / "plugins.json"
+    manifests_path.write_text(json.dumps([{
+        "название": "Локальный пример модуля",
+        "версия": "1.0.0",
+        "автор_источник": "synthetic-local-source",
+        "контрольная_сумма": "0" * 64,
+        "права": ["catalog.read"],
+        "зависимости": [],
+        "совместимая_версия_проекта": ">=3.0",
+        "лицензия": "MIT",
+    }]), encoding="utf-8")
+    original_digest = hashlib.sha256(manifests_path.read_bytes()).digest()
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-plugin-catalog-browser-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page.locator("#режим-режима")).to_have_text("Локально · только чтение")
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#сообщение")).to_have_text("Снимок состояния обновлён.")
+            page.get_by_role("link", name="Модули", exact=True).click()
+
+            modules_page = page.locator("[data-page='раздел-модули']")
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
+            expect(modules_page.locator("#статус-модулей")).to_have_text(
+                "Только просмотр манифестов; код не запускается."
+            )
+            local_module = modules_page.locator("#модули > .карточка-манифеста").first
+            expect(local_module.get_by_role("heading", name="Локальный пример модуля")).to_be_visible()
+            expect(local_module.get_by_text("Версия 1.0.0", exact=True)).to_be_visible()
+            expect(local_module.locator(".карточка-манифеста-статус")).to_have_text(
+                "Только манифест"
+            )
+            expect(local_module.locator("dd")).to_have_text(
+                ["Требует проверки", "Catalog.read", "Нет"]
+            )
+            expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
+                "Локальная база менеджера ещё не создана."
+            )
+            assert "synthetic-local-source" not in page.locator("#модули").inner_text()
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            page.get_by_role("link", name="Модули", exact=True).click()
+            page.screenshot(path=str(screenshot_dir / "dashboard-local-plugin-catalog.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert hashlib.sha256(manifests_path.read_bytes()).digest() == original_digest
+
+
+def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+
+            filters = page.locator("#панель-фильтров-заказов")
+            fields = filters.locator(".поле-фильтра-заказов")
+            expect(fields).to_have_count(3)
+            desktop_columns = filters.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert desktop_columns == 3
+            expect(page.locator("label[for='фильтр-площадки-заказов']")).to_be_visible()
+            expect(page.locator("label[for='фильтр-состояния-заказов']")).to_be_visible()
+            expect(page.locator("label[for='поиск-заказов']")).to_be_visible()
+
+            page.set_viewport_size({"width": 1024, "height": 768})
+            tablet_columns = filters.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert tablet_columns == 2
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            mobile_columns = filters.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert mobile_columns == 1
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_funpay_summary_opens_the_filtered_unified_order_list():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="FunPay", exact=True).click()
+            expect(page.locator("#сводка-funpay")).to_have_text("1")
+            page.get_by_role("button", name="Показать заказы FunPay", exact=True).click(timeout=1000)
+
+            expect(page.locator("[data-page='раздел-заказы']")).to_be_visible()
+            expect(page.locator("#фильтр-площадки-заказов")).to_have_value("FunPay")
+            rows = page.locator("#строки-заказов tr")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("DEMO-FP-1001")
+            expect(rows.first).to_contain_text("FunPay")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            page.locator("#строки-каталога tr").first.wait_for()
+
+            catalog_scroller = page.locator(
+                "[data-page='раздел-каталог'] .таблица-прокрутка"
+            )
+            sizes = catalog_scroller.evaluate(
+                "element => ({client: element.clientWidth, scroll: element.scrollWidth})"
+            )
+            assert sizes["scroll"] > sizes["client"]
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            assert "inset" in catalog_scroller.evaluate(
+                "element => getComputedStyle(element).boxShadow"
+            )
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+
+            catalog_scroller.evaluate(
+                "element => { element.scrollLeft = Math.floor((element.scrollWidth - element.clientWidth) / 2); }"
+            )
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "middle")
+            catalog_scroller.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "end")
+            catalog_scroller.evaluate("element => { element.scrollLeft = 0; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            page.screenshot(path=str(screenshot_dir / "dashboard-table-scroll-cue-mobile.png"))
+
+            catalog_scroller.evaluate("element => { element.style.width = '100px'; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+            catalog_scroller.evaluate("element => { element.style.width = '1200px'; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "none")
+            catalog_scroller.evaluate("element => { element.style.width = ''; }")
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
+
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            orders_scroller = page.locator(
+                "[data-page='раздел-заказы'] .таблица-прокрутка"
+            )
+            expect(orders_scroller).to_have_attribute("data-scroll-position", "none")
+
+            orders_scroller.evaluate("""element => {
+              const content = document.createElement('div');
+              content.dataset.testOverflow = 'true';
+              content.style.width = '900px';
+              content.style.height = '2px';
+              element.append(content);
+            }""")
+            expect(orders_scroller).to_have_attribute("data-scroll-position", "start")
+            orders_scroller.locator("[data-test-overflow]").evaluate("element => element.remove()")
+            expect(orders_scroller).to_have_attribute("data-scroll-position", "none")
+
+            page.set_viewport_size({"width": 1100, "height": 844})
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            catalog_scroller = page.locator(
+                "[data-page='раздел-каталог'] .таблица-прокрутка"
+            )
+            before_collapse_width = catalog_scroller.evaluate("element => element.clientWidth")
+            page.locator("#переключить-меню").click()
+            page.wait_for_function(
+                "width => document.querySelector('[data-page=\\\"раздел-каталог\\\"] .таблица-прокрутка').clientWidth !== width",
+                arg=before_collapse_width,
+            )
+            page.wait_for_function("""element => {
+              const maxScroll = element.scrollWidth - element.clientWidth;
+              const position = maxScroll <= 1 ? 'none'
+                : element.scrollLeft <= 1 ? 'start'
+                  : element.scrollLeft >= maxScroll - 1 ? 'end' : 'middle';
+              return element.dataset.scrollPosition === position;
+            }""", arg=catalog_scroller.element_handle())
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+
+            table = page.locator("[data-page='раздел-заказы'] table")
+            expect(table).to_have_attribute("aria-label", "Список заказов")
+            row = page.locator("#строки-заказов tr").first
+            expect(row).to_be_visible()
+            expect(table.locator("thead th")).to_have_text(
+                ["Заказ", "Товар", "Состояние", "Проверка"]
+            )
+            expect(row.locator("td").nth(0)).to_contain_text("DEMO-FP-1001")
+            expect(row.locator("td").nth(0)).to_contain_text("FunPay")
+            expect(row.locator("td").nth(1)).to_contain_text("DEMO-CARD-001")
+            expect(row.locator("td").nth(1)).to_contain_text("1 шт.")
+            expect(row.locator("td").nth(2)).to_contain_text(
+                "Результат выдачи не подтверждён"
+            )
+            expect(row.locator("td").nth(3)).to_contain_text(
+                "Получатель Steam не подтверждён"
+            )
+            expect(row.get_by_role("button", name="История заказа DEMO-FP-1001")).to_be_visible()
+
+            desktop_widths = page.locator(
+                "[data-page='раздел-заказы'] .таблица-прокрутка"
+            ).evaluate("element => ({client: element.clientWidth, scroll: element.scrollWidth})")
+            assert desktop_widths["scroll"] <= desktop_widths["client"]
+            page.screenshot(path=str(screenshot_dir / "dashboard-orders-summary-dark.png"))
+
+            page.get_by_role("button", name="Светлая тема").click()
+            page.screenshot(path=str(screenshot_dir / "dashboard-orders-summary-light.png"))
+            page.get_by_role("button", name="Тёмная тема").click()
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            mobile_widths = page.locator(
+                "[data-page='раздел-заказы'] .таблица-прокрутка"
+            ).evaluate("element => ({client: element.clientWidth, scroll: element.scrollWidth})")
+            assert mobile_widths["scroll"] <= mobile_widths["client"]
+            mobile_order_cell = page.locator("#строки-заказов tr").first.locator("td").first
+            expect(mobile_order_cell).to_have_attribute("data-label", "Заказ")
+            assert mobile_order_cell.evaluate("element => getComputedStyle(element).display") == "grid"
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-orders-summary-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_warehouse_tables_become_labeled_cards_on_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Склад", exact=True).click()
+            page.get_by_role("button", name="Загрузить остатки", exact=True).click()
+            page.locator("#строки-остатков-склада tr").first.wait_for()
+            page.get_by_role("button", name="Загрузить историю", exact=True).click()
+            page.locator("#строки-истории-склада tr").first.wait_for()
+
+            inventory_table = page.locator(".таблица-остатков-склада table")
+            history_table = page.locator(".таблица-истории-склада table")
+            expect(inventory_table).to_have_attribute("aria-label", "Остатки склада по товарам")
+            expect(history_table).to_have_attribute("aria-label", "История складских операций")
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            for scroller, body, labels in (
+                (
+                    ".таблица-остатков-склада",
+                    "#строки-остатков-склада",
+                    ["Товар", "Доступно", "Зарезервировано", "Использовано", "Ручная проверка"],
+                ),
+                (
+                    ".таблица-истории-склада",
+                    "#строки-истории-склада",
+                    ["Время (UTC)", "Операция", "Товар", "Количество"],
+                ),
+            ):
+                widths = page.locator(scroller).evaluate(
+                    "element => ({client: element.clientWidth, scroll: element.scrollWidth})"
+                )
+                assert widths["scroll"] <= widths["client"]
+                cells = page.locator(body).locator("tr").first.locator("td")
+                assert cells.evaluate_all("elements => elements.map(element => element.dataset.label)") == labels
+                assert cells.evaluate_all(
+                    "elements => elements.every(element => getComputedStyle(element).display === 'grid')"
+                )
+
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-warehouse-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_funpay_status_summary_is_clear_on_desktop_and_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="FunPay", exact=True).click()
+            summary = page.locator("#сводка-funpay")
+            expect(summary).to_be_visible()
+            expect(page.locator("#состояние-funpay")).to_have_text("ок")
+            expect(summary).to_have_text("1")
+
+            metrics = page.locator(".сводка-funpay-метрики")
+            expect(page.get_by_role("region", name="Сводка FunPay")).to_be_visible()
+            expect(metrics.get_by_text("Состояние из снимка", exact=True)).to_be_visible()
+            expect(metrics.get_by_text("Записи журнала заказов", exact=True)).to_be_visible()
+            expect(metrics.locator("dt")).to_have_count(2)
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 2
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 1
+            expect(page.locator("#подробности-funpay")).to_have_count(1)
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-funpay-status-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url) if "/api/" in request.url else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page.locator("#состояние-playerok")).to_have_text("ок")
+            expect(page.locator("#обзор-снимок")).not_to_have_text("Ожидает загрузки")
+            expect(page.locator("#обзор-выручка")).not_to_have_text("Загрузка…")
+            expect(page.locator("#статус-заказов")).not_to_have_text("Список не загружен.")
+            expect(page.locator("#статус-каталога")).not_to_have_text("Каталог не загружен.")
+            expect(page.locator("#статус-остатков-склада")).not_to_have_text("Остатки не загружены.")
+            expect(page.locator("#статус-финансов")).not_to_have_text("Финансовый отчёт не загружен.")
+            expect(page.locator("#статус-рынка")).not_to_have_text("Рыночные данные не загружены.")
+            expect(page.locator("#статус-рынка")).not_to_contain_text("Загружаю сохранённые снимки рынка")
+            expect(page.locator("#сравнение-поставщиков")).not_to_have_text("Сравнение ещё не загружено.")
+            requests.clear()
+            page.get_by_role("link", name="Playerok", exact=True).click()
+
+            summary = page.get_by_role("region", name="Сводка Playerok")
+            expect(summary).to_be_visible()
+            expect(page.locator("#состояние-playerok")).to_have_text("ок")
+            metrics = page.locator(".сводка-playerok-метрики")
+            labels = ["Состояние из снимка", "Готово", "Отложено", "Обрабатывается", "Ручная проверка", "Завершено"]
+            values = ["ок", "1", "0", "0", "1", "3"]
+            expect(metrics.locator("dt")).to_have_count(len(labels))
+            for label, value in zip(labels, values):
+                metric = metrics.locator("div").filter(has=page.get_by_text(label, exact=True))
+                expect(metric.locator("dt")).to_have_text(label)
+                expect(metric.locator("dd")).to_have_text(value)
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 3
+            expect(page.locator("#сводка-playerok")).to_contain_text("агрегированные числа событий")
+            assert not requests, requests
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 2
+            page.set_viewport_size({"width": 350, "height": 844})
+            assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 1
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-playerok-queue-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            notice = page.locator(".режим-просмотра")
+            expect(notice).to_be_visible()
+            hint = page.locator(".подсказка-таблиц")
+            table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert table_overflows
+            if any(table_overflows):
+                expect(hint).to_be_visible()
+            else:
+                expect(hint).to_be_hidden()
+
+            dark_style = notice.evaluate(
+                """element => ({
+                  borderWidth: getComputedStyle(element).borderLeftWidth,
+                  background: getComputedStyle(element).backgroundColor,
+                  pageBackground: getComputedStyle(document.body).backgroundImage,
+                })"""
+            )
+            assert dark_style["borderWidth"] == "3px"
+            assert dark_style["background"] != "rgba(0, 0, 0, 0)"
+            assert dark_style["pageBackground"] != "none"
+            page.screenshot(path=str(screenshot_dir / "dashboard-visual-refresh-dark.png"), full_page=True)
+
+            page.get_by_role("button", name="Светлая тема").click()
+            light_style = notice.evaluate(
+                """element => ({
+                  borderWidth: getComputedStyle(element).borderLeftWidth,
+                  background: getComputedStyle(element).backgroundColor,
+                  pageBackground: getComputedStyle(document.body).backgroundImage,
+                })"""
+            )
+            assert light_style["borderWidth"] == "3px"
+            assert light_style["background"] != "rgba(0, 0, 0, 0)"
+            assert light_style["pageBackground"] == "none"
+            page.screenshot(path=str(screenshot_dir / "dashboard-visual-refresh-light.png"), full_page=True)
+
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            wide_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert wide_table_overflows
+            assert not any(wide_table_overflows), wide_table_overflows
+            expect(hint).to_be_hidden()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-table-hint-wide.png"), full_page=True
+            )
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(hint).to_be_visible()
+            mobile_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert any(mobile_table_overflows), mobile_table_overflows
+            hint_style = hint.evaluate(
+                """element => ({
+                  display: getComputedStyle(element).display,
+                  borderWidth: getComputedStyle(element).borderWidth,
+                  fontSize: Number.parseFloat(getComputedStyle(element).fontSize),
+                })"""
+            )
+            assert hint_style["display"] == "inline-flex"
+            assert hint_style["borderWidth"] != "0px"
+            assert hint_style["fontSize"] <= 13
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-table-hint-mobile.png"), full_page=True
+            )
+            page.set_viewport_size({"width": 1920, "height": 1080})
+            returned_table_overflows = page.locator(
+                ".страница[data-page='главная'] .таблица-прокрутка"
+            ).evaluate_all(
+                "elements => elements.map(element => element.scrollWidth > element.clientWidth + 1)"
+            )
+            assert returned_table_overflows
+            if any(returned_table_overflows):
+                expect(hint).to_be_visible()
+            else:
+                expect(hint).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    ("failure_mode", "error_message"),
+    [
+        ("http_error", "Состояние временно недоступно."),
+        ("connection_lost", "Не удалось подключиться к локальной панели."),
+    ],
+)
+def test_table_hint_hides_when_status_refresh_fails(tmp_path, failure_mode, error_message):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    status_requests = 0
+
+    def fail_second_status_request(route):
+        nonlocal status_requests
+        status_requests += 1
+        if status_requests == 1:
+            route.continue_()
+            return
+        if failure_mode == "http_error":
+            route.fulfill(status=503, content_type="application/json", body="{}")
+            return
+        route.abort()
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/status", fail_second_status_request)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            hint = page.locator(".подсказка-таблиц")
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(hint).to_be_visible()
+
+            page.locator("#форма-доступа > summary").click()
+            page.get_by_role("button", name="Обновить состояние").click()
+
+            expect(page.locator("#сводка")).to_be_hidden()
+            expect(hint).to_be_hidden()
+            expect(page.locator("#сообщение")).to_have_text(error_message)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request_log = []
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "buyer-question-textarea"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: request_log.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+
+            assert not any("/api/playerok/inbox/" in url for _method, url in request_log)
+            page.get_by_role("button", name="Обновить список", exact=True).click()
+            expect(page.locator("#статус-чатов-playerok")).to_have_text("Показано чатов: 1.")
+            chat_button = page.get_by_role("button", name="Открыть чат ДЕМО: Покупатель")
+            expect(chat_button).to_have_attribute("aria-pressed", "false")
+            unselected_style = chat_button.evaluate("""element => ({
+              background: getComputedStyle(element).backgroundColor,
+              preview: getComputedStyle(element.querySelector('.playerok-chat-preview')).color,
+            })""")
+            chat_button.focus()
+            page.keyboard.press("Enter")
+            expect(chat_button).to_have_attribute("aria-pressed", "true")
+            selected_style = chat_button.evaluate("""element => ({
+              background: getComputedStyle(element).backgroundColor,
+              preview: getComputedStyle(element.querySelector('.playerok-chat-preview')).color,
+            })""")
+            assert selected_style["background"] != unselected_style["background"]
+            assert selected_style["preview"] == unselected_style["preview"]
+            expect(page.locator("#сообщения-чата-playerok")).to_contain_text(
+                "Это синтетический пример; ответ не отправлялся."
+            )
+            expect(page.locator(".playerok-message-date").first).to_have_css("display", "block")
+            page.screenshot(path=str(screenshot_dir / "dashboard-playerok-inbox-demo.png"), full_page=True)
+            assert [
+                (method, urlsplit(url).path)
+                for method, url in request_log if "/api/playerok/inbox/" in url
+            ] == [
+                ("GET", "/api/playerok/inbox/chats"),
+                ("GET", "/api/playerok/inbox/messages"),
+            ]
+
+            product = page.get_by_label("Товар для черновика ответа")
+            expect(product).to_have_value("DEMO-CARD-001")
+            question = page.get_by_label("Вопрос покупателя")
+            assert question.evaluate("element => element.getBoundingClientRect().height") >= 120
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert question.evaluate("element => element.getBoundingClientRect().height") >= 120
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.set_viewport_size({"width": 1440, "height": 900})
+            question.fill("Сколько стоит?")
+            page.get_by_role("button", name="Составить черновик", exact=True).click()
+            expect(page.locator("#faq-preview-answer")).to_have_text(
+                "В локальном каталоге указана цена: 100.00 RUB."
+            )
+            expect(page.locator("#faq-preview-status")).to_contain_text(
+                "Черновик составлен только по полям локального каталога"
+            )
+            expect(page.locator("#faq-preview-status")).to_contain_text("не отправлен")
+            page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+            page.screenshot(path=str(screenshot_dir / "dashboard-buyer-message-drafts.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.screenshot(path=str(screenshot_dir / "dashboard-buyer-message-drafts-mobile.png"), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 900})
+
+            question.fill("Есть в наличии?")
+            page.get_by_role("button", name="Составить черновик", exact=True).click()
+            expect(page.locator("#faq-preview-answer")).to_have_text("")
+            expect(page.locator("#faq-preview-status")).to_contain_text(
+                "Наличие на площадке не подтверждено"
+            )
+            expect(page.locator("#faq-preview-status")).to_contain_text("оператору")
+            assert all(method == "GET" for method, url in request_log if "/api/playerok/inbox/" in url)
+            assert all(method != "GET" for method, url in request_log if "faq-preview" in url)
+            assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 2
+            expect(page.locator("[data-page='раздел-сообщения']")).to_be_visible()
+            expect(page.locator("[data-page='раздел-сообщения']")).to_contain_text(
+                "Для FunPay входящие сообщения не загружаются"
+            )
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            expect(page.locator("[data-page='раздел-каталог']")).to_be_visible()
+            expect(page.locator("[data-page='раздел-каталог'] #faq-preview-form")).to_have_count(0)
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(page.locator("#faq-preview-form")).to_be_visible()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-buyer-message-drafts-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_desktop_header_brand_and_mode_badges_do_not_overlap(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            for width in (1024, 1280, 1366, 1440, 1536, 1920):
+                page.set_viewport_size({"width": width, "height": 900})
+                version_box = page.locator("#версия-приложения").bounding_box()
+                mode_box = page.locator("#режим-режима").bounding_box()
+                header_box = page.locator(".верхняя-панель").bounding_box()
+                controls_box = page.locator(".кнопки-панели").bounding_box()
+
+                assert version_box is not None
+                assert mode_box is not None
+                assert header_box is not None
+                assert controls_box is not None
+                version_right = version_box["x"] + version_box["width"]
+                mode_right = mode_box["x"] + mode_box["width"]
+                version_bottom = version_box["y"] + version_box["height"]
+                mode_bottom = mode_box["y"] + mode_box["height"]
+                assert (
+                    version_right <= mode_box["x"]
+                    or mode_right <= version_box["x"]
+                    or version_bottom <= mode_box["y"]
+                    or mode_bottom <= version_box["y"]
+                )
+                assert controls_box["x"] + controls_box["width"] <= header_box["x"] + header_box["width"]
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                if width == 1440:
+                    page.screenshot(path=str(screenshot_dir / "dashboard-header-spacing-desktop.png"), full_page=True)
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-header-spacing-mobile.png"), full_page=True)
             browser.close()
     finally:
         server.shutdown()
@@ -221,6 +996,197 @@ def test_mobile_navigation_restores_selected_section_into_view():
             ), menu_geometry
             assert navigation.evaluate("element => element.scrollLeft > 0") is True
             assert page.evaluate("window.scrollY") == 0
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            group_toggle = page.get_by_role(
+                "button", name="Свернуть группу Площадки", exact=True
+            )
+            expect(group_toggle).to_have_attribute("aria-expanded", "true")
+            group_links = page.locator("#содержимое-группы-площадки")
+            expect(group_links.get_by_role("link", name="FunPay", exact=True)).to_be_visible()
+
+            group_toggle.focus()
+            page.keyboard.press("Enter")
+            expect(page.get_by_role(
+                "button", name="Развернуть группу Площадки", exact=True
+            )).to_have_attribute("aria-expanded", "false")
+            expect(group_links).to_be_hidden()
+
+            page.reload(wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.get_by_role(
+                "button", name="Развернуть группу Площадки", exact=True
+            )).to_have_attribute("aria-expanded", "false")
+
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-funpay",
+                wait_until="domcontentloaded",
+            )
+            expect(page.get_by_role("link", name="FunPay", exact=True)).to_have_attribute(
+                "aria-current", "page"
+            )
+            expect(page.get_by_role(
+                "button", name="Свернуть группу Площадки", exact=True
+            )).to_have_attribute("aria-expanded", "true")
+
+            page.get_by_role("button", name="Свернуть меню").click()
+            expect(page.get_by_role(
+                "button", name="Свернуть группу Площадки", exact=True
+            )).to_be_visible()
+            page.screenshot(path=str(tmp_path / "dashboard-navigation-groups.png"))
+            page.set_viewport_size({"width": 390, "height": 844})
+            funpay_link = page.get_by_role("link", name="FunPay", exact=True)
+            expect(funpay_link).to_be_visible()
+            expect(funpay_link.locator(".название-ссылки")).to_have_css("position", "static")
+            expect(page.locator(
+                ".группа-переключатель[aria-label='Свернуть группу Площадки'] .группа-заголовок"
+            )).to_have_css("position", "static")
+            active_link_is_in_view = funpay_link.evaluate("""link => {
+              const linkBounds = link.getBoundingClientRect();
+              const menu = link.closest('nav');
+              const menuBounds = menu.getBoundingClientRect();
+              const cue = menu.querySelector('.подсказка-прокрутки-навигации');
+              const cueWidth = !cue.hidden ? cue.getBoundingClientRect().width : 0;
+              return linkBounds.left >= menuBounds.left && linkBounds.right <= menuBounds.right - cueWidth;
+            }""")
+            assert active_link_is_in_view
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(tmp_path / "dashboard-navigation-groups-mobile.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("viewport", [
+    {"width": 1440, "height": 900},
+    {"width": 390, "height": 844},
+])
+def test_global_navigation_search_filters_and_activates_page(viewport, tmp_path):
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport=viewport)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            page.keyboard.press("Control+k")
+            dialog = page.get_by_role("dialog", name="Быстрый переход")
+            expect(dialog).to_be_visible()
+            search = dialog.get_by_role("searchbox", name="Найти раздел")
+            expect(search).to_be_focused()
+            search_label = dialog.locator("label[for='поиск-разделов']")
+            expect(search_label).to_have_css("position", "absolute")
+            assert search_label.bounding_box()["width"] <= 1
+            assert search_label.bounding_box()["height"] <= 1
+            search.fill("профили steam")
+            result = dialog.get_by_role("button", name="Steam и ASF · Профили Steam", exact=True)
+            expect(result).to_be_visible()
+            expect(dialog.locator("[data-search-result]")).to_have_count(1)
+
+            search.fill("несуществующий раздел")
+            expect(dialog.get_by_text("Разделы не найдены.", exact=True)).to_be_visible()
+            search.fill("профили steam")
+            page.screenshot(
+                path=str(screenshot_dir / f"dashboard-navigation-search-{viewport['width']}.png")
+            )
+            result.click()
+
+            expect(dialog).to_be_hidden()
+            expect(page.locator("[data-page='раздел-steam-аккаунты']")).to_be_visible()
+            expect(page.locator("nav a[href='#раздел-steam-аккаунты']")).to_have_attribute(
+                "aria-current", "page"
+            )
+
+            page.keyboard.press("Control+k")
+            expect(dialog).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(dialog).to_be_hidden()
+            if viewport["width"] >= 761:
+                page.get_by_role("button", name="Светлая тема", exact=True).click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "light")
+                page.locator("#открыть-поиск-разделов").click()
+                expect(dialog).to_be_visible()
+                search.fill("профили steam")
+                light_surface = dialog.evaluate("element => getComputedStyle(element).backgroundColor")
+                expected_surface = page.locator("html").evaluate("""element => {
+                  const probe = document.createElement('span');
+                  probe.style.color = getComputedStyle(element).getPropertyValue('--фон-карточки').trim();
+                  document.body.append(probe);
+                  const color = getComputedStyle(probe).color;
+                  probe.remove();
+                  return color;
+                }""")
+                assert light_surface == expected_surface
+                page.screenshot(
+                    path=str(screenshot_dir / "dashboard-navigation-search-light-1440.png")
+                )
+                page.get_by_role("button", name="Закрыть поиск").click()
+                expect(dialog).to_be_hidden()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_global_navigation_search_supports_arrow_and_enter_keys():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            page.keyboard.press("Control+k")
+            dialog = page.get_by_role("dialog", name="Быстрый переход")
+            search = dialog.get_by_role("searchbox", name="Найти раздел")
+            search.fill("steam")
+            results = dialog.locator("[data-search-result]")
+            expect(results).to_have_count(4)
+            expect(results.filter(has_text="Плагины ASF")).to_have_count(1)
+            first_result = results.nth(0)
+            second_result = results.nth(1)
+
+            page.keyboard.press("ArrowDown")
+            expect(first_result).to_be_focused()
+            page.keyboard.press("ArrowDown")
+            expect(second_result).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(first_result).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(search).to_be_focused()
+
+            page.keyboard.press("Enter")
+            expect(dialog).to_be_hidden()
+            expect(page.locator("nav a[href='#раздел-steam']")).to_have_attribute(
+                "aria-current", "page"
+            )
             browser.close()
     finally:
         server.shutdown()
@@ -334,6 +1300,7 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
             assert requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.locator("#загрузить-профили-steam").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             page.locator("#проверить-статус-asf").click()
             expect(page.locator("#статус-asf")).to_contain_text(
                 "DemoPrimary: <img src=x onerror=alert(1)>"
@@ -347,9 +1314,544 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
         thread.join(timeout=2)
 
 
-def test_steam_account_page_has_explicit_read_only_inventory_action():
+def test_steam_inventory_page_has_explicit_read_only_inventory_action():
+    assert 'data-page="раздел-steam-инвентарь"' in _HTML
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML
-    assert "Связь SteamID64 с ASF профилем не подтверждена" in _HTML
+    assert "Снимок не изменяет общий склад" in _HTML
+    assert "ответ ASF сам по себе не подтверждает личность аккаунта" in _HTML
+
+
+def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.route("**/api/steam/asf-farming-status", lambda route: (
+                requests.append(route.request.post_data_json)
+                or route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "профиль_asf": "DemoSecondary",
+                        "подключено": True,
+                        "состояние_фарма": "активен",
+                        "игр_сейчас": 1,
+                        "игр_в_очереди": 2,
+                    }, ensure_ascii=False),
+                )
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#сообщение")).to_have_text("Снимок состояния обновлён.")
+            assert requests == []
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            button_layout = page.locator(".профили-кнопки")
+            desktop_columns = button_layout.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert desktop_columns == 2
+            button_rows = button_layout.locator("button").evaluate_all(
+                "buttons => buttons.map(button => Math.round(button.getBoundingClientRect().top))"
+            )
+            assert button_rows[0] == button_rows[1]
+            assert button_rows[2] == button_rows[3]
+            assert button_rows[0] < button_rows[2]
+            button = page.get_by_role("button", name="Проверить состояние фарма")
+            expect(button).to_be_enabled()
+            assert requests == []
+            button.click()
+            expect(page.locator("#состояние-фарма-asf")).to_contain_text(
+                "Фарм активен · игр сейчас: 1 · в очереди: 2"
+            )
+            expect(page.locator("#статус-asf")).to_contain_text("Статус ASF ещё не запрашивался.")
+            expect(page.locator("#строки-профилей-steam tr:nth-child(2) td[data-label='Фарм и уровень']"))\
+                .to_have_text("Фарм активен · игр сейчас: 1 · в очереди: 2 · уровень не получен")
+            assert requests == [{"профиль": "demo-secondary"}]
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-asf-farming-readonly.png"), full_page=True)
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.screenshot(path=str(screenshot_dir / "dashboard-asf-profile-farming-status.png"), full_page=True)
+            mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
+            mobile_page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
+            mobile_page.locator("#сводка").wait_for(state="visible")
+            mobile_page.get_by_role("link", name="Профили Steam", exact=True).click()
+            mobile_page.get_by_role("button", name="Загрузить профили").click()
+            mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            mobile_page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            expect(mobile_page.get_by_role("button", name="Проверить состояние фарма")).to_be_enabled()
+            mobile_columns = mobile_page.locator(".профили-кнопки").evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert mobile_columns == 1
+            assert mobile_page.locator(".страница[data-page='раздел-steam-инвентарь']").evaluate(
+                "element => element.scrollWidth <= element.clientWidth"
+            )
+            mobile_page.screenshot(
+                path=str(screenshot_dir / "dashboard-asf-farming-readonly-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            expect(page.locator("#состояние-dotnet-asf")).to_have_text(
+                "Среда .NET ещё не проверялась."
+            )
+            expect(page.locator("#сводка-журнала-asf")).to_have_text(
+                "Журнал ASF ещё не проверялся."
+            )
+            assert not any("/api/system/dotnet-runtime" in url for _method, url in requests)
+            assert not any("/api/system/asf-log-diagnostics" in url for _method, url in requests)
+
+            button = page.get_by_role("button", name="Проверить .NET 11.0")
+            button.click()
+            expect(page.locator("#состояние-dotnet-asf")).to_contain_text(
+                "Демо: пример установленного .NET — 11.0.0"
+            )
+            expect(page.locator("#состояние-dotnet-asf")).to_contain_text(
+                "Система пользователя не сканировалась"
+            )
+            runtime_requests = [
+                (method, url) for method, url in requests
+                if "/api/system/dotnet-runtime" in url
+            ]
+            assert len(runtime_requests) == 1
+            assert runtime_requests[0][0] == "GET"
+
+            page.get_by_role("button", name="Проверить последний журнал ASF").click()
+            expect(page.locator("#сводка-журнала-asf")).to_have_text(
+                "В демо режиме системные файлы не читаются; проверка журнала недоступна."
+            )
+            log_requests = [
+                (method, url) for method, url in requests
+                if "/api/system/asf-log-diagnostics" in url
+            ]
+            assert len(log_requests) == 1
+            assert log_requests[0][0] == "GET"
+            assert "TypeLoadException" not in page.locator("body").inner_text()
+            assert "private-secret" not in page.locator("body").inner_text()
+            assert page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "asf-dotnet-runtime-desktop.png"), full_page=True)
+
+            mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
+            mobile_page.goto(
+                f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded",
+            )
+            mobile_page.locator("#сводка").wait_for(state="visible")
+            mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            mobile_page.get_by_role("button", name="Проверить .NET 11.0").click()
+            expect(mobile_page.locator("#состояние-dotnet-asf")).to_contain_text(
+                "Система пользователя не сканировалась"
+            )
+            assert mobile_page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            mobile_page.get_by_role("button", name="Проверить последний журнал ASF").click()
+            expect(mobile_page.locator("#сводка-журнала-asf")).to_contain_text(
+                "системные файлы не читаются"
+            )
+            assert mobile_page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            mobile_page.screenshot(
+                path=str(screenshot_dir / "asf-dotnet-runtime-mobile.png"), full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
+    from system_status import собрать_снимок
+
+    token = "asf-log-local-browser-test-token-00001"
+    provider_payload = {
+        "состояние": "ошибка_загрузки_типов",
+        "изменен": "2026-12-09T12:00:00Z",
+        "этап": "Инициализация плагинов",
+        "ошибки": ["TypeLoadException"],
+        "плагины": ["ASFEnhance"],
+        "сводка": "private-token SteamID64 76561198000000000 raw-log-line",
+    }
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_сводки_журнала_asf=lambda: provider_payload,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            assert not any("/api/system/asf-log-diagnostics" in url for _method, url in requests)
+
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.get_by_role("button", name="Проверить последний журнал ASF").click()
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text(
+                "ошибка загрузки типов при инициализации плагинов"
+            )
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text("ASFEnhance")
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text(
+                "Время изменения файла:"
+            )
+            visible_text = page.locator("body").inner_text()
+            assert "private-token" not in visible_text
+            assert "76561198000000000" not in visible_text
+            assert "raw-log-line" not in visible_text
+            log_requests = [
+                (method, url) for method, url in requests
+                if "/api/system/asf-log-diagnostics" in url
+            ]
+            assert len(log_requests) == 1
+            assert log_requests[0][0] == "GET"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugins_page_queries_only_on_click_and_renders_plugin_names_as_text():
+    from system_status import собрать_снимок
+
+    token = "asf-plugins-browser-test-token-00000001"
+    requested_plugins = []
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_аккаунтов_steam=lambda: {
+            "accounts": {"primary": {
+                "display_name": "Основной",
+                "steam_id": "76561198000000001",
+                "asf_bot": "PrimaryBot",
+                "asf_ipc_scope": "shared",
+            }},
+        },
+        поставщик_плагинов_asf=lambda profile: (
+            requested_plugins.append(profile)
+            or [{"название": "ASFEnhance", "версия": "1.2.3"}]
+        ),
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
+
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            assert requested_plugins == []
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("primary")
+            assert requested_plugins == []
+
+            page.get_by_role("button", name="Загрузить список плагинов").click()
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(1)
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Показано плагинов: 1")
+            assert page.locator("#строки-плагинов-asf img").count() == 0
+            assert "ASFEnhance" in page.locator("#строки-плагинов-asf").inner_text()
+            plugin_requests = [
+                (method, url) for method, url in requests
+                if "/api/steam/asf-plugins" in url
+            ]
+            assert len(plugin_requests) == 1
+            assert plugin_requests[0][0] == "GET"
+            assert "profile=primary" in plugin_requests[0][1]
+            assert requested_plugins == ["primary"]
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_asf_plugins_page_shows_synthetic_list_after_explicit_click():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
+
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
+            assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
+            page.get_by_role("button", name="Загрузить список плагинов").click()
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(2)
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text(
+                "Демо · синтетический список"
+            )
+            expect(page.locator("#строки-плагинов-asf")).to_contain_text("ДЕМО ASFEnhance")
+            plugin_requests = [
+                (method, url) for method, url in requests
+                if "/api/steam/asf-plugins" in url
+            ]
+            assert len(plugin_requests) == 1
+            assert plugin_requests[0][0] == "GET"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugins_profile_change_clears_and_discards_late_responses():
+    from system_status import собрать_снимок
+
+    token = "asf-plugin-profile-race-token-000001"
+    profiles = {
+        "accounts": {
+            name: {
+                "display_name": name.title(),
+                "steam_id": steam_id,
+                "asf_bot": bot,
+                "asf_ipc_scope": "shared",
+            }
+            for name, steam_id, bot in (
+                ("primary", "76561198000000001", "PrimaryBot"),
+                ("secondary", "76561198000000002", "SecondaryBot"),
+            )
+        },
+    }
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_аккаунтов_steam=lambda: profiles,
+        поставщик_плагинов_asf=lambda _profile: [],
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    routed_profiles = []
+    pending = []
+
+    def fulfill(route, plugin_name):
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({
+                "режим": "local_read_only",
+                "только_чтение": True,
+                "плагины": [{"название": plugin_name, "версия": "1.0"}],
+            }, ensure_ascii=False),
+        )
+
+    def plugin_route(route):
+        profile = route.request.url.split("profile=", 1)[1]
+        routed_profiles.append(profile)
+        if len(routed_profiles) in {2, 4}:
+            pending.append(route)
+            return
+        fulfill(route, "Plugin B" if profile == "secondary" else "Plugin A")
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.add_init_script("""
+              const originalFetch = window.fetch.bind(window);
+              window.__asfPluginFetchSettled = 0;
+              window.fetch = (...args) => {
+                const isAsfPlugins = String(args[0]).includes('/api/steam/asf-plugins');
+                const pending = originalFetch(...args);
+                if (isAsfPlugins) {
+                  pending.then(
+                    () => { window.__asfPluginFetchSettled += 1; },
+                    () => { window.__asfPluginFetchSettled += 1; }
+                  );
+                }
+                return pending;
+              };
+            """)
+            page.route("**/api/steam/asf-plugins*", plugin_route)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            selector = page.locator("#выбор-профиля-плагинов-asf")
+            selector.select_option("primary")
+
+            with page.expect_response(lambda response: "/api/steam/asf-plugins" in response.url):
+                page.get_by_role("button", name="Загрузить список плагинов").click()
+            expect(page.locator("#строки-плагинов-asf")).to_contain_text("Plugin A")
+
+            selector.select_option("secondary")
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(0)
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Профиль изменён")
+
+            selector.select_option("primary")
+            with page.expect_request(lambda request: "/api/steam/asf-plugins" in request.url):
+                page.get_by_role("button", name="Загрузить список плагинов").click()
+            assert routed_profiles == ["primary", "primary"]
+            assert len(pending) == 1
+            selector.select_option("secondary")
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(0)
+            with page.expect_response(lambda response: "profile=primary" in response.url):
+                fulfill(pending.pop(), "Старый Plugin A")
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(0)
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Профиль изменён")
+
+            with page.expect_response(lambda response: "profile=secondary" in response.url):
+                page.get_by_role("button", name="Загрузить список плагинов").click()
+            expect(page.locator("#строки-плагинов-asf")).to_contain_text("Plugin B")
+            assert "Старый Plugin A" not in page.locator("#строки-плагинов-asf").inner_text()
+
+            selector.select_option("primary")
+            with page.expect_request(lambda request: "/api/steam/asf-plugins" in request.url):
+                page.get_by_role("button", name="Загрузить список плагинов").click()
+            assert routed_profiles == ["primary", "primary", "secondary", "primary"]
+            assert len(pending) == 1
+            selector.select_option("secondary")
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Профиль изменён")
+            settled_before_failure = page.evaluate("window.__asfPluginFetchSettled")
+            pending.pop().abort("failed")
+            page.wait_for_function(
+                "previous => window.__asfPluginFetchSettled > previous",
+                arg=settled_before_failure,
+            )
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Профиль изменён")
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(0)
+            assert routed_profiles == ["primary", "primary", "secondary", "primary"]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugin_profiles_failure_is_explained_on_plugins_page():
+    from system_status import собрать_снимок
+
+    token = "asf-plugin-profile-error-token-0001"
+    server = создать_сервер(lambda: собрать_снимок([]), token, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/steam/accounts", lambda route: route.fulfill(
+                status=401, content_type="text/plain", body="unauthorized",
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Токен не принят")
+            expect(page.get_by_role("button", name="Загрузить список плагинов")).to_be_disabled()
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugin_names_are_rendered_as_text_even_for_untrusted_response():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/api/steam/asf-plugins*", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "режим": "demo",
+                    "только_чтение": True,
+                    "плагины": [{
+                        "название": "<img src=x onerror=alert(1)>",
+                        "версия": "1.2.3",
+                    }],
+                }, ensure_ascii=False),
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
+            page.get_by_role("button", name="Загрузить список плагинов").click()
+            expect(page.locator("#строки-плагинов-asf")).to_contain_text(
+                "<img src=x onerror=alert(1)>"
+            )
+            assert page.locator("#строки-плагинов-asf img").count() == 0
+            assert errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
@@ -380,8 +1882,9 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
             assert requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
-            button = page.get_by_role("button", name="Проверить привязку SteamID64")
+            button = page.get_by_role("button", name="Проверить SteamID64")
             expect(button).to_be_enabled()
             assert requests == []
             button.click()
@@ -420,13 +1923,151 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
             assert inventory_requests == []
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
             assert inventory_requests == []
-            page.get_by_role("button", name="Получить read-only снимок ASF Inventory").click()
+            page.get_by_role("button", name="Снимок инвентаря (только чтение)").click()
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             assert len(inventory_requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_disabled_actions_use_muted_visual_state():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            disabled_style = page.locator("#проверить-статус-asf").evaluate("""button => {
+              const root = getComputedStyle(document.documentElement);
+              const probe = document.createElement('span');
+              document.body.appendChild(probe);
+              probe.style.backgroundColor = root.getPropertyValue('--фон-поля').trim();
+              const field = getComputedStyle(probe).backgroundColor;
+              probe.style.color = root.getPropertyValue('--текст-вторичный').trim();
+              const secondary = getComputedStyle(probe).color;
+              probe.remove();
+              return {
+                background: getComputedStyle(button).backgroundColor,
+                color: getComputedStyle(button).color,
+                opacity: getComputedStyle(button).opacity,
+                disabled: button.disabled,
+                field,
+                secondary,
+              };
+            }""")
+            assert disabled_style["disabled"] is True
+            assert disabled_style["background"] == disabled_style["field"]
+            assert disabled_style["color"] == disabled_style["secondary"]
+            assert disabled_style["opacity"] == "1"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    inventory_requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.on("request", lambda request: inventory_requests.append(request.post_data_json)
+                    if request.url.endswith("/api/steam/inventory") else None)
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            inventory_link = page.get_by_role("link", name="Инвентарь Steam", exact=True)
+            inventory_link.click()
+            expect(inventory_link).to_have_attribute("aria-current", "page")
+            expect(page.locator("#раздел-steam-инвентарь")).to_be_visible()
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_disabled()
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_disabled()
+            expect(page.locator("#режим-инвентаря-steam")).to_contain_text(
+                "Снимок не изменяет общий склад"
+            )
+
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            profile = page.get_by_label("Профиль Steam/ASF")
+            expect(profile).to_be_enabled()
+            profile.select_option("demo-primary")
+            assert inventory_requests == []
+            page.get_by_role("button", name="Снимок инвентаря (только чтение)").click()
+            expect(page.locator("#статус-инвентаря-steam")).to_contain_text(
+                "Связь со SteamID64 не подтверждена"
+            )
+            expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
+            assert inventory_requests == [{"профиль": "demo-primary"}]
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-inventory-mobile.png"),
+                full_page=False,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_inventory_page_loads_local_profiles_without_leaving_page(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    api_requests: list[str] = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on(
+                "request",
+                lambda request: api_requests.append(urlsplit(request.url).path)
+                if urlsplit(request.url).path.startswith("/api/steam/") else None,
+            )
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_disabled()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_enabled()
+            expect(page.locator("#выбор-профиля-инвентаря-steam option")).to_have_count(2)
+            assert (
+                page.locator("#выбор-профиля-инвентаря-steam")
+                .locator("option")
+                .nth(0)
+                .get_attribute("value")
+                == "demo-primary"
+            )
+            assert api_requests == ["/api/steam/accounts"]
+            expect(page.locator("#статус-загрузки-профилей-инвентаря")).to_have_text(
+                "Показано профилей: 2."
+            )
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-inventory-profile-loading.png"))
             browser.close()
     finally:
         server.shutdown()
@@ -473,14 +2114,25 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             browser_errors: list[str] = []
+            metadata_posts: list[str] = []
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.on("request", lambda request: metadata_posts.append(request.method)
+                if urlsplit(request.url).path == "/api/steam/account-metadata" else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             expect(page.locator("#связь-профилей-steam")).to_have_text("Связь со Steam и ASF не проверена.")
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
-            page.screenshot(path=str(tmp_path / "dashboard-steam-accounts.png"))
+            expect(page.locator("#строки-профилей-steam")).to_contain_text(
+                "IPC: \u0414\u0435\u043c\u043e IPC",
+            )
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основные · ДЕМО: Фарм")
+            expect(page.locator("#сохранить-метки-профиля-steam")).to_be_disabled()
+            assert metadata_posts == []
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-accounts-ipc.png"))
             expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основной профиль")
             expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-001")
             page.route("**/api/steam/accounts", lambda route: route.fulfill(
@@ -490,7 +2142,8 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
                     "состояние": "настроено", "режим": "demo", "связь": "не проверена",
                     "аккаунты": [{
                         "имя": "hostile", "отображаемое_имя": "<img src=x onerror=alert(1)>",
-                        "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                            "steam_id": "76561198000000001", "asf_bot": "safe_bot",
+                            "asf_ipc_scope": "demo",
                     }],
                 }),
             ))
@@ -509,7 +2162,465 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
         thread.join(timeout=2)
 
 
-def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_path):
+def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypatch):
+    import steam_asf
+
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "active": "main",
+        "accounts": {"main": {
+            "display_name": "Основной профиль",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    config_before = hashlib.sha256(config_path.read_bytes()).digest()
+    asf_calls = []
+    for name in (
+        "get_bot_status_for_dashboard",
+        "check_steam_id_binding_for_dashboard",
+        "get_farming_status_for_dashboard",
+        "get_inventory_for_dashboard",
+    ):
+        monkeypatch.setattr(steam_asf, name, lambda *args, _name=name: asf_calls.append(_name))
+
+    token = "local-steam-account-labels-browser-token-0001"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    browser_errors: list[str] = []
+    api_paths: list[str] = []
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.on("request", lambda request: api_paths.append(urlsplit(request.url).path))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
+
+            page.locator("#группа-профиля-steam").fill("Основные")
+            page.locator("#роль-профиля-steam").fill("Фарм")
+            page.get_by_role("button", name="Сохранить группу и роль").click()
+            expect(page.locator("#статус-меток-профиля-steam")).to_have_text(
+                "Группа и роль сохранены локально.",
+            )
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("Основные · Фарм")
+            assert json.loads(
+                (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
+            ) == {"version": 1, "accounts": {"main": {"группа": "Основные", "роль": "Фарм"}}}
+            assert hashlib.sha256(config_path.read_bytes()).digest() == config_before
+            assert not any(path.startswith("/api/steam/asf-") for path in api_paths)
+            assert asf_calls == []
+
+            page.evaluate("() => { document.activeElement?.blur(); window.scrollTo(0, 0); }")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-account-groups-desktop.png"),
+                full_page=True,
+            )
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(page.locator("#форма-меток-профиля-steam")).to_be_visible()
+            page.evaluate("() => { document.activeElement?.blur(); window.scrollTo(0, 0); }")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-account-groups-mobile.png"),
+                full_page=True,
+            )
+            page.set_viewport_size({"width": 1440, "height": 1000})
+
+            page.locator("#группа-профиля-steam").fill("<img src=x onerror=alert(1)>")
+            page.get_by_role("button", name="Сохранить группу и роль").click()
+            expect(page.locator("#статус-меток-профиля-steam")).to_have_text(
+                "Группа и роль сохранены локально.",
+            )
+            expect(page.locator("#строки-профилей-steam")).to_contain_text(
+                "<img src=x onerror=alert(1)> · Фарм",
+            )
+            assert page.locator("#строки-профилей-steam img").count() == 0
+            assert json.loads(
+                (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
+            )["accounts"]["main"]["группа"] == "<img src=x onerror=alert(1)>"
+            assert hashlib.sha256(config_path.read_bytes()).digest() == config_before
+
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_steam_account_search_filters_configured_profiles():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
+
+            search = page.get_by_role("searchbox", name="Поиск профилей Steam")
+            search.fill("DEMO-STEAM-002")
+
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
+            expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-002")
+            expect(page.locator("#строки-профилей-steam tr:visible")).not_to_contain_text("DEMO-STEAM-001")
+            expect(page.locator("#статус-профилей-steam")).to_contain_text("Найдено: 1 из 2")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "steam-id-details"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            row = page.locator("#строки-профилей-steam tr").first
+            expect(row).to_be_visible()
+            identifier_cell = row.locator("td").nth(1)
+            identifier_details = identifier_cell.locator("details")
+            expect(identifier_details.locator("summary")).to_have_text("Показать ID")
+            expect(identifier_details.locator("code")).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            identifier_details.locator("summary").click()
+            expect(identifier_details.locator("code")).to_be_visible()
+            expect(identifier_details.locator("code")).to_have_text("DEMO-STEAM-001")
+            identifier_details.locator("summary").click()
+
+            labels = row.locator("td").evaluate_all(
+                "cells => cells.map(cell => getComputedStyle(cell, '::before').content)"
+            )
+            assert labels == [
+                '"Профиль и ASF"',
+                '"SteamID64 из конфигурации"',
+                '"Подключение"',
+                '"Фарм и уровень"',
+                '"Группа и роль"',
+                '"Инвентарь"',
+                '"Синхронизация и ошибки"',
+                '"Связь SteamID64 / ASF"',
+            ]
+            status_cell = row.locator("td").last
+            expect(status_cell.locator(".статус-профиля")).to_have_text("Связь не проверена")
+            assert status_cell.evaluate("cell => getComputedStyle(cell).display") == "grid"
+            assert float(status_cell.locator(".статус-профиля").evaluate(
+                "status => status.getBoundingClientRect().width"
+            )) > 70
+            dimensions = page.locator(".профили-таблица").evaluate(
+                "scroller => ({container: scroller.clientWidth, table: scroller.scrollWidth})"
+            )
+            assert dimensions["table"] <= dimensions["container"], dimensions
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-steam-profiles-mobile.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            identifier_cell = page.locator("#строки-профилей-steam tr").first.locator("td").nth(1)
+            identifier_details = identifier_cell.locator("details")
+            expect(identifier_details.locator("summary")).to_have_text("Показать ID")
+            expect(identifier_details.locator("code")).to_be_hidden()
+            identifier_details.locator("summary").click()
+            expect(identifier_details.locator("code")).to_have_text("DEMO-STEAM-001")
+            identifier_details.locator("summary").click()
+            dimensions = page.locator(".профили-таблица").evaluate(
+                "scroller => ({container: scroller.clientWidth, table: scroller.querySelector('table').scrollWidth})"
+            )
+            assert dimensions["table"] <= dimensions["container"], dimensions
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "steam-id-details"
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-profiles-wide.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("viewport_width", [1280, 1366])
+def test_steam_profiles_table_keeps_readable_scroll_on_medium_desktop(viewport_width, tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": viewport_width, "height": 900})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            dimensions = page.locator(".профили-таблица").evaluate(
+                "scroller => ({container: scroller.clientWidth, table: scroller.querySelector('table').scrollWidth})"
+            )
+            assert dimensions["container"] < dimensions["table"] <= 1240, dimensions
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert page.locator(".профили-таблица").get_attribute("data-scroll-position") == "start"
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(
+                path=str(screenshot_dir / f"dashboard-steam-profiles-{viewport_width}.png"),
+                full_page=True,
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-автоматизация",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+
+            automation = page.locator("[data-page='раздел-автоматизация']")
+            expect(page.locator("#заголовок-страницы")).to_have_text("Автоматизация")
+            expect(page.get_by_role("link", name="Автоматизация", exact=True)).to_have_attribute(
+                "aria-current", "page"
+            )
+            expect(automation.locator("#статус-автовыдачи")).to_have_text("Выключена")
+            expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text("Выключено")
+            expect(automation.locator("#статус-предпросмотра-цен")).to_have_text(
+                "Ручной пробный расчёт"
+            )
+            expect(automation.locator(".автоматизация-карточка").nth(1).locator("span")).to_have_text(
+                "Расчёт ценообразования"
+            )
+            expect(automation.locator("#статус-автосоздания-лотов")).to_have_text(
+                "Не подключено к панели"
+            )
+            expect(automation.locator("#статус-планировщика")).to_have_text("Не подтверждено")
+            expect(automation.locator(".автоматизация-карточка").nth(4).locator("small")).to_have_text(
+                "Панель только для чтения не показывает состояние планировщика."
+            )
+            expect(automation.locator("#очередь-автоматизации")).to_contain_text(
+                "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
+            )
+            expect(automation.get_by_role("button")).to_have_count(0)
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
+
+            page.get_by_role("link", name="Цены", exact=True).click()
+            pricing = page.locator("[data-page='раздел-цены']")
+            expect(pricing.locator("h2")).to_have_text("Сценарный расчёт цены без изменений")
+            expect(pricing.locator("thead th").nth(6)).to_have_text("Цена в сценарии")
+
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            suppliers_page = page.locator("[data-page='раздел-поставщики']")
+            expect(suppliers_page.locator(".card > p").first).to_have_text(
+                "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
+            )
+            expect(suppliers_page.locator("#статус-модулей, #модули")).to_have_count(0)
+
+            page.get_by_role("link", name="Модули", exact=True).click()
+            modules_page = page.locator("[data-page='раздел-модули']")
+            expect(modules_page.get_by_role("heading", name="Каталог подключаемых модулей")).to_be_visible()
+            expect(modules_page.locator("#статус-модулей")).to_have_text(
+                "Только просмотр манифестов; код не запускается."
+            )
+            expect(modules_page.locator("#модули")).to_have_count(1)
+            demo_module = modules_page.locator("#модули > .карточка-манифеста").first
+            expect(demo_module.get_by_role("heading", name="ДЕМО: пример модуля")).to_be_visible()
+            expect(demo_module.get_by_text("Версия 1.0.0", exact=True)).to_be_visible()
+            expect(demo_module.locator(".карточка-манифеста-статус")).to_have_text(
+                "Только манифест"
+            )
+            expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
+                "Локальная база менеджера ещё не создана."
+            )
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog.png"), full_page=True)
+
+            page.get_by_role("button", name="Светлая тема").click()
+            assert page.locator("html").get_attribute("data-theme") == "light"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Модули", exact=True).click()
+
+            card = page.locator("#модули > .карточка-манифеста").first
+            expect(card.get_by_role("heading", name="ДЕМО: пример модуля")).to_be_visible()
+            expect(card.get_by_text("Версия 1.0.0", exact=True)).to_be_visible()
+            expect(card.locator(".карточка-манифеста-статус")).to_have_text("Только манифест")
+            expect(card.locator("dt")).to_have_text(["Доверие", "Права", "Зависимости"])
+            expect(card.locator("dd")).to_have_text(["Требует проверки", "Нет", "Нет"])
+            expect(page.locator("#статус-модулей")).to_contain_text("код не запускается")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert card.locator("dl").evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 3
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog-cards-desktop.png"), full_page=True)
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert card.locator("dl").evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 2
+            orphan_delta = card.locator("dl").evaluate(
+                "node => Math.abs(node.getBoundingClientRect().left + node.getBoundingClientRect().width / 2 - (node.lastElementChild.getBoundingClientRect().left + node.lastElementChild.getBoundingClientRect().width / 2))"
+            )
+            assert orphan_delta <= 1
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog-cards-mobile.png"), full_page=True)
+            page.set_viewport_size({"width": 320, "height": 780})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_automation_dashboard_fails_closed_for_incomplete_settings(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.route(
+                "**/api/settings",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"только_чтение": True}),
+                ),
+            )
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-автоматизация",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            automation = page.locator("[data-page='раздел-автоматизация']")
+            expect(automation.locator("#статус-автовыдачи")).to_have_text("Не подтверждено")
+            expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text(
+                "Не подтверждено"
+            )
+            expect(automation.locator("#пояснение-состояния-автоматизации")).to_contain_text(
+                "Настройки режима не подтверждены"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_steam_account_table_shows_synthetic_labels_and_unavailable_runtime_fields(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+
+            header = page.locator(".профили-таблица thead")
+            expect(header).to_contain_text("SteamID64")
+            expect(header).to_contain_text("Фарм и уровень")
+            expect(header).to_contain_text("Группа и роль")
+            expect(header).to_contain_text("Инвентарь")
+            expect(page.locator("#строки-профилей-steam tr:first-child")).to_contain_text(
+                "ДЕМО: Основные · ДЕМО: Фарм"
+            )
+            expect(page.locator(".пояснение-неполных-данных")).to_contain_text(
+                "прочерк не означают нулевой остаток"
+            )
+            page.screenshot(path=str(tmp_path / "steam-profiles-desktop.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.screenshot(path=str(tmp_path / "steam-profiles-mobile.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -517,36 +2628,35 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             expect(page.locator("#заголовок-страницы")).to_have_text("Обзор магазина")
+            expect(page.locator("#период-обзора")).to_have_value("7d")
+            expect(page.locator("#метка-синтетических-данных")).to_be_visible()
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
+            expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
+            expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
             expect(page.locator("#обзор-очередь")).to_have_text("1")
             expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
-            expect(page.locator("#период-обзора")).to_have_value("all")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "Заказы ядра в работе: 0 · ручная проверка: 1 · выдача не подтверждена: 1."
-            )
-            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "Учитываются только заказы SQLite ядра"
+                "Счётчики выше учитывают только заказы SQLite ядра"
             )
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
-            expect(page.locator("#обзор-динамика")).to_contain_text(
-                "Выберите период, чтобы увидеть финансовую динамику по дням."
-            )
-            requests = []
-            page.on("request", lambda request: requests.append(request.url))
-            page.locator("#период-обзора").select_option("7d")
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
+            expect(page.locator("#метка-синтетических-данных")).to_contain_text("синтетические")
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-период-статус")).to_have_text(
                 "Период: последние 7 дней."
             )
-            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(1)
+            expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
             assert any("/api/finance?period=7d" in url for url in requests)
             page.screenshot(path=str(tmp_path / "dashboard-home-overview.png"), full_page=True)
@@ -560,6 +2670,276 @@ def test_demo_home_overview_uses_confirmed_data_and_marks_missing_history(tmp_pa
             expect(page.locator("#обзор-предупреждения")).to_contain_text(
                 "Финансовая сводка временно недоступна."
             )
+            page.unroute("**/api/finance*")
+            page.route("**/api/orders/summary", lambda route: route.abort())
+            page.get_by_role("button", name="Обновить снимок").click()
+            for metric in (
+                "#обзор-заказы-в-работе",
+                "#обзор-заказы-ручная-проверка",
+                "#обзор-выдача-не-подтверждена",
+            ):
+                expect(page.locator(metric)).to_have_text("Неизвестно")
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "это не ноль"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#метка-синтетических-данных")).to_be_visible()
+            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
+            expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
+
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                layout = page.evaluate("""() => {
+                  const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
+                  const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
+                  const main = document.querySelector('.рабочая-область').getBoundingClientRect();
+                  const metrics = document.querySelector('.обзор-метрики');
+                  const metricsRect = metrics.getBoundingClientRect();
+                  const metricCards = [...metrics.querySelectorAll('.обзор-метрика')];
+                  const fifth = metricCards[4].getBoundingClientRect();
+                  const last = metricCards[6].getBoundingClientRect();
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    orders: {left: orders.left, top: orders.top, right: orders.right,
+                             bottom: orders.bottom, width: orders.width, height: orders.height},
+                    trend: {left: trend.left, top: trend.top, right: trend.right,
+                            bottom: trend.bottom, width: trend.width, height: trend.height},
+                    mainWidth: main.width,
+                    metricTracks: getComputedStyle(metrics).gridTemplateColumns.split(' ').length,
+                    metricLeftMargin: fifth.left - metricsRect.left,
+                    metricRightMargin: metricsRect.right - last.right,
+                    metricWidthsMatch: Math.abs(metricCards[0].getBoundingClientRect().width - fifth.width) < 1.5,
+                    trendChartViewBox: document.querySelector('#обзор-динамика svg').getAttribute('viewBox'),
+                    ordersTrendHeightDelta: Math.abs(orders.height - trend.height),
+                  };
+                }""")
+                assert layout["overflow"] is False
+                assert abs(layout["orders"]["top"] - layout["trend"]["top"]) < 12
+                assert layout["trendChartViewBox"] == "0 0 760 170"
+                assert layout["metricTracks"] == 8
+                assert layout["metricWidthsMatch"] is True, layout
+                assert abs(layout["metricLeftMargin"] - layout["metricRightMargin"]) <= 1.5
+                assert layout["ordersTrendHeightDelta"] <= 64
+                assert layout["orders"]["right"] < layout["trend"]["left"]
+                assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
+                assert layout["trend"]["width"] >= layout["mainWidth"] * 0.38
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(
+                    path=str(screenshot_dir / f"overview-redesign-dark-{width}.png"),
+                    full_page=True,
+                )
+
+            page.set_viewport_size({"width": 1628, "height": 887})
+            compact_layout = page.evaluate("""() => {
+              const header = document.querySelector('.верхняя-панель');
+              const controls = document.querySelector('.кнопки-панели').getBoundingClientRect();
+              const metrics = document.querySelector('.обзор-метрики');
+              return {
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+                headerRows: getComputedStyle(header).gridTemplateColumns.split(' ').length,
+                controlsInsideHeader: controls.right <= header.getBoundingClientRect().right,
+                metricTracks: getComputedStyle(metrics).gridTemplateColumns.split(' ').length,
+              };
+            }""")
+            assert compact_layout["overflow"] is False
+            assert compact_layout["headerRows"] == 1, compact_layout
+            assert compact_layout["controlsInsideHeader"] is True, compact_layout
+            assert compact_layout["metricTracks"] == 4, compact_layout
+            page.screenshot(
+                path=str(screenshot_dir / "overview-redesign-compact-window-1628.png"),
+                full_page=True,
+            )
+
+            page.set_viewport_size({"width": 1024, "height": 900})
+            tablet_metrics = page.evaluate("""() => {
+              const grid = document.querySelector('.обзор-метрики');
+              const bounds = grid.getBoundingClientRect();
+              const cards = [...grid.querySelectorAll('.обзор-метрика')]
+                .map(card => card.getBoundingClientRect());
+              return {
+                tracks: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+                lastLeftMargin: cards[6].left - bounds.left,
+                lastRightMargin: bounds.right - cards[6].right,
+                widthsMatch: Math.abs(cards[0].width - cards[6].width) < 1.5,
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+              };
+            }""")
+            assert tablet_metrics["tracks"] == 4
+            assert tablet_metrics["widthsMatch"] is True
+            assert abs(tablet_metrics["lastLeftMargin"] - tablet_metrics["lastRightMargin"]) <= 1.5
+            assert tablet_metrics["overflow"] is False
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(path=str(screenshot_dir / "dashboard-kpi-balance-1024.png"), full_page=True)
+
+            page.locator("#переключить-тему").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                layout = page.evaluate("""() => {
+                  const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
+                  const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    ordersTop: orders.top,
+                    ordersRight: orders.right,
+                    trendLeft: trend.left,
+                    trendTop: trend.top,
+                    ordersWidth: orders.width,
+                    trendWidth: trend.width,
+                    mainWidth: document.querySelector('.рабочая-область').getBoundingClientRect().width,
+                    trendChartViewBox: document.querySelector('#обзор-динамика svg').getAttribute('viewBox'),
+                    ordersTrendHeightDelta: Math.abs(orders.height - trend.height),
+                  };
+                }""")
+                assert layout["overflow"] is False
+                assert abs(layout["ordersTop"] - layout["trendTop"]) < 12
+                assert layout["trendChartViewBox"] == "0 0 760 170"
+                assert layout["ordersTrendHeightDelta"] <= 64
+                assert layout["ordersRight"] < layout["trendLeft"]
+                assert layout["ordersWidth"] >= layout["mainWidth"] * 0.38
+                assert layout["trendWidth"] >= layout["mainWidth"] * 0.38
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(
+                    path=str(screenshot_dir / f"overview-redesign-light-{width}.png"),
+                    full_page=True,
+                )
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.evaluate("window.scrollTo(0, 0)")
+            mobile_layout = page.evaluate("""() => {
+              const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
+              const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
+              return {
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+                stacked: trend.top >= orders.bottom - 1,
+                chartHeight: document.querySelector('#обзор-динамика svg').getBoundingClientRect().height,
+                chartFontSize: Number.parseFloat(getComputedStyle(
+                  document.querySelector('#обзор-динамика svg text')
+                ).fontSize),
+                gridColumns: getComputedStyle(document.querySelector('#сводка .обзор-сетка'))
+                  .gridTemplateColumns.trim().split(' ').filter(Boolean).length,
+                metricColumns: getComputedStyle(document.querySelector('.обзор-метрики'))
+                  .gridTemplateColumns.trim().split(' ').filter(Boolean).length,
+              };
+            }""")
+            assert mobile_layout["overflow"] is False
+            assert mobile_layout["stacked"] is True
+            assert mobile_layout["chartHeight"] >= 105
+            assert mobile_layout["chartFontSize"] >= 18
+            assert mobile_layout["gridColumns"] == 1
+            assert mobile_layout["metricColumns"] == 2
+            for width in (320, 360, 390, 430):
+                page.set_viewport_size({"width": width, "height": 844})
+                metric_layout = page.evaluate("""() => {
+                  const grid = document.querySelector('.обзор-метрики');
+                  const bounds = grid.getBoundingClientRect();
+                  const cards = [...grid.querySelectorAll('.обзор-метрика')]
+                    .map(card => card.getBoundingClientRect());
+                  const last = cards[cards.length - 1];
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    centerDelta: Math.abs((last.left + last.right) / 2
+                      - (bounds.left + bounds.right) / 2),
+                    widthDelta: Math.abs(last.width - cards[0].width),
+                  };
+                }""")
+                assert metric_layout["overflow"] is False, metric_layout
+                assert metric_layout["centerDelta"] <= 1.5, metric_layout
+                assert metric_layout["widthDelta"] <= 1.5, metric_layout
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.screenshot(path=str(screenshot_dir / "overview-redesign-mobile.png"), full_page=True)
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-home-kpi-orphan-mobile.png"),
+                full_page=True,
+            )
+            assert browser_errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dashboard_services_snapshot_wraps_below_heading_on_mobile(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir = screenshot_dir / "mobile-snapshot-heading"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            snapshot = page.locator("#обзор-снимок")
+            expect(snapshot).to_contain_text("Снимок:")
+
+            for width in (320, 360, 390, 430):
+                page.set_viewport_size({"width": width, "height": 844})
+                layout = page.evaluate("""() => {
+                  const heading = document.querySelector('#обзор-снимок').previousElementSibling;
+                  const snapshot = document.querySelector('#обзор-снимок');
+                  const text = document.createRange();
+                  text.selectNodeContents(snapshot);
+                  const headingRect = heading.getBoundingClientRect();
+                  const snapshotRect = snapshot.getBoundingClientRect();
+                  return {
+                    overflow: document.documentElement.scrollWidth > window.innerWidth,
+                    headingBottom: headingRect.bottom,
+                    snapshotTop: snapshotRect.top,
+                    snapshotLines: text.getClientRects().length,
+                  };
+                }""")
+                assert layout["overflow"] is False, layout
+                assert layout["headingBottom"] <= layout["snapshotTop"] + 1, layout
+                assert layout["snapshotLines"] == 1, layout
+
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-overview-service-snapshot-mobile.png"),
+                full_page=True,
+            )
+
+            page.set_viewport_size({"width": 1280, "height": 900})
+            desktop = page.evaluate("""() => {
+              const heading = document.querySelector('#обзор-снимок').previousElementSibling;
+              const snapshot = document.querySelector('#обзор-снимок');
+              const headingRect = heading.getBoundingClientRect();
+              const snapshotRect = snapshot.getBoundingClientRect();
+              return {
+                overflow: document.documentElement.scrollWidth > window.innerWidth,
+                sameRow: headingRect.top < snapshotRect.bottom
+                  && snapshotRect.top < headingRect.bottom,
+                afterHeading: snapshotRect.left >= headingRect.right,
+              };
+            }""")
+            assert desktop["overflow"] is False, desktop
+            assert desktop["sameRow"] is True, desktop
+            assert desktop["afterHeading"] is True, desktop
             browser.close()
     finally:
         server.shutdown()
@@ -571,6 +2951,8 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
@@ -614,7 +2996,13 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.locator("#обзор-динамика .столбец-выручки").count() == 3
             assert page.locator("#обзор-динамика .столбец-прибыли").count() == 3
             assert page.locator("#обзор-динамика .отрицательная-прибыль").count() == 1
+            daily_details = page.locator("#обзор-динамика details")
+            expect(daily_details).to_have_count(1)
+            expect(daily_details).not_to_have_attribute("open", "")
+            expect(daily_details.locator("summary")).to_have_text("Подробности по дням")
             assert page.locator("#обзор-динамика tbody tr").count() == 3
+            daily_details.locator("summary").click()
+            expect(daily_details).to_have_attribute("open", "")
             assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
             expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
             card_widths = page.evaluate("""() => ({
@@ -623,6 +3011,94 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             })""")
             assert card_widths["trend"] >= card_widths["orders"] * 0.95
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            trend_scroller = page.locator("#обзор-динамика .таблица-прокрутка")
+            date_cell = page.locator("#обзор-динамика tbody tr:first-child td:first-child")
+            profit_cell = page.locator("#обзор-динамика tbody tr:first-child td:last-child")
+            def геометрия_финансовой_таблицы():
+                return page.evaluate("""() => {
+                  const scroller = document.querySelector('#обзор-динамика .таблица-прокрутка');
+                  const dateHeader = document.querySelector('#обзор-динамика thead th:first-child');
+                  const date = document.querySelector('#обзор-динамика tbody tr:first-child td:first-child');
+                  const profit = document.querySelector('#обзор-динамика tbody tr:first-child td:last-child');
+                  const bounds = element => {
+                    const rect = element.getBoundingClientRect();
+                    return {left: rect.left, right: rect.right};
+                  };
+                  const opaque = element => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 1;
+                    const context = canvas.getContext('2d', {willReadFrequently: true});
+                    context.fillStyle = getComputedStyle(element).backgroundColor;
+                    context.fillRect(0, 0, 1, 1);
+                    return context.getImageData(0, 0, 1, 1).data[3] === 255;
+                  };
+                  const headers = [...document.querySelectorAll('#обзор-динамика thead th')];
+                  const headerRects = headers.map(header => header.getBoundingClientRect());
+                  const noPartialHeaders = headerRects.every((rect, index) =>
+                    index === 0 || headerRects[index - 1].right <= rect.left + 1);
+                  return {
+                    scroller: bounds(scroller),
+                    dateHeader: bounds(dateHeader),
+                    date: bounds(date),
+                    profit: bounds(profit),
+                    position: getComputedStyle(date).position,
+                    dateHeaderPosition: getComputedStyle(dateHeader).position,
+                    dateOpaque: opaque(date),
+                    noPartialHeaders,
+                    scrollCueOnPinnedDate: getComputedStyle(date).boxShadow.includes('inset'),
+                    scrollPosition: scroller.getAttribute('data-scroll-position'),
+                    horizontalScroll: scroller.scrollLeft,
+                    scrollerWidth: scroller.clientWidth,
+                    scrollWidth: document.documentElement.scrollWidth,
+                    viewportWidth: window.innerWidth
+                  };
+                }""")
+
+            for mobile_width in (360, 375, 390, 430):
+                page.set_viewport_size({"width": mobile_width, "height": 844})
+                assert trend_scroller.evaluate("el => el.scrollWidth > el.clientWidth")
+                trend_scroller.evaluate("el => { el.scrollIntoView({block: 'center'}); el.scrollLeft = el.scrollWidth; }")
+                expect(trend_scroller).to_have_attribute("data-scroll-position", "end")
+                geometry = геометрия_финансовой_таблицы()
+                assert geometry["position"] == "sticky"
+                assert geometry["horizontalScroll"] > 0
+                assert geometry["dateOpaque"]
+                assert geometry["noPartialHeaders"], f"{mobile_width=}: {geometry}"
+                assert geometry["dateHeaderPosition"] == "static"
+                assert geometry["date"]["left"] >= geometry["scroller"]["left"] - 1
+                assert geometry["profit"]["right"] <= geometry["scroller"]["right"] + 1
+                assert geometry["date"]["right"] <= geometry["profit"]["left"]
+                assert geometry["scrollWidth"] <= geometry["viewportWidth"]
+                assert geometry["scrollPosition"] == "end"
+                assert geometry["scrollCueOnPinnedDate"]
+
+                if mobile_width == 390:
+                    page.screenshot(
+                        path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-dark.png"),
+                        full_page=True,
+                    )
+                page.locator("#переключить-тему").click()
+                light_geometry = геометрия_финансовой_таблицы()
+                assert page.locator("html").get_attribute("data-theme") == "light"
+                assert light_geometry["dateOpaque"]
+                assert light_geometry["dateHeaderPosition"] == "static"
+                assert light_geometry["scrollCueOnPinnedDate"]
+                if mobile_width == 390:
+                    page.screenshot(
+                        path=str(screenshot_dir / "dashboard-financial-date-sticky-mobile-light.png"),
+                        full_page=True,
+                    )
+                page.locator("#переключить-тему").click()
+
+            for desktop_width in (1151, 1181):
+                page.set_viewport_size({"width": desktop_width, "height": 1000})
+                trend_scroller.evaluate("el => { el.scrollLeft = 0; }")
+                assert date_cell.evaluate("el => getComputedStyle(el).position") == "static"
+                overview_columns = page.locator(".обзор-сетка").evaluate(
+                    "el => getComputedStyle(el).gridTemplateColumns.split(' ').length"
+                )
+                assert overview_columns == 1, f"{desktop_width=}: {overview_columns=}"
+                assert trend_scroller.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             page.screenshot(path=str(tmp_path / "dashboard-financial-chart.png"), full_page=True)
 
             page.route(
@@ -708,6 +3184,92 @@ def test_dashboard_home_surfaces_component_warnings_without_local_details():
         thread.join(timeout=2)
 
 
+def test_navigation_returns_page_to_top_after_scrolling():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1648, "height": 907})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            expect(page.locator("[data-page='раздел-steam-аккаунты']")).to_be_visible()
+            page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            previous_scroll = page.evaluate("window.scrollY")
+            assert previous_scroll > 0
+
+            automation_link = page.get_by_role("link", name="Автоматизация", exact=True)
+            automation_link.click()
+            expect(automation_link).to_have_attribute("aria-current", "page")
+            assert page.evaluate("window.scrollY") == 0
+            heading_geometry = page.locator("#раздел-автоматизация").evaluate("""heading => ({
+              top: heading.getBoundingClientRect().top,
+              headerBottom: document.querySelector('.верхняя-панель').getBoundingClientRect().bottom,
+            })""")
+            assert heading_geometry["top"] >= heading_geometry["headerBottom"]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            mutations = []
+            page.on(
+                "request",
+                lambda request: mutations.append((request.method, request.url))
+                if request.method not in {"GET", "HEAD"} else None,
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Аналитика", exact=True).click()
+
+            analytics = page.locator('[data-page="раздел-аналитика"]')
+            expect(analytics).to_be_visible()
+            expect(analytics.locator(".карточка-источника-аналитики")).to_have_count(5)
+            expect(analytics).to_contain_text("Новые расчёты здесь не выполняются")
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-analytics-hub-desktop.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-analytics-hub-mobile.png"), full_page=True)
+
+            destinations = (
+                ("Открыть финансовый отчёт", "раздел-финансы", "Финансы"),
+                ("Открыть список заказов", "раздел-заказы", "Заказы магазина"),
+                ("Открыть склад", "раздел-склад", "Остатки склада торгового ядра"),
+                ("Открыть снимки рынка", "раздел-рынок", "Рыночные снимки"),
+                ("Открыть сравнение поставщиков", "раздел-поставщики", "Поставщики"),
+            )
+            for link_name, page_id, heading in destinations:
+                analytics.get_by_role("link", name=link_name, exact=True).click()
+                expect(page.locator(f"#{page_id}")).to_be_visible()
+                expect(page.locator("#заголовок-страницы")).to_have_text(heading)
+                expect(page.locator(f'nav a[href="#{page_id}"]')).to_have_attribute("aria-current", "page")
+                expect(page.locator("#основное-содержимое")).to_be_focused()
+                page.get_by_role("link", name="Аналитика", exact=True).click()
+                expect(analytics).to_be_visible()
+
+            assert mutations == []
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -750,6 +3312,85 @@ def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
         thread.join(timeout=2)
 
 
+def test_dashboard_colors_follow_selected_theme(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.locator("#финансовая-диаграмма").evaluate(
+                "element => element.innerHTML = '<svg><text id=\"пример-текста\"></text>' + "
+                "'<line id=\"пример-оси\" class=\"ось-прибыли\"></line>' + "
+                "'<rect id=\"пример-полосы\" class=\"полоса-фона\"></rect>' + "
+                "'<rect id=\"пример-прибыли\" class=\"положительная-прибыль\"></rect>' + "
+                "'<rect id=\"пример-убытка\" class=\"отрицательная-прибыль\"></rect></svg>'"
+            )
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+            for theme in ("dark", "light"):
+                if theme == "light":
+                    page.get_by_role("button", name="Светлая тема").click()
+                colors = page.evaluate(
+                    """() => {
+                      const color = selector => getComputedStyle(document.querySelector(selector)).color;
+                      const background = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+                      const border = selector => getComputedStyle(document.querySelector(selector)).borderTopColor;
+                      const tokenColor = (name, property = 'color') => {
+                        const probe = document.createElement('span');
+                        probe.style[property] = `var(${name})`;
+                        document.body.append(probe);
+                        const value = getComputedStyle(probe)[property];
+                        probe.remove();
+                        return value;
+                      };
+                      return {
+                        actualLabel: color('label[for="поиск-финансов-товары"]'),
+                        primary: getComputedStyle(document.body).color,
+                        inputBorder: border('#поиск-финансов-товары'),
+                        tokenBorder: tokenColor('--граница', 'borderColor'),
+                        placeholder: getComputedStyle(document.querySelector('#поиск-финансов-товары'), '::placeholder').color,
+                        tokenSecondary: tokenColor('--текст-вторичный'),
+                        header: color('th'),
+                        tokenPrimary: tokenColor('--текст-основной'),
+                        chartBackground: background('.финансовая-диаграмма'),
+                        cardBackground: tokenColor('--фон-карточки', 'backgroundColor'),
+                        chartText: getComputedStyle(document.querySelector('#пример-текста')).fill,
+                        chartTextToken: tokenColor('--цвет-текста-графика', 'fill'),
+                        chartAxis: getComputedStyle(document.querySelector('#пример-оси')).stroke,
+                        gridToken: tokenColor('--цвет-сетки-графика', 'stroke'),
+                        chartStripe: getComputedStyle(document.querySelector('#пример-полосы')).fill,
+                        stripeToken: tokenColor('--цвет-полосы-графика', 'fill'),
+                        profitBar: getComputedStyle(document.querySelector('#пример-прибыли')).fill,
+                        profitToken: tokenColor('--цвет-прибыли', 'fill'),
+                        lossBar: getComputedStyle(document.querySelector('#пример-убытка')).fill,
+                        lossToken: tokenColor('--цвет-убытка', 'fill'),
+                      };
+                    }"""
+                )
+                assert colors["actualLabel"] == colors["primary"], (theme, colors)
+                assert colors["inputBorder"] == colors["tokenBorder"], (theme, colors)
+                assert colors["placeholder"] == colors["tokenSecondary"], (theme, colors)
+                assert colors["header"] == colors["tokenPrimary"], (theme, colors)
+                assert colors["chartBackground"] == colors["cardBackground"], (theme, colors)
+                assert colors["chartText"] == colors["chartTextToken"], (theme, colors)
+                assert colors["chartAxis"] == colors["gridToken"], (theme, colors)
+                assert colors["chartStripe"] == colors["stripeToken"], (theme, colors)
+                assert colors["profitBar"] == colors["profitToken"], (theme, colors)
+                assert colors["lossBar"] == colors["lossToken"], (theme, colors)
+                assert colors["chartTextToken"] != colors["chartBackground"], (theme, colors)
+                page.screenshot(path=str(screenshot_dir / f"dashboard-theme-{theme}.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -773,7 +3414,7 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
             )
             assert set(routes) <= set(target_ids)
 
-            for width, height in ((1920, 1080), (2560, 1440)):
+            for width, height in ((1648, 907), (1920, 1080), (2560, 1440)):
                 page.set_viewport_size({"width": width, "height": height})
                 for href in routes:
                     link = page.locator(f'nav[aria-label="Основная навигация"] a[href="{href}"]')
@@ -799,6 +3440,21 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
 
 
 def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
+    supplier_candidates = tmp_path / "supplier_candidates.json"
+    supplier_candidates.write_text(json.dumps([{
+        "supplier": "ДЕМО: поставщик А",
+        "price": "10",
+        "available": 2,
+        "lead_hours": "1",
+        "success": "1",
+        "returns": "0",
+        "risk": "0",
+        "currency": "RUB",
+        "sale_currency": "RUB",
+        "sale_price": "20",
+        "required_quantity": 1,
+    }]), encoding="utf-8")
+    supplier_digest = hashlib.sha256(supplier_candidates.read_bytes()).digest()
     database_path = tmp_path / "trading_core.sqlite3"
     store = SQLiteТорговоеХранилище(database_path)
     store.принять_событие(ТорговоеСобытие(
@@ -821,6 +3477,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            assert not browser_errors, f"Ошибки JavaScript при загрузке: {browser_errors}"
             expect(page.locator("#режим-режима")).to_have_text("Локально · только чтение")
 
             page.locator("#форма-доступа > summary").click()
@@ -828,13 +3485,91 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             page.get_by_role("button", name="Обновить состояние").click()
             page.get_by_role("link", name="Playerok", exact=True).click()
 
-            expect(page.locator("#сводка-playerok")).to_contain_text(
-                "готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
-            )
+            expect(page.locator("#счётчик-playerok-готово")).to_have_text("1")
             expect(page.locator("#сводка-очереди")).to_contain_text(
                 "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
             )
+            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            expect(page.locator("#статус-автовыдачи")).to_have_text("Выключена")
+            expect(page.locator("#очередь-автоматизации")).to_contain_text(
+                "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
+            )
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            page.get_by_role("button", name="Показать сравнение").click()
+            comparison = page.locator("#сравнение-поставщиков")
+            expect(comparison).to_have_attribute("role", "status")
+            expect(comparison.locator("pre")).to_have_count(0)
+            expect(comparison.locator(".сравнение-заголовок")).to_have_text(
+                "📦 Сравнение поставщиков"
+            )
+            expect(comparison.locator(".кандидат-поставщика")).to_have_count(1)
+            expect(comparison.locator(".кандидат-поставщика")).to_contain_text(
+                "ДЕМО: поставщик А"
+            )
+            expect(comparison.locator("img")).to_have_count(0)
+            expect(comparison.locator(".кандидат-поставщика")).to_contain_text("прибыль 10")
+            expect(comparison.locator(".сравнение-предупреждение")).to_contain_text(
+                "Только для просмотра · пробный расчёт"
+            )
+            expect(comparison.locator(".сравнение-предупреждение")).to_contain_text(
+                "закупка, оплата и передача на склад не выполнялись"
+            )
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-local-suppliers.png"),
+                full_page=True,
+            )
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(comparison.locator(".кандидат-поставщика")).to_be_visible()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-local-suppliers-mobile.png"),
+                full_page=True,
+            )
+            scripted_responses = [
+                "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+                "📦 Сравнение поставщиков\nТоваров нужно: 1; цена продажи: 20 RUB\n"
+                "• Первый\nмагазин: цена 10 RUB, себестоимость 10, прибыль 10, срок 1 ч., пробный расчёт\n"
+                "• Второй: цена 8 RUB, себестоимость 8, прибыль 12, срок 2 ч., пробный расчёт\n"
+                "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
+                "📦 Сравнение поставщиков\n• <img src=x onerror=alert(1)> поставщик: цена 10 RUB\n"
+                "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
+                "📦 Сравнение поставщиков\nНет явно сохранённых кандидатов.\n"
+                "ℹ️ Только для просмотра: закупка и импорт не выполнялись.",
+            ]
+            page.route(
+                "**/api/suppliers/compare",
+                lambda route: route.fulfill(json={"текст": scripted_responses.pop(0)}),
+            )
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(comparison.locator(".сравнение-заголовок")).to_have_text(
+                "Сравнение поставщиков"
+            )
+            expect(comparison.locator(".сравнение-сводка")).to_contain_text(
+                "ДЕМО: поставщик А — 70 RUB; закупка отключена."
+            )
+            expect(comparison).not_to_contain_text("Нет данных для отображения.")
+            page.get_by_role("button", name="Показать сравнение").click()
+            candidates = comparison.locator(".кандидат-поставщика")
+            expect(candidates).to_have_count(2)
+            expect(candidates.nth(0)).to_contain_text(
+                "Первый магазин: цена 10 RUB, себестоимость 10, прибыль 10"
+            )
+            expect(candidates.nth(1)).to_contain_text("Второй: цена 8 RUB, себестоимость 8, прибыль 12")
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(comparison.locator(".кандидат-поставщика")).to_contain_text(
+                "<img src=x onerror=alert(1)> поставщик"
+            )
+            expect(comparison.locator("img")).to_have_count(0)
+            page.get_by_role("button", name="Показать сравнение").click()
+            expect(comparison.locator(".кандидат-поставщика")).to_have_count(0)
+            expect(comparison.locator(".сравнение-сводка")).to_contain_text(
+                "Нет явно сохранённых кандидатов."
+            )
+            expect(comparison.locator(".сравнение-предупреждение")).to_contain_text(
+                "закупка и импорт не выполнялись"
+            )
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             expect(page.locator("body")).not_to_contain_text("private-event-id")
             expect(page.locator("body")).not_to_contain_text("private-order-id")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -850,6 +3585,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
         thread.join(timeout=2)
 
     assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
+    assert hashlib.sha256(supplier_candidates.read_bytes()).digest() == supplier_digest
 
 
 def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
@@ -900,6 +3636,111 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
+def test_system_page_renders_responsive_status_tiles(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    browser_errors: list[str] = []
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            context = browser.new_context(
+                viewport={"width": 1920, "height": 1080},
+                timezone_id="Asia/Krasnoyarsk",
+            )
+            page = context.new_page()
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+
+            def фиксированный_системный_снимок(route):
+                response = route.fetch()
+                payload = response.json()
+                payload["обновлено"] = "2026-12-07T00:00:00Z"
+                route.fulfill(
+                    response=response,
+                    body=json.dumps(payload, ensure_ascii=False),
+                )
+
+            page.route("**/api/status", фиксированный_системный_снимок)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Система", exact=True).click()
+            expect(page.locator("#общий-статус")).to_be_visible()
+            expect(page.locator("#компоненты li").first).to_be_visible()
+            expect(page.locator("#компоненты li")).to_have_count(6)
+            expect(page.locator("#обновлено")).to_have_text(
+                "Обновлено (UTC): 07.12.2026, 00:00:00"
+            )
+            expect(page.get_by_role("heading", name="Состояние сервисов")).to_be_visible()
+            expect(page.locator("#компоненты")).to_have_css("display", "grid")
+
+            desktop_columns = page.locator("#компоненты").evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert desktop_columns >= 2, "На широком экране карточки сервисов должны идти в несколько колонок"
+            expect(page.locator("#компоненты li strong").first).to_have_css("border-radius", "999px")
+            expect(page.locator("#статус-последней-копии")).to_contain_text(
+                "Последняя найденная резервная копия: неизвестно"
+            )
+            expect(page.locator("#статус-восстановления-обновлений")).to_contain_text(
+                "Восстановление обновления: неизвестно"
+            )
+            page.screenshot(path=str(screenshot_dir / "dashboard-system-status-tiles.png"), full_page=True)
+            page.locator("#переключить-тему").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-system-status-tiles-light.png"),
+                full_page=True,
+            )
+            page.locator("#переключить-тему").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            mobile_columns = page.locator("#компоненты").evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            )
+            assert mobile_columns == 1, "На мобильном ширина карточек должна складываться в одну колонку"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-system-status-tiles-mobile.png"),
+                full_page=True,
+            )
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_overview_explains_snapshot_scope_on_demand():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            details = page.locator("#обзор-подробности-сводки")
+            expect(details).to_be_visible()
+            expect(details).not_to_have_attribute("open", "")
+            expect(page.locator("#режим-режима")).to_have_text("Демо режим")
+
+            details.locator("summary").click()
+            expect(details).to_contain_text("подтверждённых локальных снимках")
+            expect(details).to_contain_text("заказы SQLite ядра")
+            expect(details).to_contain_text("Доступность площадок в сети отдельно не проверялась")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_fits_minimum_native_window_width(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -914,10 +3755,20 @@ def test_dashboard_fits_minimum_native_window_width(tmp_path):
                 screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
                 screenshot_dir.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=screenshot_dir / "dashboard-minimum-window.png", full_page=True)
-                for width in (960, 1150, 1280, 1350, 1366, 1440):
+                for width in (960, 1150, 1280, 1350, 1366, 1440, 1536, 1600):
                     page.set_viewport_size({"width": width, "height": 640})
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
                         f"Панель выходит за ширину окна {width}px"
+                    )
+                    toolbar_geometry = page.locator(".кнопки-панели").evaluate(
+                        "element => ({right: element.getBoundingClientRect().right, "
+                        "scrollWidth: element.scrollWidth, clientWidth: element.clientWidth})"
+                    )
+                    assert toolbar_geometry["right"] <= width + 1, (
+                        f"Кнопки панели выходят за правый край окна {width}px: {toolbar_geometry}"
+                    )
+                    assert toolbar_geometry["scrollWidth"] <= toolbar_geometry["clientWidth"] + 1, (
+                        f"Кнопки панели обрезаются в окне {width}px: {toolbar_geometry}"
                     )
                     minimum_service_width = page.locator(".обзор-сервис").evaluate_all(
                         "tiles => Math.min(...tiles.map(tile => tile.getBoundingClientRect().width))"
@@ -926,6 +3777,11 @@ def test_dashboard_fits_minimum_native_window_width(tmp_path):
                         f"Карточки состояния сервисов слишком узкие при ширине {width}px: "
                         f"{minimum_service_width:.0f}px"
                     )
+                page.set_viewport_size({"width": 1536, "height": 864})
+                page.screenshot(
+                    path=str(screenshot_dir / "dashboard-native-window-1536.png"),
+                    full_page=True,
+                )
             finally:
                 browser.close()
     finally:
@@ -994,11 +3850,9 @@ def test_marketplace_status_sections_fail_closed_when_components_missing():
             )
             assert page.locator("#подробности-funpay img").count() == 0
             expect(page.locator("#сводка-funpay")).to_have_text(
-                "Записи журнала заказов: не подтверждено."
+                "не подтверждено"
             )
-            expect(page.locator("#сводка-playerok")).to_have_text(
-                "Сводка очереди не подтверждена."
-            )
+            expect(page.locator("#счётчик-playerok-готово")).to_have_text("не подтверждено")
             expect(page.locator("#сводка-steam")).to_have_text(
                 "Доступные Steam-сеты: не подтверждено."
             )
@@ -1066,6 +3920,14 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             ], "поставщики": []},
             "группы_обрезаны": False, "причина": None,
         },
+        {
+            "статус": "готово", "заказов": 1, "валюта": "RUB",
+            "выручка": "100000000000000.29", "себестоимость": "0", "комиссии": "0",
+            "прибыль": "100000000000000.29", "маржа_процентов": "100",
+            "средний_чек": "100000000000000.29",
+            "группы": {"товары": [], "площадки": [], "поставщики": []},
+            "группы_обрезаны": False, "причина": None,
+        },
     ]
 
     try:
@@ -1121,6 +3983,34 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
                 "Диаграмма недоступна: числовые значения выходят за допустимый диапазон."
             )
             assert page.locator("#строки-финансов tr").count() == 8
+            expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
+                "1e10000 RUB"
+            )
+            button.click()
+            expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
+                "100000000000000.29 RUB"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_finance_average_check_is_displayed_with_two_decimal_places():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Финансы", exact=True).click()
+            page.get_by_role("button", name="Загрузить отчёт", exact=True).click()
+
+            average_row = page.locator("#строки-финансов tr").filter(has_text="Средний чек")
+            expect(average_row.locator("td")).to_have_text("14,29 RUB")
             browser.close()
     finally:
         server.shutdown()

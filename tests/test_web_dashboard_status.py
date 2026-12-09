@@ -179,13 +179,15 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert "component.подробности" in script
     assert "details.textContent" in script
     assert "Записи в журнале заказов FunPay" in page
-    assert "Подключаемые модули" in page
+    assert "Каталог подключаемых модулей" in page
     assert "Установленные модули" in page
     assert "установленные_модули" in script
     assert "код не запускается" in script
-    assert "Сравнение цен и наличия в режиме DRY RUN" in page
+    assert "Пробное сравнение цен и наличия" in page
     assert "fetch('/api/suppliers/compare'" in script
-    assert "comparison.textContent = data.текст" in script
+    assert "renderSupplierComparison(data.текст)" in script
+    assert "item.textContent = line.slice(2)" in script
+    assert "comparison.innerHTML" not in script
     assert "fetch(`/api/inventory?${params}`" in script
     assert "cell.textContent = value" in script
 
@@ -224,12 +226,15 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "catalogSearch" in script
     assert "Заказы магазина" in page
     assert "Загрузить заказы" in page
-    assert "Статусы площадки и выдачи" in page
+    assert all(
+        f'<th scope="col">{heading}</th>' in page
+        for heading in ("Заказ", "Товар", "Состояние", "Проверка")
+    )
     assert 'id="фильтр-площадки-заказов"' in page
     assert 'id="фильтр-состояния-заказов"' in page
     assert "fetch(`/api/orders?${params}`" in script
     assert "ordersBody.replaceChildren()" in script
-    assert "cell.textContent = value" in script
+    assert "orderId.textContent = order.заказ_id" in script
     assert "Ожидает оплаты" in script
     assert "Результат выдачи не подтверждён" in script
     assert "Каталог товаров" in page
@@ -250,7 +255,7 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert "fetch(`/api/market?${params}`" in script
     assert "Только сохранённые локальные снимки" in page
     assert "item.textContent = `${plugin.название}" in script
-    assert "Предпросмотр цены — DRY RUN" in page
+    assert "Сценарный расчёт цены без изменений" in page
     assert 'id="рассчитать-цену"' in page
     assert 'id="предел-изменения"' in page
     assert "fetch(`/api/pricing-preview?${params}`" in script
@@ -1513,7 +1518,7 @@ def test_dashboard_settings_navigation_is_russian_and_exposes_only_safe_mode(web
     assert 'href="#раздел-аналитика"' in page
     assert 'href="#раздел-настройки"' in page
     assert 'id="настройки-режима"' in page
-    assert "Изменение настроек и конфигурации магазина из Dashboard отключено" in page
+    assert "Изменение настроек и конфигурации магазина из панели выключено" in page
     assert "C:\\CardBot" not in page
 
 
@@ -1765,3 +1770,101 @@ def test_steam_asf_status_hides_provider_errors():
         thread.join(timeout=2)
     assert error.value.code == 503
     assert "PRIVATE-SECRET" not in response_body
+
+
+def _serve_steam_asf_farming_status(provider):
+    server = создать_сервер(
+        lambda: собрать_снимок([]), ТОКЕН,
+        поставщик_сводки_фарма_asf=provider, порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}/api/steam/asf-farming-status"
+
+
+def test_steam_asf_farming_status_requires_auth_before_calling_provider():
+    calls = []
+    server, thread, endpoint = _serve_steam_asf_farming_status(
+        lambda profile: calls.append(profile),
+    )
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 401
+    assert calls == []
+
+
+def test_steam_asf_farming_status_returns_only_bounded_allowlisted_fields():
+    secret = "ASF-PRIVATE-SECRET"
+    calls = []
+    status = {
+        "профиль_asf": "main",
+        "подключено": True,
+        "состояние_фарма": "активен",
+        "игр_сейчас": 1,
+        "игр_в_очереди": 2,
+        "пароль": secret,
+    }
+    server, thread, endpoint = _serve_steam_asf_farming_status(
+        lambda profile: calls.append(profile) or status,
+    )
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={
+            "Authorization": f"Bearer {ТОКЕН}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert calls == ["main"]
+    assert payload == {
+        "профиль_asf": "main",
+        "подключено": True,
+        "состояние_фарма": "активен",
+        "игр_сейчас": 1,
+        "игр_в_очереди": 2,
+    }
+    assert secret not in json.dumps(payload)
+
+
+def test_steam_asf_farming_status_rejects_malformed_provider_data():
+    server, thread, endpoint = _serve_steam_asf_farming_status(
+        lambda _profile: {
+            "профиль_asf": "main",
+            "подключено": "true",
+            "состояние_фарма": "активен",
+            "игр_сейчас": 1,
+            "игр_в_очереди": 2,
+        },
+    )
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={
+            "Authorization": f"Bearer {ТОКЕН}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        response_body = error.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 503
+    assert "true" not in response_body

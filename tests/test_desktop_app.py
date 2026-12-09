@@ -1,3 +1,4 @@
+import builtins
 import importlib
 import importlib.util
 import json
@@ -86,15 +87,35 @@ def test_window_size_load_accepts_only_bounded_integers(desktop_app, tmp_path):
     assert desktop_app._прочитать_размер_окна(state) == (1440, 900)
 
 
+def test_window_size_is_clamped_to_available_screen_area(desktop_app):
+    assert desktop_app._ограничить_размер_окна_экраном(1718, 924, (1707, 912)) == (1659, 864)
+    assert desktop_app._ограничить_размер_окна_экраном(1200, 800, (1707, 912)) == (1200, 800)
+
+
 def test_windows_build_script_waits_for_explicit_smoke_exit_code():
     script = Path(__file__).parents[1] / "scripts" / "build_windows_app.ps1"
     source = script.read_text(encoding="utf-8")
 
     assert "Start-Process `" in source
     assert "-FilePath $executable" in source
-    assert "-Wait" in source
     assert "-PassThru" in source
+    assert "WaitForExit(60000)" in source
+    assert "Stop-Process -Id $smokeCheck.Id" in source
     assert "$smokeCheck.ExitCode -ne 0" in source
+
+
+def test_smoke_check_skips_dashboard_and_gui_imports(desktop_app, monkeypatch):
+    original_import = builtins.__import__
+
+    def reject_runtime_import(name, *args, **kwargs):
+        if name in {"dashboard_demo", "dashboard_local", "webview"}:
+            raise RuntimeError(f"runtime import must be skipped: {name}")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", reject_runtime_import)
+    desktop_app = importlib.reload(desktop_app)
+
+    assert desktop_app.main(["--smoke-check"]) == 0
 
 
 def test_window_size_is_saved_atomically_without_unbounded_values(desktop_app, tmp_path):
@@ -112,6 +133,7 @@ def test_demo_app_closes_loopback_server_when_native_window_closes(desktop_app, 
     view = _Webview()
     monkeypatch.setattr(desktop_app, "создать_демо_сервер", lambda *, порт: server)
     monkeypatch.setattr(desktop_app, "_путь_данных_приложения", lambda: tmp_path / "appdata")
+    monkeypatch.setattr(desktop_app, "_получить_размер_экрана", lambda: (1300, 800))
     monkeypatch.setitem(sys.modules, "webview", view)
 
     assert desktop_app.main([]) == 0
@@ -119,8 +141,10 @@ def test_demo_app_closes_loopback_server_when_native_window_closes(desktop_app, 
     title, url, options = view.options
     assert title == "Steam Cart Manager — демо"
     assert url == "http://127.0.0.1:43210/"
-    assert options["width"] == 1440
-    assert options["height"] == 900
+    assert options["width"] == 1252
+    assert options["height"] == 752
+    assert options["x"] == 0
+    assert options["y"] == 0
     assert options["min_size"] == (960, 640)
     assert options["resizable"] is True
     assert "js_api" not in options

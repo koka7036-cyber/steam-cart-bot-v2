@@ -1,3 +1,593 @@
+## Установленная Windows-демо-панель — 2026-12-09
+
+`scripts/build_windows_app.ps1` собрал приложение и завершил встроенный `--smoke-check` с кодом 0. `scripts/install_windows_app.ps1` завершился успешно; SHA-256 сборки и установленного EXE совпадает (`3A1AB159F1D50139615001FE635A96EB445C794E9466615A99825D69B26B1E24`). Новый GUI-визуальный снимок не подтверждён: компьютерное управление было остановлено Escape. Повторный Python/browser набор не запускался; CI на том же исходном коде прошёл до установки.
+
+## Сборка ASFAchievementManager против ASF 7.0.1.0 — 2026-12-09
+
+В отдельной игнорируемой лаборатории применена команда `dotnet build ASFAchievementManager\ASFAchievementManager.csproj --configuration Release` на официальном исходнике ASFAchievementManager `a292b94a1164723c7f940aae303e19f744d3a2b1` и ASF 7.0.1.0 `1c42edf67f4109caeed58032f95619e4df51d577` (`net11.0`). ASF reference собрался; plugin build завершился 10 ошибками несовместимых типов и методов API, DLL не получена. ASF runtime, аккаунты, IPC и команды не запускались. Точный протокол и вывод: [`docs/EVIDENCE/2026-12-09-asfachievementmanager-asf-701-build.md`](EVIDENCE/2026-12-09-asfachievementmanager-asf-701-build.md). Python и браузерные тесты для этого документационного обновления не запускались; производственный код не менялся.
+
+## Ручная сводка журнала ASF — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_asf_log_diagnostics_is_authorized_and_runs_only_on_explicit_get tests/test_dashboard_local.py::test_asf_log_diagnostics_without_provider_returns_503 tests/test_dashboard_demo.py::test_demo_asf_log_diagnostics_never_reads_system_log tests/test_dashboard_browser.py::test_asf_runtime_and_log_diagnostics_are_checked_only_on_click tests/test_dashboard_browser.py::test_local_asf_log_diagnostics_shows_only_allowlisted_summary tests/test_asf_log_diagnostics.py
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_local.py tests/test_dashboard_browser.py tests/test_asf_log_diagnostics.py
+py -3.12 -m py_compile web_dashboard.py dashboard_local.py dashboard_demo.py services/asf_log_diagnostics.py
+git diff --check
+```
+
+Целевой набор: **18 passed за 4,37 с**. Расширенный локальный, демо и Chromium набор: **106 passed за 85,09 с**. Проверяются токен, отсутствие автозапроса, GET-only, отсутствие поставщика, фиксированный безопасный ответ, отсутствие доступа демо к системному файлу, мобильная ширина, запрет UNC, защита от родительских ссылок/подмены и изменения файла во время чтения. Реальная ASF, сеть и торговые действия не запускались.
+
+## Обзор источников аналитики — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_analytics_hub_opens_existing_read_only_sections_without_mutations
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/analytics-hub'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Целевой Chromium-сценарий сначала падал: раздел аналитики не содержал карточек. После реализации он прошёл; полный `tests/test_dashboard_browser.py` — **62 passed за 68,30 с**. Тест проверяет пять переходов, активный пункт меню, фокус рабочей области, отсутствие запросов не-GET/HEAD, настольную и мобильную ширины. Локальные снимки `dashboard-analytics-hub-desktop.png` и `dashboard-analytics-hub-mobile.png` просмотрены и не входят в Git. Проверка использует локальный demo-сервер и синтетические данные; торговые сервисы и реальные операции не затрагиваются.
+
+## Формат среднего чека — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_finance_average_check_is_displayed_with_two_decimal_places tests/test_dashboard_browser.py::test_finance_profit_chart_handles_extremes_limits_and_empty_data
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Первый прогон нового теста подтвердил дефект (`14.28571428571428571428571429 RUB`); после исправления отображается `14,29 RUB`. Предельные `1e10000` и конечное `100000000000000.29` сохраняются без потери точности или преобразования в `Infinity`. Целевые проверки — **2 passed**; полный набор `test_dashboard_demo.py` и `test_dashboard_browser.py` — **67 passed за 69,90 с**; `git diff --check` чистый. Снимок проверки — `artifacts/dashboard-preview/finance-average-check.png`.
+
+## Переход FunPay к общему журналу заказов — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py::test_funpay_summary_opens_the_filtered_unified_order_list
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Новая кнопка на странице FunPay открывает общий список заказов с фильтром площадки. Demo-провайдер теперь учитывает фильтры, включая метку «(демо)». Проверки `test_dashboard_demo.py` и Dashboard browser — **66 passed за 68,07 с**; `git diff --check` чистый. Скриншоты состояния FunPay и отфильтрованного списка визуально проверены и сохранены в `artifacts/dashboard-preview/funpay-overview-demo.png` и `artifacts/dashboard-preview/funpay-order-view-demo.png` (локальные артефакты). Сетевые интеграции и торговые операции не запускались.
+
+## Переход между разделами после прокрутки — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_navigation_returns_page_to_top_after_scrolling
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Chromium воспроизвёл сохранение прокрутки на 25 px после перехода из длинной страницы Steam к «Автоматизации». При выборе раздела навигация теперь сбрасывает прокрутку; целевой тест — **1 passed**, браузерный набор Dashboard — **59 passed за 65,99 с**, `git diff --check` — без замечаний. Реальные интеграции и торговые действия не запускались.
+
+## Ручная изолированная проверка ASFEnhance — 2026-12-08
+
+Официальные архивы ASF `win-x64` V7.0.1.0 и ASFEnhance 3.0.0.4 проверены по SHA-256 и запущены с отдельным ASF `--path` и пустым профилем на .NET 11.0.0. В профиле были только синтетическая `ASF.json` (`IPC=false`, `Statistic=false`); ботов и аккаунтов не было. Журнал подтвердил загрузку плагина в `InitPlugins()` без ошибок загрузки типов. Через 24 секунды smoke-процесс остановлен намеренно, оставшихся ASF-процессов не обнаружено. Это ручная проверка загрузки, не автоматический тест и не проверка команд, BotForge или полного набора плагинов. Опубликованные контрольные суммы, протокол и ограничения: `docs/EVIDENCE/2026-12-08-asf-enhance-compatibility.md`; бинарники и сырые логи остаются в локальном `var/asf-compatibility-lab-20261208/`. Production ASF, пользовательские данные и Steam не использовались.
+
+## Контекстная подсказка таблиц — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+```
+
+Chromium сверяет подсказку с реальным горизонтальным переполнением: состояние может отличаться на 1920×1080 между Windows и Ubuntu, поэтому тест проверяет соответствие измерения. На 2560×1440 таблицы помещаются, на 390×844 переполнение подтверждено. Проверяется пересчёт после изменения ширины и скрытие при ошибке загрузки. Целевые сценарии — **5 passed**; полный браузерный набор после уточнения — **57 passed за 62,08 с**. Desktop, light, wide и mobile снимки находятся в `artifacts/dashboard-preview/contextual-table-hint/`. Windows build/installed SHA-256 совпадает (`1D4BE2D4D585435B2FCEEC5D8F33BB84F6B274476B6978C3AFFAC62F3F1D82AF`); установленный smoke-check завершился кодом **0**, процесса после него нет. Предыдущая установка — `var/desktop-app-backups/SteamCartManager.backup-20261208-214015-d564637b`. Бот, ASF, `C:\CardBot` и торговые действия не запускались.
+
+CI PR #523 выявил последнее безусловное ожидание «скрыто» после возврата с мобильной ширины к 1920 px. На Ubuntu таблица может всё ещё переполняться; финальная проверка теперь снова измеряет все таблицы домашней страницы и сопоставляет с ними видимость подсказки. Целевой тест локально — **1 passed**, полный Dashboard browser — **57 passed за 62,34 с**. Повторный CI для кода `a905c56` прошёл: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, CodeQL и Dependency Review.
+
+## Steam ID в раскрываемых подробностях — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll tests/test_dashboard_browser.py::test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+```
+
+Проверены скрытое состояние и раскрытие исходного значения на телефоне и desktop; проверено отсутствие переполнения на мобильной ширине. Полный browser-набор — **57 passed**, полный Python-набор — **3008 passed, 13 skipped за 234,41 с**. Снимки: `artifacts/dashboard-preview/steam-id-details/`.
+
+## Поле вопроса покупателя — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local
+```
+
+Проверка сначала упала на исходной высоте 51 px; после CSS-правки целевой тест прошёл. Полный browser-набор — **57 passed**, полный Python-набор — **3008 passed, 13 skipped за 234,98 с**. Проверка утверждает высоту не менее 120 px на desktop 1440 px и телефоне 390 px, а также отсутствие горизонтального переполнения. Снимки сохраняются в `artifacts/dashboard-preview/buyer-question-textarea/`.
+
+## Карточки каталога модулей — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/module-card-polish'
+py -3.12 -m pytest -q tests/test_plugin_preview.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_local_dashboard_displays_manifest_from_explicit_data_directory tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states tests/test_dashboard_local.py::test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_source_or_creating_db
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+Целевой набор `test_plugin_preview.py` — **15 passed**; целевой demo Chromium — **1 passed**; совместимые локальный/demo browser/API проверки — **3 passed**; полный набор Python — **3008 passed, 13 skipped за 169,17 с**. Первая полная регрессия до обновления старых ожиданий завершилась с 3 ошибками; после согласования их с новым DOM и расширенным совместимым API повторный полный прогон прошёл. В браузере проверены desktop 1920×1080, mobile 390×844 и узкий экран 320 px; центрирование третьего параметра и отсутствие горизонтального переполнения подтверждены. Снимки просмотрены визуально: `artifacts/dashboard-preview/module-card-polish/`. Windows-сборка и установка успешны; SHA-256 обеих копий — `2FC7800BC41D5A0C8A4E7574AD468264C8E4FB377C597AC66112174522A937E9`; установленный smoke-check — код 0, процесса не осталось. Backup установки: `var/desktop-app-backups/SteamCartManager.backup-20261208-200343-5b9f6bbb`.
+
+## Баланс последней KPI-карточки на телефоне — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/mobile-kpi-orphan'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+Проверка сначала упала на старом расположении влево: при 320 px центр последней карточки отклонялся на 76,5 px. После CSS-правки тест проверил 320/360/390/430 px: ширина последней карточки совпадает с первой с допуском 1,5 px, центр — с сеткой; переполнения нет. Существующие проверки сохранили раскладку 1024/1920/2560 px. Снимок сохранён и осмотрен: `artifacts/dashboard-preview/mobile-kpi-orphan/dashboard-home-kpi-orphan-mobile.png`.
+
+Целевой тест — **1 passed**; весь браузерный профиль — **56 passed за 59,45 с**; Python — **3007 passed, 13 skipped за 179,15 с**. Windows build и installed EXE совпадают по SHA-256 `21DBB916FF456C1C7C48145DA897701009A2CA44A507DC2A9541B8308AED9171`; установленный `--smoke-check` — код 0 и не оставил процесса. PyInstaller выдал предупреждения об опциональных `pycparser.lextab` и `pycparser.yacctab`; сборка завершилась успешно. Торговые интеграции и реальные операции не запускались.
+
+## Мобильная метка времени главной Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_services_snapshot_wraps_below_heading_on_mobile
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+До CSS-изменения целевой браузерный тест воспроизвёл перенос ISO-времени в две строки рядом с заголовком. После правки Chromium проверил 320/360/390/430 px: заголовок выше времени, время в одну строку, документ не переполняет viewport; на 1280 px оба элемента сохраняют одну горизонтальную строку. Снимок сохранён в `artifacts/dashboard-preview/mobile-snapshot-heading/dashboard-overview-service-snapshot-mobile.png` и просмотрен.
+
+Целевой тест — **1 passed**; весь браузерный профиль — **56 passed за 60,07 с**; полный набор Python — **3007 passed, 13 skipped за 172,31 с**. Сборка Windows и установленный EXE имеют одинаковый SHA-256 `B6B1CA4165ED887AAFEA801AE0680B476A0B92594D31C0656078605E3F8295CD`; установленный `--smoke-check` — код 0, процесса после него нет. PyInstaller сообщил об отсутствующих необязательных `pycparser.lextab` и `pycparser.yacctab`; сборка и smoke-check завершились успешно. `git diff --check` прошёл. Внешние интеграции, бот, ASF, данные `C:\CardBot` и реальные операции не запускались.
+
+## Контекстные подсказки Dashboard — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+./scripts/build_windows_app.ps1
+./scripts/install_windows_app.ps1
+git diff --check
+```
+
+Полный браузерный набор — **55 passed за 59,10 с**; полный Python-набор — **3006 passed, 13 skipped за 235,57 с**. Chromium проверяет видимость подсказки на разделах с таблицами и без них, до загрузки, после HTTP-ошибки и после потери соединения; тексты ошибок сохраняются. Также проверен одинаковый статус успеха в общем и Steam-сценариях. Windows-сборка и установка прошли; SHA-256 build/installed совпадает (`2B60454E34064D5161A654DF2D3E736BA227E428F4598258A64F528007CB8B47`), установленный `--smoke-check` — код 0; процессов после проверки не осталось. Backup установки: `var/desktop-app-backups/SteamCartManager.backup-20261208-181159-edaadb8f`. Реальные интеграции, бот, ASF и торговые операции не запускались.
+
+## Локальный каталог манифестов модулей — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_source_or_creating_db tests/test_dashboard_local.py::test_local_dashboard_reads_installed_plugins_without_exposing_or_changing_packages
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-local-plugin-catalog'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_local_dashboard_displays_manifest_from_explicit_data_directory
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Целевые API проверки — **2 passed**, локальный Chromium-сценарий — **1 passed**. Полный Python-набор — **3004 passed, 13 skipped за 233,36 с**. Снимок проверен визуально: показываются метка только для чтения, уровень доверия и описание разрешений; источник и хэш отсутствуют. Windows EXE собран, установлен и проверен в `--smoke-check` (код 0); build/installed SHA-256 совпал (`CE2FF365BEA0642AB56919CBC139125C0030A516B84B3D83BA2358BA53624C44`). Smoke-check не оставил работающего процесса. Тестовые файлы создаются во временном каталоге; реальные данные и бот/ASF не используются.
+
+## Синтетический каталог модулей Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-demo-module-catalog'
+py -3.12 -m pytest -q tests/test_dashboard_demo.py::test_demo_server_exposes_only_synthetic_orders_and_products
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Обе целевые проверки сначала завершились ожидаемым RED: API отдавал `модули: null`, а браузер показывал «Каталог модулей не подключён». После добавления синтетического провайдера API-тест и целевой Chromium-сценарий прошли (**по 1 passed**); полный browser-профиль — **52 passed за 57,16 с**; полный набор Python — **3002 passed, 13 skipped за 231,99 с**.
+
+Визуальный снимок `artifacts/dashboard-preview/dashboard-demo-module-catalog/dashboard-module-catalog.png` проверен: пример явно помечен «ДЕМО», имеет статус «только манифест», интерфейс говорит, что код не запускался; установленная база по-прежнему не настроена. Сборка Windows и установленный EXE совпадают по SHA-256 (`7574BE3DE8ADB991598E0A645229E062F6D1F56FEABB2AE30FEC228FB2531C2A`), smoke-check — код 0. Резервная копия: `var/desktop-app-backups/SteamCartManager.backup-20261208-165353-032a181e`. Реальные плагины, бот, ASF и внешние операции не запускались.
+
+## Каталог модулей на отдельной странице Dashboard — 2026-12-08
+
+Проверки:
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-module-catalog'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Целевой Chromium-сценарий — **1 passed**; браузерный набор — **52 passed за 56,80 с**; полный Python-набор — **3002 passed, 13 skipped за 227,94 с**. Первый полный прогон выявил устаревшее ожидание строки «Подключаемые модули» в smoke-тесте русскоязычной страницы: заголовок каталога теперь «Каталог подключаемых модулей». Ожидание синхронизировано с видимым заголовком, целевой smoke-тест после правки прошёл (**1 passed**), повторный полный набор прошёл.
+
+Снимок `artifacts/dashboard-preview/dashboard-module-catalog/dashboard-module-catalog.png` визуально проверен: каталог находится на странице «Модули» под списком установленных модулей, а поставщики не содержат каталог. Windows demo пересобрана и установлена; build/installed SHA-256 совпадает (`C5F1C0CF0E501FD88B396DF729110D4A39E6CFB5B9AD8992B7E26C73862261A0`), установленный `--smoke-check` вернул код 0. Откатная копия: `var/desktop-app-backups/SteamCartManager.backup-20261208-161735-a1a7aac3`. Изменение не затрагивает backend, API, торговые данные, бота или ASF.
+
+## Верхняя панель Dashboard — проверка desktop и mobile — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/header-spacing'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_desktop_header_brand_and_mode_badges_do_not_overlap
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+До изменения целевой тест воспроизводил наложение на 1440 px: версия занимала `x=497.30..529.22`, режим начинался на `x=491.77` (пересечение **5,53 px**). После перехода на grid тест прошёл на 1024–1920 px, mobile не переполняет viewport; полный набор Chromium — **52 passed за 56,51 с**. Build/installed EXE совпадают по SHA-256 `933E417D482B950068FA86C6E12B4E9310BCFC914BD0633284006939DC18E2B6`, installed smoke-check — код 0.
+
+## Выбор чата Playerok в Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/playerok-inbox'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Целевой Chromium-сценарий — **1 passed**; браузерный набор — **51 passed за 55,53 с**. Тест проверяет начальное `aria-pressed="false"`, выбор клавишей Enter, изменённый фон выбранной карточки и неизменный цвет подписи предпросмотра; снимки desktop/mobile сохраняются в `artifacts/dashboard-preview/playerok-inbox/`. Windows demo пересобрана и установлена; build/installed SHA-256 совпадает (`E3B8BF6CDE9314EFAA0A3873728B5B9555A87F351191E6D9CDD561DBA26FC220`), installed `--smoke-check` вернул код 0.
+
+## Inbox Playerok — 2026-12-08
+
+```powershell
+py -3.12 -m pip install pytest==9.2.0 -r requirements-playerok.txt
+py -3.12 -m pytest -q tests/test_playerok_sdk_chat_contract.py tests/test_playerok_chat_reader.py tests/test_web_dashboard_playerok_inbox.py
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_web_dashboard_status.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Fake transport on the exact `PyPlayerokAPI==1.1.5` wheel: **1 passed**. It records the read-only `viewer` GraphQL query (POST), profile/list/chat reads (GET), expected chat ID filters, and absence of the `markChatAsRead`/`createChatMessage` operations. Reader/HTTP/local Dashboard checks: **124 passed**; Chromium Dashboard: **124 passed**. Opening the page issues no inbox API request; a demo chat is loaded only after explicit button presses. Desktop/mobile screenshots are in `artifacts/dashboard-preview/playerok-inbox/`. The repository regression at this stage: **3001 passed, 13 skipped**; the exact SDK contract is also run separately in the `playerok-sdk-smoke` Actions job. No live Playerok request was sent. The remote side effects of read queries have not been independently verified.
+
+## Клавиатурный быстрый поиск Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/navigation-keyboard'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_global_navigation_search_filters_and_activates_page tests/test_dashboard_browser.py::test_global_navigation_search_supports_arrow_and_enter_keys
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+git diff --check
+```
+
+Целевой набор — **3 passed**; полный `tests/test_dashboard_browser.py` — **51 passed за 55,78 с**. Chromium проверил `Ctrl+K`, фильтрацию по названию/группе, сообщение без результатов, движение `↑`/`↓`, возврат фокуса в поле, открытие первого результата через `Enter`, активацию мышью и закрытие `Esc`. Снимки тёмной desktop/mobile и светлой desktop темы осмотрены визуально в `artifacts/dashboard-preview/navigation-keyboard/`. Полный браузерный набор запускался без `DASHBOARD_SCREENSHOT_DIR`; три ранее изменённых ASF-снимка сверены по SHA-256 и не изменились. Windows-сборка установлена, build/installed SHA-256 совпадает (`07F24B76867A22DA2041B3A06E9228DCA63926434E546B15AF44E92B3BAB4630`), smoke-check — код 0; резервная копия находится в `var/desktop-app-backups/SteamCartManager.backup-20261208-130243-be0e28a7`. `git diff --check` прошёл. Бот, ASF, площадки и торговые операции не запускались.
+
+Проверки ASF используют `tmp_path` и по умолчанию не обновляют изображения в проекте. Задайте `DASHBOARD_SCREENSHOT_DIR` только если намеренно обновляете локальные снимки; используйте отдельную папку, чтобы не затронуть чужие изменения.
+
+## Диагностика .NET для ASF — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dotnet_runtime_diagnostics.py tests/test_dashboard_local.py::test_dotnet_runtime_check_is_authorized_and_runs_only_on_explicit_get tests/test_dashboard_browser.py::test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system
+git diff --check
+```
+
+Целевой набор: **5 passed**. Дополнительно связанные Python local проверки — **22 passed**, полный Dashboard Chromium профиль — **48 passed**. Unit-тесты используют временные каталоги и проверяют обнаружение `11.0`, числовую сортировку версий, пропуск preview/невалидных имён и отсутствие путей в ответе. Local API проверяет отказ без bearer и отсутствие вызова provider до авторизованного GET. Chromium подтверждает, что demo endpoint запрашивается только после кнопки, сообщает о синтетических данных и не сканирует систему пользователя; проверяются desktop/mobile ширины. `py_compile` и `git diff --check` прошли.
+
+Windows-сборка и установка прошли. SHA-256 build/installed совпадает (`2C795238B449791C2535CDFD2D28EAC726E30E8F016A1877C15DB53D7C448B27`); installed smoke-check — код 0. Предыдущая версия сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-115420-d81f3187`; ярлыки находятся в `var/desktop-shortcuts`. Приложение закрыто после проверки; бот и ASF не запускались.
+
+## Локальные группы и роли Steam-профилей — 2026-12-08
+
+Проверять изменение командами:
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_account_metadata.py tests/test_dashboard_local.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Новый локальный контракт проверяет несущий файл, round-trip, пустые/невалидные значения, неизвестный профиль, дублирующие ключи, повреждение, временные файлы и неизменность `steam_accounts.json`. Также проверяются нормализация пробелов в имени профиля и отказ при совпадении имён после нормализации. Browser acceptance проверяет авторизованное сохранение в local режиме, синтетическую demo без POST, отсутствие вызовов ASF, XSS-like значение как текст и отсутствие мобильного горизонтального переполнения. Скриншоты находятся в `artifacts/dashboard-preview/steam-account-metadata-review/`. Финальный связанный набор (metadata, local, demo, browser и HTTP) — **183 passed за 106,67 с**.
+
+После финального исправления синтаксиса выполнен CI-эквивалентный полный прогон: `py -3.12 -m coverage run --source=. -m pytest -q` — **2 988 passed, 12 skipped за 226,92 с**; `py -3.12 -m coverage report --fail-under=75` — **89%**.
+
+## Сетка действий инвентаря Steam — 2026-12-08
+
+```powershell
+& 'C:\Users\Koka7\AppData\Local\Python\bin\python.exe' -m pytest -q tests/test_dashboard_browser.py::test_steam_farming_status_is_requested_on_click_and_updates_profile_summary
+& 'C:\Users\Koka7\AppData\Local\Python\bin\python.exe' -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Целевой Chromium-тест сначала завершился ожидаемым отказом: существовавшая flex-разметка не имела двух столбцов. После исправления целевой тест прошёл, затем весь браузерный набор завершился с результатом **45 passed за 50,09 с**. Тест проверяет 2×2 расположение действий desktop по фактическим координатам кнопок, одну колонку и отсутствие горизонтального переполнения на ширине 390 px. `py_compile` изменённых Python-модулей и `git diff --check` прошли. Снимки `artifacts/dashboard-preview/dashboard-asf-farming-readonly.png` и `dashboard-asf-farming-readonly-mobile.png` визуально проверены. Windows demo собрана и установлена; build/installed SHA-256 совпали (`5F8C026299E465CA187E74A65A44BBD151040F2F3A6B97193D3F7593B9536CD6`), installed `--smoke-check` — код 0. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261208-052405-c4bef568`; ярлыки — `var/desktop-shortcuts`. ASF и бот не запускались.
+
+## Отдельная read-only страница инвентаря Steam — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_inventory_has_dedicated_read_only_page tests/test_dashboard_browser.py::test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id tests/test_dashboard_browser.py::test_demo_steam_inventory_is_synthetic_and_requested_only_on_click tests/test_dashboard_browser.py::test_all_dashboard_sections_fit_full_hd_and_qhd_viewports
+git diff --check
+```
+
+Результат целевого набора — **4 passed за 5,91 с**; полный `tests/test_dashboard_browser.py` — **44 passed за 48,82 с**; после настройки снимка страницы отдельная проверка — **1 passed за 1,48 с**. Chromium проверил навигацию и подпись read-only режима при ширине 390 px, отключённые элементы до загрузки профилей, запрос снимка только после нажатия, синтетическую карточку и отсутствие горизонтального переполнения; общий desktop-тест проверил 1920×1080 и 2560×1440. Снимок viewport `artifacts/dashboard-preview/dashboard-steam-inventory-mobile.png` визуально осмотрен. `git diff --check` прошёл. Windows demo собрана и установлена; хеши совпадают (`56E1DAAAC2DA5613D78975480D62D37F992511D04AFB6011A8D273ED38D1CE4B`), оба smoke-check — код 0. Предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261208-042528-abd161f8`. Реальные Steam/ASF, бот и торговые операции не запускались.
+
+## Мобильные карточки профилей Steam — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll tests/test_dashboard_browser.py::test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll tests/test_dashboard_browser.py::test_steam_profiles_table_keeps_readable_scroll_on_medium_desktop tests/test_dashboard_browser.py::test_demo_steam_account_search_filters_configured_profiles tests/test_dashboard_browser.py::test_demo_steam_account_page_shows_synthetic_profiles_as_unverified
+git diff --check
+```
+
+Результат связанного набора: **6 passed за 5,92 с**. В Chromium проверяются все восемь подписей на ширине 390 px, читаемый статус связи, отсутствие горизонтального переполнения, desktop-таблица 1920 px, средние ширины 1280/1366 px, фильтр и синтетические данные. Мобильный снимок сохранён в `artifacts/dashboard-preview/dashboard-steam-profiles-mobile.png`. Реальный ASF, бот и Steam-сессии не запускались.
+
+Windows demo собрана и установлена штатными скриптами. SHA-256 build/installed совпадает (`BC4CD8B3D320F977336AD2B28ACEB4C8A90D7822AA47A9D68792F0A46A107DCD`), smoke-check обоих EXE завершился кодом 0. Предыдущая установка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-040053-3b06a9e2`; ярлыки — в `var/desktop-shortcuts`.
+
+## Контракт read-only ASF IPC — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_asf.py tests/test_asf_dashboard_profiles.py
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_dashboard_demo.py tests/test_steam_asf_identity.py
+git diff --check
+```
+
+Проверяются корректный boolean `Success`, fail-closed ответы для строки, числа, `null` и отсутствующего поля, а также сохранение локальных Dashboard/Steam identity контрактов. Результаты: **36 passed за 0,24 с** и **31 passed за 9,66 с**. Используется fake transport; рабочий ASF не запускается.
+
+## Адаптивность desktop-панели 1536/1600 px — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_fits_minimum_native_window_width
+git diff --check
+```
+
+Проверяются 960, 1150, 1280, 1350, 1366, 1440, 1536 и 1600 CSS px: горизонтальное переполнение документа, положение правого края панели и обрезание кнопок верхней панели. Отдельно сохраняется скриншот 1536×864 в `artifacts/dashboard-preview/dashboard-native-window-1536.png`. Целевой Chromium тест: **1 passed за 1,30 с**. Это только проверка интерфейса на демо-сервере, без ASF и торговых действий. Откат — убрать размеры 1536/1600, проверки геометрии и генерацию desktop-снимка из `test_dashboard_fits_minimum_native_window_width`.
+
+## Время снимка на странице системы — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_system_page_renders_responsive_status_tiles
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+Тест фиксирует снимок `2026-12-07T00:00:00Z`, устанавливает браузерную зону `Asia/Krasnoyarsk` и проверяет текст `Обновлено (UTC): 07.12.2026, 00:00:00`. Целевой Chromium тест — **1 passed**; browser profile — **42 passed за 46,11 с**. Тёмный, светлый и мобильный снимки системы обновлены. Тест использует demo-сервер и синтетические данные.
+
+## Ручной повтор GitHub checks
+
+Если GitHub не создал PR-контексты автоматическими событиями, из PowerShell можно повторить workflow на текущей ветке командой `gh workflow run python-checks.yml --ref <имя-ветки>`. Этот запуск выполняет полную регрессию, browser-профиль, Windows-сборку и реальный Dependency Review diff относительно `main`. CodeQL запускается отдельно: `gh workflow run codeql.yml --ref <имя-ветки>`. Результаты проверяйте на head SHA и в правилах защиты `main`; ручной запуск не заменяет проверку кода.
+
+## Баланс карточек главной Dashboard — 2026-12-08
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+git diff --check
+```
+
+На исходном интерфейсе новый контракт ожидаемо падал: диаграмма имела `viewBox 0 0 760 260`, карточки заметно различались по высоте. После изменения диаграмма использует `viewBox 0 0 760 170`, а мобильные подписи — 20 px внутри SVG; подробности за 7 дней остались доступны. Целевой тест — **1 passed**; браузерный профиль — **42 passed за 46,09 с**. Снимки проверены: `artifacts/dashboard-preview/overview-redesign-dark-1920.png`, `overview-redesign-dark-2560.png`, мобильный `overview-redesign-mobile.png` и светлые варианты. Тест использует demo-сервер и синтетические данные, проверяет 1920×1080, 2560×1440, 390×844, разницу высот карточек, текст диаграммы и отсутствие overflow. Windows demo собрана и установлена; SHA-256 сборки/установки совпал (`609E52192371F57107DD37AA49A9774894758D705FDA0E59CD4C1162CAB9C420`), `--smoke-check` установленного EXE завершился кодом 0. Предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261208-022602-3cd699ea`; ярлыки находятся в `var/desktop-shortcuts`. Откат интерфейса — вернуть `chartHeight` 260, удалить мобильный CSS override и восстановить assertions/снимки. API, торговые данные, бот, ASF и реальные операции не затронуты.
+
+## История операций склада — 2026-12-08
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_dashboard_renders_and_adapts_to_mobile tests/test_dashboard_browser.py::test_warehouse_tables_become_labeled_cards_on_mobile` — **2 passed**; полный `tests/test_dashboard_browser.py` — **42 passed за 46,03 с**. При `timezone_id="Asia/Krasnoyarsk"` строка `2026-12-06T00:00:00Z` отображается как `06.12.2026, 00:00:00`, заголовок и мобильная подпись содержат UTC. Поля API не изменяются. Визуально осмотрен `artifacts/dashboard-preview/dashboard-warehouse-mobile.png`.
+
+## Установка responsive Steam-таблицы — 2026-12-08
+
+`scripts/build_windows_app.ps1` — сборка и скрытый smoke-check завершились успешно. `scripts/install_windows_app.ps1` установил приложение и сохранил предыдущую версию в проекте. SHA-256 собранного/установленного EXE: `5124DC22E370D5C4E2EAE62EC183FC9A4183126756340255EFBAF7D0033898F8`; установленный `--smoke-check` — код 0. После проверки процесса панели и ASF нет. Код уже прошёл Python 3.11/3.12, Dashboard browser, Windows build, CodeQL и Dependency Review в PR #482.
+
+## Профили Steam на desktop разных размеров — 2026-12-08
+
+Параметризованный Chromium-тест на 1280/1366 px подтверждает читаемую минимальную ширину таблицы 1240 px, наличие локальной горизонтальной прокрутки и отсутствие переполнения документа; тест 1920 px подтверждает полное размещение таблицы без прокрутки. Целевые проверки: **3 passed**; `py -3.12 -m pytest -q tests/test_dashboard_browser.py`: **42 passed за 45,93 с**. Скриншоты `dashboard-steam-profiles-1280.png` и `dashboard-steam-profiles-1366.png` осмотрены. Используются только demo-профили; ASF и аккаунты не запускались. Откат — удалить media-query medium-desktop и соответствующий параметризованный browser-тест.
+
+## Таблица профилей Steam на широком экране — 2026-12-08
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll` — **1 passed**. До CSS-изменения тест завершился ожидаемым падением: ширина таблицы 1940 px при контейнере 1512 px. После изменения `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **40 passed за 44,30 с**. Визуальный снимок `artifacts/dashboard-preview/dashboard-steam-profiles-wide.png` осмотрен: восемь столбцов видны; мобильный стиль не менялся. Тест использует изолированный demo-сервер и синтетические профили; ASF и реальные аккаунты не запускались. Риск — на desktop уже 1440 px остаётся горизонтальная прокрутка. Откат — удалить media-query профилей Steam и добавленный browser-тест.
+
+Windows-приложение собрано и установлено после PR #480. SHA-256 сборки и установленного EXE совпадает: `8474304BDA78CE18F3FC027333E025C4FBB6129691AF2D706AF85E3AEB0230D1`; установленный `--smoke-check` завершился кодом 0. После smoke-check процесс приложения закрыт, ASF не запускалась.
+
+## Установка формата UTC времени склада в Windows demo — 2026-12-08
+
+PR #484 прошёл все GitHub Actions: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review. После merge в `main` Windows demo пересобрана и установлена штатными скриптами. Сборочный и установленный EXE совпадают по SHA-256 `C9E368B0FEAC4E1041D92006E8A3231CC9C4947155734CF91DC14AEEEAA87E4F`; оба smoke-check завершились кодом 0. Предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261208-015855-88e2c312`; ярлыки находятся в `var/desktop-shortcuts`. Фактический OneDrive Desktop проверен: файлов Steam Cart Manager и резервных `.lnk` там нет. После smoke-check процесс приложения закрыт, бот и ASF не запускались.
+
+## Диагностика ASF FreeGamesClaimer — 2026-12-08
+
+Проверка использовала сохранённые артефакты smoke ASF 7.0.1.0 от 2026-12-07; ASF повторно не запускалась. Generic ASF 7.0.1.0/.NET 11 загрузила FreeGamesClaimer 2.0.0.0 и записала `loaded`; OS-specific `win-x64` той же версии получил `MissingMethodException` в `PluginStorage.LoadConfig()`. Отдельный временный `net11.0` harness загрузил ту же `FreeGamesClaimer.dll` через стандартный .NET `AssemblyLoadContext` и вызвал только `LoadConfig()` на синтетическом профиле. Итог: **RESULT=OK Enabled=False**. Harness не загружал ASF, не имел аккаунтов и сетевых вызовов. Первый вариант harness не собрался из-за обращения к защищённым свойствам исключения; диагностический вывод исправлен, итоговый запуск завершился успешно.
+
+Официальная [документация ASF для разработчиков плагинов](https://github.com/JustArchiNET/ArchiSteamFarm/wiki/Plugins-development) предупреждает, что OS-specific ASF может быть trimmed и не содержать runtime-методы, нужные плагину; Generic ASF проходит. Точная отсутствующая сигнатура в логе не сохранена. Тесты Python/браузера не запускались: производственный код не менялся. ASF, бот, Steam, IPC и реальные команды не запускались. Диагностическая папка `%TEMP%\steamcart-freegames-config-diagnostic-20261208` осталась после двух отклонённых политикой попыток очистки; в ней только собственный harness и его сборочные файлы, без credentials. Она не находится в репозитории или на Desktop.
+
+## Установка Windows demo-панели — 2026-12-07
+
+```powershell
+& .\scripts\build_windows_app.ps1
+& .\scripts\install_windows_app.ps1
+& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe" --smoke-check
+```
+
+Сборка создала приложение и прошла собственный smoke-check. Установленный EXE прошёл smoke-check с кодом **0**; SHA-256 сборки и установленного файла совпал: `3CE4A8061849DA2C0A46C0AEB90BB7BE7F78DD2F1D8EBA298FC3F3119FE4DCB2`. Предыдущая сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261207-235147-5bbc52b3`, ярлыки обновлены в `var/desktop-shortcuts`; проверено отсутствие файлов Steam Cart Manager на Desktop. После проверки процесса приложения нет. Бот и ASF не запускались. Полная регрессия не повторялась: после тех же файлов `main` соответствующие Python 3.11/3.12, Chromium, Windows build и прочие CI прошли в PR #474 и post-merge.
+
+## Закрепление даты дневной финансовой динамики Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Целевой тест сначала обнаружил отсутствие sticky-позиции даты, затем ревью выявило desktop-переполнение, неполные заголовки на узких телефонах и перекрытую подсказку прокрутки. GitHub Actions позже выявил отдельное переполнение таблицы на 1151 px в Linux Chromium: при боковой навигации обзорная сетка сохраняла две колонки. Добавлен одноколоночный диапазон 1151–1200 px и проверка его геометрии. После исправления целевая Chromium-проверка прошла (**1 passed**), полный браузерный профиль — **39 passed за 43,07 с**, полный набор Python — **2936 passed, 12 skipped за 216,85 с**; `git diff --check` прошёл. GitHub Actions для PR #474 подтвердил успех браузера, Python 3.11/3.12, Windows-сборки, PowerShell, Playerok SDK, CodeQL и Dependency Review. Проверяются синтетические данные, прокрутка до конца, геометрия даты/прибыли, альфа-канал ячейки, шапка, подсказка прокрутки, responsive-сетка, desktop без sticky и переполнения всей страницы. Снимки: `dashboard-financial-date-sticky-mobile-dark.png`, `dashboard-financial-date-sticky-mobile-light.png` в `artifacts/dashboard-preview/`. Внешние источники не задействованы.
+
+## Индикатор прокрутки таблиц Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_mobile_overflowing_tables_show_local_scroll_direction
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+Результат: целевой тест — **1 passed** (до реализации — ожидаемый fail из-за отсутствующего атрибута индикатора; дополнительный RED подтвердил зависание состояния при сворачивании меню); браузерный профиль — **39 passed за 45.61 с**; полный набор — **2936 passed, 12 skipped за 217.48 с**. Chromium при 390 px проверил переполнение каталога, начало/середину/конец прокрутки, динамическое появление/исчезновение переполнения, изменение ширины контейнера, обновление после сворачивания меню, отсутствие ложной подсветки на непереполняющейся таблице заказов и отсутствие горизонтального переполнения страницы. Осмотренный снимок: `artifacts/dashboard-preview/dashboard-table-scroll-cue-mobile.png`. Windows-сборку и установку не выполняли; бот и ASF не запускались.
+
+После merge PR #472 локальный Windows build и install прошли. Хеш сборки и `%LOCALAPPDATA%\Programs\SteamCartManager\SteamCartManager.exe` совпал (`2E13CA161A205E23F9AEAE7AF8765C0D54297F35E130482A95EDED8FA1F7FC0E`); smoke-check установленного EXE завершился с кодом **0**. Rollback-копия предыдущей версии: `var/desktop-app-backups/SteamCartManager.backup-20261207-221902-4cdba680`; ярлыки находятся в `var/desktop-shortcuts`. После smoke-check процесс приложения закрыт, на Рабочем столе резервные ярлыки не появились.
+
+## Сводка страницы FunPay Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_funpay_status_summary_is_clear_on_desktop_and_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Целевой Chromium тест — **1 passed**; полный профиль браузера — **37 passed за 44.84 с**; полный набор Python — **2934 passed, 12 skipped за 223.02 с**. Используются только демонстрационные значения. Проверены две колонки на широком экране, одна на 390 px, подписи показателей, состояние и количество записей. Снимок — `artifacts/dashboard-preview/dashboard-funpay-status-mobile.png`. Windows-сборка и установка прошли; SHA-256 совпадает (`5087AA1371F0B06A9F5081EB73CDD826523E0BE6F8BC85123E3A0C0B4CCFD4F3`), smoke-check установленного файла — код 0.
+
+## Мобильная страница склада Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_warehouse_tables_become_labeled_cards_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Целевой Chromium тест — **1 passed**; весь браузерный профиль — **36 passed за 42.28 с**; полный набор Python — **2933 passed, 12 skipped за 210.42 с**. Тест загружает только синтетические demo-остатки и историю, проверяет доступные имена таблиц, подписи карточек и отсутствие горизонтальной прокрутки при ширине 390 px. Визуальный снимок — `artifacts/dashboard-preview/dashboard-warehouse-mobile.png`. Windows-сборка и установка прошли; SHA-256 совпадает (`9DE68AE694747A067AB8BEB53AC8FA4A5F31E06732AC361275C61CADE35E4EF2`), установленный `--smoke-check` — код 0.
+
+## Удобный список заказов Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_order_rows_are_scannable_without_desktop_horizontal_scroll
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py::test_orders_and_catalog_tables_have_search_and_pagination_controls
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Результат: целевой тест — **1 passed**; HTML контракт и браузерный профиль — **36 passed**; профиль Chromium — **35 passed**; полный набор — **2932 passed, 12 skipped за 216.66 с**. Первый полный прогон выявил только устаревшие текстовые ожидания восьмиколоночной таблицы в `tests/test_web_dashboard_status.py`; ожидания синхронизированы с четырьмя новыми столбцами, после чего полный набор прошёл. В тесте и UI данные строятся через `textContent`; проверены синтетические записи, история, фильтры, тёмная/светлая темы, 1920 px и мобильный экран 390 px. Снимки — `dashboard-orders-summary-dark.png`, `dashboard-orders-summary-light.png`, `dashboard-orders-summary-mobile.png` в `artifacts/dashboard-preview/`. Windows-приложение собрано и установлено; оба smoke-check завершились кодом 0, SHA-256 сборки и установленной версии совпал (`7FC1F324A026503FD98E43471E853EFB4D7C050773789245328C8D949A6EC485`). Ярлыки — `var/desktop-shortcuts`; предыдущая версия — `var/desktop-app-backups/SteamCartManager.backup-20261207-192916-dd28b0c1`. Приложение закрыто. Ни бот, ни ASF, ни реальные операции не запускались.
+
+## Страница «Система» и откат Windows-установки — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_system_page_renders_responsive_status_tiles
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py::test_dashboard_page_is_russian_and_loads_only_local_script
+py -3.12 -m pytest -q
+pwsh -NoLogo -NoProfile -File tests/test_install_windows_app.ps1
+pwsh -NoLogo -NoProfile -File tests/test_create_windows_shortcuts.ps1
+```
+
+Результат: целевой тест — **1 passed**; Chromium-профиль — **34 passed за 39.19 с**; полный набор Python — **2931 passed, 12 skipped за 206.74 с**. Изолированный PowerShell тест установщика проверяет замену exe и хранение старой версии в `var/desktop-app-backups`; тест ярлыков проверяет project-local ярлыки без Desktop backup. Снимки тёмной, светлой и мобильной страницы сохранены в `artifacts/dashboard-preview`. Windows-сборка и установка прошли; SHA-256 совпадает (`0D6D58407B749E1605B1F6A29E5E3CF71ACBEDB42CE416090F00C4CB964C5A11`), установленный `--smoke-check` — код 0. Live службы, бот, ASF и торговые операции не запускались.
+
+## Сравнение поставщиков в Web Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD '.superpowers/sdd/2026-12-07-dashboard-supplier-comparison-ui/screenshots'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_compares_saved_supplier_candidates_read_only tests/test_dashboard_local.py::test_local_dashboard_reports_missing_supplier_candidates_without_error
+py -3.12 -m pytest -q tests/test_web_dashboard_status.py::test_dashboard_page_is_russian_and_loads_only_local_script
+py -3.12 -m pytest -q
+```
+
+Chromium-профиль — **33 passed**. Полный набор — **2930 passed, 12 skipped за 218.73 с**; `git diff --check` прошёл. Тесты подтверждают отдельную строку-кандидата, однострочный demo-текст, продолжение многострочного имени внутри карточки, пустой ответ, `aria-live`, bearer/read-only контракт `{"текст": ...}`, обычный текст для HTML-подобного имени и отсутствие внедрённого `<img>`. Снимки `artifacts/dashboard-preview/dashboard-local-suppliers.png` и `dashboard-local-suppliers-mobile.png` просмотрены визуально. Windows build и установленный EXE имеют SHA-256 `8E04E7FB6639A3F43D46FCD542EECB86935ABED51E41FFD305A246F642B724B9`; `--smoke-check` вернул 0. Использованы только синтетические поставщики, без внешнего API, закупки, оплаты, импорта или выдачи.
+
+## Компоновка фильтров заказов — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_order_filters_use_compact_desktop_grid_and_stack_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Проверены 3 колонки при 1440 px, 2 колонки при 1024 px и 1 колонка при 390 px, доступность подписей и отсутствие горизонтального overflow на узких экранах. Chromium-профиль — **33 passed**, полный набор — **2930 passed, 12 skipped за 222.07 с**. Снимок: `artifacts/dashboard-preview/dashboard-orders.png`. Build и installed Windows EXE имеют одинаковый SHA-256 `FAA9ACC7CDC3CACF35BB64FA2DAA4AA21C65C5589B5ED651732347F67685E9ED`; установленный `--smoke-check` вернул код 0. Проверка использует синтетическое демо; API и бизнес-логика не менялись, бот, ASF и торговые операции не запускались.
+
+## Русские подписи Web Dashboard — 2026-12-07
+
+Изменения видимых строк проверяются Playwright/Chromium: раздел заказов (`ссылка на сделку`), состояния автоматизации, заголовок и колонка цен, пояснение сравнения поставщиков. Отдельные тесты `supplier_preview.py` проверяют пустой результат, рекомендацию и заголовок каталога только для просмотра.
+
+```powershell
+py -3.12 -m pytest -q tests/test_supplier_preview.py tests/test_dashboard_browser.py::test_demo_dashboard_renders_and_adapts_to_mobile tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states tests/test_dashboard_browser.py::test_local_dashboard_renders_read_only_playerok_queue_in_chromium
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Результат точечного профиля: **66 passed**; Chromium-профиль: **32 passed за 37.49 с**; полный набор Python: **2929 passed, 12 skipped за 220.74 с**. Повторный запуск трёх визуальных сценариев сохранил обновлённые снимки `dashboard-orders.png`, `dashboard-automation.png` и `dashboard-local-suppliers.png` в `artifacts/dashboard-preview`; все три просмотрены. `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1` завершились успешно; SHA-256 build/installed EXE совпал (`001962CE5B39624B448C97BA528FE7AB6DF62957648F3E3C5FD806A4BC15486A`), установленный `--smoke-check` через `Start-Process -Wait` вернул код 0. После проверки процесс закрыт. Для повторного получения снимков перед браузерным запуском задать `$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'`. Используются синтетические demo-данные и локальный read-only сервер; ASF, Telegram-бот, внешние торговые API и реальные операции не запускаются.
+
+## Компоновка обзора Web Dashboard — 2026-12-07
+
+Тест `test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile` запускает отдельный demo server и проверяет синтетические KPI, две колонки заказов/динамики при 1920 и 2560 px, те же колонки в светлой теме, вертикальную компоновку на 390×844, отсутствие горизонтального переполнения документа и ошибок JavaScript. Визуальные артефакты: `artifacts/dashboard-preview/overview-redesign-dark-1920.png`, `overview-redesign-dark-2560.png`, `overview-redesign-light-1920.png`, `overview-redesign-light-2560.png`, `overview-redesign-mobile.png`. Целевой тест — **1 passed**; весь браузерный файл — **32 passed за 38.19 с**; полный `py -3.12 -m pytest -q` — **2928 passed, 12 skipped за 229.84 с**. Windows build и установленный EXE прошли `--smoke-check` (код 0); SHA-256 обоих — `64C3C9464B76B38AB37DEF2AAA763F10439DCD40EAD1E3ABF6AD72EF5A297913`; предыдущая установка оставлена в backup, приложение закрыто.
+
+Команда проверки и обновления снимков:
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+```
+
+Используются только синтетические demo данные. Локальная база, бот, ASF, внешние API и торговые операции не используются.
+
+## Windows-ярлыки установщика — 2026-12-07
+
+`tests/test_create_windows_shortcuts.ps1` запускает реальный helper в одноразовой папке `%TEMP%` с фиктивным исполняемым файлом, вызывает его дважды и проверяет, что ровно два `.lnk` находятся в `var/desktop-shortcuts`, демо не имеет аргументов, локальный ярлык передаёт `--local --data-dir`, а резервные `.lnk.backup-*` не появляются. Локальный результат: **PASS**; временный профиль удалён тестом. Реальный установщик и установленное приложение повторно не запускались, ASF/бот не запускались.
+
+## Сравнение поставщиков local Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_supplier_preview.py tests/test_web_dashboard_status.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_local_dashboard_renders_read_only_playerok_queue_in_chromium
+py -3.12 -m pytest -q
+```
+
+Результаты: API/Supplier Preview/Web API — **172 passed**; после перевода «Read-only» в «Только чтение» затронутый supplier/local/browser профиль — **76 passed**; полный набор на окончательном коде — **2926 passed, 12 skipped**. Проверены кандидат из локального JSON, точный DRY RUN расчёт, неизменность файла, отсутствие кандидатов, fail-closed ошибка повреждённого JSON и отображение вывода кнопкой на странице. Сборка Windows и установленный EXE имеют одинаковый SHA-256; установленная версия прошла `--smoke-check` (код 0) и визуальную проверку с синтетическим кандидатом. Все записи синтетические; сетевые запросы к поставщикам и операции закупки не выполнялись. Процесс приложения и loopback-порт остановлены после проверки.
+
+## Центр состояния: резервные копии и восстановление обновления — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py tests/test_local_system_status.py tests/test_dashboard_browser.py::test_demo_dashboard_renders_and_adapts_to_mobile tests/test_dashboard_demo.py
+py -3.12 -m pytest -q
+```
+
+Профиль — **24 passed**; полная регрессия — **2923 passed, 12 skipped**. Проверяются синтетические статусы демо, отображение компонентов в UI, local marker из `CARDBOT_UPDATE_RECOVERY_MARKER`, отсутствие marker path/content в `/api/status` и неизменность файла после чтения. Helper использует только `lstat`; backup архивы не открываются, update availability не проверяется. Бот, ASF, updater, внешние сервисы и торговые операции не запускаются.
+
+## Черновик ответа покупателю в Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_demo.py::test_demo_faq_preview_returns_catalog_answer_and_never_claims_to_send_it tests/test_dashboard_demo.py::test_demo_faq_preview_routes_stock_question_to_operator_without_claiming_availability tests/test_dashboard_demo.py::test_demo_faq_preview_requires_auth_and_rejects_unknown_product tests/test_dashboard_demo.py::test_demo_faq_preview_rejects_extra_fields_and_query_without_echoing_data tests/test_dashboard_browser.py::test_catalog_faq_preview_shows_only_local_draft_and_operator_handoff
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_local_dashboard_reads_catalog_and_finance_without_starting_bot
+```
+
+Профили дали **5 passed** и **1 passed**; расширенный Dashboard/FAQ профиль — **187 passed**; полная Python 3.12 регрессия — **2922 passed, 12 skipped**. Проверены точный факт о цене, запрос о наличии без раскрытия локального количества, передача неизвестного вопроса оператору, bearer auth, отказ от неизвестного товара, лишних полей и query string. Chromium подтвердил, что UI показывает текст через безопасный DOM, использует только POST preview и не вызывает endpoint сообщений. Local read-only тест сверяет SHA-256 каталога до и после. Внешняя AI-модель и площадки не подключаются.
+
+## Read-only автоматизация Dashboard — 2026-12-07
+
+- `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **28 passed**.
+- `py -3.12 -m pytest -q` — **2912 passed, 12 skipped**.
+- Проверены demo/local read-only страницы, прямой `#раздел-автоматизация`, неполная схема настроек, обе темы, отсутствие кнопок автоматизации и горизонтального переполнения на 1920×1080/2560×1440.
+- Скриншот синтетического демо: `artifacts/dashboard-preview/dashboard-automation.png`.
+- `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1` завершились успешно после merge PR #445; build и installed EXE `--smoke-check` — код 0, SHA-256 совпадает (`1E99DD6578DA3E21790DB4D89BAFD837F096FFBD74199E6F489A2E40BA3FB2EE`). Ярлык рабочего стола проверен, аргументы пустые.
+- Live-площадки, ASF, Telegram-бот, цены, лоты, выдача и планировщик не запускались.
+
+## Выбор ASF IPC для профиля Dashboard — 2026-12-07
+
+CI-инцидент Windows build: журналы отменённого job показали успешный PyInstaller build в 00:22:33 UTC и оставшийся активным `SteamCartManager.exe` после запуска `--smoke-check`. `dashboard_demo` и `dashboard_local` импортировались ещё до обработки аргументов, оставляя runtime активным в headless runner. Эти импорты перенесены внутрь соответствующих функций; smoke теперь не загружает Dashboard или GUI backend. PowerShell smoke имеет предел 60 секунд. `tests/test_desktop_app.py` — **7 passed**; полная регрессия после изменения — **2910 passed, 12 skipped**. Повторный локальный build и установленный EXE smoke-check прошли, SHA-256 обоих EXE совпал.
+
+Проверка review-fix: целевой набор ASF/Dashboard/Steam — **54 passed**. Полная регрессия — **2909 passed, 12 skipped** за 152,99 с. Включены сценарии неполной профильной настройки (профиль остаётся доступен, область помечена `not-configured`), отдельной профильной маршрутизации только в Dashboard и неизменности legacy IPC для Telegram. Для текущей рабочей копии запускать команды с корнем репозитория в `PYTHONPATH`, если используемый `pytest` launcher его не добавил.
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+pytest -q tests/test_asf_dashboard_profiles.py tests/test_dashboard_local.py tests/test_steam_asf.py tests/test_steam_asf_identity.py
+```
+
+Первоначальный профиль — **95 passed**; после исправления review-fix полный набор — **2909 passed, 12 skipped** за 152,99 с. Проверяются два независимых URL и Authentication headers, legacy fallback, fail-closed для частичной/неоднозначной настройки и удалённого HTTP, отсутствие пароля в `repr`/ошибках/API, read-only wrapper-маршрут (включая пробелы в имени), сохранение legacy маршрута Telegram, отображение только типа источника в таблице Steam-профилей и включение модуля в updater manifest. Windows demo пересобрана, установлена и прошла оба smoke-check (код 0); build и installed EXE совпадают по SHA-256 `041EDBD44BC234BA8292495D736264C7B3CC202258E067BA6B8B22748F5CD23E`. Все endpoints и пароли синтетические; реальный ASF IPC, бот, Steam и торговые действия не запускались.
+
+## KPI заказов ядра на главной Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Chromium-профиль: **26 passed**; полный набор Python 3.12: **2896 passed, 12 skipped**. Браузерный сценарий проверяет значения трёх новых карточек и моделирует недоступность `/api/orders/summary`: все значения становятся «Неизвестно», интерфейс поясняет, что это не ноль. Приложение собрано PyInstaller, установленный EXE и build output имеют одинаковый SHA-256 `58457C01081C58F8BF3CBBBE34B0A48ACBFE3B073F8E05A3104CA11D83BDADDF`; оба smoke-check завершились кодом 0. Установленное окно кратко открывалось для визуальной проверки и затем было закрыто. Все тесты используют изолированный demo; live-площадки, бот, ASF, credentials и торговые действия не запускались. Снимок главной страницы: `artifacts/dashboard-preview/dashboard-core-order-kpis.png`. PR #442 и post-merge Python checks/CodeQL на `main` прошли.
+
+## Палитра тем Web Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_colors_follow_selected_theme
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Точечная проверка — **1 passed**; браузерный профиль — **24 passed**; полный набор — **2885 passed, 3 skipped** за 204,28 с. Тест проверяет через Chromium вычисленные цвета подписи, рамки и placeholder поля, заголовка таблицы, поверхности и подписей финансовой диаграммы, осей, фоновых полос и рядов прибыли/убытка при обеих темах. Снимки `dashboard-theme-dark.png` и `dashboard-theme-light.png` сохранены в `%LOCALAPPDATA%\Temp\pytest-of-Koka7\pytest-3166\test_dashboard_colors_follow_s0` и визуально просмотрены. Windows-сборка и установленный EXE прошли `--smoke-check` (код 0), SHA-256 совпадает. Запуск теста использует изолированный demo и синтетические данные; бот, ASF, рабочие данные и торговые API не запускаются.
+
+## Сворачиваемые группы меню Web Dashboard — 2026-12-07
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Chromium-профиль: **23 passed**; полный набор: **2884 passed, 3 skipped**. Проверяются клавиатурное сворачивание групп, `aria-expanded`, сохранение предпочтения, автоматическое раскрытие группы глубокой ссылки, свёрнутая боковая панель и переход между desktop и mobile. На мобильном экране активная ссылка должна целиком оставаться в видимой области и не попадать под стрелку прокрутки; горизонтального переполнения документа нет. Используется только изолированный demo-сервер и синтетические данные, бот, ASF, рабочие данные и внешние торговые API не запускаются.
+
 ## Локальная read-only сводка очереди Playerok — 2026-12-06
 
 ```powershell
@@ -30,6 +620,8 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py
 Пробная сборка официальных исходников ASFFreeGames не дала DLL: первый restore завершился `NU1010` (`JetBrains.Annotations`); после временной правки клона компилятор надолго завис без результата, точные процессы MSBuild/Roslyn остановлены. Это незавершённая попытка, а не результат теста плагина. Производственные файлы ASF и плагины не менялись; процессы завершены. Эти проверки ручные диагностические, не pytest и не подтверждение совместимости функциональности.
 
 Проверены копии установленного `ArchiSteamFarm.exe` в отдельном `%TEMP%` с `--path` на отдельный каталог данных, без Steam-аккаунтов и IPC, с `AutoRestart=false` и `UpdatePeriod=0`. Без DLL плагинов процесс успешно дошёл до `RegisterBots()` с ожидаемым сообщением, что ботов нет. Единственный установленный `ASFEnhance.dll` 2.3.15.2 воспроизводит `ReflectionTypeLoadException`/`TypeLoadException` в `InitPlugins()` и код завершения 1. Отдельно проверен официальный ASFEnhance 3.0.0.4: SHA-256 архива `8c128f84088cf053be744b5964fa749082eb0c25f7e69d566ae38015b209a37b`; DLL `96C3AA6EB8958AFAF766E147147F4A67DDE89E2EE924117499E701FD2DF68CB3`; лицензия AGPL-3.0. В корректном пустом профиле 3.0.0.4 успешно загрузился, ASF дошла до `RegisterBots()`, `TypeLoadException` не было; фоновый процесс остановлен через 55 секунд. Первый прогон из-за ошибки PowerShell использовал профиль Windows как `--path`; его тестовые файлы были точечно удалены, повторная проверка выполнена в уникальном `%TEMP%`, где PID завершён по таймауту. Аккаунтов, IPC, Steam-конфигов и торговых операций не было. Это ручная диагностическая проверка загрузки плагина, не pytest и не доказательство полной совместимости/работы функций. Рабочая ASF и её плагины не менялись.
+
+На установленном ASF 7.0.1.0 в отдельном `%TEMP%` повторно проверена комбинация ASFEnhance 3.0.0.4 + FreeGamesClaimer 2.0.0.0 + ASFAchievementUnlocker 1.0.1.0 с ItemsMatcher 7.0.1.0. Профиль был без Steam-ботов и аккаунтов, с `IPC=false`, `AutoRestart=false`, обновлениями `0` и `Enabled=false` у FreeGamesClaimer. ASF дошла до `RegisterBots()`; `TypeLoadException` и ошибка версии ItemsMatcher не возникли. FreeGamesClaimer, однако, выдал `MissingMethodException` в `PluginStorage.LoadConfig()` и продолжил инициализацию с ошибкой. Процесс остановлен через 25 секунд; торговых и аккаунтных операций не было. Это подтверждает только запуск ядра с кандидатами, не рабочее состояние FreeGamesClaimer и не паритет плагинов. Установленные файлы BotForge не изменялись.
 
 ## Устаревшая причина ручной проверки у завершённого FunPay-заказа
 
@@ -955,3 +1547,49 @@ py -3.12 -m pytest -q
 ```
 
 Браузерный профиль: **22 passed**. Полный Python 3.12 набор: **2874 passed, 3 skipped**. Тест использует только временную SQLite с синтетическим событием, явно вводимый локальный токен и loopback-сервер. Проверяются видимые счётчики очереди в разделе Playerok, отсутствие ID в тексте страницы, отсутствие JS-ошибок и переполнения, а также неизменность файла БД. Бот, ASF, внешние API и операции магазина не запускаются.
+## Сводка очереди Playerok Dashboard — 2026-12-07
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = Join-Path $PWD 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_playerok_queue_metrics_are_readable_without_live_polling
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Целевой Chromium тест — **1 passed**; профиль браузера — **38 passed за 44.82 с**; полный набор — **2935 passed, 12 skipped за 217.85 с**. Полный первый прогон показал, что demo сам запускает загрузку нескольких разделов после получения overview; тест теперь ждёт эти локальные синтетические снимки до начала измерения запросов от навигации. Проверены агрегаты `1/0/0/1/3`, сетка 3/2/1, отсутствие переполнения при 390 px и отсутствие API-запроса при переходе в Playerok. Снимок `artifacts/dashboard-preview/dashboard-playerok-queue-mobile.png` просмотрен.
+
+Сборка Windows и установленный EXE имеют одинаковый SHA-256 `04B1C9B215F68BCCC314AB9289A0EA3BC896FCCB2B186E2086CF72B5C907A8AD`; установленный `--smoke-check` — код 0. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261207-205710-40955e88`; оба ярлыка остаются в `var/desktop-shortcuts`. Рабочий стол не содержит `.lnk.backup-*`. Приложение закрыто; бот, ASF и реальные операции не запускались.
+## Баланс KPI Dashboard — 2026-12-08
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-kpi-balance'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+Remove-Item Env:DASHBOARD_SCREENSHOT_DIR
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+git diff --check
+```
+
+До CSS-изменения тест подтвердил четыре колонки вместо восьми; при первом варианте правила планшетный breakpoint создавал третью неявную колонку. После корректировки тест проверил 1920/2560 px (равная ширина и симметричные поля), 1024 px (две карточки в ряду, последняя по центру) и 390 px (две колонки без переполнения). Целевой тест — **1 passed**, браузерный набор — **52 passed за 56,96 с**, полный набор — **3002 passed, 13 skipped за 230,63 с**. Визуальные снимки лежат в `artifacts/dashboard-preview/dashboard-kpi-balance/`.
+
+Windows build/installed EXE SHA-256: `1C442452CBB887FC203D5DCBF605208EABAC4549590C44B5A45F2021C936EAEC`; установленный `--smoke-check` — код 0. PyInstaller предупредил о необязательных `pycparser.lextab` и `pycparser.yacctab`, несмотря на успешную сборку и smoke-check.
+
+## Просмотр ASF-плагинов — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_asf_plugins.py tests/test_steam_asf.py tests/test_dashboard_local.py tests/test_dashboard_browser.py
+git diff --check
+```
+
+Результат целевого и связанного набора — **127 passed за 85,24 с**. Fake ASF transport проверяет только GET `/Api/Plugins`, bearer заголовок, отключённые redirects, allowlist `Name`/`Version`, malformed response и границы длины. Loopback-тесты проверяют авторизацию, ровно один профиль, demo-синтетический ответ и то, что выбранный профиль связан с правильным ASF-ботом без изменения `steam_accounts.json`. Chromium проверяет отсутствие запроса до клика, GET только после клика, вывод имени как текста и отсутствие горизонтального переполнения при 390 px. Полный набор `py -3.12 -m pytest -q` — **3052 passed, 13 skipped за 252,59 с**. `verify_no_tracked_secrets.py`, `verify_no_tracked_runtime_files.py`, `verify_line_endings.py` и `git diff --check` — **успешно**. Реальный ASF, бот, Steam и внешние API не запускались.
+
+## Повторная проверка замечаний ASF review — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_asf_plugins.py tests/test_steam_asf.py tests/test_dashboard_local.py tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Связанный набор после исправлений — **141 passed за 92,45 с**; полный набор — **3066 passed, 13 skipped за 267,34 с**. Добавлены проверки `stream=True`, предела тела 64 КиБ с `Content-Length` и без него, закрытия ответа, отклонения путей/credential-подобных названий и неверных версий, очистки таблицы и игнорирования позднего ответа после переключения профиля, объяснения ошибки авторизации. Реальная ASF, бот и торговые операции не запускались. Последующий GitHub CI на опубликованном head прошёл для Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok smoke и CodeQL; PR #537 объединён в `main`.
+
+Поздний сетевой отказ ASF-запроса после смены профиля: `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_asf_plugins_profile_change_clears_and_discards_late_responses` — **1 passed**; полный файл `tests/test_dashboard_browser.py` — **68 passed за 78,09 с**. Для проверки чувствительности теста guard `catch` временно снимался локально: сценарий упал на перезаписи статуса старого профиля; guard восстановлен, повторный запуск прошёл. В коде приложения изменений нет.

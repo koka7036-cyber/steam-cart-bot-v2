@@ -7,6 +7,8 @@ import urllib.request
 from decimal import Decimal
 from hashlib import sha256
 
+import pytest
+
 from product_catalog import save_catalog
 from product_model import Product
 from dashboard_local import создать_локальный_сервер
@@ -75,6 +77,93 @@ def test_local_dashboard_reads_installed_plugins_without_exposing_or_changing_pa
     assert прочитать_состояние_модулей(plugin_db)["модули"][0]["код_исполняется"] is False
 
 
+def test_local_dashboard_uses_configured_data_directory_for_playerok_sdk_runtime(tmp_path, monkeypatch):
+    import services.playerok_chat_reader as reader_module
+
+    calls = []
+
+    def fake_inbox_provider(view, chat_id=None, *, каталог_данных=None):
+        calls.append((view, chat_id, каталог_данных))
+        return {"чаты": []}
+
+    monkeypatch.setattr(reader_module, "поставщик_чата_playerok", fake_inbox_provider)
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="playerok-data-directory-test-token-000001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/playerok/inbox/chats",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["чаты"] == []
+    assert calls == [("чаты", None, tmp_path.resolve())]
+
+
+def test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_source_or_creating_db(tmp_path):
+    manifests_path = tmp_path / "plugins.json"
+    manifests_path.write_text(json.dumps([{
+        "название": "Локальный тестовый манифест",
+        "версия": "1.0.0",
+        "автор_источник": "private-manifest-source-sentinel",
+        "контрольная_сумма": "0" * 64,
+        "права": ["catalog.read"],
+        "зависимости": [],
+        "совместимая_версия_проекта": ">=3.0",
+        "лицензия": "MIT",
+    }]), encoding="utf-8")
+    digest_before = hashlib.sha256(manifests_path.read_bytes()).digest()
+    manager_db = tmp_path / "plugin_manager.sqlite3"
+    assert not manager_db.exists()
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="plugin-manifest-test-token-000001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["модули"] == {
+        "доступность": "доступна",
+        "манифесты": [{
+            "название": "Локальный тестовый манифест",
+            "версия": "1.0.0",
+            "статус": "только манифест",
+            "детали": "доверие: требует_проверки; права: catalog.read; зависимости: нет",
+            "доверие": "требует проверки",
+            "права": "catalog.read",
+            "зависимости": "нет",
+        }],
+        "скрыто": 0,
+    }
+    assert payload["установленные_модули"] == {
+        "доступность": "не настроена", "модули": [], "скрыто": 0,
+    }
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private-manifest-source-sentinel" not in serialized
+    assert "0" * 64 not in serialized
+    assert hashlib.sha256(manifests_path.read_bytes()).digest() == digest_before
+    assert not manager_db.exists()
+
+
 def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path, monkeypatch):
     product = Product(
         product_id="LOCAL-1", category="Steam", name="Локальный товар",
@@ -83,6 +172,7 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         delivery_method="manual", risk_level="low",
     )
     save_catalog(tmp_path / "products.json", (product,))
+    original_catalog = hashlib.sha256((tmp_path / "products.json").read_bytes()).digest()
     finance_path = tmp_path / "financial_records.json"
     finance_path.write_text(json.dumps([{
         "confirmed": True, "revenue": "10", "cost": "4", "commission": "1",
@@ -123,12 +213,27 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         finance = get("/api/finance")
         status = get("/api/status")
         settings = get("/api/settings")
+        faq_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/catalog/faq-preview",
+            data=json.dumps({"товар_id": "LOCAL-1", "вопрос": "Сколько стоит?"}).encode("utf-8"),
+            method="POST",
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(faq_request, timeout=2) as response:
+            faq_preview = json.loads(response.read().decode("utf-8"))
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
 
     assert catalog["товары"][0]["товар_id"] == "LOCAL-1"
+    assert faq_preview == {
+        "ответ": "В локальном каталоге указана цена: 10 RUB.",
+        "требуется_оператор": False,
+        "не_отправлено": True,
+        "сообщение": "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой.",
+    }
+    assert hashlib.sha256((tmp_path / "products.json").read_bytes()).digest() == original_catalog
     assert inventory["остатки"] == [{
         "товар_id": "LOCAL-1", "доступно": 3, "зарезервировано": 0,
         "использовано": 0, "ручная_проверка": 0,
@@ -168,6 +273,133 @@ def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path
         "доступно": 3, "зарезервировано": 0, "использовано": 0, "ручная_проверка": 0,
     }
     assert hashlib.sha256(finance_path.read_bytes()).digest() == original_finance
+
+
+def test_local_dashboard_reports_update_recovery_marker_read_only(tmp_path, monkeypatch):
+    marker = tmp_path / "update-recovery.marker"
+    marker_content = "private recovery payload sentinel"
+    marker.write_text(marker_content, encoding="utf-8")
+    monkeypatch.setenv("CARDBOT_UPDATE_RECOVERY_MARKER", str(marker))
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="update-recovery-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    components = {item["имя"]: item for item in payload["компоненты"]}
+    recovery = components.get("Восстановление обновления")
+    assert recovery is not None
+    assert recovery["состояние"] == "ошибка"
+    assert "ручная проверка" in recovery["подробности"].lower()
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert str(marker) not in serialized
+    assert marker_content not in serialized
+    assert marker.read_text(encoding="utf-8") == marker_content
+
+
+def test_local_dashboard_compares_saved_supplier_candidates_read_only(tmp_path):
+    candidates_path = tmp_path / "supplier_candidates.json"
+    candidates_path.write_text(json.dumps([{
+        "supplier": "Synthetic Supplier",
+        "price": "10",
+        "available": 2,
+        "lead_hours": "1",
+        "success": "1",
+        "returns": "0",
+        "risk": "0",
+        "currency": "RUB",
+        "sale_currency": "RUB",
+        "sale_price": "20",
+        "required_quantity": 1,
+    }]), encoding="utf-8")
+    original_digest = hashlib.sha256(candidates_path.read_bytes()).digest()
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="supplier-comparison-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert set(payload) == {"текст"}
+    comparison = payload["текст"]
+    assert "Synthetic Supplier" in comparison
+    assert "цена 10 RUB" in comparison
+    assert "прибыль 10" in comparison
+    assert "пробный расчёт" in comparison
+    assert "закупка, оплата и передача на склад не выполнялись" in comparison
+    assert hashlib.sha256(candidates_path.read_bytes()).digest() == original_digest
+
+
+def test_local_dashboard_reports_missing_supplier_candidates_without_error(tmp_path):
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="missing-supplier-dashboard-test-token-00001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert "Нет явно сохранённых кандидатов" in payload["текст"]
+
+
+def test_local_dashboard_hides_corrupt_supplier_candidate_details(tmp_path):
+    candidates_path = tmp_path / "supplier_candidates.json"
+    secret_marker = "private-corrupt-candidate-sentinel"
+    candidates_path.write_text(secret_marker, encoding="utf-8")
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="corrupt-supplier-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/suppliers/compare",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as response:
+            urllib.request.urlopen(request, timeout=2)
+        body = response.value.read().decode("utf-8")
+        assert response.value.code == 503
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert secret_marker not in body
+    assert str(candidates_path) not in body
+    assert candidates_path.read_text(encoding="utf-8") == secret_marker
 
 
 def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
@@ -211,8 +443,6 @@ def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
 def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
     import urllib.error
 
-    from steam_accounts import загрузить_аккаунты
-
     server, token = создать_локальный_сервер(
         tmp_path, порт=0, токен="steam-profile-read-only-test-token-0001",
     )
@@ -248,6 +478,7 @@ def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
         assert configured["аккаунты"] == [{
             "имя": "main", "отображаемое_имя": "Основной",
             "steam_id": "76561198000000001", "asf_bot": "primary-asf",
+            "asf_ipc_scope": "shared",
         }]
         assert "never expose" not in json.dumps(configured)
         assert hashlib.sha256(path.read_bytes()).digest() == original
@@ -268,6 +499,182 @@ def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
         thread.join(timeout=2)
 
 
+def test_local_dashboard_saves_profile_metadata_without_changing_account_config(tmp_path):
+    import urllib.error
+
+    token = "steam-account-metadata-test-token-0001"
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "active": "main",
+        "accounts": {"main": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+            "password": "never expose",
+        }},
+    }), encoding="utf-8")
+    config_before = config_path.read_bytes()
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def post(payload, *, authorized=True):
+        headers = {"Content-Type": "application/json"}
+        if authorized:
+            headers["Authorization"] = f"Bearer {actual_token}"
+        request = urllib.request.Request(
+            f"{base}/api/steam/account-metadata",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            method="POST",
+            headers=headers,
+        )
+        return urllib.request.urlopen(request, timeout=2)
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unauthorized:
+            post({"профиль": "main", "группа": "Основные", "роль": "Фарм"}, authorized=False)
+        assert unauthorized.value.code == 401
+
+        with post({"профиль": "main", "группа": "Основные", "роль": "Фарм"}) as response:
+            assert response.status == 200
+            assert json.loads(response.read().decode("utf-8")) == {
+                "группа": "Основные", "роль": "Фарм",
+            }
+
+        accounts_request = urllib.request.Request(
+            f"{base}/api/steam/accounts",
+            headers={"Authorization": f"Bearer {actual_token}"},
+        )
+        with urllib.request.urlopen(accounts_request, timeout=2) as response:
+            accounts = json.loads(response.read().decode("utf-8"))
+        assert accounts["аккаунты"][0]["группа"] == "Основные"
+        assert accounts["аккаунты"][0]["роль"] == "Фарм"
+        assert "never expose" not in json.dumps(accounts)
+        assert config_path.read_bytes() == config_before
+
+        with pytest.raises(urllib.error.HTTPError) as unknown_profile:
+            post({"профиль": "removed", "группа": "Основные", "роль": "Фарм"})
+        assert unknown_profile.value.code == 404
+        with pytest.raises(urllib.error.HTTPError) as extra_field:
+            post({"профиль": "main", "группа": "Основные", "роль": "Фарм", "steam_id": "x"})
+        assert extra_field.value.code == 400
+        assert json.loads((tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8"))["accounts"] == {
+            "main": {"группа": "Основные", "роль": "Фарм"},
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_normalizes_whitespace_profile_key_for_metadata(tmp_path):
+    token = "steam-account-metadata-whitespace-test-001"
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "accounts": {" main ": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    original_config = config_path.read_bytes()
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": f"Bearer {actual_token}"}
+    try:
+        save = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/account-metadata",
+            data=json.dumps({"профиль": "main", "группа": "Основные", "роль": "Фарм"}).encode("utf-8"),
+            method="POST",
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(save, timeout=2) as response:
+            assert response.status == 200
+        listing = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/accounts", headers=headers,
+        )
+        with urllib.request.urlopen(listing, timeout=2) as response:
+            account = json.loads(response.read().decode("utf-8"))["аккаунты"][0]
+        assert account["имя"] == "main"
+        assert account["группа"] == "Основные"
+        assert account["роль"] == "Фарм"
+        assert config_path.read_bytes() == original_config
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_rejects_profile_keys_ambiguous_after_normalization(tmp_path):
+    token = "steam-account-metadata-collision-test-001"
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "accounts": {
+            "main": {
+                "display_name": "Основной",
+                "steam_id": "76561198000000001",
+                "asf_bot": "primary-asf",
+            },
+            " main ": {
+                "display_name": "Резервный",
+                "steam_id": "76561198000000002",
+                "asf_bot": "secondary-asf",
+            },
+        },
+    }), encoding="utf-8")
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/accounts",
+        headers={"Authorization": f"Bearer {actual_token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as failure:
+            urllib.request.urlopen(request, timeout=2)
+        assert failure.value.code == 503
+        assert not (tmp_path / "steam_account_metadata.json").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_does_not_replace_corrupted_profile_metadata(tmp_path):
+    import urllib.error
+
+    token = "steam-account-metadata-corrupt-token-0001"
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "accounts": {"main": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    path = tmp_path / "steam_account_metadata.json"
+    path.write_text("{broken", encoding="utf-8")
+    original = path.read_bytes()
+    server, actual_token = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/account-metadata",
+        data=json.dumps({"профиль": "main", "группа": "Основные", "роль": "Фарм"}).encode("utf-8"),
+        method="POST",
+        headers={"Authorization": f"Bearer {actual_token}", "Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as failure:
+            urllib.request.urlopen(request, timeout=2)
+        assert failure.value.code == 503
+        assert path.read_bytes() == original
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request(tmp_path, monkeypatch):
     import steam_asf
 
@@ -276,7 +683,7 @@ def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request
         "display_name": "Основной", "steam_id": "76561198000000001", "asf_bot": "primary-asf",
     }}}), encoding="utf-8")
     calls = []
-    monkeypatch.setattr(steam_asf, "получить_инвентарь_asf", lambda bot: calls.append(bot) or {
+    monkeypatch.setattr(steam_asf, "get_inventory_for_dashboard", lambda bot: calls.append(bot) or {
         "success": True,
         "assets": [{"assetid": "123456", "classid": "987", "instanceid": "0"}],
         "descriptions": [{
@@ -323,7 +730,7 @@ def test_local_dashboard_requests_asf_status_only_after_manual_click(tmp_path, m
     }), encoding="utf-8")
     calls = []
     monkeypatch.setattr(
-        steam_asf, "получить_статус_бота_asf",
+        steam_asf, "get_bot_status_for_dashboard",
         lambda bot: calls.append(bot) or (True, "primary-asf: работает"),
     )
     server, token = создать_локальный_сервер(
@@ -358,6 +765,48 @@ def test_local_dashboard_requests_asf_status_only_after_manual_click(tmp_path, m
         thread.join(timeout=2)
 
 
+def test_local_dashboard_requests_asf_farming_status_only_after_manual_click(tmp_path, monkeypatch):
+    import steam_asf
+
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "active": "main", "accounts": {"main": {
+            "display_name": "Основной", "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        steam_asf, "get_farming_status_for_dashboard",
+        lambda bot: calls.append(bot) or {
+            "профиль_asf": bot, "подключено": True, "состояние_фарма": "активен",
+            "игр_сейчас": 1, "игр_в_очереди": 2,
+        },
+    )
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="steam-farming-read-only-test-token",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert calls == []
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/asf-farming-status",
+            data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            status = json.loads(response.read().decode("utf-8"))
+        assert calls == ["primary-asf"]
+        assert status == {
+            "профиль_asf": "primary-asf", "подключено": True,
+            "состояние_фарма": "активен", "игр_сейчас": 1, "игр_в_очереди": 2,
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_checks_asf_identity_only_after_manual_request(tmp_path, monkeypatch):
     import steam_asf
 
@@ -366,7 +815,7 @@ def test_local_dashboard_checks_asf_identity_only_after_manual_request(tmp_path,
         "display_name": "Основной", "steam_id": "76561198000000001", "asf_bot": "primary-asf",
     }}}), encoding="utf-8")
     calls = []
-    monkeypatch.setattr(steam_asf, "проверить_привязку_steamid_asf", lambda bot, steam_id: (
+    monkeypatch.setattr(steam_asf, "check_steam_id_binding_for_dashboard", lambda bot, steam_id: (
         calls.append((bot, steam_id))
         or {"состояние": "подтверждено", "подключено": True, "совпадает": True}
     ))
@@ -505,3 +954,412 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
         hashlib.sha256(path.read_bytes()).digest()
         for path in (funpay_path, playerok_path)
     ) == original_hashes
+
+
+def test_local_dashboard_exposes_only_the_selected_asf_ipc_scope(tmp_path, monkeypatch):
+    import dashboard_local
+
+    path = tmp_path / "steam_accounts.json"
+    path.write_text(json.dumps({"active": "main", "accounts": {
+        "main": {
+            "display_name": "Primary", "steam_id": "76561198000000001",
+            "asf_bot": "primary",
+        },
+        "backup": {
+            "display_name": "Backup", "steam_id": "76561198000000002",
+            "asf_bot": "secondary",
+        },
+        "partial": {
+            "display_name": "Partial", "steam_id": "76561198000000003",
+            "asf_bot": "third",
+        },
+    }}), encoding="utf-8")
+    monkeypatch.setenv(
+        "ASF_IPC_PROFILE_PRIMARY_URL", "http://127.0.0.1:1242/Api/Command",
+    )
+    monkeypatch.setenv("ASF_IPC_PROFILE_PRIMARY_PASSWORD", "private-primary-secret")
+    monkeypatch.setenv("ASF_IPC_PROFILE_THIRD_PASSWORD", "private-partial-secret")
+    create_server = getattr(dashboard_local, "\u0441\u043e\u0437\u0434\u0430\u0442\u044c_\u043b\u043e\u043a\u0430\u043b\u044c\u043d\u044b\u0439_\u0441\u0435\u0440\u0432\u0435\u0440")
+    server, token = create_server(
+        tmp_path, **{"\u043f\u043e\u0440\u0442": 0, "\u0442\u043e\u043a\u0435\u043d": "steam-profile-ipc-scope-read-only-token"},
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/accounts",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        by_name = {item["\u0438\u043c\u044f"]: item for item in payload["\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u044b"]}
+        assert by_name["main"]["asf_ipc_scope"] == "per-profile"
+        assert by_name["backup"]["asf_ipc_scope"] == "shared"
+        assert by_name["partial"]["asf_ipc_scope"] == "not-configured"
+        serialized = json.dumps(payload)
+        assert "private-primary-secret" not in serialized
+        assert "private-partial-secret" not in serialized
+        assert "127.0.0.1" not in serialized
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dotnet_runtime_check_is_authorized_and_runs_only_on_explicit_get(tmp_path, monkeypatch):
+    import dashboard_local
+
+    calls = []
+
+    def provider():
+        calls.append("called")
+        return {
+            "проверено": True,
+            "версии": ["8.0.12", "11.0.0"],
+            "net_11_установлен": True,
+        }
+
+    monkeypatch.setattr(dashboard_local, "прочитать_состояние_dotnet", provider)
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="dotnet-runtime-dashboard-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/system/dotnet-runtime"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unauthorized:
+            urllib.request.urlopen(url, timeout=2)
+        assert unauthorized.value.code == 401
+        assert calls == []
+
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert payload == {
+            "проверено": True,
+            "версии": ["8.0.12", "11.0.0"],
+            "net_11_установлен": True,
+        }
+        assert calls == ["called"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_log_diagnostics_is_authorized_and_runs_only_on_explicit_get(tmp_path, monkeypatch):
+    import dashboard_local
+
+    calls = []
+    payload = {
+        "состояние": "ошибка_загрузки_типов",
+        "изменен": "2026-12-09T12:00:00Z",
+        "этап": "Инициализация плагинов",
+        "ошибки": ["TypeLoadException"],
+        "плагины": ["ASFEnhance"],
+        "сводка": "Bearer private-token-123 SteamID64 76561198000000000 произвольный текст",
+    }
+
+    def provider():
+        calls.append("called")
+        return payload
+
+    monkeypatch.setattr(
+        dashboard_local, "прочитать_сводку_журнала_asf", provider, raising=False,
+    )
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="asf-log-dashboard-test-token-00001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/system/asf-log-diagnostics"
+    try:
+        status_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(status_request, timeout=2):
+            pass
+        assert calls == []
+
+        with pytest.raises(urllib.error.HTTPError) as unauthorized:
+            urllib.request.urlopen(url, timeout=2)
+        assert unauthorized.value.code == 401
+        assert calls == []
+
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result == {
+            **payload,
+            "сводка": "В последнем журнале есть ошибка загрузки типов при инициализации плагинов. Это не подтверждает, что ASF работает сейчас.",
+        }
+        assert "private-token" not in json.dumps(result, ensure_ascii=False)
+        assert "76561198000000000" not in json.dumps(result, ensure_ascii=False)
+        assert calls == ["called"]
+
+        query_request = urllib.request.Request(
+            f"{url}?path=private.log",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as bad_query:
+            urllib.request.urlopen(query_request, timeout=2)
+        assert bad_query.value.code == 400
+        assert calls == ["called"]
+
+        post_request = urllib.request.Request(
+            url, data=b"{}", method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+        )
+        with pytest.raises(urllib.error.HTTPError) as wrong_method:
+            urllib.request.urlopen(post_request, timeout=2)
+        assert wrong_method.value.code == 405
+        assert calls == ["called"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_log_diagnostics_without_provider_returns_503():
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    token = "asf-log-no-provider-dashboard-token-00001"
+    server = создать_сервер(lambda: собрать_снимок([]), token, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/system/asf-log-diagnostics",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unavailable:
+            urllib.request.urlopen(request, timeout=2)
+        assert unavailable.value.code == 503
+        assert unavailable.value.read() == "Проверка журнала ASF временно недоступна".encode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugins_endpoint_requires_auth_and_exact_profile_query():
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    calls = []
+
+    def provider(profile):
+        calls.append(profile)
+        return [{"название": "ASFEnhance", "версия": "3.0.0.4"}]
+
+    token = "asf-plugins-dashboard-token-00000001"
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_плагинов_asf=provider,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins"
+    try:
+        unauthorized = urllib.request.Request(f"{base}?profile=primary")
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(unauthorized, timeout=2)
+        assert denied.value.code == 401
+        assert calls == []
+
+        request = urllib.request.Request(
+            f"{base}?profile=primary",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert payload == {
+            "режим": "local_read_only",
+            "только_чтение": True,
+            "плагины": [{"название": "ASFEnhance", "версия": "3.0.0.4"}],
+        }
+        assert calls == ["primary"]
+
+        for query in ("", "profile=", "profile=primary&profile=secondary", "profile=primary&extra=1"):
+            malformed = urllib.request.Request(
+                f"{base}?{query}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            with pytest.raises(urllib.error.HTTPError) as rejected:
+                urllib.request.urlopen(malformed, timeout=2)
+            assert rejected.value.code == 400
+        assert calls == ["primary"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugins_endpoint_without_provider_returns_503_without_profile_leak():
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    token = "asf-plugins-no-provider-token-000001"
+    server = создать_сервер(lambda: собрать_снимок([]), token, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins?profile=primary",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unavailable:
+            urllib.request.urlopen(request, timeout=2)
+        assert unavailable.value.code == 503
+        assert unavailable.value.read() == "Список плагинов ASF временно недоступен".encode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_reads_asf_plugins_only_for_selected_profile(tmp_path, monkeypatch):
+    import steam_asf
+
+    path = tmp_path / "steam_accounts.json"
+    path.write_text(json.dumps({
+        "active": "main",
+        "accounts": {"main": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+            "password": "synthetic-private-account-password",
+        }},
+    }), encoding="utf-8")
+    before = hashlib.sha256(path.read_bytes()).digest()
+    calls = []
+
+    def get_plugins(bot_name):
+        calls.append(bot_name)
+        return [{"название": "ASFEnhance", "версия": "3.0.0.4"}]
+
+    monkeypatch.setattr(steam_asf, "get_plugins_for_dashboard", get_plugins, raising=False)
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="asf-plugins-local-profile-token-00001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins?profile=main",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert payload["плагины"] == [{"название": "ASFEnhance", "версия": "3.0.0.4"}]
+        assert calls == ["primary-asf"]
+        assert "synthetic-private-account-password" not in json.dumps(payload)
+        assert hashlib.sha256(path.read_bytes()).digest() == before
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_asf_plugins_endpoint_returns_only_synthetic_records():
+    from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
+
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins?profile=demo-primary",
+        headers={"Authorization": f"Bearer {_ДЕМО_ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert payload["режим"] == "demo"
+        assert payload["только_чтение"] is True
+        assert payload["плагины"] == [
+            {"название": "ДЕМО ASFEnhance", "версия": "3.0.0.4"},
+            {"название": "ДЕМО ItemsMatcher", "версия": "7.0.1.0"},
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("unsafe_name", [
+    r"C:\private\credential.json",
+    "Bearer synthetic-private-token",
+    "0123456789abcdef0123456789abcdef",
+])
+def test_asf_plugins_endpoint_hides_path_or_secret_like_names(unsafe_name):
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    token = "asf-plugin-redaction-test-token-00001"
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_плагинов_asf=lambda _profile: [
+            {"название": unsafe_name, "версия": "1.0"},
+        ],
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins?profile=primary",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(request, timeout=2)
+        assert rejected.value.code == 503
+        body = rejected.value.read().decode("utf-8")
+        assert unsafe_name not in body
+        assert "synthetic-private-token" not in body
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugins_endpoint_hides_token_like_version():
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    token = "asf-plugin-redaction-test-token-00001"
+    secret_version = "0123456789abcdef0123456789abcdef"
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_плагинов_asf=lambda _profile: [
+            {"название": "ASFEnhance", "версия": secret_version},
+        ],
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins?profile=primary",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(request, timeout=2)
+        assert rejected.value.code == 503
+        assert secret_version not in rejected.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
