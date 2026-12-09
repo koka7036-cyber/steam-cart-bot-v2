@@ -17,6 +17,22 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $oldInstallation 'SteamCartManager.exe'), $oldExecutableContent)
     [System.IO.File]::WriteAllText((Join-Path $oldInstallation 'previous-version.txt'), 'rollback copy')
 
+    $backupDirectory = Join-Path $testRoot 'project\var\desktop-app-backups'
+    $olderBackups = @(
+        'SteamCartManager.backup-20261201-010101-11111111',
+        'SteamCartManager.backup-20261202-010101-22222222',
+        'SteamCartManager.backup-20261203-010101-33333333',
+        'SteamCartManager.backup-20261204-010101-44444444'
+    )
+    foreach ($name in $olderBackups) {
+        $path = Join-Path $backupDirectory $name
+        New-Item -ItemType Directory -Path $path -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $path 'SteamCartManager.exe'), $name)
+    }
+    $foreignBackup = Join-Path $backupDirectory 'другие-данные'
+    New-Item -ItemType Directory -Path $foreignBackup -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $foreignBackup 'keep.txt'), 'не удалять')
+
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\install_windows_app.ps1') -Destination $scriptDirectory
     @'
 param([string]$ProjectRoot, [string]$ProgramPath, [string]$DataDirectory)
@@ -48,16 +64,24 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
         throw 'Новая сборка не установлена в каталог пользователя.'
     }
 
-    $backupDirectory = Join-Path $testRoot 'project\var\desktop-app-backups'
-    $backups = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -ErrorAction Stop)
-    if ($backups.Count -ne 1) {
-        throw "Ожидалась одна резервная копия в папке проекта, найдено: $($backups.Count)."
+    $backups = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -ErrorAction Stop | Where-Object { $_.Name -match '^SteamCartManager\.backup-\d{8}-\d{6}-[0-9a-f]{8}$' })
+    if ($backups.Count -ne 3) {
+        throw "Ожидались три последние резервные копии в папке проекта, найдено: $($backups.Count)."
     }
-    if ([System.IO.File]::ReadAllText((Join-Path $backups[0].FullName 'previous-version.txt')) -ne 'rollback copy') {
+    $newBackup = @($backups | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'previous-version.txt') })
+    if ($newBackup.Count -ne 1 -or [System.IO.File]::ReadAllText((Join-Path $newBackup[0].FullName 'previous-version.txt')) -ne 'rollback copy') {
         throw 'Резервная копия не содержит прежнюю установленную версию.'
     }
-    if ([System.IO.File]::ReadAllText((Join-Path $backups[0].FullName 'SteamCartManager.exe')) -ne $oldExecutableContent) {
+    if ([System.IO.File]::ReadAllText((Join-Path $newBackup[0].FullName 'SteamCartManager.exe')) -ne $oldExecutableContent) {
         throw 'Исполняемый файл резервной копии не совпадает с прежней версией.'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $foreignBackup 'keep.txt'))) {
+        throw 'Посторонний каталог в папке резервных копий был затронут.'
+    }
+    foreach ($name in $olderBackups[0..1]) {
+        if (Test-Path -LiteralPath (Join-Path $backupDirectory $name)) {
+            throw "Старая резервная сборка не удалена: $name"
+        }
     }
 
     $shortcuts = @(Get-ChildItem -LiteralPath (Join-Path $testRoot 'project\var\desktop-shortcuts') -Filter '*.lnk')
