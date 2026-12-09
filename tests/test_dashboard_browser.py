@@ -1655,7 +1655,7 @@ def test_demo_asf_plugins_page_shows_synthetic_list_after_explicit_click():
         thread.join(timeout=2)
 
 
-def test_asf_plugins_profile_change_clears_and_discards_late_response():
+def test_asf_plugins_profile_change_clears_and_discards_late_responses():
     from system_status import собрать_снимок
 
     token = "asf-plugin-profile-race-token-000001"
@@ -1699,7 +1699,7 @@ def test_asf_plugins_profile_change_clears_and_discards_late_response():
     def plugin_route(route):
         profile = route.request.url.split("profile=", 1)[1]
         routed_profiles.append(profile)
-        if len(routed_profiles) == 2:
+        if len(routed_profiles) in {2, 4}:
             pending.append(route)
             return
         fulfill(route, "Plugin B" if profile == "secondary" else "Plugin A")
@@ -1708,6 +1708,21 @@ def test_asf_plugins_profile_change_clears_and_discards_late_response():
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.add_init_script("""
+              const originalFetch = window.fetch.bind(window);
+              window.__asfPluginFetchSettled = 0;
+              window.fetch = (...args) => {
+                const isAsfPlugins = String(args[0]).includes('/api/steam/asf-plugins');
+                const pending = originalFetch(...args);
+                if (isAsfPlugins) {
+                  pending.then(
+                    () => { window.__asfPluginFetchSettled += 1; },
+                    () => { window.__asfPluginFetchSettled += 1; }
+                  );
+                }
+                return pending;
+              };
+            """)
             page.route("**/api/steam/asf-plugins*", plugin_route)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#форма-доступа summary").click()
@@ -1743,7 +1758,24 @@ def test_asf_plugins_profile_change_clears_and_discards_late_response():
                 page.get_by_role("button", name="Загрузить список плагинов").click()
             expect(page.locator("#строки-плагинов-asf")).to_contain_text("Plugin B")
             assert "Старый Plugin A" not in page.locator("#строки-плагинов-asf").inner_text()
-            assert routed_profiles == ["primary", "primary", "secondary"]
+
+            selector.select_option("primary")
+            with page.expect_request(lambda request: "/api/steam/asf-plugins" in request.url):
+                page.get_by_role("button", name="Загрузить список плагинов").click()
+            assert routed_profiles == ["primary", "primary", "secondary", "primary"]
+            assert len(pending) == 1
+            selector.select_option("secondary")
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Профиль изменён")
+            settled_before_failure = page.evaluate("window.__asfPluginFetchSettled")
+            pending.pop().abort("failed")
+            page.wait_for_function(
+                "previous => window.__asfPluginFetchSettled > previous",
+                arg=settled_before_failure,
+            )
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")
+            expect(page.locator("#статус-плагинов-asf")).to_contain_text("Профиль изменён")
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(0)
+            assert routed_profiles == ["primary", "primary", "secondary", "primary"]
             browser.close()
     finally:
         server.shutdown()
