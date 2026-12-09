@@ -49,6 +49,44 @@ catch {
 $shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
 & $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
 
+# После успешной установки оставляем три последние копии для ручного отката.
+# Удаляем только каталоги установщика без reparse points внутри папки проекта.
+if (Test-Path -LiteralPath $backupDirectory -PathType Container) {
+    $backupRoot = Get-Item -LiteralPath $backupDirectory -Force
+    if ($backupRoot.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        Write-Warning 'Папка резервных копий является ссылкой; автоматическая очистка пропущена.'
+    }
+    else {
+        $backupPrefix = $backupDirectory.TrimEnd('\') + '\'
+        $managedBackups = @(
+            Get-ChildItem -LiteralPath $backupDirectory -Directory -Force |
+                Where-Object { $_.Name -cmatch '^SteamCartManager\.backup-\d{8}-\d{6}-[0-9a-f]{8}$' -and
+                    (Test-Path -LiteralPath (Join-Path $_.FullName 'SteamCartManager.exe') -PathType Leaf) } |
+                Sort-Object Name -Descending
+        )
+        foreach ($oldBackup in @($managedBackups | Select-Object -Skip 3)) {
+            $resolvedBackup = [System.IO.Path]::GetFullPath($oldBackup.FullName)
+            if (-not $resolvedBackup.StartsWith($backupPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Резервная копия выходит за пределы папки проекта.'
+            }
+            try {
+                $hasLinks = ($oldBackup.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
+                    @(Get-ChildItem -LiteralPath $resolvedBackup -Recurse -Force -ErrorAction Stop |
+                        Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint } |
+                        Select-Object -First 1).Count -gt 0
+                if ($hasLinks) {
+                    Write-Warning "Резервная копия содержит ссылку; очистка пропущена: $($oldBackup.Name)"
+                    continue
+                }
+                Remove-Item -LiteralPath $resolvedBackup -Recurse -Force -ErrorAction Stop
+            }
+            catch {
+                Write-Warning "Не удалось очистить резервную копию $($oldBackup.Name): $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
 Write-Host "Steam Cart Manager установлен для текущего пользователя: $target"
 Write-Host "Ярлыки сохранены в папке проекта: $(Join-Path $root 'var\desktop-shortcuts')"
 if ($backup) { Write-Host "Предыдущая копия сохранена в папке проекта: $backup" }
