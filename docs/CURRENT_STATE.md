@@ -1,8 +1,8 @@
 ## 2026-12-09 — проверена остановка Playerok monitor при завершении
 
-Закреплённый `PyPlayerokAPI==1.1.5` проверен по sdist с PyPI: SHA-256 совпал с опубликованными метаданными, а `PlayerokAccountListener.stop()` в исходнике асинхронный. `PlayerokMonitor.stop()` отменяет задачу на её loop, ждёт фоновый поток с ограничением времени; `finally` вызывает SDK stop. `run_bot()` останавливает monitor до inbox worker.
+Закреплённый `PyPlayerokAPI==1.1.5` проверен по sdist с PyPI: SHA-256 совпал с опубликованными метаданными, а `PlayerokAccountListener.stop()` в исходнике асинхронный. `PlayerokMonitor.stop()` отменяет задачу на её loop, ждёт фоновый поток с ограничением времени; `finally` вызывает SDK stop. Повторный `stop()` после тайм-аута не отменяет cleanup повторно и ждёт уже начатое завершение. `run_bot()` останавливает monitor до inbox worker.
 
-TDD подтвердил дефект: до исправления `test_monitor_stop_closes_listener_and_allows_restart` завершался `AttributeError: PlayerokMonitor has no attribute stop`. После синхронизации PR с текущим `main` профиль из шести файлов на Python 3.12: **185 passed**. Бот, ASF, реальные аккаунты и торговые операции не запускались. PR [#394](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/394) остаётся Draft и не объединяется согласно Issue #82. Откат функции — `git revert 49b978b6` в ветке PR.
+TDD подтвердил дефект: до исправления `test_monitor_stop_closes_listener_and_allows_restart` завершался `AttributeError: PlayerokMonitor has no attribute stop`. После синхронизации PR с текущим `main` профиль из шести файлов на Python 3.12: **186 passed**. Бот, ASF, реальные аккаунты и торговые операции не запускались. PR [#394](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/394) остаётся Draft и не объединяется согласно Issue #82. Откат функции — `git revert 49b978b6` в ветке PR.
 
 ## 2026-12-09 — проверка сборки ASFAchievementManager для ASF 7.0.1.0
 

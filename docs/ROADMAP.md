@@ -505,7 +505,7 @@
 
 - [x] Добавить ограниченную `PlayerokMonitor.stop()`, штатно закрывать SDK listener и поддержать повторный запуск.
 - [x] Останавливать monitor при завершении `run_bot()` до Playerok inbox worker; отображать ошибку cleanup.
-- [x] Fake SDK профиль — **185 passed**; PR #394 создан и обновлён как Draft по Issue #82, merge не выполнять.
+- [x] Fake SDK профиль — **186 passed**; PR #394 создан и обновлён как Draft по Issue #82, merge не выполнять.
 - [ ] Слияние остаётся заблокировано правилом Issue #82; реальные аккаунты и площадки не подключались.
 
 # P0 — Web Dashboard на ПК

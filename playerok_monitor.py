@@ -247,11 +247,18 @@ class PlayerokMonitor:
                 if self._token:
                     self._set_status("stopped")
                 return True
+            cancel_task = not self._stop_requested.is_set()
             self._stop_requested.set()
             loop = self._loop
             task = self._task
 
-        if loop is not None and loop.is_running() and task is not None and not task.done():
+        if (
+            cancel_task
+            and loop is not None
+            and loop.is_running()
+            and task is not None
+            and not task.done()
+        ):
             try:
                 loop.call_soon_threadsafe(task.cancel)
             except RuntimeError:

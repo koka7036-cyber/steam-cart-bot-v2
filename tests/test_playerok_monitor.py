@@ -59,6 +59,14 @@ def _install_lifecycle_sdk(monkeypatch, lifecycle):
             lifecycle["stops"] += 1
             if lifecycle.get("stop_error"):
                 raise RuntimeError("synthetic stop failure")
+            stop_started = lifecycle.get("stop_started")
+            stop_release = lifecycle.get("stop_release")
+            if stop_started is not None and stop_release is not None:
+                stop_started.set()
+                await asyncio.to_thread(stop_release.wait)
+                stop_completed = lifecycle.get("stop_completed")
+                if stop_completed is not None:
+                    stop_completed.set()
 
     package = types.ModuleType("PyPlayerokAPI")
     package.__path__ = []
@@ -269,6 +277,45 @@ def test_monitor_reports_listener_cleanup_failure(monkeypatch):
     assert lifecycle["stops"] == 1
     assert status["state"] == "error"
     assert status["last_error"] == "RuntimeError"
+
+
+def test_monitor_stop_timeout_is_bounded_and_cleanup_can_finish(monkeypatch):
+    stop_started = threading.Event()
+    stop_release = threading.Event()
+    stop_completed = threading.Event()
+    lifecycle = {
+        "starts": 0,
+        "stops": 0,
+        "stop_started": stop_started,
+        "stop_release": stop_release,
+        "stop_completed": stop_completed,
+    }
+    _install_lifecycle_sdk(monkeypatch, lifecycle)
+    listening = threading.Event()
+    monitor = PlayerokMonitor(
+        token="test-token",
+        on_status=lambda state: listening.set() if state["state"] == "listening" else None,
+    )
+
+    assert monitor.start() is True
+    assert listening.wait(timeout=3)
+    try:
+        assert monitor.stop(timeout=0.05) is False
+        assert stop_started.wait(timeout=1)
+        assert monitor.stop(timeout=0.05) is False
+    finally:
+        stop_release.set()
+
+    assert monitor.stop(timeout=3) is True
+    assert stop_completed.wait(timeout=1)
+    assert lifecycle == {
+        "starts": 1,
+        "stops": 1,
+        "stop_started": stop_started,
+        "stop_release": stop_release,
+        "stop_completed": stop_completed,
+    }
+    assert monitor.status()["state"] == "stopped"
 
 
 @pytest.mark.parametrize("page, expected", [

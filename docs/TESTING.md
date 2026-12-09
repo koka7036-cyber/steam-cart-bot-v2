@@ -1465,7 +1465,7 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 
 ## Остановка и повторный запуск Playerok monitor
 
-`py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py tests/test_playerok_event_adapter.py tests/test_playerok_inbox_consumer.py tests/test_playerok_inbox_worker.py` проверяет остановку SDK listener, restart монитора, сохранение ошибки при сбое cleanup и порядок остановки monitor перед inbox worker. Профиль: **185 passed**. Используются fake SDK и синтетические данные; бот, Playerok API, Steam, ASF и торговые операции не запускаются.
+`py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_event_spool.py tests/test_playerok_event_adapter.py tests/test_playerok_inbox_consumer.py tests/test_playerok_inbox_worker.py` проверяет остановку SDK listener, restart монитора, сохранение ошибки при сбое cleanup и порядок остановки monitor перед inbox worker, тайм-аут cleanup и его завершение после разблокировки. Профиль: **186 passed**. Используются fake SDK и синтетические данные; бот, Playerok API, Steam, ASF и торговые операции не запускаются.
 
 # Дополнение — история операций заказа (2026-12-06)
 
