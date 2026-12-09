@@ -1288,9 +1288,77 @@ def test_demo_asf_plugins_endpoint_returns_only_synthetic_records():
         assert payload["режим"] == "demo"
         assert payload["только_чтение"] is True
         assert payload["плагины"] == [
-            {"название": "ДЕМО: ASFEnhance", "версия": "3.0.0.4"},
-            {"название": "ДЕМО: ItemsMatcher", "версия": "7.0.1.0"},
+            {"название": "ДЕМО ASFEnhance", "версия": "3.0.0.4"},
+            {"название": "ДЕМО ItemsMatcher", "версия": "7.0.1.0"},
         ]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("unsafe_name", [
+    r"C:\private\credential.json",
+    "Bearer synthetic-private-token",
+    "0123456789abcdef0123456789abcdef",
+])
+def test_asf_plugins_endpoint_hides_path_or_secret_like_names(unsafe_name):
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    token = "asf-plugin-redaction-test-token-00001"
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_плагинов_asf=lambda _profile: [
+            {"название": unsafe_name, "версия": "1.0"},
+        ],
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins?profile=primary",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(request, timeout=2)
+        assert rejected.value.code == 503
+        body = rejected.value.read().decode("utf-8")
+        assert unsafe_name not in body
+        assert "synthetic-private-token" not in body
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_plugins_endpoint_hides_token_like_version():
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    token = "asf-plugin-redaction-test-token-00001"
+    secret_version = "0123456789abcdef0123456789abcdef"
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_плагинов_asf=lambda _profile: [
+            {"название": "ASFEnhance", "версия": secret_version},
+        ],
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugins?profile=primary",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(request, timeout=2)
+        assert rejected.value.code == 503
+        assert secret_version not in rejected.value.read().decode("utf-8")
     finally:
         server.shutdown()
         server.server_close()

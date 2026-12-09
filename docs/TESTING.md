@@ -1570,3 +1570,12 @@ git diff --check
 ```
 
 Результат целевого и связанного набора — **127 passed за 85,24 с**. Fake ASF transport проверяет только GET `/Api/Plugins`, bearer заголовок, отключённые redirects, allowlist `Name`/`Version`, malformed response и границы длины. Loopback-тесты проверяют авторизацию, ровно один профиль, demo-синтетический ответ и то, что выбранный профиль связан с правильным ASF-ботом без изменения `steam_accounts.json`. Chromium проверяет отсутствие запроса до клика, GET только после клика, вывод имени как текста и отсутствие горизонтального переполнения при 390 px. Полный набор `py -3.12 -m pytest -q` — **3052 passed, 13 skipped за 252,59 с**. `verify_no_tracked_secrets.py`, `verify_no_tracked_runtime_files.py`, `verify_line_endings.py` и `git diff --check` — **успешно**. Реальный ASF, бот, Steam и внешние API не запускались.
+
+## Повторная проверка замечаний ASF review — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_asf_plugins.py tests/test_steam_asf.py tests/test_dashboard_local.py tests/test_dashboard_browser.py
+py -3.12 -m pytest -q
+```
+
+Связанный набор после исправлений — **141 passed за 92,45 с**; полный набор — **3066 passed, 13 skipped за 267,34 с**. Добавлены проверки `stream=True`, предела тела 64 КиБ с `Content-Length` и без него, закрытия ответа, отклонения путей/credential-подобных названий и неверных версий, очистки таблицы и игнорирования позднего ответа после переключения профиля, объяснения ошибки авторизации. Реальная ASF, бот и торговые операции не запускались. GitHub CI для нового head ещё ожидает отправки коммита.

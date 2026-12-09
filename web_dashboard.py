@@ -26,6 +26,7 @@ from services.sqlite_trading_read_model import (
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
+from services.asf_read_only_client import safe_asf_plugin_field
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -2130,6 +2131,8 @@ const asfPluginsProfile = document.querySelector('#выбор-профиля-п�
 const asfPluginsButton = document.querySelector('#загрузить-плагины-asf');
 const asfPluginsStatus = document.querySelector('#статус-плагинов-asf');
 const asfPluginsBody = document.querySelector('#строки-плагинов-asf');
+let steamAccountsLoadGeneration = 0;
+let asfPluginsRequestGeneration = 0;
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamInventoryProfilesStatus = document.querySelector('#статус-загрузки-профилей-инвентаря');
 const setSteamAccountsStatus = (message) => {
@@ -4043,6 +4046,8 @@ function renderSteamAccountFilters() {
 steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
 steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
 const loadSteamAccounts = async () => {
+  const requestGeneration = ++steamAccountsLoadGeneration;
+  asfPluginsRequestGeneration += 1;
   const token = tokenInput.value.trim();
   setSteamAccountsStatus('Загружаю локальные профили…');
   steamAccountsBody.replaceChildren();
@@ -4050,7 +4055,7 @@ const loadSteamAccounts = async () => {
   asfPluginsProfile.disabled = true;
   asfPluginsButton.disabled = true;
   asfPluginsBody.replaceChildren();
-  asfPluginsStatus.textContent = 'Список ASF-плагинов ещё не запрашивался.';
+  asfPluginsStatus.textContent = 'Загружаю локальные профили для ASF…';
   steamAccountStatusCells.clear();
   steamAccountFarmingCells.clear();
   steamInventoryProfile.replaceChildren();
@@ -4076,24 +4081,33 @@ const loadSteamAccounts = async () => {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (requestGeneration !== steamAccountsLoadGeneration) return;
     if (!response.ok) {
-      setSteamAccountsStatus(response.status === 401
+      const errorMessage = response.status === 401
         ? 'Токен не принят. Повторно запросите состояние.'
-        : 'Список профилей временно недоступен.');
+        : 'Список профилей временно недоступен.';
+      setSteamAccountsStatus(errorMessage);
+      asfPluginsStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно запросите состояние и загрузите профили ASF.'
+        : 'Не удалось загрузить профили ASF. Повторите запрос.';
       return;
     }
     const data = await response.json();
+    if (requestGeneration !== steamAccountsLoadGeneration) return;
     if (data.связь !== 'не проверена'
       || !['demo', 'local_read_only'].includes(data.режим)) {
       setSteamAccountsStatus('Ответ профилей не прошёл проверку формата.');
+      asfPluginsStatus.textContent = 'Список профилей ASF не прошёл проверку формата.';
       return;
     }
     steamAccountMetadataEditable = data.режим === 'local_read_only';
     const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
     if (accounts.length === 0) {
-      setSteamAccountsStatus(data.состояние === 'файл не найден'
+      const emptyMessage = data.состояние === 'файл не найден'
         ? 'Файл steam_accounts.json не найден.'
-        : 'Настроенных профилей нет.');
+        : 'Настроенных профилей нет.';
+      setSteamAccountsStatus(emptyMessage);
+      asfPluginsStatus.textContent = emptyMessage;
       return;
     }
     for (const account of accounts) {
@@ -4191,7 +4205,10 @@ const loadSteamAccounts = async () => {
     steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
     asfPluginsProfile.disabled = steamAccountsBody.children.length === 0;
-    asfPluginsButton.disabled = steamAccountsBody.children.length === 0;
+    asfPluginsButton.disabled = steamAccountsBody.children.length === 0 || !asfPluginsProfile.value;
+    asfPluginsStatus.textContent = steamAccountsBody.children.length
+      ? 'Профили загружены. Выберите профиль и запросите список ASF-плагинов.'
+      : 'Профили не прошли проверку формата.';
     steamInventoryButton.disabled = steamAccountsBody.children.length === 0;
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     steamIdentityCheckButton.disabled = steamAccountsBody.children.length === 0;
@@ -4215,15 +4232,30 @@ const loadSteamAccounts = async () => {
       steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
     }
   } catch {
+    if (requestGeneration !== steamAccountsLoadGeneration) return;
     setSteamAccountsStatus('Не удалось получить профили Steam.');
+    asfPluginsStatus.textContent = 'Не удалось загрузить профили ASF. Проверьте подключение панели и повторите запрос.';
   }
 };
 steamAccountsButton.addEventListener('click', loadSteamAccounts);
 steamInventoryLoadProfilesButton.addEventListener('click', loadSteamAccounts);
 asfPluginsLoadProfilesButton.addEventListener('click', loadSteamAccounts);
+asfPluginsProfile.addEventListener('change', () => {
+  asfPluginsRequestGeneration += 1;
+  asfPluginsBody.replaceChildren();
+  asfPluginsStatus.textContent = asfPluginsProfile.value
+    ? 'Профиль изменён. Запросите список плагинов заново.'
+    : 'Выберите профиль ASF.';
+  asfPluginsButton.disabled = asfPluginsProfile.disabled || !asfPluginsProfile.value;
+});
 asfPluginsButton.addEventListener('click', async () => {
   const profile = asfPluginsProfile.value;
   if (!profile) return;
+  const requestGeneration = ++asfPluginsRequestGeneration;
+  const requestIsCurrent = () => (
+    requestGeneration === asfPluginsRequestGeneration
+    && profile === asfPluginsProfile.value
+  );
   asfPluginsButton.disabled = true;
   asfPluginsStatus.textContent = 'Запрашиваю список плагинов ASF…';
   asfPluginsBody.replaceChildren();
@@ -4233,6 +4265,7 @@ asfPluginsButton.addEventListener('click', async () => {
       headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
       cache: 'no-store'
     });
+    if (!requestIsCurrent()) return;
     if (!response.ok) {
       asfPluginsStatus.textContent = response.status === 503
         ? 'ASF недоступна или список плагинов не удалось прочитать.'
@@ -4240,6 +4273,7 @@ asfPluginsButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (!requestIsCurrent()) return;
     if (!data || !['demo', 'local_read_only'].includes(data.режим)
       || data.только_чтение !== true || !Array.isArray(data.плагины)
       || data.плагины.length > 256 || data.плагины.some((plugin) => (
@@ -4267,9 +4301,11 @@ asfPluginsButton.addEventListener('click', async () => {
       asfPluginsStatus.textContent = `${data.режим === 'demo' ? 'Демо · синтетический список. ' : ''}Показано плагинов: ${data.плагины.length}.`;
     }
   } catch {
-    asfPluginsStatus.textContent = 'Не удалось прочитать список плагинов ASF.';
+    if (requestIsCurrent()) {
+      asfPluginsStatus.textContent = 'Не удалось прочитать список плагинов ASF.';
+    }
   } finally {
-    asfPluginsButton.disabled = false;
+    if (requestIsCurrent()) asfPluginsButton.disabled = !profile;
   }
 });
 steamIdentityCheckButton.addEventListener('click', async () => {
@@ -4623,13 +4659,11 @@ def _снимок_плагинов_asf(payload: object, mode: str) -> dict[str, 
         if not isinstance(item, dict) or set(item) != {"название", "версия"}:
             raise ValueError("Неверный список плагинов ASF")
         name, version = item["название"], item["версия"]
-        if (
-            not isinstance(name, str) or not name.strip() or len(name) > 128
-            or not isinstance(version, str) or not version.strip() or len(version) > 64
-            or any(unicodedata.category(char).startswith("C") for char in name + version)
-        ):
+        safe_name = safe_asf_plugin_field(name)
+        safe_version = safe_asf_plugin_field(version, version=True)
+        if safe_name is None or safe_version is None:
             raise ValueError("Неверный список плагинов ASF")
-        plugins.append({"название": name.strip(), "версия": version.strip()})
+        plugins.append({"название": safe_name, "версия": safe_version})
     return {"режим": mode, "только_чтение": True, "плагины": plugins}
 
 
