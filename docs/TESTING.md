@@ -1,3 +1,7 @@
+## Установленная Windows-демо-панель — 2026-12-09
+
+`scripts/build_windows_app.ps1` собрал приложение и завершил встроенный `--smoke-check` с кодом 0. `scripts/install_windows_app.ps1` завершился успешно; SHA-256 сборки и установленного EXE совпадает (`3A1AB159F1D50139615001FE635A96EB445C794E9466615A99825D69B26B1E24`). Новый GUI-визуальный снимок не подтверждён: компьютерное управление было остановлено Escape. Повторный Python/browser набор не запускался; CI на том же исходном коде прошёл до установки.
+
 ## Сборка ASFAchievementManager против ASF 7.0.1.0 — 2026-12-09
 
 В отдельной игнорируемой лаборатории применена команда `dotnet build ASFAchievementManager\ASFAchievementManager.csproj --configuration Release` на официальном исходнике ASFAchievementManager `a292b94a1164723c7f940aae303e19f744d3a2b1` и ASF 7.0.1.0 `1c42edf67f4109caeed58032f95619e4df51d577` (`net11.0`). ASF reference собрался; plugin build завершился 10 ошибками несовместимых типов и методов API, DLL не получена. ASF runtime, аккаунты, IPC и команды не запускались. Точный протокол и вывод: [`docs/EVIDENCE/2026-12-09-asfachievementmanager-asf-701-build.md`](EVIDENCE/2026-12-09-asfachievementmanager-asf-701-build.md). Python и браузерные тесты для этого документационного обновления не запускались; производственный код не менялся.
