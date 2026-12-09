@@ -1,6 +1,6 @@
 ## 2026-12-10 — проверка ASFFreeGames 1.9.0
 
-В пустой изолированной ASF 7.0.1.0/.NET 11.0.0 пакет ASFFreeGames v1.9.0 завершился `ReflectionTypeLoadException`/`TypeLoadException` при `InitPlugins()`. Это подтверждает неудачную загрузку данной версии; конкретный отсутствующий тип не установлен. Production ASF и пользовательские данные не менялись, процесс остановлен. Полный протокол и хеши — [`docs/EVIDENCE/2026-12-10-asffreegames-19-asf7010-smoke.md`](EVIDENCE/2026-12-10-asffreegames-19-asf7010-smoke.md).
+В пустой изолированной ASF 7.0.1.0/.NET 11.0.0 пакет ASFFreeGames v1.9.0 не загрузился: на этапе `InitPlugins()` зафиксированы `ReflectionTypeLoadException`/`TypeLoadException`. Конкретный отсутствующий тип не установлен. После записи ошибки тестовая очистка остановила ASF; production ASF и пользовательские данные не менялись. Полный протокол и хеши — [`docs/EVIDENCE/2026-12-10-asffreegames-19-asf7010-smoke.md`](EVIDENCE/2026-12-10-asffreegames-19-asf7010-smoke.md).
 
 ## 2026-12-09 — проверка сборки ASFAchievementManager для ASF 7.0.1.0
 
