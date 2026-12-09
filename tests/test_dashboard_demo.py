@@ -120,6 +120,33 @@ def test_demo_asf_farming_status_is_synthetic_and_not_connected_to_asf():
     }
 
 
+def test_demo_asf_log_diagnostics_never_reads_system_log(tmp_path, monkeypatch):
+    log_dir = tmp_path / "botforge-panel" / "logs" / "asf"
+    log_dir.mkdir(parents=True)
+    (log_dir / "asf.log").write_text(
+        "TypeLoadException private-secret\n", encoding="utf-8",
+    )
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/system/asf-log-diagnostics",
+        headers={"Authorization": f"Bearer {_ДЕМО_ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["состояние"] == "демо_недоступно"
+    assert "private-secret" not in json.dumps(payload, ensure_ascii=False)
+    assert "TypeLoadException" not in json.dumps(payload, ensure_ascii=False)
+
+
 def test_demo_faq_preview_returns_catalog_answer_and_never_claims_to_send_it():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -1047,3 +1047,105 @@ def test_dotnet_runtime_check_is_authorized_and_runs_only_on_explicit_get(tmp_pa
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_asf_log_diagnostics_is_authorized_and_runs_only_on_explicit_get(tmp_path, monkeypatch):
+    import dashboard_local
+
+    calls = []
+    payload = {
+        "состояние": "ошибка_загрузки_типов",
+        "изменен": "2026-12-09T12:00:00Z",
+        "этап": "Инициализация плагинов",
+        "ошибки": ["TypeLoadException"],
+        "плагины": ["ASFEnhance"],
+        "сводка": "Bearer private-token-123 SteamID64 76561198000000000 произвольный текст",
+    }
+
+    def provider():
+        calls.append("called")
+        return payload
+
+    monkeypatch.setattr(
+        dashboard_local, "прочитать_сводку_журнала_asf", provider, raising=False,
+    )
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="asf-log-dashboard-test-token-00001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/system/asf-log-diagnostics"
+    try:
+        status_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(status_request, timeout=2):
+            pass
+        assert calls == []
+
+        with pytest.raises(urllib.error.HTTPError) as unauthorized:
+            urllib.request.urlopen(url, timeout=2)
+        assert unauthorized.value.code == 401
+        assert calls == []
+
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result == {
+            **payload,
+            "сводка": "В последнем журнале есть ошибка загрузки типов при инициализации плагинов. Это не подтверждает, что ASF работает сейчас.",
+        }
+        assert "private-token" not in json.dumps(result, ensure_ascii=False)
+        assert "76561198000000000" not in json.dumps(result, ensure_ascii=False)
+        assert calls == ["called"]
+
+        query_request = urllib.request.Request(
+            f"{url}?path=private.log",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as bad_query:
+            urllib.request.urlopen(query_request, timeout=2)
+        assert bad_query.value.code == 400
+        assert calls == ["called"]
+
+        post_request = urllib.request.Request(
+            url, data=b"{}", method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+        )
+        with pytest.raises(urllib.error.HTTPError) as wrong_method:
+            urllib.request.urlopen(post_request, timeout=2)
+        assert wrong_method.value.code == 405
+        assert calls == ["called"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_log_diagnostics_without_provider_returns_503():
+    from system_status import собрать_снимок
+    from web_dashboard import создать_сервер
+
+    token = "asf-log-no-provider-dashboard-token-00001"
+    server = создать_сервер(lambda: собрать_снимок([]), token, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/system/asf-log-diagnostics",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as unavailable:
+            urllib.request.urlopen(request, timeout=2)
+        assert unavailable.value.code == 503
+        assert unavailable.value.read() == "Проверка журнала ASF временно недоступна".encode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

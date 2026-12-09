@@ -38,6 +38,30 @@ _MAX_STEAM_ACCOUNTS_PER_RESPONSE = 100
 _MAX_PLAYEROK_CHATS_PER_RESPONSE = 24
 _MAX_PLAYEROK_MESSAGES_PER_RESPONSE = 24
 _DOTNET_RUNTIME_VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
+_ASF_LOG_CHANGED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+_ASF_LOG_EXCEPTIONS = {
+    "ReflectionTypeLoadException", "TypeLoadException", "FileNotFoundException",
+    "FileLoadException", "BadImageFormatException",
+}
+_ASF_LOG_PLUGINS = {
+    "ASFEnhance", "ASFFreeGames", "ASFAchievementManager",
+    "FreeGamesClaimer", "AchievementUnlocker",
+}
+_ASF_LOG_SUMMARIES = {
+    "ошибка_загрузки_типов": "В последнем журнале есть ошибка загрузки типов при инициализации плагинов. Это не подтверждает, что ASF работает сейчас.",
+    "достигнута_регистрация_ботов": "Последний журнал достиг регистрации ботов. Это не подтверждает, что ASF работает сейчас или что Steam-вход успешен.",
+    "ошибка_запуска": "В последнем журнале найден распознаваемый признак ошибки запуска ASF. Текущий статус не проверялся.",
+    "недостаточно_сведений": "В последнем журнале не найдены распознаваемые признаки запуска ASF.",
+    "журнал_не_найден": "Файл последнего журнала ASF не найден в стандартном каталоге.",
+    "журнал_недоступен": "Последний журнал ASF недоступен для безопасного чтения.",
+    "журнал_слишком_большой": "Файл последнего журнала ASF превышает безопасный предел 1 МиБ.",
+    "небезопасный_файл": "Файл последнего журнала ASF не прошёл проверку безопасности.",
+    "демо_недоступно": "В демо режиме системные файлы не читаются; проверка журнала недоступна.",
+}
+_ASF_LOG_STAGES = {
+    "ошибка_загрузки_типов": "Инициализация плагинов",
+    "достигнута_регистрация_ботов": "Регистрация ботов",
+}
 _MARKET_ROW_FIELDS = {
     "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
     "минимальная_цена", "валюта_рынка", "предложений", "доступно",
@@ -1292,6 +1316,12 @@ _HTML = """<!doctype html>
             <button id="проверить-dotnet-asf" type="button">Проверить .NET 11.0</button>
             <p id="состояние-dotnet-asf" role="status" aria-live="polite">Среда .NET ещё не проверялась.</p>
           </div>
+          <div class="профили-dotnet">
+            <h4>Последний журнал ASF</h4>
+            <p>Читается только asf.log из стандартной папки BotForge и только после нажатия. Содержимое строк и пути не показываются; давность файла не подтверждает, что ASF работает сейчас.</p>
+            <button id="проверить-журнал-asf" type="button">Проверить последний журнал ASF</button>
+            <p id="сводка-журнала-asf" role="status" aria-live="polite">Журнал ASF ещё не проверялся.</p>
+          </div>
         </section>
         <section class="card профили-инвентарь">
           <h3>Снимок карточек</h3>
@@ -2159,6 +2189,8 @@ const steamFarmingButton = document.querySelector('#проверить-фарм-
 const steamFarmingStatus = document.querySelector('#состояние-фарма-asf');
 const steamDotnetButton = document.querySelector('#проверить-dotnet-asf');
 const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf');
+const steamAsfLogButton = document.querySelector('#проверить-журнал-asf');
+const steamAsfLogStatus = document.querySelector('#сводка-журнала-asf');
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
 document.querySelector('#режим-режима').textContent = demoAutoLoad
@@ -4326,6 +4358,77 @@ steamDotnetButton.addEventListener('click', async () => {
   }
 });
 
+steamAsfLogButton.addEventListener('click', async () => {
+  steamAsfLogButton.disabled = true;
+  steamAsfLogStatus.textContent = demoAutoLoad
+    ? 'Проверяю демонстрационный ответ; системные файлы не читаются…'
+    : 'Читаю последний журнал ASF в стандартной папке; ASF не запускается…';
+  try {
+    const response = await fetch('/api/system/asf-log-diagnostics', {
+      method: 'GET',
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      steamAsfLogStatus.textContent = response.status === 401
+        ? 'Токен не принят. Повторно войдите в панель.'
+        : 'Проверка журнала ASF временно недоступна.';
+      return;
+    }
+    const data = await response.json();
+    const summaries = {
+      ошибка_загрузки_типов: 'В последнем журнале есть ошибка загрузки типов при инициализации плагинов. Это не подтверждает, что ASF работает сейчас.',
+      достигнута_регистрация_ботов: 'Последний журнал достиг регистрации ботов. Это не подтверждает, что ASF работает сейчас или что Steam-вход успешен.',
+      ошибка_запуска: 'В последнем журнале найден распознаваемый признак ошибки запуска ASF. Текущий статус не проверялся.',
+      недостаточно_сведений: 'В последнем журнале не найдены распознаваемые признаки запуска ASF.',
+      журнал_не_найден: 'Файл последнего журнала ASF не найден в стандартном каталоге.',
+      журнал_недоступен: 'Последний журнал ASF недоступен для безопасного чтения.',
+      журнал_слишком_большой: 'Файл последнего журнала ASF превышает безопасный предел 1 МиБ.',
+      небезопасный_файл: 'Файл последнего журнала ASF не прошёл проверку безопасности.',
+      демо_недоступно: 'В демо режиме системные файлы не читаются; проверка журнала недоступна.'
+    };
+    const allowedErrors = [
+      'ReflectionTypeLoadException', 'TypeLoadException', 'FileNotFoundException',
+      'FileLoadException', 'BadImageFormatException'
+    ];
+    const allowedPlugins = [
+      'ASFEnhance', 'ASFFreeGames', 'ASFAchievementManager',
+      'FreeGamesClaimer', 'AchievementUnlocker'
+    ];
+    if (!data || typeof data !== 'object'
+      || Object.keys(data).sort().join(',') !== 'изменен,ошибки,плагины,сводка,состояние,этап'
+      || !Object.hasOwn(summaries, data.состояние)
+      || data.сводка !== summaries[data.состояние]
+      || !['Не определён', 'Инициализация плагинов', 'Регистрация ботов'].includes(data.этап)
+      || !Array.isArray(data.ошибки)
+      || !data.ошибки.every(value => allowedErrors.includes(value))
+      || !Array.isArray(data.плагины)
+      || !data.плагины.every(value => allowedPlugins.includes(value))
+      || !(data.изменен === null || (typeof data.изменен === 'string'
+        && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$/.test(data.изменен)
+        && !Number.isNaN(Date.parse(data.изменен))))) {
+      steamAsfLogStatus.textContent = 'Ответ диагностики ASF не прошёл проверку формата.';
+      return;
+    }
+    if (data.состояние === 'демо_недоступно') {
+      steamAsfLogStatus.textContent = summaries[data.состояние];
+      return;
+    }
+    const changedAt = data.изменен
+      ? `${new Date(data.изменен).toLocaleString('ru-RU', {timeZone: 'UTC'})} UTC`
+      : 'время изменения неизвестно';
+    const findings = [
+      data.ошибки.length ? `Типы ошибок: ${data.ошибки.join(', ')}.` : '',
+      data.плагины.length ? `Упоминания модулей: ${data.плагины.join(', ')}.` : ''
+    ].filter(Boolean).join(' ');
+    steamAsfLogStatus.textContent = `${summaries[data.состояние]} Время изменения файла: ${changedAt}. ${findings}`.trim();
+  } catch {
+    steamAsfLogStatus.textContent = 'Не удалось безопасно прочитать сводку журнала ASF.';
+  } finally {
+    steamAsfLogButton.disabled = false;
+  }
+});
+
 steamInventoryButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -4373,6 +4476,50 @@ if (demoAutoLoad) form.requestSubmit();
 """
 
 
+def _безопасная_сводка_журнала_asf(payload: object) -> dict[str, Any]:
+    """Проверить контракт ASF и заменить текст поставщика фиксированной сводкой."""
+    fields = {"состояние", "изменен", "этап", "ошибки", "плагины", "сводка"}
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise ValueError("Неверный формат сводки ASF")
+    state = payload.get("состояние")
+    changed = payload.get("изменен")
+    errors = payload.get("ошибки")
+    plugins = payload.get("плагины")
+    if state not in _ASF_LOG_SUMMARIES:
+        raise ValueError("Неизвестный статус журнала ASF")
+    if changed is not None:
+        if not isinstance(changed, str) or _ASF_LOG_CHANGED_AT.fullmatch(changed) is None:
+            raise ValueError("Неверное время изменения журнала ASF")
+        try:
+            datetime.strptime(changed, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError as exc:
+            raise ValueError("Неверное время изменения журнала ASF") from exc
+    if payload.get("этап") not in {"Не определён", *_ASF_LOG_STAGES.values()}:
+        raise ValueError("Неизвестный этап журнала ASF")
+    if (
+        not isinstance(errors, list) or len(errors) > len(_ASF_LOG_EXCEPTIONS)
+        or any(not isinstance(item, str) or item not in _ASF_LOG_EXCEPTIONS for item in errors)
+        or len(set(errors)) != len(errors)
+    ):
+        raise ValueError("Неверный список ошибок ASF")
+    if (
+        not isinstance(plugins, list) or len(plugins) > len(_ASF_LOG_PLUGINS)
+        or any(not isinstance(item, str) or item not in _ASF_LOG_PLUGINS for item in plugins)
+        or len(set(plugins)) != len(plugins)
+    ):
+        raise ValueError("Неверный список плагинов ASF")
+    if not isinstance(payload.get("сводка"), str) or len(payload["сводка"]) > 1000:
+        raise ValueError("Неверная сводка ASF")
+    return {
+        "состояние": state,
+        "изменен": changed,
+        "этап": _ASF_LOG_STAGES.get(state, "Не определён"),
+        "ошибки": errors,
+        "плагины": plugins,
+        "сводка": _ASF_LOG_SUMMARIES[state],
+    }
+
+
 def создать_сервер(
     поставщик_снимка: Callable[[], СнимокСостояния],
     токен: str,
@@ -4397,6 +4544,7 @@ def создать_сервер(
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
+    поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
@@ -4458,6 +4606,8 @@ def создать_сервер(
         raise ValueError("Источник чатов Playerok должен быть вызываемым")
     if поставщик_среды_dotnet is not None and not callable(поставщик_среды_dotnet):
         raise ValueError("Источник проверки среды .NET должен быть вызываемым")
+    if поставщик_сводки_журнала_asf is not None and not callable(поставщик_сводки_журнала_asf):
+        raise ValueError("Источник сводки журнала ASF должен быть вызываемым")
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -4603,6 +4753,26 @@ def создать_сервер(
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно проверить среду .NET".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/asf-log-diagnostics":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры проверки журнала ASF не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if поставщик_сводки_журнала_asf is None:
+                    self._ответ(503, "Проверка журнала ASF временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    payload = _безопасная_сводка_журнала_asf(
+                        поставщик_сводки_журнала_asf(),
+                    )
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно прочитать сводку журнала ASF".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

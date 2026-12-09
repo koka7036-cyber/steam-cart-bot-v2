@@ -1,3 +1,14 @@
+## Ручная сводка журнала ASF — 2026-12-09
+
+```powershell
+py -3.12 -m pytest -q tests/test_dashboard_local.py::test_asf_log_diagnostics_is_authorized_and_runs_only_on_explicit_get tests/test_dashboard_local.py::test_asf_log_diagnostics_without_provider_returns_503 tests/test_dashboard_demo.py::test_demo_asf_log_diagnostics_never_reads_system_log tests/test_dashboard_browser.py::test_asf_runtime_and_log_diagnostics_are_checked_only_on_click tests/test_dashboard_browser.py::test_local_asf_log_diagnostics_shows_only_allowlisted_summary tests/test_asf_log_diagnostics.py
+py -3.12 -m pytest -q tests/test_dashboard_demo.py tests/test_dashboard_local.py tests/test_dashboard_browser.py tests/test_asf_log_diagnostics.py
+py -3.12 -m py_compile web_dashboard.py dashboard_local.py dashboard_demo.py services/asf_log_diagnostics.py
+git diff --check
+```
+
+Целевой набор: **18 passed за 4,37 с**. Расширенный локальный, демо и Chromium набор: **106 passed за 85,09 с**. Проверяются токен, отсутствие автозапроса, GET-only, отсутствие поставщика, фиксированный безопасный ответ, отсутствие доступа демо к системному файлу, мобильная ширина, запрет UNC, защита от родительских ссылок/подмены и изменения файла во время чтения. Реальная ASF, сеть и торговые действия не запускались.
+
 ## Обзор источников аналитики — 2026-12-09
 
 ```powershell

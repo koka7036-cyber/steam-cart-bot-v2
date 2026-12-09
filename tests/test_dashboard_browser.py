@@ -17,7 +17,7 @@ from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сер�
 from dashboard_local import создать_локальный_сервер
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import ТорговоеСобытие
-from web_dashboard import _HTML
+from web_dashboard import _HTML, создать_сервер
 
 
 def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
@@ -1404,7 +1404,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
         thread.join(timeout=2)
 
 
-def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system(tmp_path):
+def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1420,7 +1420,11 @@ def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system(tmp_pa
             expect(page.locator("#состояние-dotnet-asf")).to_have_text(
                 "Среда .NET ещё не проверялась."
             )
+            expect(page.locator("#сводка-журнала-asf")).to_have_text(
+                "Журнал ASF ещё не проверялся."
+            )
             assert not any("/api/system/dotnet-runtime" in url for _method, url in requests)
+            assert not any("/api/system/asf-log-diagnostics" in url for _method, url in requests)
 
             button = page.get_by_role("button", name="Проверить .NET 11.0")
             button.click()
@@ -1436,6 +1440,19 @@ def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system(tmp_pa
             ]
             assert len(runtime_requests) == 1
             assert runtime_requests[0][0] == "GET"
+
+            page.get_by_role("button", name="Проверить последний журнал ASF").click()
+            expect(page.locator("#сводка-журнала-asf")).to_have_text(
+                "В демо режиме системные файлы не читаются; проверка журнала недоступна."
+            )
+            log_requests = [
+                (method, url) for method, url in requests
+                if "/api/system/asf-log-diagnostics" in url
+            ]
+            assert len(log_requests) == 1
+            assert log_requests[0][0] == "GET"
+            assert "TypeLoadException" not in page.locator("body").inner_text()
+            assert "private-secret" not in page.locator("body").inner_text()
             assert page.locator("body").evaluate(
                 "element => element.scrollWidth <= document.documentElement.clientWidth"
             )
@@ -1456,9 +1473,76 @@ def test_dotnet_runtime_is_checked_on_click_and_demo_does_not_scan_system(tmp_pa
             assert mobile_page.locator("body").evaluate(
                 "element => element.scrollWidth <= document.documentElement.clientWidth"
             )
+            mobile_page.get_by_role("button", name="Проверить последний журнал ASF").click()
+            expect(mobile_page.locator("#сводка-журнала-asf")).to_contain_text(
+                "системные файлы не читаются"
+            )
+            assert mobile_page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
             mobile_page.screenshot(
                 path=str(screenshot_dir / "asf-dotnet-runtime-mobile.png"), full_page=True,
             )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
+    from system_status import собрать_снимок
+
+    token = "asf-log-local-browser-test-token-00001"
+    provider_payload = {
+        "состояние": "ошибка_загрузки_типов",
+        "изменен": "2026-12-09T12:00:00Z",
+        "этап": "Инициализация плагинов",
+        "ошибки": ["TypeLoadException"],
+        "плагины": ["ASFEnhance"],
+        "сводка": "private-token SteamID64 76561198000000000 raw-log-line",
+    }
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        token,
+        поставщик_сводки_журнала_asf=lambda: provider_payload,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            assert not any("/api/system/asf-log-diagnostics" in url for _method, url in requests)
+
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.get_by_role("button", name="Проверить последний журнал ASF").click()
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text(
+                "ошибка загрузки типов при инициализации плагинов"
+            )
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text("ASFEnhance")
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text(
+                "Время изменения файла:"
+            )
+            visible_text = page.locator("body").inner_text()
+            assert "private-token" not in visible_text
+            assert "76561198000000000" not in visible_text
+            assert "raw-log-line" not in visible_text
+            log_requests = [
+                (method, url) for method, url in requests
+                if "/api/system/asf-log-diagnostics" in url
+            ]
+            assert len(log_requests) == 1
+            assert log_requests[0][0] == "GET"
             browser.close()
     finally:
         server.shutdown()

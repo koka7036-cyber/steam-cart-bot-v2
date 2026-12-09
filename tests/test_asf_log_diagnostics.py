@@ -1,0 +1,219 @@
+import json
+import os
+
+import pytest
+
+from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
+
+
+def test_type_load_failure_summary_is_allowlisted_and_does_not_return_log_text(tmp_path):
+    raw_log = (
+        "ASF V7.0.1.0; .NET 11.0.0\n"
+        "InitPlugins()\n"
+        "TypeLoadException: ASFEnhance failed to load\n"
+        "Authorization=private-asf-password\n"
+        "SteamID64=76561198000000001\n"
+    )
+    (tmp_path / "asf.log").write_text(raw_log, encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "ошибка_загрузки_типов"
+    assert result["этап"] == "Инициализация плагинов"
+    assert result["ошибки"] == ["TypeLoadException"]
+    assert result["плагины"] == ["ASFEnhance"]
+    assert "private-asf-password" not in json.dumps(result, ensure_ascii=False)
+    assert "76561198000000001" not in json.dumps(result, ensure_ascii=False)
+    assert raw_log not in json.dumps(result, ensure_ascii=False)
+
+
+def test_register_bots_marker_is_not_described_as_asf_running(tmp_path):
+    (tmp_path / "asf.log").write_text("RegisterBots()\n", encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "достигнута_регистрация_ботов"
+    assert result["этап"] == "Регистрация ботов"
+    assert "не подтверждает" in result["сводка"].lower()
+
+
+def test_missing_log_returns_neutral_status_without_path(tmp_path):
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "журнал_не_найден"
+    assert result["изменен"] is None
+    assert str(tmp_path) not in json.dumps(result, ensure_ascii=False)
+
+
+def test_log_larger_than_one_mib_is_not_read(tmp_path):
+    log_path = tmp_path / "asf.log"
+    log_path.write_bytes(b"x" * (1024 * 1024 + 1))
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "журнал_слишком_большой"
+    assert result["изменен"] is None
+
+
+def test_log_symlink_is_rejected(tmp_path):
+    outside = tmp_path / "private.log"
+    outside.write_text("TypeLoadException\n", encoding="utf-8")
+    log_path = tmp_path / "asf.log"
+    try:
+        os.symlink(outside, log_path)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"Windows не разрешил создать тестовую символическую ссылку: {type(error).__name__}")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "небезопасный_файл"
+    assert "private.log" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_parent_directory_symlink_is_rejected(tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    external_log = outside / "logs" / "asf"
+    external_log.mkdir(parents=True)
+    (external_log / "asf.log").write_text("RegisterBots()\n", encoding="utf-8")
+    appdata = tmp_path / "appdata"
+    appdata.mkdir()
+    try:
+        os.symlink(outside, appdata / "botforge-panel", target_is_directory=True)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"Windows не разрешил создать тестовую ссылку каталога: {type(error).__name__}")
+    monkeypatch.setenv("APPDATA", str(appdata))
+
+    result = прочитать_сводку_журнала_asf()
+
+    assert result["состояние"] == "небезопасный_файл"
+    assert str(outside) not in json.dumps(result, ensure_ascii=False)
+
+
+def test_file_replaced_by_symlink_between_check_and_open_is_rejected(tmp_path, monkeypatch):
+    import services.asf_log_diagnostics as diagnostics
+
+    log_path = tmp_path / "asf.log"
+    replacement = tmp_path / "private.log"
+    log_path.write_text("InitPlugins()\nTypeLoadException\n", encoding="utf-8")
+    replacement.write_text("RegisterBots()\n", encoding="utf-8")
+    real_open = os.open
+
+    def replace_before_open(path, flags, *args, **kwargs):
+        if os.fspath(path) == os.fspath(log_path):
+            try:
+                log_path.unlink()
+                os.symlink(replacement, log_path)
+            except (OSError, NotImplementedError) as error:
+                pytest.skip(f"Windows не разрешил гонку со ссылкой: {type(error).__name__}")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(diagnostics.os, "open", replace_before_open)
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "небезопасный_файл"
+    assert "private.log" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_file_changed_while_reading_returns_neutral_status(tmp_path, monkeypatch):
+    import services.asf_log_diagnostics as diagnostics
+
+    log_path = tmp_path / "asf.log"
+    log_path.write_text("InitPlugins()\nTypeLoadException\n", encoding="utf-8")
+    real_fdopen = os.fdopen
+
+    class _ИзменяющийПоток:
+        def __init__(self, stream):
+            self._stream = stream
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self._stream.__exit__(*args)
+
+        def fileno(self):
+            return self._stream.fileno()
+
+        def read(self, size=-1):
+            raw = self._stream.read(size)
+            log_path.write_text("RegisterBots()\n", encoding="utf-8")
+            return raw
+
+    monkeypatch.setattr(
+        diagnostics.os, "fdopen",
+        lambda descriptor, mode: _ИзменяющийПоток(real_fdopen(descriptor, mode)),
+    )
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "журнал_недоступен"
+    assert result["изменен"] is None
+
+
+def test_missing_file_exception_during_plugin_initialization_is_not_called_type_load(tmp_path):
+    (tmp_path / "asf.log").write_text(
+        "InitPlugins()\nFileNotFoundException: missing plugin file\n", encoding="utf-8",
+    )
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "ошибка_запуска"
+    assert result["этап"] == "Не определён"
+    assert result["ошибки"] == ["FileNotFoundException"]
+
+
+def test_default_location_uses_appdata_without_logging_its_path(tmp_path, monkeypatch):
+    log_dir = tmp_path / "botforge-panel" / "logs" / "asf"
+    log_dir.mkdir(parents=True)
+    (log_dir / "asf.log").write_text("RegisterBots()\n", encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    result = прочитать_сводку_журнала_asf()
+
+    assert result["состояние"] == "достигнута_регистрация_ботов"
+    assert str(tmp_path) not in json.dumps(result, ensure_ascii=False)
+
+
+def test_missing_botforge_directory_is_reported_as_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    result = прочитать_сводку_журнала_asf()
+
+    assert result["состояние"] == "журнал_не_найден"
+
+
+def test_unc_appdata_is_rejected_before_filesystem_access(monkeypatch):
+    if os.name != "nt":
+        pytest.skip("UNC-маршрут существует только в Windows")
+    import services.asf_log_diagnostics as diagnostics
+
+    monkeypatch.setenv("APPDATA", r"\\server\share\Roaming")
+    calls = []
+
+    def forbidden_lstat(_path):
+        calls.append("lstat")
+        raise AssertionError("сетевой путь не должен проверяться")
+
+    monkeypatch.setattr(diagnostics.Path, "lstat", forbidden_lstat)
+
+    result = прочитать_сводку_журнала_asf()
+
+    assert result["состояние"] == "небезопасный_файл"
+    assert calls == []
+
+
+def test_no_follow_open_error_is_reported_as_unsafe(tmp_path, monkeypatch):
+    import errno
+    import services.asf_log_diagnostics as diagnostics
+
+    (tmp_path / "asf.log").write_text("RegisterBots()\n", encoding="utf-8")
+
+    def reject_open(*_args, **_kwargs):
+        raise OSError(errno.ELOOP, "symbolic link refused")
+
+    monkeypatch.setattr(diagnostics.os, "open", reject_open)
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "небезопасный_файл"
