@@ -4220,6 +4220,7 @@ def start_playerok_monitor():
         on_event=_store_operation_gate.operation()(handle_playerok_event),
         on_status=handle_playerok_monitor_status,
         recovery_ledger=(PLAYEROK_ORDERS_FILE, playerok_orders_lock),
+        recovery_operation=_store_operation_gate.operation,
     )
     if os.getenv("PLAYEROK_TOKEN", "").strip():
         playerok_monitor.start()
