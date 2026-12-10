@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 from io import BytesIO
 import json
 import hashlib
 from pathlib import Path
 import sqlite3
 import struct
+import warnings
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import pytest
@@ -560,6 +562,87 @@ def test_store_database_names_require_expected_tables(tmp_path, filename):
     assert not destination.exists()
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, monkeypatch, fail):
+    from plugin_manager import МенеджерМодулей
+    from playerok_orders import event_spool_path_for_ledger, list_pending_events, queue_pending_event
+    from runtime.store_operation_gate import StoreOperationGate
+
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    core = SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    if not fail:
+        МенеджерМодулей(
+            source / "plugin_manager.sqlite3",
+            authorize=lambda *_args: False, verify_source=lambda *_args: False,
+        )
+    phases = []
+    pending_event = {
+        "event_type": "DEAL_STATUS_CHANGED", "deal_id": "pending-deal", "status": "PAID",
+        "has_trade_url": False, "seen_at": 1,
+    }
+    optional_files = {
+        "funpay_config.json": '{"seen_msgs":{"synthetic-chat":"processed"}}',
+        "inventory_cache.json": '{"synthetic":true}',
+        "products.json": "[]",
+    }
+    gate = StoreOperationGate()
+    publish = backup._publish_archive
+
+    @contextmanager
+    def pause_writers():
+        with gate.operation():
+            core.добавить_единицы("test-product", ("committed-before-pause",))
+            (source / "funpay_orders.json").write_text('{"captured":true}', encoding="utf-8")
+            queue_pending_event(pending_event, event_spool_path_for_ledger(source / "playerok_orders.json"))
+            for name, content in optional_files.items():
+                (source / name).write_text(content, encoding="utf-8")
+        try:
+            with gate.pause(timeout=1):
+                phases.append("paused")
+                yield
+        finally:
+            with gate.operation():
+                phases.append("resumed")
+                (source / "funpay_orders.json").write_text('{"captured":false}', encoding="utf-8")
+
+    def publish_after_resume(*args):
+        assert phases == ["paused", "resumed"]
+        phases.append("published")
+        return publish(*args)
+
+    monkeypatch.setattr(backup, "_publish_archive", publish_after_resume)
+    if fail:
+        with pytest.raises(backup.RuntimeBackupError):
+            backup.create_coordinated_store_backup(source, archive, PASSPHRASE, pause_writers)
+        assert phases == ["paused", "resumed"]
+        assert not archive.exists()
+    else:
+        database = source / "trading_core.sqlite3"
+        with closing(sqlite3.connect(database)) as reader:
+            assert reader.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
+            reader.execute("BEGIN")
+            assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
+            backup.create_coordinated_store_backup(source, archive, PASSPHRASE, pause_writers)
+            assert database.with_name(database.name + "-wal").stat().st_size > 32
+            assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
+        restored = tmp_path / "restored"
+        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 9
+        for name, content in optional_files.items():
+            assert (restored / name).read_text(encoding="utf-8") == content
+        pending = list_pending_events(event_spool_path_for_ledger(restored / "playerok_orders.json"))
+        assert [event["deal_id"] for _, event in pending] == ["pending-deal"]
+        assert phases == ["paused", "resumed", "published"]
+        assert (restored / "funpay_orders.json").read_text(encoding="utf-8") == '{"captured":true}'
+        with closing(sqlite3.connect(restored / database.name)) as copied:
+            assert copied.execute("SELECT unit_id FROM inventory_units").fetchall() == [
+                ("committed-before-pause",),
+            ]
+
+
 def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
     runtime = tmp_path / "active-runtime"
     runtime.mkdir()
@@ -897,6 +980,43 @@ def test_verify_normalizes_authenticated_archive_crc_failure(tmp_path):
         backup.verify_backup(backup_file, PASSPHRASE)
 
 
+@pytest.mark.parametrize(("filename", "content"), [
+    ("vouchers.json", b'{"vouchers":'),
+    ("playerok_orders.pending-events.json", b"[]"),
+    ("funpay_orders.json", b'{"orders":{},"orders":{}}'),
+    ("products.json", b"{}"),
+])
+def test_store_json_is_checked_before_creation_and_restore(tmp_path, filename, content):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / filename).write_bytes(content)
+    archive = tmp_path / "store.scbkp"
+    destination = tmp_path / "restored"
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON"):
+        backup.create_backup(source, archive, PASSPHRASE)
+    assert not archive.exists()
+    backup._publish_archive(
+        archive, PASSPHRASE, backup._archive_contents([(filename, content)]),
+    )
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON"):
+        backup.verify_backup(archive, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON"):
+        backup.restore_backup(archive, destination, PASSPHRASE)
+    assert not destination.exists()
+
+
+def test_backup_aborts_before_echoing_passphrase(monkeypatch):
+    from getpass import GetPassWarning
+
+    def fallback(_prompt):
+        warnings.warn("synthetic terminal unavailable", GetPassWarning)
+        pytest.fail("Запущен ввод парольной фразы с эхом")
+
+    monkeypatch.setattr(backup, "getpass", fallback)
+    with pytest.raises(backup.RuntimeBackupError, match="secure passphrase input"):
+        backup._prompt_passphrase(confirm=True)
+
+
 def test_backup_passphrase_confirmation_accepts_unicode(monkeypatch):
     phrase = "синтетическая-парольная-фраза-для-теста"
     monkeypatch.setattr(backup, "getpass", lambda prompt: phrase)
@@ -997,7 +1117,8 @@ def test_cli_restore_refuses_missing_required_file_before_creating_destination(
     ).read_bytes()
 
 
-def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("command", ["create", "create-store"])
+def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, capsys, command):
     from runtime.process_guards import acquire_polling_guard
 
     def fail_prompt(confirm):
@@ -1007,11 +1128,55 @@ def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, 
     with acquire_polling_guard(Path(backup.__file__).resolve().parent) as acquired:
         assert acquired
         assert backup.main([
-            "create", "--data-dir", str(tmp_path), "--output",
+            command, "--data-dir", str(tmp_path), "--output",
             str(tmp_path / "store.scbkp"), "--offline-confirmed",
         ]) == 1
     assert "бот удерживает блокировку" in capsys.readouterr().out
     assert not list(tmp_path.iterdir())
+
+
+def test_create_store_refuses_data_lock_before_prompting(monkeypatch, tmp_path, capsys):
+    from runtime.process_guards import acquire_store_data_lock
+
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("Запрос пароля при занятом каталоге"))
+    held = acquire_store_data_lock(source)
+    assert held is not None
+    with held:
+        assert backup.main([
+            "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed",
+        ]) == 1
+    assert "Каталог магазина занят другим процессом" in capsys.readouterr().out
+    assert not archive.exists()
+
+
+def test_bot_refuses_to_start_while_store_data_is_locked(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from runtime.process_guards import acquire_store_data_lock
+
+    project = Path(backup.__file__).resolve().parent
+    held = acquire_store_data_lock(tmp_path)
+    assert held is not None
+    probe = (
+        "import bot; "
+        "bot._configure_runtime_logging = lambda: (_ for _ in ()).throw("
+        "AssertionError('runtime startup reached')); "
+        "bot.run_bot()"
+    )
+    with held:
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=project,
+            env={**os.environ, "CARDBOT_DATA_DIR": str(tmp_path), "TG_TOKEN": "123:synthetic"},
+            capture_output=True, timeout=15, check=False,
+        )
+    assert result.returncode == 26
+    assert {path.name for path in tmp_path.iterdir()} == {backup.STORE_DATA_LOCK_NAME}
 
 
 def test_bot_refused_by_polling_guard_leaves_existing_runtime_untouched(tmp_path):
@@ -1033,14 +1198,102 @@ def test_bot_refused_by_polling_guard_leaves_existing_runtime_untouched(tmp_path
     assert not list(tmp_path.iterdir())
 
 
-def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("command", ["create", "create-store"])
+def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys, command):
     monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
 
     assert backup.main([
-        "create", "--data-dir", str(_make_runtime(tmp_path)),
+        command, "--data-dir", str(_make_runtime(tmp_path)),
         "--output", str(tmp_path / "portable.scbkp"),
     ]) == 1
     assert "--offline-confirmed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("source_option", [None, "--windows-credential", "--systemd-credential"])
+def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path, source_option):
+    from plugin_manager import МенеджерМодулей
+    from services import supplier_delivery_vault
+    from types import SimpleNamespace
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    archive = tmp_path / "store.scbkp"
+    options = [source_option] if source_option else []
+    if source_option == "--windows-credential":
+        def get_credential(service, username):
+            assert service == "SteamCartManager/RuntimeBackup"
+            assert username == "backup"
+            return SimpleNamespace(username=username, password=PASSPHRASE)
+
+        monkeypatch.setattr(
+            supplier_delivery_vault, "_создать_windows_credential_backend",
+            lambda: SimpleNamespace(get_credential=get_credential),
+        )
+    if source_option == "--systemd-credential":
+        from services import supplier_systemd_credentials
+
+        def read_credential(name):
+            assert name == "steam-cart-runtime-backup"
+            return (PASSPHRASE + "\n").encode("utf-8")
+
+        monkeypatch.setattr(supplier_systemd_credentials, "прочитать_systemd_credential", read_credential, raising=False)
+    monkeypatch.setattr(
+        backup, "_prompt_passphrase",
+        lambda confirm: pytest.fail("Запрошен ручной ввод") if confirm and source_option else PASSPHRASE,
+    )
+    create_args = ["create-store", "--data-dir", str(source), "--offline-confirmed", *options]
+    if source_option:
+        output_dir = tmp_path / "archives"
+        create_args.extend(("--output-dir", str(output_dir)))
+        assert backup.main(create_args) == 0
+        first, = output_dir.glob("store-*.scbkp")
+        original = first.read_bytes()
+        assert backup.main(create_args) == 0
+        second, = set(output_dir.glob("store-*.scbkp")) - {first}
+        assert first.read_bytes() == original
+        archive = second
+    else:
+        assert backup.main([*create_args, "--output", str(archive)]) == 0
+    if source_option:
+        monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: pytest.fail("Запрошен ручной ввод"))
+    assert backup.main(["verify", "--backup", str(archive), "--require-store-data", *options]) == 0
+    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: PASSPHRASE)
+    restored = tmp_path / "restored"
+    assert backup.main([
+        "restore", "--backup", str(archive), "--destination", str(restored),
+        "--restore-confirmed", "--require-store-data",
+    ]) == 0
+    assert {path.name for path in restored.iterdir()} == {
+        path.name for path in source.iterdir() if path.name != backup.STORE_DATA_LOCK_NAME
+    }
+
+
+def test_create_store_windows_credential_failure_does_not_publish(monkeypatch, tmp_path, capsys):
+    from services import supplier_delivery_vault
+
+    def unavailable():
+        raise RuntimeError("synthetic-secret-details")
+
+    monkeypatch.setattr(supplier_delivery_vault, "_создать_windows_credential_backend", unavailable)
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("Запущен ручной ввод"))
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    assert backup.main([
+        "create-store", "--data-dir", str(source), "--output", str(archive),
+        "--offline-confirmed", "--windows-credential",
+    ]) == 1
+    status = capsys.readouterr().out
+    assert "Windows Credential Manager" in status
+    assert "synthetic-secret-details" not in status
+    assert not archive.exists()
 
 
 def test_cli_sqlite_backup_requires_explicit_confirmation_before_prompting(monkeypatch, tmp_path):

@@ -6,6 +6,7 @@ import random
 import sys
 import threading
 import types
+from contextlib import contextmanager
 from pathlib import Path
 import pytest
 
@@ -491,30 +492,39 @@ def test_sync_requests_and_accepts_all_known_seller_statuses(monkeypatch):
     assert {event["deal_id"]: event["status"] for event in events} == expected
 
 
-def test_sync_continues_beyond_five_pages(monkeypatch):
+@pytest.mark.parametrize(("page_size", "total"), [(1, 7), (24, 121)])
+def test_sync_continues_beyond_five_pages(monkeypatch, page_size, total):
     enums = types.ModuleType("PyPlayerokAPI.types.enums")
     enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
     enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
     monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
     cursors = []
+    events = []
 
     class Account:
         async def get_deals(self, **kwargs):
             cursors.append(kwargs["after_cursor"])
-            page_number = int(kwargs["after_cursor"] or 0) + 1
+            assert kwargs["count"] == 24
+            assert kwargs["direction"] == "OUT"
+            assert kwargs["statuses"] is None
+            offset = int(kwargs["after_cursor"] or 0)
+            end = min(offset + page_size, total)
             return types.SimpleNamespace(
-                deals=[types.SimpleNamespace(
-                    id=f"deal-{page_number}", direction="OUT", status="PAID",
-                )],
-                total_count=7,
+                deals=[
+                    types.SimpleNamespace(id=f"deal-{index}", direction="OUT", status="PAID")
+                    for index in range(offset, end)
+                ],
+                total_count=total,
                 page_info=types.SimpleNamespace(
-                    has_next_page=page_number < 7,
-                    end_cursor=str(page_number) if page_number < 7 else None,
+                    has_next_page=end < total,
+                    end_cursor=str(end) if end < total else None,
                 )
             )
 
-    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (7, None)
-    assert cursors == [None, "1", "2", "3", "4", "5", "6"]
+    monitor = PlayerokMonitor(token="test", on_event=events.append)
+    assert asyncio.run(monitor._sync_open_deals(Account())) == (total, None)
+    assert cursors == [None, *(str(offset) for offset in range(page_size, total, page_size))]
+    assert [event["deal_id"] for event in events] == [f"deal-{index}" for index in range(total)]
 
 
 def test_sync_rejects_total_count_change_between_pages(monkeypatch):
@@ -917,6 +927,44 @@ def test_initial_sync_preserves_event_before_failed_callback(monkeypatch, tmp_pa
     assert asyncio.run(restarted._replay_pending_events()) is None
     assert replayed == [pending[0][1]]
     assert list_pending_events(spool_path) == []
+
+
+def test_durable_playerok_callback_coordinates_spool_writes(tmp_path, monkeypatch):
+    phases = []
+    active = False
+
+    @contextmanager
+    def operation():
+        nonlocal active
+        active = True
+        try:
+            yield
+        finally:
+            active = False
+
+    def queue(_event, _path):
+        assert active
+        phases.append("queued")
+        return "event-id"
+
+    def callback(_event):
+        assert not active
+        phases.append("processed")
+
+    def acknowledge(_event_id, _path):
+        assert active
+        phases.append("acknowledged")
+        return True
+
+    monkeypatch.setattr(playerok_monitor, "queue_pending_event", queue)
+    monkeypatch.setattr(playerok_monitor, "acknowledge_pending_event", acknowledge)
+    monitor = PlayerokMonitor(
+        token="test", on_event=callback,
+        recovery_ledger=(tmp_path / "playerok_orders.json", threading.RLock()),
+        recovery_operation=operation,
+    )
+    assert asyncio.run(monitor._deliver_event({})) is True
+    assert phases == ["queued", "processed", "acknowledged"]
 
 
 def test_startup_replays_local_event_before_playerok_profile_request(monkeypatch, tmp_path):

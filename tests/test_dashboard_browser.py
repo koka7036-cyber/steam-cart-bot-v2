@@ -20,6 +20,35 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_demo_asf_command_center_preview_execute_and_history():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Команды ASF").click()
+            page.get_by_role("button", name="Загрузить команды и профили").click()
+            expect(page.locator("#команды-asf-команда option")).to_have_count(5)
+            page.locator("#команды-asf-поиск").fill("фарм")
+            expect(page.locator("#команды-asf-команда option")).to_have_count(1)
+            page.locator("#команды-asf-поиск").fill("")
+            page.locator("#команды-asf-команда").select_option("status")
+            page.locator("#команды-asf-профиль").select_option("profile:demo-primary")
+            page.get_by_role("button", name="Предпросмотр").click()
+            expect(page.locator("#команды-asf-план")).to_contain_text("demo-primary")
+            page.get_by_role("button", name="Выполнить проверку").click()
+            expect(page.locator("#команды-asf-результат")).to_contain_text("успех")
+            expect(page.locator("#команды-asf-история")).to_contain_text("demo-primary")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 @pytest.mark.parametrize("old_status", [200, 503])
 def test_orders_keep_latest_filter_result(old_status):
     server = создать_демо_сервер(порт=0)
@@ -1293,8 +1322,10 @@ def test_global_navigation_search_supports_arrow_and_enter_keys():
             search = dialog.get_by_role("searchbox", name="Найти раздел")
             search.fill("steam")
             results = dialog.locator("[data-search-result]")
-            expect(results).to_have_count(4)
+            expect(results).to_have_count(6)
+            expect(results.filter(has_text="Команды ASF")).to_have_count(1)
             expect(results.filter(has_text="Плагины ASF")).to_have_count(1)
+            expect(results.filter(has_text="Фарм ASF")).to_have_count(1)
             first_result = results.nth(0)
             second_result = results.nth(1)
 
@@ -1572,6 +1603,107 @@ def test_asf_status_is_cleared_when_profile_reload_fails():
         thread.join(timeout=2)
 
 
+def test_asf_process_demo_requires_confirmation_for_each_operation():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь")
+            action = page.locator("#действие-процесса-asf")
+            prepare = page.locator("#подготовить-операцию-asf")
+            confirm = page.locator("#подтвердить-операцию-asf")
+            result = page.locator("#итог-операции-asf")
+            expect(confirm).to_be_disabled()
+            for operation, state in [("start", "запущен"), ("restart", "запущен"), ("stop", "остановлен")]:
+                action.select_option(operation)
+                prepare.click()
+                expect(result).to_contain_text("Демонстрационный экземпляр")
+                confirm.click()
+                expect(result).to_contain_text(f"Демо: экземпляр {state}.")
+                expect(confirm).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_installations_demo_checks_only_after_click():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь")
+            expect(page.locator("#сводка-установок-asf")).to_contain_text("ещё не выполнялась")
+            assert not any("/api/system/asf-installations" in url for url in requests)
+            page.locator("#каталог-установки-asf").fill(r"C:\synthetic-asf-directory")
+            page.locator("#проверить-установки-asf").click()
+            result = page.locator("#список-установок-asf")
+            expect(result).to_contain_text("Демонстрационная установка · версия файла 7.0.1.0 · остановлен")
+            expect(result).not_to_contain_text("synthetic-asf-directory")
+            assert not any("/api/system/asf-update-preview" in url for url in requests)
+            page.locator("#предпросмотр-обновления-asf").click()
+            preview = page.locator("#сводка-обновления-asf")
+            expect(preview).to_contain_text("Установленная версия новее стабильной")
+            expect(preview).to_contain_text("ASF-win-x64.zip")
+            expect(preview).to_contain_text("7.0.0.11")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_farming_page_shares_selected_profile_without_automatic_asf_request():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Фарм ASF", exact=True).click(timeout=3000)
+            farm = page.locator('[data-page="раздел-steam-фарм"]')
+            expect(farm).to_be_visible()
+            button = farm.locator("#проверить-фарм-asf")
+            expect(button).to_be_disabled()
+            farm.locator("#загрузить-профили-инвентаря-steam").click()
+            farm.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            assert not any("/api/steam/asf-instance?" in url for url in requests)
+            farm.locator("#проверить-экземпляр-asf").click()
+            expect(farm.locator("#состояние-экземпляра-asf")).to_contain_text(
+                "Демо: пример ответа IPC · версия ASF 7.0.1.0 · проверено в"
+            )
+            farm.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
+            expect(farm.locator("#состояние-экземпляра-asf")).to_contain_text("ещё не проверялся")
+            farm.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_hidden()
+            assert not any(url.endswith("/api/steam/asf-farming-status") for url in requests)
+            button.click()
+            expect(farm.locator("#состояние-фарма-asf")).to_contain_text("Демо режим")
+            expect(farm.locator("#состояние-фарма-asf")).to_contain_text("Демонстрационная игра (App ID 440)")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_have_value("demo-secondary")
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_visible()
+            assert sum(url.endswith("/api/steam/asf-farming-status") for url in requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_profile_change_clears_identity_farming_and_inventory_snapshots():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1651,7 +1783,7 @@ def test_late_steam_profile_response_does_not_restore_old_snapshot(
             selector.select_option("demo-secondary")
             expect(page.locator(status)).to_contain_text(reset_text)
             pending[0].continue_()
-            page.wait_for_function("window.__profileFetchSettled === 1")
+            page.wait_for_function("() => window.__profileFetchSettled === 1")
             expect(page.locator(status)).to_contain_text(reset_text)
             if endpoint == "/api/steam/inventory":
                 expect(page.locator("#строки-инвентаря-steam tr")).to_have_count(0)
@@ -4201,6 +4333,132 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
             page.locator("#обновить-снимок").click()
             expect(page.locator("#форма-доступа")).to_have_attribute("open", "")
             expect(page.locator("#токен")).to_be_focused()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_listing_page_shows_demo_bindings_without_marketplace_requests(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            external_requests = []
+            def guard_request(route):
+                if urlsplit(route.request.url).hostname != "127.0.0.1":
+                    external_requests.append(route.request.url)
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/*", guard_request)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click(timeout=1500)
+            page.get_by_role("button", name="Загрузить привязки").click()
+            rows = page.locator("#строки-лотов tr")
+            expect(rows).to_have_count(2)
+            expect(rows.filter(has_text="FunPay")).to_contain_text("900001")
+            expect(rows.filter(has_text="Playerok")).to_contain_text("demo-item-001")
+            screenshots = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshots / "listing-bindings-desktop.png"))
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.get_by_label("Площадка лота").select_option("Playerok")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("demo-item-001")
+            assert page.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth")
+            page.screenshot(path=str(screenshots / "listing-bindings-mobile.png"), full_page=True)
+            assert external_requests == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_listing_page_paginates_bound_catalog_and_resets_on_filter():
+    from product_model import Product
+    from system_status import собрать_снимок
+
+    products = [
+        Product(f"product-{i:03}", "Steam", f"Товар {i}", "local", f"local-{i}",
+                1, 2, "RUB", 0, "steam", "низкий", funpay_lot_id=str(1000 + i),
+                funpay_sets_per_item=1)
+        for i in range(26)
+    ]
+    token = "listing-pagination-browser-fixture-001"
+    server = создать_сервер(lambda: собрать_снимок([]), token, поставщик_каталога=lambda: products, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.get_by_role("button", name="Загрузить привязки").click()
+            rows = page.locator("#строки-лотов tr")
+            expect(rows).to_have_count(25)
+            page.locator("#лоты-вперёд").click()
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("1025")
+            expect(page.locator("#лоты-вперёд")).to_be_disabled()
+            page.get_by_label("Площадка лота").select_option("FunPay")
+            expect(rows).to_have_count(25)
+            expect(page.locator("#страница-лотов")).to_have_text("Страница 1")
+            search = page.get_by_label("Поиск по лотам")
+            search.fill("1025")
+            search.press("Enter")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("1025")
+            search.fill("Товар 0")
+            search.press("Enter")
+            expect(rows.first).to_contain_text("1000")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_system_page_shows_recorded_backup_verification(tmp_path, monkeypatch):
+    from runtime_backup import create_backup, verify_backup
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "vouchers.json").write_text("{}", encoding="utf-8")
+    archive = tmp_path / "synthetic-private-name.scbkp"
+    phrase = "synthetic-browser-verification-passphrase-0123456789"
+    create_backup(source, archive, phrase)
+    verify_backup(archive, phrase, record_verification=True)
+    monkeypatch.setenv("CARDBOT_BACKUP_DIR", str(tmp_path))
+    server, token = создать_локальный_сервер(source, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Система", exact=True).click()
+            status = page.locator("#статус-последней-копии")
+            expect(status).to_contain_text("Проверка записана:")
+            expect(status).not_to_contain_text("synthetic-private-name")
+            screenshots = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshots.mkdir(parents=True, exist_ok=True)
+            status.screenshot(path=str(screenshots / "backup-verification-status.png"))
             browser.close()
     finally:
         server.shutdown()

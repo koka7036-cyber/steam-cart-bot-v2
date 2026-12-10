@@ -26,7 +26,7 @@ from services.sqlite_trading_read_model import (
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
-from services.asf_read_only_client import safe_asf_plugin_field
+from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugin_field, valid_asf_instance_version
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -729,6 +729,10 @@ _HTML = """<!doctype html>
     .инвентарь-загрузка-профилей p { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия select { display:block; width:100%; margin-top:6px; }
+    #профиль-фарма-asf :is(#проверить-статус-asf, #проверить-привязку-steamid-asf,
+      #снять-снимок-инвентаря-steam, #статус-asf, #статус-привязки-steam-asf, #статус-инвентаря-steam) {
+      display:none;
+    }
     .профили-кнопки { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
     .профили-кнопки button { min-width:0; margin:0; white-space:normal; }
     .плагины-asf-кнопки { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
@@ -760,6 +764,7 @@ _HTML = """<!doctype html>
     .профили-dotnet h4,.профили-dotnet p { margin:0; }
     .профили-dotnet p { color:var(--текст-вторичный); font-size:.84rem; }
     .профили-dotnet button { justify-self:start; }
+    #панель-процесса-asf[hidden] { display:none; }
     .профили-инвентарь { margin-top:14px; }
     .профили-инвентарь h3 { margin:0 0 10px; }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
@@ -971,6 +976,8 @@ _HTML = """<!doctype html>
     .сводка-funpay-подробности, .сводка-playerok-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
     .сводка-площадки-действия { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--граница); }
     .сводка-площадки-действия p { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
+    .панель-лотов { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+    .панель-лотов select { min-width: min(185px, 100%); }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
       .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
@@ -1037,6 +1044,7 @@ _HTML = """<!doctype html>
       <a href="#раздел-сообщения" aria-label="Сообщения покупателей" title="Сообщения покупателей"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5h16v11H9l-5 3v-14Z"/><path d="M8 9h8M8 13h5"/></svg><span class="название-ссылки">Сообщения покупателей</span></a>
       <a href="#раздел-каталог" aria-label="Каталог" title="Каталог"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg><span class="название-ссылки">Каталог</span></a>
       <a href="#раздел-склад" aria-label="Склад" title="Склад"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span class="название-ссылки">Склад</span></a>
+      <a href="#раздел-лоты" aria-label="Лоты" title="Лоты"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h7l9 9-7 7-9-9V4Z"/><circle cx="8" cy="8" r="1"/></svg><span class="название-ссылки">Лоты</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="площадки" data-group-label="Площадки" aria-label="Площадки">
@@ -1053,7 +1061,9 @@ _HTML = """<!doctype html>
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
       <a href="#раздел-steam-инвентарь" aria-label="Инвентарь Steam" title="Инвентарь Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 5v4h8V5M8 13h3M8 16h8"/></svg><span class="название-ссылки">Инвентарь Steam</span></a>
+      <a href="#раздел-steam-фарм" aria-label="Фарм ASF" title="Фарм ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13h4l3-7 3 12 3-5h3"/></svg><span class="название-ссылки">Фарм ASF</span></a>
       <a href="#раздел-steam-плагины-asf" aria-label="Плагины ASF" title="Плагины ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 10h4v4h-4z"/></svg><span class="название-ссылки">Плагины ASF</span></a>
+      <a href="#раздел-steam-команды-asf" aria-label="Команды ASF" title="Команды ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 10l3 2-3 2m5 1h4"/></svg><span class="название-ссылки">Команды ASF</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="автоматизация" data-group-label="Автоматизация" aria-label="Автоматизация">
@@ -1309,24 +1319,61 @@ _HTML = """<!doctype html>
         <section class="card">
           <div class="обзор-заголовок"><h3>Профиль для просмотра</h3><span>Только чтение</span></div>
           <p>Список читается из локальной конфигурации только после нажатия. SteamID64 сверяется отдельно; ответ ASF сам по себе не подтверждает личность аккаунта.</p>
-          <div class="инвентарь-загрузка-профилей">
-            <button id="загрузить-профили-инвентаря-steam" class="кнопка-загрузки" type="button">Загрузить локальные профили</button>
-            <p id="статус-загрузки-профилей-инвентаря" role="status" aria-live="polite">Список профилей ещё не загружен.</p>
-          </div>
-          <div class="профили-действия">
-            <label for="выбор-профиля-инвентаря-steam">Профиль Steam/ASF<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
-            <div class="профили-кнопки">
-              <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
-              <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
-              <button id="проверить-фарм-asf" type="button" disabled>Проверить состояние фарма</button>
-              <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
+          <div id="выбор-и-диагностика-steam">
+            <div class="инвентарь-загрузка-профилей">
+              <button id="загрузить-профили-инвентаря-steam" class="кнопка-загрузки" type="button">Загрузить локальные профили</button>
+              <p id="статус-загрузки-профилей-инвентаря" role="status" aria-live="polite">Список профилей ещё не загружен.</p>
+            </div>
+            <div class="профили-действия">
+              <label for="выбор-профиля-инвентаря-steam">Профиль Steam/ASF<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
+              <div class="профили-кнопки">
+                <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
+                <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
+                <button id="проверить-фарм-asf" type="button" disabled>Проверить состояние фарма</button>
+              <button id="проверить-экземпляр-asf" type="button" disabled>Проверить IPC и версию ASF</button>
+                <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
+              </div>
+            </div>
+            <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
+              <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
+              <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
+              <p id="состояние-фарма-asf" role="status" aria-live="polite">Состояние фарма ещё не запрашивалось.</p>
+              <p id="состояние-экземпляра-asf" role="status" aria-live="polite">Экземпляр ASF ещё не проверялся.</p>
+              <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
             </div>
           </div>
-          <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
-            <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
-            <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
-            <p id="состояние-фарма-asf" role="status" aria-live="polite">Состояние фарма ещё не запрашивалось.</p>
-            <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
+          <div class="профили-dotnet">
+            <h4>Установки ASF на этом ПК</h4>
+            <label for="каталог-установки-asf">Локальный каталог ASF (необязательно)</label>
+            <input id="каталог-установки-asf" type="text" maxlength="512">
+            <button id="проверить-установки-asf" type="button">Проверить установки и процессы</button>
+            <p id="сводка-установок-asf" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+            <ul id="список-установок-asf" hidden></ul>
+            <label for="версия-для-обновления-asf">Установка для предпросмотра обновления</label>
+            <select id="версия-для-обновления-asf" disabled><option value="">Сначала проверьте установки</option></select>
+            <button id="предпросмотр-обновления-asf" type="button" disabled>Сравнить со стабильным релизом</button>
+            <p id="сводка-обновления-asf" role="status" aria-live="polite"></p>
+            <details>
+              <summary>План ручного обновления и отката ASF</summary>
+              <ol>
+                <li>Запишите версии ASF и плагинов. Проверьте их совместимость с целевой сборкой.</li>
+                <li>После завершения операций остановите выбранный экземпляр и сохраните полную копию его программы и профиля в защищённом каталоге.</li>
+                <li>Сверьте SHA-256 пакета. Проверьте целевую сборку в отдельном профиле без рабочих аккаунтов.</li>
+                <li>При ошибке остановите новый экземпляр и восстановите программу и профиль из одной совместной резервной копии.</li>
+              </ol>
+            </details>
+          </div>
+          <div class="профили-dotnet" id="панель-процесса-asf" hidden>
+            <h4>Управление процессом ASF</h4>
+            <label for="действие-процесса-asf">Действие</label>
+            <select id="действие-процесса-asf">
+              <option value="start">Запустить</option>
+              <option value="stop">Остановить</option>
+              <option value="restart">Перезапустить</option>
+            </select>
+            <button id="подготовить-операцию-asf" type="button">Предпросмотр действия</button>
+            <button id="подтвердить-операцию-asf" type="button" disabled>Подтвердить действие</button>
+            <p id="итог-операции-asf" role="status" aria-live="polite">Для выбранного действия нужен предпросмотр.</p>
           </div>
           <div class="профили-dotnet">
             <h4>Среда .NET для ASF</h4>
@@ -1350,6 +1397,13 @@ _HTML = """<!doctype html>
         </section>
       </div>
     </section>
+    <section class="страница" data-page="раздел-steam-фарм" hidden>
+      <h2 id="раздел-steam-фарм">Фарм ASF</h2>
+      <section class="card" id="профиль-фарма-asf">
+        <div class="обзор-заголовок"><h3>Состояние фарма по профилю</h3><span>Только чтение</span></div>
+        <p>Проверьте состояние фарма, число игр в обработке и размер очереди. Запрос отправляется после нажатия кнопки.</p>
+      </section>
+    </section>
     <section class="страница" data-page="раздел-steam-плагины-asf" hidden>
       <h2 id="раздел-steam-плагины-asf">Плагины ASF</h2>
       <p class="подсказка-режима">Показывается список, который уже загружен выбранным экземпляром ASF. Просмотр не устанавливает, не обновляет и не запускает плагины.</p>
@@ -1366,6 +1420,25 @@ _HTML = """<!doctype html>
           <table><thead><tr><th>Название</th><th>Версия</th></tr></thead><tbody id="строки-плагинов-asf"></tbody></table>
         </div>
         <p class="плагины-asf-примечание">ASF проверяется только после нажатия кнопки. В панели отображаются только название и версия; пути, настройки и данные IPC не передаются.</p>
+      </div>
+    </section>
+    <section class="страница" data-page="раздел-steam-команды-asf" hidden>
+      <h2 id="раздел-steam-команды-asf">Команды ASF</h2>
+      <div class="card">
+        <p>Поддерживаемые проверки только для чтения. ASF запрашивается после явного выполнения.</p>
+        <button id="команды-asf-загрузить" type="button">Загрузить команды и профили</button>
+        <label for="команды-asf-поиск">Поиск команды</label>
+        <input id="команды-asf-поиск" type="search" placeholder="Название или описание">
+        <label for="команды-asf-команда">Команда</label>
+        <select id="команды-asf-команда"></select>
+        <p id="команды-asf-описание"></p>
+        <label for="команды-asf-профиль">Профиль или группа</label>
+        <select id="команды-asf-профиль"></select>
+        <button id="команды-asf-предпросмотр" type="button" disabled>Предпросмотр</button>
+        <p id="команды-asf-план" role="status" aria-live="polite">Выберите команду и профиль.</p>
+        <button id="команды-asf-выполнить" type="button" disabled>Выполнить проверку</button>
+        <h3>Результат</h3><div id="команды-asf-результат"></div>
+        <h3>История проверок</h3><div id="команды-asf-история"></div>
       </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
@@ -1436,6 +1509,35 @@ _HTML = """<!doctype html>
         <button id="предыдущая-страница-каталога" type="button" disabled>Назад</button>
         <span id="страница-каталога" aria-live="polite">Страница 1 из 1</span>
         <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
+      </div>
+    </div>
+    </section>
+    <section class="страница" data-page="раздел-лоты" hidden>
+    <h2 id="раздел-лоты">Лоты</h2>
+    <div class="card">
+      <p>Локальные привязки товаров. Состояние лотов и связь с заказами на площадках здесь не проверяются.</p>
+      <form class="панель-лотов" id="форма-фильтров-лотов" aria-label="Управление списком лотов">
+        <div class="поле-фильтра-заказов">
+          <label for="площадка-лота">Площадка лота</label>
+          <select id="площадка-лота"><option value="">Все площадки</option><option>FunPay</option><option>Playerok</option></select>
+        </div>
+        <div class="поле-фильтра-заказов">
+          <label for="поиск-лотов">Поиск по лотам</label>
+          <input id="поиск-лотов" type="search" maxlength="256" placeholder="ID лота или товар">
+        </div>
+        <button id="загрузить-лоты" type="submit">Загрузить привязки</button>
+      </form>
+      <p id="статус-лотов" role="status" aria-live="polite">Привязки не загружены.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Площадка</th><th>Лот или карточка</th><th>Товар</th><th>Комплектов</th></tr></thead>
+          <tbody id="строки-лотов"></tbody>
+        </table>
+      </div>
+      <div class="панель-лотов" aria-label="Страницы лотов">
+        <button id="лоты-назад" type="button" disabled>Назад</button>
+        <span id="страница-лотов" aria-live="polite">Страница 1</span>
+        <button id="лоты-вперёд" type="button" disabled>Вперёд</button>
       </div>
     </div>
     </section>
@@ -1847,9 +1949,19 @@ const setSidebarCollapsed = (collapsed) => {
   writePreference('steam-cart-sidebar', collapsed ? 'collapsed' : 'expanded');
 };
 setSidebarCollapsed(readPreference('steam-cart-sidebar') === 'collapsed');
+const steamProfileControls = document.querySelector('#выбор-и-диагностика-steam');
+const steamInventoryControlsHome = steamProfileControls.parentElement;
+const steamInventoryControlsNext = steamProfileControls.nextElementSibling;
+const steamFarmingControlsHome = document.querySelector('#профиль-фарма-asf');
 const activateDashboardPage = (pageName, updateLocation = false) => {
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
+  const profileControlsHome = page.dataset.page === 'раздел-steam-фарм'
+    ? steamFarmingControlsHome : steamInventoryControlsHome;
+  if (steamProfileControls.parentElement !== profileControlsHome) {
+    profileControlsHome.insertBefore(steamProfileControls,
+      profileControlsHome === steamInventoryControlsHome ? steamInventoryControlsNext : null);
+  }
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
   updateTableScrollHint();
   updateAllTableScrollPositions();
@@ -2254,6 +2366,9 @@ const steamIdentityCheckButton = document.querySelector('#проверить-п�
 const steamIdentityCheckStatus = document.querySelector('#статус-привязки-steam-asf');
 const steamFarmingButton = document.querySelector('#проверить-фарм-asf');
 const steamFarmingStatus = document.querySelector('#состояние-фарма-asf');
+const steamInstanceButton = document.querySelector('#проверить-экземпляр-asf');
+const steamInstanceStatus = document.querySelector('#состояние-экземпляра-asf');
+let steamInstanceRequestGeneration = 0;
 const steamDotnetButton = document.querySelector('#проверить-dotnet-asf');
 const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf');
 const steamAsfLogButton = document.querySelector('#проверить-журнал-asf');
@@ -2264,6 +2379,7 @@ const clearSteamProfileSnapshots = () => {
   steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
   steamIdentityCheckStatus.textContent = 'Привязка SteamID64 ещё не проверялась.';
   steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
+  steamInstanceStatus.textContent = 'Экземпляр ASF ещё не проверялся.';
   steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
   steamInventoryBody.replaceChildren();
   steamIdentityOverview.textContent = 'Не проверена';
@@ -3005,6 +3121,82 @@ orderNext.addEventListener('click', () => {
   orderPage += 1;
   renderOrdersPage();
 });
+
+const listingButton = document.querySelector('#загрузить-лоты');
+const listingStatus = document.querySelector('#статус-лотов');
+const listingPlatform = document.querySelector('#площадка-лота');
+const listingSearch = document.querySelector('#поиск-лотов');
+const listingBody = document.querySelector('#строки-лотов');
+const listingPrevious = document.querySelector('#лоты-назад');
+const listingNext = document.querySelector('#лоты-вперёд');
+const listingPageLabel = document.querySelector('#страница-лотов');
+const listingPageSize = 25;
+let listingRequest = 0;
+let listingOffset = 0;
+let listingQuery = '';
+
+function renderListingBindings(snapshot) {
+  const rows = snapshot.привязки;
+  listingBody.replaceChildren();
+  for (const binding of rows) {
+    const row = listingBody.insertRow();
+    for (const value of [
+      binding.площадка, binding.лот_id, `${binding.название} (${binding.товар_id})`, binding.комплектов
+    ]) {
+      row.insertCell().textContent = String(value);
+    }
+  }
+  listingStatus.textContent = rows.length
+    ? `Привязки ${listingOffset + 1}–${listingOffset + rows.length} из ${snapshot.всего}.`
+    : 'На этой странице привязок нет.';
+  listingPageLabel.textContent = `Страница ${Math.floor(listingOffset / listingPageSize) + 1}`;
+  listingPrevious.disabled = listingOffset === 0;
+  listingNext.disabled = !snapshot.обрезано;
+}
+
+async function loadListingBindings(offset = 0) {
+  const request = ++listingRequest;
+  listingButton.disabled = true;
+  listingPrevious.disabled = true;
+  listingNext.disabled = true;
+  listingBody.replaceChildren();
+  listingStatus.textContent = 'Загружаю привязки…';
+  const params = new URLSearchParams({limit: String(listingPageSize), offset: String(offset)});
+  if (listingPlatform.value) params.set('platform', listingPlatform.value);
+  if (listingQuery) params.set('q', listingQuery);
+  try {
+    const response = await fetch(`/api/catalog/bindings?${params}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
+      cache: 'no-store'
+    });
+    if (request !== listingRequest) return;
+    if (!response.ok) {
+      listingStatus.textContent = response.status === 401
+        ? 'Для загрузки привязок требуется вход в панель.'
+        : 'Локальные привязки временно недоступны.';
+      return;
+    }
+    const snapshot = await response.json();
+    if (request === listingRequest) {
+      listingOffset = offset;
+      renderListingBindings(snapshot);
+    }
+  } catch {
+    if (request === listingRequest) listingStatus.textContent = 'Не удалось загрузить локальные привязки.';
+  } finally {
+    if (request === listingRequest) listingButton.disabled = false;
+  }
+}
+listingPlatform.addEventListener('change', () => {
+  if (listingRequest > 0) loadListingBindings();
+});
+document.querySelector('#форма-фильтров-лотов').addEventListener('submit', event => {
+  event.preventDefault();
+  listingQuery = listingSearch.value.trim();
+  loadListingBindings();
+});
+listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
+listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
 
 function renderCatalogPage() {
   const query = catalogSearch.value.trim().toLocaleLowerCase('ru');
@@ -4168,6 +4360,7 @@ const loadSteamAccounts = async () => {
   steamAsfStatusButton.disabled = true;
   steamIdentityCheckButton.disabled = true;
   steamFarmingButton.disabled = true;
+  steamInstanceButton.disabled = true;
   steamAccountMetadataEditable = false;
   steamAccountMetadataProfile.disabled = true;
   steamAccountMetadataGroup.disabled = true;
@@ -4317,6 +4510,7 @@ const loadSteamAccounts = async () => {
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     steamIdentityCheckButton.disabled = steamAccountsBody.children.length === 0;
     steamFarmingButton.disabled = steamAccountsBody.children.length === 0;
+    steamInstanceButton.disabled = steamFarmingButton.disabled;
     const canEditMetadata = steamAccountMetadataEditable && steamAccountsBody.children.length > 0;
     steamAccountMetadataProfile.disabled = steamAccountsBody.children.length === 0;
     steamAccountMetadataGroup.disabled = !canEditMetadata;
@@ -4515,6 +4709,32 @@ steamAsfStatusButton.addEventListener('click', async () => {
     if (requestIsCurrent()) steamAsfStatus.textContent = 'Не удалось получить статус ASF.';
   }
 });
+steamInstanceButton.addEventListener('click', async () => {
+  const profile = steamInventoryProfile.value;
+  if (!profile) return;
+  const profileGeneration = steamProfileGeneration;
+  const requestGeneration = ++steamInstanceRequestGeneration;
+  const current = () => profileGeneration === steamProfileGeneration
+    && requestGeneration === steamInstanceRequestGeneration;
+  steamInstanceStatus.textContent = 'Проверяю IPC выбранного экземпляра ASF…';
+  try {
+    const query = new URLSearchParams({profile});
+    const response = await fetch(`/api/steam/asf-instance?${query}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка экземпляра недоступна');
+    const data = await response.json();
+    if (!current()) return;
+    const time = new Date(data.проверено_в).toLocaleTimeString('ru-RU');
+    const version = data.версия ? ` · версия ASF ${data.версия}` : '';
+    const status = data.состояние === 'демо'
+      ? 'Демо: пример ответа IPC'
+      : `IPC: ${data.состояние}`;
+    steamInstanceStatus.textContent = `${status}${version} · проверено в ${time}.`;
+  } catch {
+    if (current()) steamInstanceStatus.textContent = 'Не удалось получить результат проверки IPC.';
+  }
+});
 steamFarmingButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -4553,8 +4773,14 @@ steamFarmingButton.addEventListener('click', async () => {
       steamFarmingStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
       return;
     }
+    const games = Array.isArray(data.текущие_игры) ? data.текущие_игры : [];
+    const gameNames = games.map(game => `${game.название} (App ID ${game.app_id})`);
+    const gameDetails = gameNames.length
+      ? ` Текущие игры: ${gameNames.join(', ')}.`
+      : '';
+    const missingGames = gameNames.length < data.игр_сейчас ? ' Для части игр названия не получены.' : '';
     if (data.состояние_фарма === 'демо') {
-      steamFarmingStatus.textContent = `Демо режим: условное состояние фарма; игр сейчас: ${data.игр_сейчас}; в очереди: ${data.игр_в_очереди}. Реальный ASF не опрашивался.`;
+      steamFarmingStatus.textContent = `Демо режим: условное состояние фарма; игр сейчас: ${data.игр_сейчас}; в очереди: ${data.игр_в_очереди}. Реальный ASF не опрашивался.${gameDetails}${missingGames}`;
       const demoCell = steamAccountFarmingCells.get(profile);
       if (demoCell) demoCell.textContent = `Демо: фарм не проверялся · уровень не получен`;
       return;
@@ -4562,7 +4788,7 @@ steamFarmingButton.addEventListener('click', async () => {
     const stateText = data.подключено ? `Фарм ${data.состояние_фарма}` : 'ASF не подключён; состояние фарма не подтверждено';
     const currentText = data.игр_сейчас === null ? 'не получено' : String(data.игр_сейчас);
     const queueText = data.игр_в_очереди === null ? 'не получено' : String(data.игр_в_очереди);
-    steamFarmingStatus.textContent = `${stateText} · игр сейчас: ${currentText} · в очереди: ${queueText}.`;
+    steamFarmingStatus.textContent = `${stateText} · игр сейчас: ${currentText} · в очереди: ${queueText}.${gameDetails}${missingGames}`;
     const farmCell = steamAccountFarmingCells.get(profile);
     if (farmCell) {
       farmCell.textContent = data.подключено
@@ -4571,6 +4797,138 @@ steamFarmingButton.addEventListener('click', async () => {
     }
   } catch {
     if (requestIsCurrent()) steamFarmingStatus.textContent = 'Не удалось получить состояние фарма ASF.';
+  }
+});
+const asfInstallationsButton = document.querySelector('#проверить-установки-asf');
+const asfInstallationDirectory = document.querySelector('#каталог-установки-asf');
+const asfInstallationsStatus = document.querySelector('#сводка-установок-asf');
+const asfInstallationsList = document.querySelector('#список-установок-asf');
+const asfProcessPanel = document.querySelector('#панель-процесса-asf');
+asfProcessPanel.hidden = !demoAutoLoad && asfProcessPanel.dataset.enabled !== 'true';
+const asfProcessAction = document.querySelector('#действие-процесса-asf');
+const asfProcessPrepare = document.querySelector('#подготовить-операцию-asf');
+const asfProcessConfirm = document.querySelector('#подтвердить-операцию-asf');
+const asfProcessResult = document.querySelector('#итог-операции-asf');
+let asfProcessToken = '';
+asfProcessAction.addEventListener('change', () => {
+  asfProcessToken = '';
+  asfProcessConfirm.disabled = true;
+  asfProcessResult.textContent = 'Для выбранного действия нужен предпросмотр.';
+});
+const sendAsfProcessRequest = async (payload) => {
+  asfProcessToken = '';
+  asfProcessAction.disabled = true;
+  asfProcessPrepare.disabled = true;
+  asfProcessConfirm.disabled = true;
+  try {
+    const response = await fetch(demoAutoLoad ? '/api/system/asf-process-demo' : '/api/system/asf-process', {
+      method: 'POST',
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, 'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      asfProcessResult.textContent = response.status === 409
+        ? 'Действие недоступно для текущего состояния. Выберите действие и повторите предпросмотр.'
+        : 'Не удалось выполнить действие ASF.';
+      return;
+    }
+    const data = await response.json();
+    if (data.подтверждение) {
+      asfProcessToken = data.подтверждение;
+      asfProcessResult.textContent = `${data.экземпляр} · ${data.действие}. Подтвердите в течение 60 секунд.`;
+    } else {
+      asfProcessResult.textContent = `${demoAutoLoad ? 'Демо: экземпляр' : 'Экземпляр ASF'} ${data.состояние}.`;
+    }
+  } catch {
+    asfProcessResult.textContent = 'Не удалось выполнить действие ASF.';
+  } finally {
+    asfProcessAction.disabled = false;
+    asfProcessPrepare.disabled = false;
+    asfProcessConfirm.disabled = !asfProcessToken;
+  }
+};
+asfProcessPrepare.addEventListener('click', () => sendAsfProcessRequest({действие: asfProcessAction.value}));
+asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({подтверждение: asfProcessToken}));
+const asfUpdateVersion = document.querySelector('#версия-для-обновления-asf');
+const asfUpdateButton = document.querySelector('#предпросмотр-обновления-asf');
+const asfUpdateStatus = document.querySelector('#сводка-обновления-asf');
+let asfUpdateGeneration = 0;
+const resetAsfUpdate = () => {
+  asfUpdateGeneration += 1;
+  asfUpdateStatus.textContent = '';
+  asfUpdateButton.disabled = !asfUpdateVersion.value;
+};
+asfUpdateVersion.addEventListener('change', resetAsfUpdate);
+asfUpdateButton.addEventListener('click', async () => {
+  const generation = ++asfUpdateGeneration;
+  asfUpdateButton.disabled = true;
+  asfUpdateStatus.textContent = 'Запрашиваю метаданные стабильного ASF…';
+  try {
+    const query = new URLSearchParams({version: asfUpdateVersion.value});
+    const response = await fetch(`/api/system/asf-update-preview?${query}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Предпросмотр недоступен');
+    const data = await response.json();
+    if (generation !== asfUpdateGeneration) return;
+    if (!data.стабильная) {
+      asfUpdateStatus.textContent = 'Не удалось получить метаданные стабильного релиза ASF.';
+      return;
+    }
+    const states = {
+      доступно: 'Доступна более новая стабильная версия.',
+      актуально: 'Установлена текущая стабильная версия.',
+      'новее стабильной': 'Установленная версия новее стабильной.',
+    };
+    const packageText = data.пакет
+      ? `Пакет ${data.пакет} включает среду выполнения. SHA-256: ${data.sha256 || 'не опубликован в метаданных'}.`
+      : 'Пакет для архитектуры этого ПК не найден.';
+    asfUpdateStatus.textContent = `${states[data.состояние]} Установлено ${data.установлено}, стабильный релиз ${data.стабильная}. ${packageText} Совместимость плагинов с целевой версией требует отдельной проверки.`;
+  } catch {
+    if (generation === asfUpdateGeneration) asfUpdateStatus.textContent = 'Не удалось выполнить предпросмотр обновления ASF.';
+  } finally {
+    if (generation === asfUpdateGeneration) asfUpdateButton.disabled = !asfUpdateVersion.value;
+  }
+});
+asfInstallationsButton.addEventListener('click', async () => {
+  const directory = asfInstallationDirectory.value.trim();
+  asfInstallationsButton.disabled = true;
+  asfInstallationDirectory.disabled = true;
+  asfInstallationsList.replaceChildren();
+  asfInstallationsList.hidden = true;
+  asfUpdateVersion.replaceChildren(new Option('Сначала проверьте установки', ''));
+  asfUpdateVersion.disabled = true;
+  resetAsfUpdate();
+  asfInstallationsStatus.textContent = 'Проверяю локальные файлы и процессы ASF…';
+  try {
+    const query = directory ? `?${new URLSearchParams({directory})}` : '';
+    const response = await fetch(`/api/system/asf-installations${query}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка недоступна');
+    const data = await response.json();
+    for (const installation of data.установки) {
+      const item = document.createElement('li');
+      item.textContent = `${installation.каталог} · версия файла ${installation.версия || 'не определена'} · ${installation.состояние}`;
+      asfInstallationsList.append(item);
+      if (installation.версия) {
+        asfUpdateVersion.append(new Option(`${installation.версия} · ${installation.каталог}`, installation.версия));
+      }
+    }
+    asfUpdateVersion.disabled = asfUpdateVersion.options.length < 2;
+    if (!asfUpdateVersion.disabled) {
+      asfUpdateVersion.selectedIndex = 1;
+      resetAsfUpdate();
+    }
+    asfInstallationsList.hidden = !data.установки.length;
+    asfInstallationsStatus.textContent = !data.проверено
+      ? 'Проверка неполная. Часть файлов или процессов недоступна.'
+      : (data.установки.length ? `Найдено установок: ${data.установки.length}.` : 'В проверенных каталогах ASF не найден.');
+  } catch {
+    asfInstallationsStatus.textContent = 'Не удалось проверить локальные установки ASF.';
+  } finally {
+    asfInstallationDirectory.disabled = false;
+    asfInstallationsButton.disabled = false;
   }
 });
 steamDotnetButton.addEventListener('click', async () => {
@@ -4747,6 +5105,127 @@ steamInventoryButton.addEventListener('click', async () => {
     if (requestIsCurrent()) steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }
 });
+const commandLoad = document.querySelector('#команды-asf-загрузить');
+const commandSearch = document.querySelector('#команды-asf-поиск');
+const commandSelect = document.querySelector('#команды-asf-команда');
+const commandProfile = document.querySelector('#команды-asf-профиль');
+const commandDescription = document.querySelector('#команды-asf-описание');
+const commandPlan = document.querySelector('#команды-asf-план');
+const commandPreview = document.querySelector('#команды-asf-предпросмотр');
+const commandExecute = document.querySelector('#команды-asf-выполнить');
+const commandResult = document.querySelector('#команды-asf-результат');
+const commandHistory = document.querySelector('#команды-asf-история');
+let commandCatalog = [];
+let commandGeneration = 0;
+let approvedCommand = null;
+
+function resetCommandPreview() {
+  commandGeneration += 1;
+  approvedCommand = null;
+  commandExecute.disabled = true;
+  commandPreview.disabled = !commandSelect.value || !commandProfile.value;
+  commandPlan.textContent = 'Для выполнения проверьте действие и выбранные профили.';
+  commandResult.replaceChildren();
+  commandDescription.textContent = commandCatalog.find(item => item.id === commandSelect.value)?.description || '';
+}
+function commandTarget() {
+  return commandProfile.value.startsWith('group:')
+    ? {group: commandProfile.value.slice(6)} : {profiles: [commandProfile.value.slice(8)]};
+}
+async function commandApi(path, body) {
+  const response = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, ...(body === undefined ? {} : {'Content-Type': 'application/json'})},
+    ...(body === undefined ? {} : {body: JSON.stringify(body)}), cache: 'no-store'
+  });
+  if (!response.ok) throw new Error('Запрос центра команд не выполнен.');
+  return response.json();
+}
+function renderCommandRows(target, rows) {
+  target.replaceChildren();
+  for (const row of rows) {
+    const item = document.createElement('p');
+    item.textContent = `${row.timestamp || ''} · ${row.profile} · ${row.outcome}: ${row.summary}`;
+    target.append(item);
+  }
+  if (!rows.length) target.textContent = 'Записей пока нет.';
+}
+function filterCommandCatalog() {
+  const selected = commandSelect.value;
+  const query = commandSearch.value.trim().toLocaleLowerCase('ru');
+  commandSelect.replaceChildren();
+  for (const item of commandCatalog.filter(entry => entry.available && `${entry.name} ${entry.description}`.toLocaleLowerCase('ru').includes(query))) {
+    const option = document.createElement('option');
+    option.value = item.id;
+    option.textContent = item.name;
+    commandSelect.append(option);
+  }
+  if ([...commandSelect.options].some(option => option.value === selected)) commandSelect.value = selected;
+  resetCommandPreview();
+}
+commandSearch.addEventListener('input', filterCommandCatalog);
+commandSelect.addEventListener('change', resetCommandPreview);
+commandProfile.addEventListener('change', resetCommandPreview);
+commandLoad.addEventListener('click', async () => {
+  resetCommandPreview();
+  commandLoad.disabled = true;
+  commandPlan.textContent = 'Загружаю список команд и профилей…';
+  try {
+    const [catalog, profiles, history] = await Promise.all([
+      commandApi('/api/steam/asf-commands'), commandApi('/api/steam/accounts'), commandApi('/api/steam/asf-command-history')
+    ]);
+    if (!Array.isArray(catalog) || !Array.isArray(profiles.аккаунты) || !Array.isArray(history)) throw new Error('Неверный формат');
+    commandCatalog = catalog;
+    commandProfile.replaceChildren();
+    const groups = new Set();
+    for (const account of profiles.аккаунты) {
+      const option = document.createElement('option');
+      option.value = `profile:${account.имя}`;
+      option.textContent = account.отображаемое_имя || account.имя;
+      commandProfile.append(option);
+      if (account.группа) groups.add(account.группа);
+    }
+    for (const group of groups) {
+      const option = document.createElement('option');
+      option.value = `group:${group}`;
+      option.textContent = `Группа: ${group}`;
+      commandProfile.append(option);
+    }
+    filterCommandCatalog();
+    renderCommandRows(commandHistory, history);
+    commandPlan.textContent = 'Выберите проверку и профиль, затем откройте предпросмотр.';
+  } catch {
+    commandPlan.textContent = 'Не удалось загрузить центр команд ASF.';
+  } finally { commandLoad.disabled = false; }
+});
+commandPreview.addEventListener('click', async () => {
+  const generation = ++commandGeneration;
+  commandExecute.disabled = true;
+  commandPlan.textContent = 'Проверяю выбранные профили…';
+  try {
+    const plan = await commandApi('/api/steam/asf-command-preview', {command: commandSelect.value, ...commandTarget()});
+    if (generation !== commandGeneration) return;
+    approvedCommand = {...plan, ...(commandProfile.value.startsWith('group:') ? {group: commandProfile.value.slice(6)} : {})};
+    commandPlan.textContent = `${plan.name}. Профили: ${plan.profiles.join(', ')}. Только чтение.`;
+    commandExecute.disabled = false;
+  } catch { if (generation === commandGeneration) commandPlan.textContent = 'Предпросмотр недоступен. Проверьте выбор.'; }
+});
+commandExecute.addEventListener('click', async () => {
+  if (!approvedCommand) return;
+  const plan = approvedCommand;
+  const generation = ++commandGeneration;
+  commandExecute.disabled = true;
+  commandPreview.disabled = true;
+  commandPlan.textContent = 'Выполняю выбранные проверки…';
+  try {
+    const rows = await commandApi('/api/steam/asf-command-execute', {command: plan.command, profiles: plan.profiles, ...(plan.group ? {group: plan.group} : {})});
+    if (generation !== commandGeneration) return;
+    renderCommandRows(commandResult, rows);
+    renderCommandRows(commandHistory, await commandApi('/api/steam/asf-command-history'));
+    commandPlan.textContent = 'Проверка завершена. Для повторного запуска откройте новый предпросмотр.';
+  } catch { if (generation === commandGeneration) commandPlan.textContent = 'Не удалось завершить проверку ASF.'; }
+  finally { if (generation === commandGeneration) { approvedCommand = null; commandPreview.disabled = false; } }
+});
 if (demoAutoLoad) form.requestSubmit();
 """
 
@@ -4842,9 +5321,14 @@ def создать_сервер(
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
+    поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_предпросмотра_asf: Callable[[str], dict[str, str | None]] | None = None,
+    управление_процессом_asf: Callable[[dict[str, str]], dict[str, str]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
+    центр_команд_asf: Any | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
@@ -4967,8 +5451,23 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path in {"/api/steam/asf-commands", "/api/steam/asf-command-history"}:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if центр_команд_asf is None:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                data = центр_команд_asf.catalog() if path.endswith("commands") else центр_команд_asf.history()
+                self._ответ(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/":
                 page = _HTML
+                if управление_процессом_asf is not None and режим_панели == "local_read_only":
+                    page = page.replace(
+                        'id="панель-процесса-asf" hidden',
+                        'id="панель-процесса-asf" data-enabled="true" hidden', 1,
+                    )
                 if автозагрузка_демо:
                     page = page.replace(
                         '<input id="токен" type="password" autocomplete="current-password" required>',
@@ -4981,7 +5480,7 @@ def создать_сервер(
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
                 return
-            if path == "/api/steam/asf-plugins":
+            if path in {"/api/steam/asf-plugins", "/api/steam/asf-instance"}:
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -5003,6 +5502,26 @@ def создать_сервер(
                         raise ValueError("Invalid ASF profile query")
                 except (TypeError, ValueError):
                     self._ответ(400, "Параметр профиля ASF задан некорректно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if path == "/api/steam/asf-instance":
+                    try:
+                        if поставщик_экземпляра_asf is None:
+                            raise ValueError("Диагностика ASF недоступна")
+                        result = поставщик_экземпляра_asf(profiles[0])
+                        state, version = result["состояние"], result["версия"]
+                        if state in {"доступен", "демо"}:
+                            if not valid_asf_instance_version(version):
+                                raise ValueError("Некорректная версия ASF")
+                        elif state not in {"нет доступа", "недоступен", "неверный ответ"} or version is not None:
+                            raise ValueError("Некорректное состояние ASF")
+                        body = json.dumps({
+                            "состояние": state, "версия": version,
+                            "проверено_в": datetime.now(timezone.utc).isoformat(),
+                        }, ensure_ascii=False).encode("utf-8")
+                    except Exception:
+                        self._ответ(503, "Проверка экземпляра ASF временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                        return
+                    self._ответ(200, body, "application/json; charset=utf-8")
                     return
                 if поставщик_плагинов_asf is None:
                     self._ответ(503, "Список плагинов ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
@@ -5055,6 +5574,53 @@ def создать_сервер(
                         raise ValueError("Ответ Playerok слишком большой")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/asf-update-preview":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, strict_parsing=True)
+                    versions = params.get("version", [])
+                    if set(params) != {"version"} or len(versions) != 1 or not valid_asf_instance_version(versions[0]):
+                        raise ValueError("Некорректная версия ASF")
+                except ValueError:
+                    self._ответ(400, "Некорректная версия ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_предпросмотра_asf is None:
+                        raise ValueError("Предпросмотр недоступен")
+                    payload = поставщик_предпросмотра_asf(versions[0])
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Предпросмотр обновления ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/asf-installations":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, strict_parsing=True)
+                    directories = params.get("directory", [""])
+                    if set(params) - {"directory"} or len(directories) != 1:
+                        raise ValueError("Выберите один каталог")
+                    directory = directories[0]
+                    if len(directory) > 512 or any(not char.isprintable() for char in directory):
+                        raise ValueError("Некорректный каталог")
+                except ValueError:
+                    self._ответ(400, "Некорректный каталог ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_установок_asf is None:
+                        raise ValueError("Проверка недоступна")
+                    payload = поставщик_установок_asf(directory)
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Проверка установок ASF недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -5404,7 +5970,7 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
-            if path == "/api/catalog":
+            if path in {"/api/catalog", "/api/catalog/bindings"}:
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -5417,8 +5983,20 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                    allowed_params = {"limit", "platform", "offset", "q"} if path.endswith("/bindings") else {"limit"}
+                    if set(params) - allowed_params or any(len(values) != 1 for values in params.values()):
                         raise ValueError("Неоднозначные параметры каталога")
+                    listing_platform = params.get("platform", [None])[0]
+                    if listing_platform not in {None, "FunPay", "Playerok"}:
+                        raise ValueError("Некорректная площадка привязки")
+                    raw_query = params.get("q", [""])[0]
+                    if len(raw_query) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in raw_query):
+                        raise ValueError("Некорректный поиск привязки")
+                    listing_query = raw_query.strip().casefold()
+                    raw_offset = params.get("offset", ["0"])[0]
+                    if not raw_offset.isascii() or not raw_offset.isdigit() or len(raw_offset) > 6:
+                        raise ValueError("Некорректное смещение списка привязок")
+                    offset = int(raw_offset)
                     raw_limit = params.get("limit", ["50"])[0]
                     if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
                         raise ValueError("Некорректный лимит каталога")
@@ -5439,6 +6017,33 @@ def создать_сервер(
                     if any(not isinstance(item, Product) for item in products):
                         raise ValueError("Источник вернул неподтверждённый товар")
                     ordered = sorted(products, key=lambda item: item.product_id)
+                    if path == "/api/catalog/bindings":
+                        bindings = []
+                        for product in ordered:
+                            for platform, listing_id, sets in (
+                                ("FunPay", product.funpay_lot_id, product.funpay_sets_per_item),
+                                ("Playerok", product.playerok_item_id, product.playerok_sets_per_item),
+                            ):
+                                if listing_id is None or (listing_platform is not None and platform != listing_platform):
+                                    continue
+                                if listing_query and not any(
+                                    listing_query in value.casefold()
+                                    for value in (listing_id, product.product_id, product.name)
+                                ):
+                                    continue
+                                bindings.append({
+                                    "площадка": platform, "лот_id": listing_id,
+                                    "товар_id": product.product_id, "название": product.name,
+                                    "комплектов": sets,
+                                })
+                        payload = {
+                            "привязки": bindings[offset:offset + limit],
+                            "обрезано": len(bindings) > offset + limit,
+                            "всего": len(bindings),
+                        }
+                        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                        self._ответ(200, body, "application/json; charset=utf-8")
+                        return
                     rows = []
                     for product in ordered[:limit]:
                         fields = (
@@ -6008,6 +6613,38 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path in {"/api/steam/asf-command-preview", "/api/steam/asf-command-execute"}:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if центр_команд_asf is None:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+                        raise ValueError("Нужен JSON")
+                    raw_length = self.headers.get("Content-Length", "")
+                    if not raw_length.isascii() or not raw_length.isdigit() or not 1 <= int(raw_length) <= 2048:
+                        raise ValueError("Некорректный размер")
+                    data = json.loads(self.rfile.read(int(raw_length)).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("Некорректный запрос")
+                    if path.endswith("preview"):
+                        if set(data) not in ({"command", "profiles"}, {"command", "group"}):
+                            raise ValueError("Некорректные параметры")
+                        result = центр_команд_asf.preview(data["command"], data.get("profiles"), group=data.get("group"))
+                    else:
+                        if set(data) not in ({"command", "profiles"}, {"command", "profiles", "group"}):
+                            raise ValueError("Некорректные параметры")
+                        result = центр_команд_asf.execute(data["command"], data["profiles"], group=data.get("group"))
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+                    self._ответ(400, "Некорректный запрос команды ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Центр команд ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path not in {
                 "/api/steam/inventory",
                 "/api/steam/asf-status",
@@ -6015,6 +6652,8 @@ def создать_сервер(
                 "/api/steam/asf-farming-status",
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
+                "/api/system/asf-process-demo",
+                "/api/system/asf-process",
             }:
                 self._метод_запрещён()
                 return
@@ -6023,6 +6662,39 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path in {"/api/system/asf-process-demo", "/api/system/asf-process"}:
+                expected_mode = "demo" if path.endswith("-demo") else "local_read_only"
+                if режим_панели != expected_mode or управление_процессом_asf is None:
+                    self._метод_запрещён()
+                    return
+                try:
+                    raw_length = self.headers.get("Content-Length", "")
+                    if (
+                        self.headers.get_content_type() != "application/json"
+                        or not re.fullmatch(r"[0-9]{1,3}", raw_length)
+                        or not 1 <= int(raw_length) <= 256
+                    ):
+                        raise ValueError("Некорректный запрос")
+                    payload = json.loads(self.rfile.read(int(raw_length)).decode("utf-8"))
+                    if not isinstance(payload, dict) or len(payload) != 1:
+                        raise ValueError("Некорректный запрос")
+                    key, value = next(iter(payload.items()))
+                    if not isinstance(value, str) or not (
+                        (key == "действие" and value in {"start", "stop", "restart"})
+                        or (key == "подтверждение" and re.fullmatch(r"[A-Za-z0-9_-]{32}", value))
+                    ):
+                        raise ValueError("Некорректный запрос")
+                except ValueError:
+                    self._ответ(400, "Некорректный запрос ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = управление_процессом_asf(payload)
+                except (ValueError, RuntimeError, OSError):
+                    self._ответ(409, "Действие ASF недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/steam/account-metadata":
                 if (
@@ -6346,6 +7018,8 @@ def создать_сервер(
                             "игр_сейчас", "игр_в_очереди",
                         )
                     }
+                    if "текущие_игры" in result and (result["подключено"] or result["состояние_фарма"] == "демо"):
+                        safe_result["текущие_игры"] = safe_asf_farming_games(result["текущие_игры"])
                     body = json.dumps(safe_result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Сводка фарма ASF временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")

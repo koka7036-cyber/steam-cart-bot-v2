@@ -17,7 +17,10 @@ from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from services.asf_dashboard_profiles import get_asf_ipc_scope
+from services.asf_command_center import AsfCommandCenter
 from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
+from services.asf_installations import read_asf_installations
+from services.asf_update_preview import preview_asf_update
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -43,6 +46,7 @@ def создать_локальный_сервер(
     *,
     порт: int = 8765,
     токен: str | None = None,
+    управление_процессом_asf=None,
 ):
     """Use only documented read-only data files; never import or start bot runtime."""
     root = Path(каталог_данных).expanduser().resolve(strict=True)
@@ -159,6 +163,16 @@ def создать_локальный_сервер(
 
         return get_farming_status_for_dashboard(str(account["asf_bot"]))
 
+    def read_asf_instance_status(profile_name: str):
+        config = load_steam_accounts()
+        accounts = config.get("accounts") if isinstance(config, dict) else None
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import get_instance_status_for_dashboard
+
+        return get_instance_status_for_dashboard(str(account["asf_bot"]))
+
     def read_asf_plugins(profile_name: str):
         # Список загруженных плагинов читается через IPC только по явному запросу панели.
         config = load_steam_accounts()
@@ -260,6 +274,14 @@ def создать_локальный_сервер(
             сводка_очереди=queue_summary,
         )
 
+    command_center = AsfCommandCenter(
+        load_steam_accounts,
+        {"status": read_asf_status, "farming": read_asf_farming_status,
+         "inventory": read_steam_inventory, "instance": read_asf_instance_status,
+         "plugins": read_asf_plugins},
+        Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        / "SteamCartManager" / "asf-command-history.sqlite3",
+    )
     server = создать_сервер(
         snapshot,
         access_token,
@@ -299,15 +321,20 @@ def создать_локальный_сервер(
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
         поставщик_сводки_фарма_asf=read_asf_farming_status,
+        поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
+        поставщик_установок_asf=read_asf_installations,
+        поставщик_предпросмотра_asf=preview_asf_update,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
+        центр_команд_asf=command_center,
         поставщик_чата_playerok=read_playerok_inbox,
         поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),
         режим_панели="local_read_only",
+        управление_процессом_asf=управление_процессом_asf,
         порт=порт,
     )
     return server, access_token

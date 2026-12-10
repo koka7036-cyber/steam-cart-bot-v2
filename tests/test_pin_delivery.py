@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from inventory_stock_adapter import stock_from_inventory_cache
+from runtime.store_operation_gate import StoreOperationGate
 
 
 def test_delivery_game_summary_redacts_registered_secrets_and_is_bounded():
@@ -338,6 +339,7 @@ def test_pin_delivery_fails_closed_when_persisted_voucher_json_is_ambiguous():
     pick = Mock()
     namespace = {
         "delivery_lock": nullcontext(),
+        "_store_operation_gate": StoreOperationGate(),
         "load_json_for_update": load,
         "DB_FILE": "synthetic-db.json",
         "bot": bot,

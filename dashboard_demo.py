@@ -1,11 +1,18 @@
 """Изолированные синтетические данные для демонстрации Web Dashboard."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import count
+from pathlib import Path
+import os
+import secrets
 
 from dashboard_logs import synthetic_demo_logs
 from product_model import Product
+from services.asf_lifecycle import AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
+from services.asf_command_center import AsfCommandCenter
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -32,8 +39,44 @@ _ДЕМО_МАНИФЕСТЫ = (
 )
 
 
+class _DemoAsfHost:
+    def __init__(self):
+        self._ids = count(1)
+        self._process = None
+
+    def inspect(self):
+        return AsfSnapshot("demo-asf", self._process)
+
+    def start(self, binary_id):
+        self._process = ProcessIdentity(pid=next(self._ids), created_at=0)
+
+    def stop(self, expected):
+        self._process = None
+
+
+@contextmanager
+def _demo_maintenance():
+    yield True
+
+
 def создать_демо_сервер(*, порт: int = 0):
     """Создать loopback сервер с фиктивными записями без чтения runtime-файлов."""
+    demo_accounts = {"accounts": {
+        "demo-primary": {"группа": "ДЕМО: Основные"},
+        "demo-secondary": {"группа": "ДЕМО: Резервные"},
+    }}
+    command_storage = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "SteamCartManager" / "demo-commands"
+    command_center = AsfCommandCenter(
+        lambda: demo_accounts,
+        {
+            "status": lambda profile: (True, f"ДЕМО: {profile}"),
+            "farming": lambda _profile: {"подключено": False, "состояние_фарма": "демо", "игр_сейчас": 1, "игр_в_очереди": 2},
+            "inventory": lambda _profile: {"количество_карточек": 2, "список_обрезан": False},
+            "instance": lambda _profile: {"состояние": "демо", "версия": "7.0.1.0"},
+            "plugins": lambda _profile: [{"название": "DemoPlugin", "версия": "1.0"}],
+        },
+        command_storage / f"history-{secrets.token_hex(12)}.sqlite3",
+    )
     продукт = Product(
         product_id="DEMO-CARD-001", category="Steam", name="ДЕМО: набор карточек",
         source="Демонстрационный поставщик", source_product_id="DEMO-SUP-001",
@@ -133,7 +176,7 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return filtered[:limit]
 
-    return создать_сервер(
+    server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
         поставщик_заказов=получить_заказы_демо,
@@ -210,6 +253,17 @@ def создать_демо_сервер(*, порт: int = 0):
             "состояние_фарма": "демо",
             "игр_сейчас": 1,
             "игр_в_очереди": 2,
+            "текущие_игры": [{"app_id": 440, "название": "Демонстрационная игра"}],
+        },
+        поставщик_экземпляра_asf=lambda _profile: {"состояние": "демо", "версия": "7.0.1.0"},
+        поставщик_предпросмотра_asf=lambda version: {
+            "установлено": version, "стабильная": "7.0.0.11", "состояние": "новее стабильной",
+            "пакет": "ASF-win-x64.zip", "sha256": None,
+        },
+        поставщик_установок_asf=lambda _path: {
+            "проверено": True, "установки": [
+                {"каталог": "Демонстрационная установка", "версия": "7.0.1.0", "состояние": "остановлен"},
+            ],
         },
         поставщик_среды_dotnet=lambda: {
             "проверено": True,
@@ -231,9 +285,14 @@ def создать_демо_сервер(*, порт: int = 0):
             {"название": "ДЕМО ASFEnhance", "версия": "3.0.0.4"},
             {"название": "ДЕМО ItemsMatcher", "версия": "7.0.1.0"},
         ],
+        центр_команд_asf=command_center,
         поставщик_чата_playerok=demo_playerok_inbox,
         автозагрузка_демо=True,
         режим_панели="demo",
+        управление_процессом_asf=AsfControlSession(
+            AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "Демонстрационный экземпляр",
+        ),
         адрес="127.0.0.1",
         порт=порт,
     )
+    return server

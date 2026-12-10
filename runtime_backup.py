@@ -6,10 +6,10 @@ never overwrites an existing runtime directory.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import errno
-from getpass import getpass
+from getpass import GetPassWarning, getpass
 import hashlib
 import json
 import lzma
@@ -21,13 +21,16 @@ import sqlite3
 import stat
 import tempfile
 from time import monotonic as _monotonic
+import warnings
 import zlib
-from typing import Iterable
+from typing import Callable, ContextManager, Iterable
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from backup_verification import archive_signature, write_verification_record
+from runtime.process_guards import STORE_DATA_LOCK_NAME
 
 
 _MAGIC = b"SCBKP\x00\x01"
@@ -51,6 +54,16 @@ _STORE_DATA_FILES = (
     "trading_core.sqlite3",
     "plugin_manager.sqlite3",
 )
+_OPTIONAL_STORE_DATA_FILES = ("funpay_config.json", "inventory_cache.json", "products.json")
+_STORE_JSON_FILES = {
+    "funpay_orders.json": dict,
+    "playerok_orders.json": dict,
+    "playerok_orders.pending-events.json": dict,
+    "vouchers.json": dict,
+    "funpay_config.json": dict,
+    "inventory_cache.json": dict,
+    "products.json": list,
+}
 _STORE_DATABASE_TABLES = {
     "trading_core.sqlite3": frozenset({
         "orders", "inventory_units", "reservations", "reservation_units", "audit_log",
@@ -126,6 +139,8 @@ def _source_files(root: Path) -> dict[str, tuple[int, ...]]:
             if (directory / name).is_symlink():
                 raise RuntimeBackupError("runtime data contains a symbolic link")
         for name in file_names:
+            if directory == root and name.casefold() == STORE_DATA_LOCK_NAME:
+                continue
             if name.casefold().endswith(("-wal", "-shm", "-journal")):
                 raise RuntimeBackupError(
                     "Обнаружен SQLite WAL/журнал; обычная копия работающей базы небезопасна"
@@ -158,7 +173,11 @@ def _file_signature(info: os.stat_result) -> tuple[int, ...]:
 def _read_stable_file(path: Path) -> bytes:
     try:
         before = path.stat(follow_symlinks=False)
-        if not stat.S_ISREG(before.st_mode) or before.st_size > _MAX_BACKUP_BYTES:
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or before.st_size > _MAX_BACKUP_BYTES
+        ):
             raise RuntimeBackupError("runtime file exceeds the backup limit")
         with path.open("rb") as stream:
             data = stream.read(_MAX_BACKUP_BYTES + 1)
@@ -316,13 +335,30 @@ def create_sqlite_backup(
         raise RuntimeBackupError("backup destination already exists")
     try:
         source = source_input.resolve(strict=True)
-        source_info = source.stat()
     except OSError as exc:
         raise RuntimeBackupError("SQLite backup source is unavailable") from exc
     output = output_input.resolve()
     if not source.is_file() or source == output:
         raise RuntimeBackupError("SQLite backup source or destination is invalid")
+    snapshot, schema_version = _copy_sqlite_bytes(source, _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS)
+    _validate_sqlite_bytes(snapshot)
+    result = _publish_archive(
+        output, passphrase, _archive_contents([("trading.sqlite3", snapshot)]),
+    )
+    verified = verify_backup(output, passphrase)
+    if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
+        raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
+    return {**result, "schema_version": schema_version}
+
+
+def _copy_sqlite_bytes(source: Path, deadline: float) -> tuple[bytes, int]:
     try:
+        source_info = source.lstat()
+        if (
+            not stat.S_ISREG(source_info.st_mode)
+            or getattr(source_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise RuntimeBackupError("SQLite backup source or destination is invalid")
         with source.open("rb") as stream:
             header = stream.read(16)
     except OSError as exc:
@@ -332,7 +368,6 @@ def create_sqlite_backup(
     if source_info.st_size > _MAX_BACKUP_BYTES:
         raise RuntimeBackupError("SQLite backup source exceeds the supported size")
 
-    deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
     try:
         # Keep individual busy waits short so the backup callback can enforce
         # the overall copy deadline even if SQLite keeps retrying.
@@ -358,19 +393,58 @@ def create_sqlite_backup(
                 # the serialized SQLite read/write format bytes for standalone use.
                 if snapshot[18:20] == b"\x02\x02":
                     snapshot = snapshot[:18] + b"\x01\x01" + snapshot[20:]
-        _validate_sqlite_bytes(snapshot)
     except RuntimeBackupError:
         raise
     except (sqlite3.Error, OSError, ValueError) as exc:
         raise RuntimeBackupError("SQLite backup could not be completed") from exc
 
-    result = _publish_archive(
-        output, passphrase, _archive_contents([("trading.sqlite3", snapshot)]),
-    )
-    verified = verify_backup(output, passphrase)
-    if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
-        raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
-    return {**result, "schema_version": schema_version}
+    return snapshot, schema_version
+
+
+def create_coordinated_store_backup(
+    data_dir: str | Path,
+    output_file: str | Path,
+    passphrase: str,
+    pause_writers: Callable[[], ContextManager[None]],
+) -> dict[str, int]:
+    """Capture store files while the caller has paused all their writers."""
+    from playerok_orders import event_spool_path_for_ledger
+
+    _passphrase_bytes(passphrase)
+    source_input = Path(data_dir).expanduser()
+    output_input = Path(output_file).expanduser()
+    if source_input.is_symlink() or output_input.is_symlink():
+        raise RuntimeBackupError("backup source or destination is unavailable")
+    source = source_input.resolve()
+    output = output_input.resolve()
+    _output_not_inside(source, output)
+    if output.exists():
+        raise RuntimeBackupError("backup destination already exists")
+
+    files = []
+    total = 0
+    with pause_writers():
+        deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
+        spool = event_spool_path_for_ledger(source / "playerok_orders.json")
+        optional_names = (*_OPTIONAL_STORE_DATA_FILES, spool.name)
+        for name in (*_STORE_DATA_FILES, *optional_names):
+            path = source / name
+            if name in optional_names:
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
+            if name in _STORE_DATABASE_TABLES:
+                data, _version = _copy_sqlite_bytes(path, deadline)
+            else:
+                data = _read_stable_file(path)
+            total += len(data)
+            if total > _MAX_BACKUP_BYTES:
+                raise RuntimeBackupError("runtime data exceeds the backup size limit")
+            files.append((name, data))
+    for name, data in files:
+        _validate_backup_member(name, data)
+    return _publish_archive(output, passphrase, _archive_contents(files))
 
 
 def _decrypt_backup(backup_file: str | Path, passphrase: str) -> bytes:
@@ -464,19 +538,11 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
             raise RuntimeBackupError("backup manifest is missing")
 
         try:
-            def reject_duplicate_json_keys(pairs):
-                result = {}
-                for key, value in pairs:
-                    if key in result:
-                        raise ValueError("duplicate JSON object key")
-                    result[key] = value
-                return result
-
             manifest_raw = _read_archive_member(
                 archive, info_by_name[_MANIFEST_NAME], _MAX_MANIFEST_BYTES
             )
             manifest = json.loads(
-                manifest_raw.decode("utf-8"), object_pairs_hook=reject_duplicate_json_keys
+                manifest_raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys
             )
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             raise RuntimeBackupError("backup manifest is invalid") from exc
@@ -534,11 +600,19 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
 
 def verify_backup(
     backup_file: str | Path, passphrase: str, *, required_files: Iterable[str] = (),
+    record_verification: bool = False,
 ) -> dict[str, int]:
     """Authenticate and validate a backup without writing restored data."""
+    archive = Path(backup_file).expanduser()
+    before = archive.lstat() if record_verification else None
     payload = _decrypt_backup(backup_file, passphrase)
     files, _manifest = _archive_members(payload)
     _check_required_files((relative for relative, _ in files), required_files)
+    if before is not None:
+        after = archive.lstat()
+        if not stat.S_ISREG(after.st_mode) or archive_signature(before) != archive_signature(after):
+            raise RuntimeBackupError("backup changed during verification")
+        write_verification_record(archive, after)
     return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
 
 
@@ -583,7 +657,24 @@ def _rename_directory_no_replace(source: Path, destination: Path) -> None:
         raise OSError(error, os.strerror(error), str(destination))
 
 
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _validate_backup_member(relative: str, data: bytes) -> None:
+    json_type = _STORE_JSON_FILES.get(relative.casefold())
+    if json_type is not None:
+        try:
+            parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+        except (ValueError, RecursionError) as exc:
+            raise RuntimeBackupError("store JSON is invalid") from exc
+        if not isinstance(parsed, json_type):
+            raise RuntimeBackupError("store JSON is invalid")
     _validate_sqlite_bytes(
         data,
         required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
@@ -699,16 +790,64 @@ def restore_backup(
 
 
 def _prompt_passphrase(confirm: bool) -> str:
-    first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
-    encoded = _passphrase_bytes(first)
-    if confirm:
-        second = getpass("Повторите парольную фразу резервной копии: ")
-        if not secrets.compare_digest(encoded, second.encode("utf-8")):
-            raise RuntimeBackupError("backup passphrases do not match")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
+            encoded = _passphrase_bytes(first)
+            if confirm:
+                second = getpass("Повторите парольную фразу резервной копии: ")
+                if not secrets.compare_digest(encoded, second.encode("utf-8")):
+                    raise RuntimeBackupError("backup passphrases do not match")
+    except (GetPassWarning, EOFError) as exc:
+        raise RuntimeBackupError("secure passphrase input is unavailable") from exc
     return first
 
 
+def _read_windows_backup_passphrase() -> str:
+    from services.supplier_delivery_vault import _создать_windows_credential_backend
+
+    try:
+        backend = _создать_windows_credential_backend()
+        credential = backend.get_credential("SteamCartManager/RuntimeBackup", "backup")
+        if credential is None or credential.username != "backup":
+            raise ValueError
+        passphrase = credential.password
+        _passphrase_bytes(passphrase)
+    except Exception:
+        raise RuntimeBackupError("Windows backup credential is unavailable") from None
+    return passphrase
+
+
+def _read_systemd_backup_passphrase() -> str:
+    from services.supplier_systemd_credentials import прочитать_systemd_credential
+
+    try:
+        contents = прочитать_systemd_credential("steam-cart-runtime-backup")
+        passphrase = contents.decode("utf-8").removesuffix("\n").removesuffix("\r")
+        _passphrase_bytes(passphrase)
+    except ValueError:
+        raise RuntimeBackupError("systemd backup credential is unavailable") from None
+    return passphrase
+
+
+def _backup_passphrase(args: argparse.Namespace, *, confirm: bool) -> str:
+    if args.windows_credential:
+        return _read_windows_backup_passphrase()
+    if args.systemd_credential:
+        return _read_systemd_backup_passphrase()
+    return _prompt_passphrase(confirm=confirm)
+
+
 _CLI_BACKUP_ERRORS = {
+    "backup changed during verification": "Архив изменился во время проверки. Отметка проверки не записана.",
+    "systemd backup credential is unavailable":
+        "Парольная фраза резервной копии недоступна в systemd credentials.",
+    "Windows backup credential is unavailable":
+        "Парольная фраза резервной копии недоступна в Windows Credential Manager.",
+    "store data lock is busy": "Каталог магазина занят другим процессом.",
+    "secure passphrase input is unavailable": "Скрытый ввод парольной фразы недоступен. Откройте интерактивный терминал.",
+    "store JSON is invalid": "Один из JSON-файлов магазина повреждён или имеет неверный формат.",
     "backup passphrases do not match": "Парольные фразы резервной копии не совпадают.",
     "SQLite is missing required store database tables":
         "В базе SQLite отсутствуют обязательные таблицы магазина.",
@@ -730,6 +869,10 @@ _CLI_BACKUP_ERRORS = {
         "Не удалось подтвердить подлинность архива. Проверьте парольную фразу и файл.",
     "backup destination already exists": "Файл архива уже существует.",
     "restore destination already exists": "Каталог восстановления уже существует.",
+    "restore destination could not be created safely":
+        "Не удалось опубликовать каталог восстановления без перезаписи. Проверьте права и поддержку атомарного переименования файловой системой.",
+    "safe no-replace directory publication is unavailable":
+        "На этой системе недоступна публикация каталога восстановления без перезаписи.",
     "runtime data changed during backup": "Данные изменились во время копирования.",
     "При копировании SQLite истекло время ожидания": "При копировании SQLite истекло время ожидания.",
 }
@@ -741,9 +884,17 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create", help="создать копию остановленного runtime")
-    create.add_argument("--data-dir", required=True, type=Path)
+    create_store = commands.add_parser("create-store", help="создать снимок хранилищ остановленного магазина")
     create.add_argument("--output", required=True, type=Path)
-    create.add_argument("--offline-confirmed", action="store_true", help="подтвердить остановку бота и watchdog")
+    store_output = create_store.add_mutually_exclusive_group(required=True)
+    store_output.add_argument("--output", type=Path, help="имя файла нового архива")
+    store_output.add_argument("--output-dir", type=Path, help="каталог для архива с уникальным именем")
+    for command in (create, create_store):
+        command.add_argument("--data-dir", required=True, type=Path)
+        command.add_argument(
+            "--offline-confirmed", action="store_true",
+            help="подтвердить остановку бота, watchdog и других писателей",
+        )
     create_sqlite = commands.add_parser(
         "create-sqlite", help="создать согласованную зашифрованную копию работающей SQLite-базы",
     )
@@ -752,6 +903,17 @@ def main(argv: Iterable[str] | None = None) -> int:
     create_sqlite.add_argument("--online-confirmed", action="store_true", help="подтвердить создание снимка указанной базы")
     verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
+    verify.add_argument("--record-verification", action="store_true", help="сохранить локальную отметку проверки для панели")
+    for command in (create_store, verify):
+        passphrase_options = command.add_mutually_exclusive_group()
+        passphrase_options.add_argument(
+            "--windows-credential", action="store_true",
+            help="прочитать парольную фразу из записи SteamCartManager/RuntimeBackup",
+        )
+        passphrase_options.add_argument(
+            "--systemd-credential", action="store_true",
+            help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
+        )
     restore = commands.add_parser("restore", help="восстановить в новый каталог")
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
@@ -767,21 +929,37 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
 
     args = parser.parse_args(argv)
-    if args.command != "create-sqlite" and args.require_store_data:
+    if args.command in {"create", "verify", "restore"} and args.require_store_data:
         args.require_file.extend(_STORE_DATA_FILES)
     try:
-        if args.command == "create":
+        if args.command in {"create", "create-store"}:
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
-            from runtime.process_guards import acquire_polling_guard
+            from runtime.process_guards import acquire_polling_guard, acquire_store_data_lock
 
             with acquire_polling_guard(Path(__file__).resolve().parent) as acquired:
                 if not acquired:
                     raise RuntimeBackupError("Telegram polling guard is busy")
-                result = create_backup(
-                    args.data_dir, args.output, _prompt_passphrase(confirm=True),
-                    required_files=args.require_file,
-                )
+                if args.command == "create-store":
+                    store_lock = acquire_store_data_lock(args.data_dir)
+                    if store_lock is None:
+                        raise RuntimeBackupError("store data lock is busy")
+                    with store_lock:
+                        passphrase = _backup_passphrase(args, confirm=True)
+                        output = args.output
+                        if args.output_dir is not None:
+                            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                            output = args.output_dir / f"store-{timestamp}-{secrets.token_hex(4)}.scbkp"
+                        result = create_coordinated_store_backup(
+                            args.data_dir, output, passphrase, nullcontext,
+                        )
+                        if args.output_dir is not None:
+                            print(f"Имя архива: {output.name}")
+                else:
+                    result = create_backup(
+                        args.data_dir, args.output, _prompt_passphrase(confirm=True),
+                        required_files=args.require_file,
+                    )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":
             if not args.online_confirmed:
@@ -796,8 +974,9 @@ def main(argv: Iterable[str] | None = None) -> int:
             )
         elif args.command == "verify":
             result = verify_backup(
-                args.backup, _prompt_passphrase(confirm=False),
+                args.backup, _backup_passphrase(args, confirm=False),
                 required_files=args.require_file,
+                record_verification=args.record_verification,
             )
             print(f"Копия проверена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         else:

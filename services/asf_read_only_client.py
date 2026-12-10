@@ -34,6 +34,10 @@ class _AsfPluginReadError(ValueError):
     """Безопасная ошибка чтения списка ASF-плагинов."""
 
 
+def valid_asf_instance_version(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,10}){1,3}", value) is not None
+
+
 def safe_asf_plugin_field(value: Any, *, version: bool = False) -> str | None:
     """Проверить видимое имя или версию ASF без передачи путей и секретов."""
     if not isinstance(value, str):
@@ -235,6 +239,29 @@ class AsfReadOnlyClient:
         except Exception as exc:
             raise error_type(f"{request_error_message}: {type(exc).__name__}.") from None
 
+    def get_instance_status(self) -> dict[str, str | None]:
+        try:
+            url = self._get_url("/Api/ASF", ValueError, "Некорректный адрес ASF IPC.")
+            response = self._transport.get(
+                url, headers=self._headers(), timeout=self._timeout, allow_redirects=False,
+            )
+        except (ValueError, requests.RequestException):
+            return {"состояние": "недоступен", "версия": None}
+
+        if response.status_code in {401, 403}:
+            return {"состояние": "нет доступа", "версия": None}
+        if response.status_code != 200:
+            return {"состояние": "недоступен", "версия": None}
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        result = payload.get("Result") if isinstance(payload, dict) and payload.get("Success") is True else None
+        version = result.get("Version") if isinstance(result, dict) else None
+        if not valid_asf_instance_version(version):
+            return {"состояние": "неверный ответ", "версия": None}
+        return {"состояние": "доступен", "версия": version}
+
     def get_inventory(self, bot_name: str) -> dict[str, Any]:
         name = _normalize_bot_name(bot_name)
         if name is None:
@@ -435,9 +462,31 @@ class AsfReadOnlyClient:
         state = "приостановлен" if farmer["Paused"] else (
             "активен" if farmer["NowFarming"] else "не активен"
         )
+        games = safe_asf_farming_games([
+            {"app_id": game.get("AppID"), "название": game.get("GameName")}
+            for game in current[:32] if isinstance(game, dict)
+        ])
         return {
             **base,
             "состояние_фарма": state,
             "игр_сейчас": len(current),
             "игр_в_очереди": len(queued),
+            "текущие_игры": games,
         }
+
+
+def safe_asf_farming_games(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    games = []
+    for row in value[:32]:
+        if not isinstance(row, dict):
+            continue
+        app_id = row.get("app_id")
+        name = row.get("название")
+        if type(app_id) is not int or not 1 <= app_id <= 4_294_967_295:
+            continue
+        if not isinstance(name, str) or not name.strip() or len(name) > 160 or not name.isprintable():
+            continue
+        games.append({"app_id": app_id, "название": name.strip()})
+    return games
