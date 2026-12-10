@@ -66,6 +66,28 @@ def test_asf_identity_check_uses_only_exact_bot_get_and_returns_no_account_id(mo
     assert _STEAM_ID not in repr(result)
 
 
+@pytest.mark.parametrize(("http_status", "payload", "state", "version"), [
+    (200, {"Success": True, "Result": {
+        "Version": "7.0.1.0", "GlobalConfig": {"IPCPassword": "synthetic-secret"},
+    }}, "доступен", "7.0.1.0"),
+    (401, {}, "нет доступа", None),
+    (403, {}, "нет доступа", None),
+    (503, {}, "недоступен", None),
+    (200, {"Success": True, "Result": {"Version": "synthetic-secret"}}, "неверный ответ", None),
+])
+def test_asf_instance_status_filters_response_and_distinguishes_errors(
+    monkeypatch, http_status, payload, state, version,
+):
+    calls = _install_get(monkeypatch, payload, status_code=http_status)
+    monkeypatch.setenv("ASF_IPC_PROFILE_SECOND_URL", "http://127.0.0.1:2242/Api/Command")
+    assert steam_asf.get_instance_status_for_dashboard("second") == {
+        "состояние": state, "версия": version,
+    }
+    assert calls == [("http://127.0.0.1:2242/Api/ASF", {
+        "headers": None, "timeout": 15, "allow_redirects": False,
+    })]
+
+
 def test_asf_identity_check_reports_mismatch_without_exposing_remote_steam_id(monkeypatch):
     _install_get(monkeypatch, _payload(steam_id=_REMOTE_STEAM_ID))
 
@@ -73,6 +95,21 @@ def test_asf_identity_check_reports_mismatch_without_exposing_remote_steam_id(mo
 
     assert result == {"состояние": "не_совпадает", "подключено": True, "совпадает": False}
     assert _REMOTE_STEAM_ID not in repr(result)
+
+
+def test_asf_instance_status_timeout_uses_default_profile_without_leaking_error(monkeypatch):
+    _install_get(monkeypatch, {})
+    calls = []
+
+    def timeout(url, **kwargs):
+        calls.append(url)
+        raise steam_asf.requests.Timeout("synthetic-secret")
+
+    monkeypatch.setattr(steam_asf.requests, "get", timeout)
+    assert steam_asf.get_instance_status_for_dashboard("test_bot") == {
+        "состояние": "недоступен", "версия": None,
+    }
+    assert calls == ["http://127.0.0.1:1242/Api/ASF"]
 
 
 def test_asf_identity_check_never_confirms_offline_bot_even_with_stale_id(monkeypatch):

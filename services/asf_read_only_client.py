@@ -34,6 +34,10 @@ class _AsfPluginReadError(ValueError):
     """Безопасная ошибка чтения списка ASF-плагинов."""
 
 
+def valid_asf_instance_version(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,10}){1,3}", value) is not None
+
+
 def safe_asf_plugin_field(value: Any, *, version: bool = False) -> str | None:
     """Проверить видимое имя или версию ASF без передачи путей и секретов."""
     if not isinstance(value, str):
@@ -234,6 +238,29 @@ class AsfReadOnlyClient:
             raise error_type(invalid_json_message) from None
         except Exception as exc:
             raise error_type(f"{request_error_message}: {type(exc).__name__}.") from None
+
+    def get_instance_status(self) -> dict[str, str | None]:
+        try:
+            url = self._get_url("/Api/ASF", ValueError, "Некорректный адрес ASF IPC.")
+            response = self._transport.get(
+                url, headers=self._headers(), timeout=self._timeout, allow_redirects=False,
+            )
+        except (ValueError, requests.RequestException):
+            return {"состояние": "недоступен", "версия": None}
+
+        if response.status_code in {401, 403}:
+            return {"состояние": "нет доступа", "версия": None}
+        if response.status_code != 200:
+            return {"состояние": "недоступен", "версия": None}
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        result = payload.get("Result") if isinstance(payload, dict) and payload.get("Success") is True else None
+        version = result.get("Version") if isinstance(result, dict) else None
+        if not valid_asf_instance_version(version):
+            return {"состояние": "неверный ответ", "версия": None}
+        return {"состояние": "доступен", "версия": version}
 
     def get_inventory(self, bot_name: str) -> dict[str, Any]:
         name = _normalize_bot_name(bot_name)

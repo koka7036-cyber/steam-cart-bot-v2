@@ -26,7 +26,7 @@ from services.sqlite_trading_read_model import (
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
-from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugin_field
+from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugin_field, valid_asf_instance_version
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -1328,6 +1328,7 @@ _HTML = """<!doctype html>
                 <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
                 <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
                 <button id="проверить-фарм-asf" type="button" disabled>Проверить состояние фарма</button>
+              <button id="проверить-экземпляр-asf" type="button" disabled>Проверить IPC и версию ASF</button>
                 <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
               </div>
             </div>
@@ -1335,6 +1336,7 @@ _HTML = """<!doctype html>
               <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
               <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
               <p id="состояние-фарма-asf" role="status" aria-live="polite">Состояние фарма ещё не запрашивалось.</p>
+              <p id="состояние-экземпляра-asf" role="status" aria-live="polite">Экземпляр ASF ещё не проверялся.</p>
               <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
             </div>
           </div>
@@ -2310,6 +2312,9 @@ const steamIdentityCheckButton = document.querySelector('#проверить-п�
 const steamIdentityCheckStatus = document.querySelector('#статус-привязки-steam-asf');
 const steamFarmingButton = document.querySelector('#проверить-фарм-asf');
 const steamFarmingStatus = document.querySelector('#состояние-фарма-asf');
+const steamInstanceButton = document.querySelector('#проверить-экземпляр-asf');
+const steamInstanceStatus = document.querySelector('#состояние-экземпляра-asf');
+let steamInstanceRequestGeneration = 0;
 const steamDotnetButton = document.querySelector('#проверить-dotnet-asf');
 const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf');
 const steamAsfLogButton = document.querySelector('#проверить-журнал-asf');
@@ -2320,6 +2325,7 @@ const clearSteamProfileSnapshots = () => {
   steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
   steamIdentityCheckStatus.textContent = 'Привязка SteamID64 ещё не проверялась.';
   steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
+  steamInstanceStatus.textContent = 'Экземпляр ASF ещё не проверялся.';
   steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
   steamInventoryBody.replaceChildren();
   steamIdentityOverview.textContent = 'Не проверена';
@@ -4300,6 +4306,7 @@ const loadSteamAccounts = async () => {
   steamAsfStatusButton.disabled = true;
   steamIdentityCheckButton.disabled = true;
   steamFarmingButton.disabled = true;
+  steamInstanceButton.disabled = true;
   steamAccountMetadataEditable = false;
   steamAccountMetadataProfile.disabled = true;
   steamAccountMetadataGroup.disabled = true;
@@ -4449,6 +4456,7 @@ const loadSteamAccounts = async () => {
     steamAsfStatusButton.disabled = steamAccountsBody.children.length === 0;
     steamIdentityCheckButton.disabled = steamAccountsBody.children.length === 0;
     steamFarmingButton.disabled = steamAccountsBody.children.length === 0;
+    steamInstanceButton.disabled = steamFarmingButton.disabled;
     const canEditMetadata = steamAccountMetadataEditable && steamAccountsBody.children.length > 0;
     steamAccountMetadataProfile.disabled = steamAccountsBody.children.length === 0;
     steamAccountMetadataGroup.disabled = !canEditMetadata;
@@ -4645,6 +4653,32 @@ steamAsfStatusButton.addEventListener('click', async () => {
     steamAsfStatus.textContent = `Ответ ASF (связь со SteamID64 не подтверждена): ${data.сообщение_asf}`;
   } catch {
     if (requestIsCurrent()) steamAsfStatus.textContent = 'Не удалось получить статус ASF.';
+  }
+});
+steamInstanceButton.addEventListener('click', async () => {
+  const profile = steamInventoryProfile.value;
+  if (!profile) return;
+  const profileGeneration = steamProfileGeneration;
+  const requestGeneration = ++steamInstanceRequestGeneration;
+  const current = () => profileGeneration === steamProfileGeneration
+    && requestGeneration === steamInstanceRequestGeneration;
+  steamInstanceStatus.textContent = 'Проверяю IPC выбранного экземпляра ASF…';
+  try {
+    const query = new URLSearchParams({profile});
+    const response = await fetch(`/api/steam/asf-instance?${query}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка экземпляра недоступна');
+    const data = await response.json();
+    if (!current()) return;
+    const time = new Date(data.проверено_в).toLocaleTimeString('ru-RU');
+    const version = data.версия ? ` · версия ASF ${data.версия}` : '';
+    const status = data.состояние === 'демо'
+      ? 'Демо: пример ответа IPC'
+      : `IPC: ${data.состояние}`;
+    steamInstanceStatus.textContent = `${status}${version} · проверено в ${time}.`;
+  } catch {
+    if (current()) steamInstanceStatus.textContent = 'Не удалось получить результат проверки IPC.';
   }
 });
 steamFarmingButton.addEventListener('click', async () => {
@@ -4980,6 +5014,7 @@ def создать_сервер(
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
@@ -5119,7 +5154,7 @@ def создать_сервер(
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
                 return
-            if path == "/api/steam/asf-plugins":
+            if path in {"/api/steam/asf-plugins", "/api/steam/asf-instance"}:
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -5141,6 +5176,26 @@ def создать_сервер(
                         raise ValueError("Invalid ASF profile query")
                 except (TypeError, ValueError):
                     self._ответ(400, "Параметр профиля ASF задан некорректно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if path == "/api/steam/asf-instance":
+                    try:
+                        if поставщик_экземпляра_asf is None:
+                            raise ValueError("Диагностика ASF недоступна")
+                        result = поставщик_экземпляра_asf(profiles[0])
+                        state, version = result["состояние"], result["версия"]
+                        if state in {"доступен", "демо"}:
+                            if not valid_asf_instance_version(version):
+                                raise ValueError("Некорректная версия ASF")
+                        elif state not in {"нет доступа", "недоступен", "неверный ответ"} or version is not None:
+                            raise ValueError("Некорректное состояние ASF")
+                        body = json.dumps({
+                            "состояние": state, "версия": version,
+                            "проверено_в": datetime.now(timezone.utc).isoformat(),
+                        }, ensure_ascii=False).encode("utf-8")
+                    except Exception:
+                        self._ответ(503, "Проверка экземпляра ASF временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                        return
+                    self._ответ(200, body, "application/json; charset=utf-8")
                     return
                 if поставщик_плагинов_asf is None:
                     self._ответ(503, "Список плагинов ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")

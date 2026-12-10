@@ -159,6 +159,16 @@ def создать_локальный_сервер(
 
         return get_farming_status_for_dashboard(str(account["asf_bot"]))
 
+    def read_asf_instance_status(profile_name: str):
+        config = load_steam_accounts()
+        accounts = config.get("accounts") if isinstance(config, dict) else None
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        from steam_asf import get_instance_status_for_dashboard
+
+        return get_instance_status_for_dashboard(str(account["asf_bot"]))
+
     def read_asf_plugins(profile_name: str):
         # Список загруженных плагинов читается через IPC только по явному запросу панели.
         config = load_steam_accounts()
@@ -299,6 +309,7 @@ def создать_локальный_сервер(
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
         поставщик_сводки_фарма_asf=read_asf_farming_status,
+        поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
