@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+from time import monotonic as _monotonic
 import zlib
 from typing import Iterable
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
@@ -39,6 +40,7 @@ _SCRYPT_P = 1
 _MIN_PASSPHRASE_CHARS = 32
 _MAX_PASSPHRASE_BYTES = 4096
 _MAX_BACKUP_BYTES = 128 * 1024 * 1024
+_SQLITE_COPY_TIMEOUT_SECONDS = 30
 _MAX_FILES = 10_000
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MANIFEST_NAME = "__steam_cart_bot_backup_manifest__.json"
@@ -289,19 +291,26 @@ def create_sqlite_backup(
     if source_info.st_size > _MAX_BACKUP_BYTES:
         raise RuntimeBackupError("SQLite backup source exceeds the supported size")
 
+    deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
     try:
-        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as source_connection:
+        # Keep individual busy waits short so the backup callback can enforce
+        # the overall copy deadline even if SQLite keeps retrying.
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as source_connection:
             source_connection.execute("PRAGMA query_only = ON")
             page_size = source_connection.execute("PRAGMA page_size").fetchone()[0]
 
-            def check_size(_status: int, _remaining: int, total: int) -> None:
+            def check_progress(_status: int, _remaining: int, total: int) -> None:
+                if _monotonic() >= deadline:
+                    raise RuntimeBackupError("При копировании SQLite истекло время ожидания")
                 if total * page_size > _MAX_BACKUP_BYTES:
                     raise RuntimeBackupError("SQLite snapshot exceeds the supported size")
 
             with closing(sqlite3.connect(":memory:")) as snapshot_connection:
                 snapshot_connection.execute("PRAGMA temp_store = MEMORY")
                 snapshot_connection.execute("PRAGMA trusted_schema = OFF")
-                source_connection.backup(snapshot_connection, pages=256, progress=check_size)
+                source_connection.backup(
+                    snapshot_connection, pages=256, progress=check_progress, sleep=0.1,
+                )
                 schema_version = snapshot_connection.execute("PRAGMA user_version").fetchone()[0]
                 snapshot = snapshot_connection.serialize()
                 # The backup API has already copied committed WAL pages. Normalize
