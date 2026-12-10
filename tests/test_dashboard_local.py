@@ -323,6 +323,14 @@ def test_local_dashboard_compares_saved_supplier_candidates_read_only(tmp_path):
         "sale_currency": "RUB",
         "sale_price": "20",
         "required_quantity": 1,
+    }, {
+        "supplier": "Synthetic Unavailable Supplier",
+        "price": "1",
+        "available": 0,
+        "currency": "USD",
+        "sale_currency": "RUB",
+        "sale_price": "20",
+        "required_quantity": 1,
     }]), encoding="utf-8")
     original_digest = hashlib.sha256(candidates_path.read_bytes()).digest()
 
@@ -346,6 +354,7 @@ def test_local_dashboard_compares_saved_supplier_candidates_read_only(tmp_path):
     assert set(payload) == {"текст"}
     comparison = payload["текст"]
     assert "Synthetic Supplier" in comparison
+    assert "Synthetic Unavailable Supplier: недостаточный остаток: 0 из 1 шт." in comparison
     assert "цена 10 RUB" in comparison
     assert "прибыль 10" in comparison
     assert "пробный расчёт" in comparison

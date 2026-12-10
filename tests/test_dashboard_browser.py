@@ -3947,6 +3947,14 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
         "sale_currency": "RUB",
         "sale_price": "20",
         "required_quantity": 1,
+    }, {
+        "supplier": "ДЕМО: поставщик Б",
+        "price": "1",
+        "available": 0,
+        "currency": "USD",
+        "sale_currency": "RUB",
+        "sale_price": "20",
+        "required_quantity": 1,
     }]), encoding="utf-8")
     supplier_digest = hashlib.sha256(supplier_candidates.read_bytes()).digest()
     database_path = tmp_path / "trading_core.sqlite3"
@@ -3997,12 +4005,10 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             expect(comparison.locator(".сравнение-заголовок")).to_have_text(
                 "📦 Сравнение поставщиков"
             )
-            expect(comparison.locator(".кандидат-поставщика")).to_have_count(1)
-            expect(comparison.locator(".кандидат-поставщика")).to_contain_text(
-                "ДЕМО: поставщик А"
-            )
+            candidates = comparison.locator(".кандидат-поставщика")
+            expect(candidates).to_have_count(2)
+            expect(candidates.filter(has_text="ДЕМО: поставщик А")).to_contain_text("прибыль 10")
             expect(comparison.locator("img")).to_have_count(0)
-            expect(comparison.locator(".кандидат-поставщика")).to_contain_text("прибыль 10")
             expect(comparison.locator(".сравнение-предупреждение")).to_contain_text(
                 "Только для просмотра · пробный расчёт"
             )
@@ -4015,7 +4021,9 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             )
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            expect(comparison.locator(".кандидат-поставщика")).to_be_visible()
+            expect(candidates.filter(has_text="поставщик Б")).to_contain_text(
+                "недостаточный остаток: 0 из 1 шт."
+            )
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-local-suppliers-mobile.png"),
                 full_page=True,

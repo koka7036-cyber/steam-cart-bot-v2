@@ -146,13 +146,21 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 курс_к_валюте_продажи=item.get("exchange_rate_to_sale"),
                 ставка_комиссии_поставщика=item.get("supplier_fee_rate", 0),
             ))
-        confirmed = [item for item in parsed if item.доступность_подтверждена]
-        unknown_stock = [item for item in parsed if not item.доступность_подтверждена]
+        sufficient_stock = []
+        insufficient_stock = []
+        unknown_stock = []
+        for item in parsed:
+            if not item.доступность_подтверждена:
+                unknown_stock.append(item)
+            elif item.доступно is not None and item.доступно < required:
+                insufficient_stock.append(item)
+            else:
+                sufficient_stock.append(item)
         evaluations = сравнить_поставщиков(
-            confirmed, expenses, sale_price, required, sale_currency,
+            sufficient_stock, expenses, sale_price, required, sale_currency,
         )
         recommendations = рекомендовать_поставщиков(
-            parsed, expenses, sale_price, required, sale_currency,
+            sufficient_stock, expenses, sale_price, required, sale_currency,
         )
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise ValueError("supplier comparison settings are invalid") from exc
@@ -184,6 +192,11 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             f"• <b>{html.escape(redact_text(candidate.имя))}</b>: {price_text}, "
             f"себестоимость {evaluation.себестоимость}, прибыль {evaluation.прибыль}, "
             f"срок {candidate.срок_часов} ч., {mark}"
+        )
+    for candidate in insufficient_stock:
+        lines.append(
+            f"• <b>{html.escape(redact_text(candidate.имя))}</b>: "
+            f"недостаточный остаток: {candidate.доступно} из {required} шт."
         )
     for candidate in unknown_stock:
         lines.append(

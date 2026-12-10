@@ -63,9 +63,20 @@ def test_empty_supplier_comparison_uses_russian_read_only_notice():
     assert "DRY RUN" not in text
 
 
-def test_unavailable_candidate_is_excluded():
-    text = build_supplier_comparison([candidate(available=0)])
+def test_unavailable_candidate_is_excluded_with_reason():
+    text = build_supplier_comparison([candidate("out-of-stock", available=0)])
     assert "Нет доступных кандидатов" in text
+    assert "out-of-stock" in text
+    assert "недостаточный остаток: 0 из 1 шт." in text
+
+
+def test_insufficient_foreign_stock_does_not_hide_comparable_supplier():
+    text = build_supplier_comparison([
+        candidate("foreign-short", available=1, currency="USD", required_quantity=2),
+        candidate("local-ready", available=2, required_quantity=2),
+    ])
+    assert "foreign-short" in text and "недостаточный остаток: 1 из 2 шт." in text
+    assert "local-ready" in text and "прибыль 20" in text
 
 
 def test_missing_file_is_empty(tmp_path):
