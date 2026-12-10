@@ -64,6 +64,14 @@ py -3.12 runtime_backup.py create-store --data-dir 'C:\CardBot' --output '.\var\
 
 Шаблоны пользовательских unit-файлов находятся в `deploy/systemd`. В примере код и архивы лежат в `~/steam-cart-bot-v2`, а запуск назначен на 03:00 по местному времени. Сверьте пути к Python, данным и зашифрованному credential с целевой установкой. Unit-файлы при переносе должны иметь права `0644`. Используйте расписание только в согласованное окно остановки магазина и других писателей. Таймер не останавливает бота, а занятая блокировка приводит к отказу без публикации. Проверены синтаксис unit-файлов на подставленных локальных путях и календарное выражение в Ubuntu через `systemd-analyze`. Служба и таймер не установлены. [Документация systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) · [Документация systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)
 
+Для Windows скрипт `scripts/new_windows_backup_task.ps1` строит определение задачи для текущего пользователя без регистрации. По умолчанию запуск запланирован на 03:00, пока пользователь вошёл в систему. Действие использует отдельный credential резервного копирования и сохраняет архивы в заданную папку. Повторный запуск игнорируется, пока предыдущий ещё выполняется. Проверены пути с пробелами и отсутствие регистрации и записи архивов при построении определения.
+
+```powershell
+& .\scripts\new_windows_backup_task.ps1 -PythonPath '.\.venv\Scripts\python.exe' -DataDirectory 'C:\CardBot' -BackupDirectory '.\var\backups'
+```
+
+Для будущей регистрации используйте проверенное определение только в окно остановки магазина. Оно не выключает бота или watchdog. Откат изменений в проекте — отмена коммита с шаблоном. [Microsoft Learn — New-ScheduledTask](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtask)
+
 ## Ручная зашифрованная копия внешнего keyring Supplier Vault
 
 Для офлайн-копии существующих версий ключей используйте `scripts/manage_supplier_vault_keyring_backup.py`. Команды выполняются только вручную и сами не запускают бота, ASF, поставщика или runtime:
