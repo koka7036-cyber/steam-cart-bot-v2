@@ -1979,6 +1979,12 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
             ]
             assert len(log_requests) == 1
             assert log_requests[0][0] == "GET"
+            provider_payload.update(
+                состояние="dotnet_не_найден", этап="Запуск среды .NET", ошибки=[], плагины=[],
+            )
+            page.get_by_role("button", name="Проверить последний журнал ASF").click()
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text("отсутствии совместимой среды .NET")
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text("Запуск среды .NET")
             browser.close()
     finally:
         server.shutdown()

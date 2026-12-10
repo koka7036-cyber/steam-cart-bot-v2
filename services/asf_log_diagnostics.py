@@ -13,7 +13,8 @@ from typing import Any
 _LIMIT_BYTES = 1024 * 1024
 _REPARSE_POINT = 0x0400
 _STARTUP_MARKER = re.compile(
-    r"(?m)^[^\r\n]*\|INFO\|ASF\|InitCore\(\) ArchiSteamFarm V[0-9]+(?:\.[0-9]+){2,3}\b"
+    r"(?m)^(?:[^\r\n]*\|INFO\|ASF\|InitCore\(\) ArchiSteamFarm V[0-9]+(?:\.[0-9]+){2,3}\b"
+    r"|(?P<dotnet>You must install(?: or update)? \.NET to run this application\.)[ \t\r]*$)"
 )
 _KNOWN_EXCEPTIONS = (
     "ReflectionTypeLoadException",
@@ -228,10 +229,21 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
         )
 
     text = raw.decode("utf-8", errors="replace")
-    startup_offset = 0
+    latest_startup = None
     for marker in _STARTUP_MARKER.finditer(text):
-        startup_offset = marker.start()
-    text = text[startup_offset:]
+        latest_startup = marker
+    changed = datetime.fromtimestamp(log_info.st_mtime, timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+    if latest_startup is not None:
+        if latest_startup.group("dotnet"):
+            return _ответ(
+                "dotnet_не_найден",
+                изменен=changed,
+                этап="Запуск среды .NET",
+                сводка="В журнале запуска ASF есть сообщение об отсутствии совместимой среды .NET.",
+            )
+        text = text[latest_startup.start():]
     lowered = text.casefold()
     exceptions = tuple(
         name for name in _KNOWN_EXCEPTIONS
@@ -241,10 +253,6 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
         name for name in _KNOWN_PLUGINS
         if re.search(rf"\b{re.escape(name)}\b", text, flags=re.IGNORECASE)
     )
-    changed = datetime.fromtimestamp(log_info.st_mtime, timezone.utc).isoformat(
-        timespec="seconds"
-    ).replace("+00:00", "Z")
-
     type_load_errors = tuple(name for name in exceptions if name in _TYPE_LOAD_EXCEPTIONS)
     if "initplugins" in lowered and "registerbots" not in lowered and type_load_errors:
         return _ответ(

@@ -67,6 +67,23 @@ def test_missing_log_returns_neutral_status_without_path(tmp_path):
     assert str(tmp_path) not in json.dumps(result, ensure_ascii=False)
 
 
+def test_dotnet_host_failure_after_prior_asf_startup_is_reported_without_paths(tmp_path):
+    log = (
+        "2026-12-03 23:41:20|ArchiSteamFarm-11111|INFO|ASF|InitCore() ArchiSteamFarm V7.0.0.11\n"
+        "RegisterBots()\n"
+        "You must install or update .NET to run this application.\n"
+        "App: C:\\private-directory\\ArchiSteamFarm.exe\n"
+        "Framework: 'Microsoft.NETCore.App', version '11.0.0' (x64)\n"
+    )
+    (tmp_path / "asf.log").write_text(log, encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "dotnet_не_найден"
+    assert result["этап"] == "Запуск среды .NET"
+    assert "private-directory" not in json.dumps(result, ensure_ascii=False)
+
+
 def test_log_larger_than_one_mib_is_not_read(tmp_path):
     log_path = tmp_path / "asf.log"
     log_path.write_bytes(b"x" * (1024 * 1024 + 1))
