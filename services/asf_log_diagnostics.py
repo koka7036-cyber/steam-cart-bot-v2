@@ -175,12 +175,6 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
             "небезопасный_файл",
             сводка="Файл журнала ASF не является обычным локальным файлом.",
         )
-    if log_info.st_size > _LIMIT_BYTES:
-        return _ответ(
-            "журнал_слишком_большой",
-            сводка="Файл asf.log превышает безопасный предел 1 МиБ.",
-        )
-
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(log_path, flags)
@@ -189,7 +183,6 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
             if (
                 _точка_перенаправления(opened_info)
                 or not stat.S_ISREG(opened_info.st_mode)
-                or opened_info.st_size > _LIMIT_BYTES
                 or not _тот_же_файл(log_info, opened_info)
                 or not _каталог_и_родители_обычные(root)
             ):
@@ -197,12 +190,16 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
                     "небезопасный_файл",
                     сводка="Путь или файл журнала ASF изменился до проверки; чтение остановлено.",
                 )
-            raw = stream.read(_LIMIT_BYTES + 1)
+            offset = max(0, opened_info.st_size - _LIMIT_BYTES)
+            starts_at_line = True
+            if offset:
+                stream.seek(offset - 1)
+                starts_at_line = stream.read(1) == b"\n"
+            raw = stream.read(_LIMIT_BYTES)
             after_read_info = os.fstat(stream.fileno())
             current_path_info = log_path.lstat()
             if (
-                len(raw) > _LIMIT_BYTES
-                or len(raw) != after_read_info.st_size
+                len(raw) != opened_info.st_size - offset
                 or not _метаданные_дескриптора_не_менялись(opened_info, after_read_info)
                 or not _тот_же_файл(after_read_info, current_path_info)
                 or _точка_перенаправления(current_path_info)
@@ -224,16 +221,17 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
     except (RuntimeError, ValueError):
         return _ответ("журнал_недоступен", сводка="Не удалось безопасно прочитать журнал ASF.")
 
-    if len(raw) > _LIMIT_BYTES:
-        return _ответ(
-            "журнал_слишком_большой",
-            сводка="Файл asf.log превышает безопасный предел 1 МиБ.",
-        )
-
+    if not starts_at_line:
+        raw = raw.partition(b"\n")[2]
     text = raw.decode("utf-8", errors="replace")
     latest_startup = None
     for marker in _STARTUP_MARKER.finditer(text):
         latest_startup = marker
+    if latest_startup is None and offset:
+        return _ответ(
+            "журнал_слишком_большой",
+            сводка="В последнем 1 МиБ журнала ASF не найдено начало запуска.",
+        )
     changed = datetime.fromtimestamp(log_info.st_mtime, timezone.utc).isoformat(
         timespec="seconds"
     ).replace("+00:00", "Z")

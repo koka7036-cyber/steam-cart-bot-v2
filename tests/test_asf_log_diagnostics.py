@@ -86,7 +86,7 @@ def test_dotnet_host_failure_after_prior_asf_startup_is_reported_without_paths(t
     assert "private-directory" not in json.dumps(result, ensure_ascii=False)
 
 
-def test_log_larger_than_one_mib_is_not_read(tmp_path):
+def test_large_log_without_startup_marker_in_tail_is_inconclusive(tmp_path):
     log_path = tmp_path / "asf.log"
     log_path.write_bytes(b"x" * (1024 * 1024 + 1))
 
@@ -94,6 +94,26 @@ def test_log_larger_than_one_mib_is_not_read(tmp_path):
 
     assert result["состояние"] == "журнал_слишком_большой"
     assert result["изменен"] is None
+
+
+@pytest.mark.parametrize("bytes_before_marker", [0, 3])
+def test_large_log_reads_latest_startup_at_or_after_tail_boundary(
+    tmp_path, monkeypatch, bytes_before_marker,
+):
+    import services.asf_log_diagnostics as diagnostics
+
+    last_startup = (
+        b"2026-12-03 23:42:20|ArchiSteamFarm-22222|INFO|ASF|InitCore() ArchiSteamFarm V7.0.1.0\n"
+        b"InitPlugins()\nTypeLoadException: ASFEnhance\n"
+    )
+    separator = b"x\n" * 10
+    (tmp_path / "asf.log").write_bytes(b"RegisterBots()\n" + separator + last_startup)
+    monkeypatch.setattr(diagnostics, "_LIMIT_BYTES", len(last_startup) + bytes_before_marker)
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "ошибка_загрузки_типов"
+    assert result["версия_asf"] == "7.0.1.0"
 
 
 def test_log_symlink_is_rejected(tmp_path):
