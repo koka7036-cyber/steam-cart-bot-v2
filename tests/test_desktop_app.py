@@ -110,18 +110,37 @@ def test_windows_build_script_waits_for_explicit_smoke_exit_code():
     assert "$smokeCheck.ExitCode -ne 0" in source
 
 
-def test_smoke_check_skips_dashboard_and_gui_imports(desktop_app, monkeypatch):
+def test_smoke_check_serves_demo_without_local_runtime_or_gui(desktop_app, monkeypatch):
     original_import = builtins.__import__
 
     def reject_runtime_import(name, *args, **kwargs):
-        if name in {"dashboard_demo", "dashboard_local", "webview"}:
+        if name in {"dashboard_local", "webview"}:
             raise RuntimeError(f"runtime import must be skipped: {name}")
         return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", reject_runtime_import)
     desktop_app = importlib.reload(desktop_app)
 
-    assert desktop_app.main(["--smoke-check"]) == 0
+    servers = []
+    create = desktop_app.создать_демо_сервер
+
+    def record_demo_server(*, порт):
+        server = create(порт=порт)
+        servers.append(server)
+        return server
+
+    monkeypatch.setattr(desktop_app, "создать_демо_сервер", record_demo_server)
+    assert desktop_app.main(["--smoke-check", "--local"]) == 0
+    assert len(servers) == 1
+    assert servers[0].socket.fileno() == -1
+
+
+def test_smoke_check_fails_if_demo_cannot_start(desktop_app, monkeypatch):
+    def fail_demo_server(*, порт):
+        raise OSError("synthetic startup failure")
+
+    monkeypatch.setattr(desktop_app, "создать_демо_сервер", fail_demo_server)
+    assert desktop_app.main(["--smoke-check"]) == 1
 
 
 def test_window_size_is_saved_atomically_without_unbounded_values(desktop_app, tmp_path):
