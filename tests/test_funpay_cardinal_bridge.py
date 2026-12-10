@@ -246,6 +246,25 @@ def test_cardinal_handler_rejects_conflicting_explicit_lot_fields(tmp_path, monk
     assert saved["candidate_count"] == 0
 
 
+def test_cardinal_handler_keeps_order_if_profile_lot_has_invalid_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("CARDBOT_DATA_DIR", str(tmp_path))
+    category = type("Category", (), {"id": 12})()
+    candidate = lot("invalid", "Card set")
+    cardinal = SimpleNamespace(profile=SimpleNamespace(
+        get_sorted_lots=lambda _depth: {category: {1: candidate}},
+    ))
+    event = SimpleNamespace(
+        order=SimpleNamespace(id="ABC123", description="Card set", subcategory=category),
+        lot_id=101,
+    )
+
+    on_new_order(cardinal, event)
+
+    saved = read_order_event(tmp_path / "funpay_cardinal_inbox", "ABC123")
+    assert saved["lot_id"] is None
+    assert saved["candidate_count"] == 0
+
+
 def test_cardinal_handler_rejects_lot_id_not_matching_unique_local_candidate(tmp_path, monkeypatch):
     monkeypatch.setenv("CARDBOT_DATA_DIR", str(tmp_path))
     class Category:

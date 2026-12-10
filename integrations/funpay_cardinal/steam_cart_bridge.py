@@ -60,7 +60,11 @@ def unique_lot_match(order_description, candidates):
             matches.append(candidate)
     if len(matches) != 1:
         return None, len(matches)
-    return _valid_id(getattr(matches[0], "id", None), LOT_ID_RE, "lot id"), 1
+    try:
+        lot_id = _valid_id(getattr(matches[0], "id", None), LOT_ID_RE, "lot id")
+    except ValueError:
+        return None, 1
+    return lot_id, 1
 
 
 def build_order_event(order_id, subcategory_id, lot_id, candidate_count, *, created_at=None):
