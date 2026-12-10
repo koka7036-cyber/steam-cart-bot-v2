@@ -399,10 +399,20 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="FunPay", exact=True).click()
             expect(page.locator("#сводка-funpay")).to_have_text("1")
+            with page.expect_response(
+                lambda response: "/api/orders?" in response.url and "state=manual_review" in response.url
+            ) as review_response:
+                page.get_by_role("button", name="Заказы на ручной проверке", exact=True).click(timeout=1000)
+            assert review_response.value.ok
+            expect(page.locator("[data-page='раздел-заказы']")).to_be_visible()
+            expect(page.locator("#фильтр-площадки-заказов")).to_have_value("FunPay")
+            expect(page.locator("#фильтр-состояния-заказов")).to_have_value("manual_review")
+            page.get_by_role("link", name="FunPay", exact=True).click()
             page.get_by_role("button", name="Показать заказы FunPay", exact=True).click(timeout=1000)
 
             expect(page.locator("[data-page='раздел-заказы']")).to_be_visible()
             expect(page.locator("#фильтр-площадки-заказов")).to_have_value("FunPay")
+            expect(page.locator("#фильтр-состояния-заказов")).to_have_value("")
             rows = page.locator("#строки-заказов tr")
             expect(rows).to_have_count(1)
             expect(rows.first).to_contain_text("DEMO-FP-1001")
