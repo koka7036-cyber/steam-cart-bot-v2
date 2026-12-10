@@ -1347,6 +1347,19 @@ _HTML = """<!doctype html>
             <button id="проверить-установки-asf" type="button">Проверить установки и процессы</button>
             <p id="сводка-установок-asf" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
             <ul id="список-установок-asf" hidden></ul>
+            <label for="версия-для-обновления-asf">Установка для предпросмотра обновления</label>
+            <select id="версия-для-обновления-asf" disabled><option value="">Сначала проверьте установки</option></select>
+            <button id="предпросмотр-обновления-asf" type="button" disabled>Сравнить со стабильным релизом</button>
+            <p id="сводка-обновления-asf" role="status" aria-live="polite"></p>
+            <details>
+              <summary>План ручного обновления и отката ASF</summary>
+              <ol>
+                <li>Запишите версии ASF и плагинов. Проверьте их совместимость с целевой сборкой.</li>
+                <li>После завершения операций остановите выбранный экземпляр и сохраните полную копию его программы и профиля в защищённом каталоге.</li>
+                <li>Сверьте SHA-256 пакета. Проверьте целевую сборку в отдельном профиле без рабочих аккаунтов.</li>
+                <li>При ошибке остановите новый экземпляр и восстановите программу и профиль из одной совместной резервной копии.</li>
+              </ol>
+            </details>
           </div>
           <div class="профили-dotnet">
             <h4>Среда .NET для ASF</h4>
@@ -4757,12 +4770,56 @@ const asfInstallationsButton = document.querySelector('#проверить-ус�
 const asfInstallationDirectory = document.querySelector('#каталог-установки-asf');
 const asfInstallationsStatus = document.querySelector('#сводка-установок-asf');
 const asfInstallationsList = document.querySelector('#список-установок-asf');
+const asfUpdateVersion = document.querySelector('#версия-для-обновления-asf');
+const asfUpdateButton = document.querySelector('#предпросмотр-обновления-asf');
+const asfUpdateStatus = document.querySelector('#сводка-обновления-asf');
+let asfUpdateGeneration = 0;
+const resetAsfUpdate = () => {
+  asfUpdateGeneration += 1;
+  asfUpdateStatus.textContent = '';
+  asfUpdateButton.disabled = !asfUpdateVersion.value;
+};
+asfUpdateVersion.addEventListener('change', resetAsfUpdate);
+asfUpdateButton.addEventListener('click', async () => {
+  const generation = ++asfUpdateGeneration;
+  asfUpdateButton.disabled = true;
+  asfUpdateStatus.textContent = 'Запрашиваю метаданные стабильного ASF…';
+  try {
+    const query = new URLSearchParams({version: asfUpdateVersion.value});
+    const response = await fetch(`/api/system/asf-update-preview?${query}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Предпросмотр недоступен');
+    const data = await response.json();
+    if (generation !== asfUpdateGeneration) return;
+    if (!data.стабильная) {
+      asfUpdateStatus.textContent = 'Не удалось получить метаданные стабильного релиза ASF.';
+      return;
+    }
+    const states = {
+      доступно: 'Доступна более новая стабильная версия.',
+      актуально: 'Установлена текущая стабильная версия.',
+      'новее стабильной': 'Установленная версия новее стабильной.',
+    };
+    const packageText = data.пакет
+      ? `Пакет ${data.пакет} включает среду выполнения. SHA-256: ${data.sha256 || 'не опубликован в метаданных'}.`
+      : 'Пакет для архитектуры этого ПК не найден.';
+    asfUpdateStatus.textContent = `${states[data.состояние]} Установлено ${data.установлено}, стабильный релиз ${data.стабильная}. ${packageText} Совместимость плагинов с целевой версией требует отдельной проверки.`;
+  } catch {
+    if (generation === asfUpdateGeneration) asfUpdateStatus.textContent = 'Не удалось выполнить предпросмотр обновления ASF.';
+  } finally {
+    if (generation === asfUpdateGeneration) asfUpdateButton.disabled = !asfUpdateVersion.value;
+  }
+});
 asfInstallationsButton.addEventListener('click', async () => {
   const directory = asfInstallationDirectory.value.trim();
   asfInstallationsButton.disabled = true;
   asfInstallationDirectory.disabled = true;
   asfInstallationsList.replaceChildren();
   asfInstallationsList.hidden = true;
+  asfUpdateVersion.replaceChildren(new Option('Сначала проверьте установки', ''));
+  asfUpdateVersion.disabled = true;
+  resetAsfUpdate();
   asfInstallationsStatus.textContent = 'Проверяю локальные файлы и процессы ASF…';
   try {
     const query = directory ? `?${new URLSearchParams({directory})}` : '';
@@ -4775,6 +4832,14 @@ asfInstallationsButton.addEventListener('click', async () => {
       const item = document.createElement('li');
       item.textContent = `${installation.каталог} · версия файла ${installation.версия || 'не определена'} · ${installation.состояние}`;
       asfInstallationsList.append(item);
+      if (installation.версия) {
+        asfUpdateVersion.append(new Option(`${installation.версия} · ${installation.каталог}`, installation.версия));
+      }
+    }
+    asfUpdateVersion.disabled = asfUpdateVersion.options.length < 2;
+    if (!asfUpdateVersion.disabled) {
+      asfUpdateVersion.selectedIndex = 1;
+      resetAsfUpdate();
     }
     asfInstallationsList.hidden = !data.установки.length;
     asfInstallationsStatus.textContent = !data.проверено
@@ -5059,6 +5124,7 @@ def создать_сервер(
     поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_предпросмотра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
@@ -5291,6 +5357,28 @@ def создать_сервер(
                         raise ValueError("Ответ Playerok слишком большой")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/asf-update-preview":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, strict_parsing=True)
+                    versions = params.get("version", [])
+                    if set(params) != {"version"} or len(versions) != 1 or not valid_asf_instance_version(versions[0]):
+                        raise ValueError("Некорректная версия ASF")
+                except ValueError:
+                    self._ответ(400, "Некорректная версия ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_предпросмотра_asf is None:
+                        raise ValueError("Предпросмотр недоступен")
+                    payload = поставщик_предпросмотра_asf(versions[0])
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Предпросмотр обновления ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
