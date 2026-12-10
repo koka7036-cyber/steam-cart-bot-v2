@@ -729,6 +729,10 @@ _HTML = """<!doctype html>
     .инвентарь-загрузка-профилей p { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-действия select { display:block; width:100%; margin-top:6px; }
+    #профиль-фарма-asf :is(#проверить-статус-asf, #проверить-привязку-steamid-asf,
+      #снять-снимок-инвентаря-steam, #статус-asf, #статус-привязки-steam-asf, #статус-инвентаря-steam) {
+      display:none;
+    }
     .профили-кнопки { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
     .профили-кнопки button { min-width:0; margin:0; white-space:normal; }
     .плагины-asf-кнопки { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
@@ -1056,6 +1060,7 @@ _HTML = """<!doctype html>
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
       <a href="#раздел-steam-инвентарь" aria-label="Инвентарь Steam" title="Инвентарь Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 5v4h8V5M8 13h3M8 16h8"/></svg><span class="название-ссылки">Инвентарь Steam</span></a>
+      <a href="#раздел-steam-фарм" aria-label="Фарм ASF" title="Фарм ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13h4l3-7 3 12 3-5h3"/></svg><span class="название-ссылки">Фарм ASF</span></a>
       <a href="#раздел-steam-плагины-asf" aria-label="Плагины ASF" title="Плагины ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 10h4v4h-4z"/></svg><span class="название-ссылки">Плагины ASF</span></a>
       </div>
     </section>
@@ -1312,24 +1317,26 @@ _HTML = """<!doctype html>
         <section class="card">
           <div class="обзор-заголовок"><h3>Профиль для просмотра</h3><span>Только чтение</span></div>
           <p>Список читается из локальной конфигурации только после нажатия. SteamID64 сверяется отдельно; ответ ASF сам по себе не подтверждает личность аккаунта.</p>
-          <div class="инвентарь-загрузка-профилей">
-            <button id="загрузить-профили-инвентаря-steam" class="кнопка-загрузки" type="button">Загрузить локальные профили</button>
-            <p id="статус-загрузки-профилей-инвентаря" role="status" aria-live="polite">Список профилей ещё не загружен.</p>
-          </div>
-          <div class="профили-действия">
-            <label for="выбор-профиля-инвентаря-steam">Профиль Steam/ASF<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
-            <div class="профили-кнопки">
-              <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
-              <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
-              <button id="проверить-фарм-asf" type="button" disabled>Проверить состояние фарма</button>
-              <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
+          <div id="выбор-и-диагностика-steam">
+            <div class="инвентарь-загрузка-профилей">
+              <button id="загрузить-профили-инвентаря-steam" class="кнопка-загрузки" type="button">Загрузить локальные профили</button>
+              <p id="статус-загрузки-профилей-инвентаря" role="status" aria-live="polite">Список профилей ещё не загружен.</p>
             </div>
-          </div>
-          <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
-            <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
-            <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
-            <p id="состояние-фарма-asf" role="status" aria-live="polite">Состояние фарма ещё не запрашивалось.</p>
-            <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
+            <div class="профили-действия">
+              <label for="выбор-профиля-инвентаря-steam">Профиль Steam/ASF<select id="выбор-профиля-инвентаря-steam" disabled><option value="">Сначала загрузите профили</option></select></label>
+              <div class="профили-кнопки">
+                <button id="проверить-статус-asf" type="button" disabled>Проверить статус ASF</button>
+                <button id="проверить-привязку-steamid-asf" type="button" disabled>Проверить SteamID64</button>
+                <button id="проверить-фарм-asf" type="button" disabled>Проверить состояние фарма</button>
+                <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
+              </div>
+            </div>
+            <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
+              <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
+              <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
+              <p id="состояние-фарма-asf" role="status" aria-live="polite">Состояние фарма ещё не запрашивалось.</p>
+              <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
+            </div>
           </div>
           <div class="профили-dotnet">
             <h4>Среда .NET для ASF</h4>
@@ -1352,6 +1359,13 @@ _HTML = """<!doctype html>
           </div>
         </section>
       </div>
+    </section>
+    <section class="страница" data-page="раздел-steam-фарм" hidden>
+      <h2 id="раздел-steam-фарм">Фарм ASF</h2>
+      <section class="card" id="профиль-фарма-asf">
+        <div class="обзор-заголовок"><h3>Состояние фарма по профилю</h3><span>Только чтение</span></div>
+        <p>Проверьте состояние фарма, число игр в обработке и размер очереди. Запрос отправляется после нажатия кнопки.</p>
+      </section>
     </section>
     <section class="страница" data-page="раздел-steam-плагины-asf" hidden>
       <h2 id="раздел-steam-плагины-asf">Плагины ASF</h2>
@@ -1879,9 +1893,19 @@ const setSidebarCollapsed = (collapsed) => {
   writePreference('steam-cart-sidebar', collapsed ? 'collapsed' : 'expanded');
 };
 setSidebarCollapsed(readPreference('steam-cart-sidebar') === 'collapsed');
+const steamProfileControls = document.querySelector('#выбор-и-диагностика-steam');
+const steamInventoryControlsHome = steamProfileControls.parentElement;
+const steamInventoryControlsNext = steamProfileControls.nextElementSibling;
+const steamFarmingControlsHome = document.querySelector('#профиль-фарма-asf');
 const activateDashboardPage = (pageName, updateLocation = false) => {
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
+  const profileControlsHome = page.dataset.page === 'раздел-steam-фарм'
+    ? steamFarmingControlsHome : steamInventoryControlsHome;
+  if (steamProfileControls.parentElement !== profileControlsHome) {
+    profileControlsHome.insertBefore(steamProfileControls,
+      profileControlsHome === steamInventoryControlsHome ? steamInventoryControlsNext : null);
+  }
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
   updateTableScrollHint();
   updateAllTableScrollPositions();

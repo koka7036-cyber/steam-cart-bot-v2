@@ -1293,8 +1293,9 @@ def test_global_navigation_search_supports_arrow_and_enter_keys():
             search = dialog.get_by_role("searchbox", name="Найти раздел")
             search.fill("steam")
             results = dialog.locator("[data-search-result]")
-            expect(results).to_have_count(4)
+            expect(results).to_have_count(5)
             expect(results.filter(has_text="Плагины ASF")).to_have_count(1)
+            expect(results.filter(has_text="Фарм ASF")).to_have_count(1)
             first_result = results.nth(0)
             second_result = results.nth(1)
 
@@ -1572,6 +1573,39 @@ def test_asf_status_is_cleared_when_profile_reload_fails():
         thread.join(timeout=2)
 
 
+def test_farming_page_shares_selected_profile_without_automatic_asf_request():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Фарм ASF", exact=True).click(timeout=3000)
+            farm = page.locator('[data-page="раздел-steam-фарм"]')
+            expect(farm).to_be_visible()
+            button = farm.locator("#проверить-фарм-asf")
+            expect(button).to_be_disabled()
+            farm.locator("#загрузить-профили-инвентаря-steam").click()
+            farm.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_hidden()
+            assert not any(url.endswith("/api/steam/asf-farming-status") for url in requests)
+            button.click()
+            expect(farm.locator("#состояние-фарма-asf")).to_contain_text("Демо режим")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            expect(page.locator("#выбор-профиля-инвентаря-steam")).to_have_value("demo-secondary")
+            expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_visible()
+            assert sum(url.endswith("/api/steam/asf-farming-status") for url in requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_profile_change_clears_identity_farming_and_inventory_snapshots():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1651,7 +1685,7 @@ def test_late_steam_profile_response_does_not_restore_old_snapshot(
             selector.select_option("demo-secondary")
             expect(page.locator(status)).to_contain_text(reset_text)
             pending[0].continue_()
-            page.wait_for_function("window.__profileFetchSettled === 1")
+            page.wait_for_function("() => window.__profileFetchSettled === 1")
             expect(page.locator(status)).to_contain_text(reset_text)
             if endpoint == "/api/steam/inventory":
                 expect(page.locator("#строки-инвентаря-steam tr")).to_have_count(0)
