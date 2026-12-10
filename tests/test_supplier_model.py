@@ -57,6 +57,18 @@ def test_рекомендация_принимает_явно_подтвержд
     assert [item.кандидат.имя for item in result] == ["безлимит"]
 
 
+def test_рекомендация_исключает_убыток_и_нулевую_прибыль():
+    candidates = [
+        candidate("убыток", "11", available=2),
+        candidate("без прибыли", "10", available=2),
+        candidate("с прибылью", "9", available=2),
+    ]
+    result = рекомендовать_поставщиков(
+        candidates, РасходыТовара(0, комиссия_продажи="0.2"), Decimal("12.5"), 2, "RUB",
+    )
+    assert [item.кандидат.имя for item in result] == ["с прибылью"]
+
+
 def test_рекомендация_возвращает_все_недоминируемые_варианты():
     candidates = [
         candidate("дешевле", "10", available=2, success="0.8"),
