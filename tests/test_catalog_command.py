@@ -432,6 +432,37 @@ def test_catalog_funpay_preview_is_read_only_and_marks_candidate_unverified(monk
     assert record["status"] == "awaiting_input"
 
 
+def test_catalog_funpay_preview_reads_order_spooled_without_valid_lot(monkeypatch, tmp_path):
+    from integrations.funpay_cardinal.steam_cart_bridge import on_new_order
+
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setenv("CARDBOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(bot, "DATA_DIR", str(tmp_path))
+    record = {"status": "awaiting_input", "funpay_order_number": "ABC123",
+              "sets_per_item": 5, "reservation": None}
+    monkeypatch.setattr(bot, "load_funpay_orders", lambda: {"orders": {"key": record}})
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+
+    def reject_write(*_args, **_kwargs):
+        pytest.fail("Команда предпросмотра вызвала операцию записи или выдачи")
+
+    monkeypatch.setattr(bot, "save_json", reject_write)
+    monkeypatch.setattr(bot, "save_catalog", reject_write)
+    monkeypatch.setattr(bot, "send_trade_offer", reject_write)
+    on_new_order(SimpleNamespace(), SimpleNamespace(
+        order=SimpleNamespace(id="ABC123", subcategory=SimpleNamespace(id=12)),
+        lot_id="invalid",
+    ))
+    message = _message()
+    message.text = "/catalog_funpay_preview ABC123"
+
+    bot.catalog_funpay_preview_cmd(message)
+
+    assert "сопоставление заказа с локальным товаром не найдено" in outputs[-1].lower()
+    assert record["status"] == "awaiting_input"
+    assert record["reservation"] is None
+
+
 def test_catalog_funpay_preview_is_admin_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     monkeypatch.setattr(bot, "load_funpay_orders", lambda: (_ for _ in ()).throw(AssertionError("ledger read")))
