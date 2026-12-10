@@ -24,6 +24,7 @@ from funpay_risk import (
     получатель_подтверждён_для_предпросмотра,
 )
 from runtime_paths import resolve_runtime_paths
+from runtime.store_operation_gate import StoreOperationGate
 from steam_asf import получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf, получить_статус_бота_asf
 from log_redaction import RedactingFormatter, redact_text, register_secret
 from telegram_handler_checks import validate_required_handlers
@@ -97,6 +98,7 @@ PRODUCTS_FILE = os.path.join(DATA_DIR, "products.json")
 CATALOG_AUDIT_FILE = os.path.join(DATA_DIR, "catalog_audit.jsonl")
 catalog_lock = threading.Lock()
 funpay_config_lock = threading.RLock()
+_store_operation_gate = StoreOperationGate()
 STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
 STOCK_ALERT_STATE_FILE = os.path.join(DATA_DIR, "stock_alert_state.json")
 FINANCIAL_RECORDS_FILE = os.path.join(DATA_DIR, "financial_records.json")
@@ -230,7 +232,7 @@ def save_json(filename, data):
 
 def update_funpay_config(mutator):
     """Serialize one FunPay config mutation against the latest validated file."""
-    with funpay_config_lock:
+    with _store_operation_gate.operation(), funpay_config_lock:
         config = load_json_for_update(FP_CONFIG_FILE, {})
         if not isinstance(config, dict):
             raise ValueError("FunPay config must be a JSON object; update refused.")
@@ -1024,7 +1026,6 @@ from services.sqlite_trading_read_model import (
 )
 from heartbeat import записать_heartbeat
 from runtime.health_service import HeartbeatService
-from runtime.store_operation_gate import StoreOperationGate
 from runtime.update_service import build_update_available_message, parse_update_status
 from ai_consultant import проанализировать
 from supplier_http import (
@@ -1077,8 +1078,6 @@ from storefront_preview import (
     build_storefront_preview,
     select_storefront_products,
 )
-
-_store_operation_gate = StoreOperationGate()
 
 def load_funpay_orders():
     """Load the FunPay order ledger fail-closed; never replace corruption with an empty ledger."""
@@ -2975,7 +2974,7 @@ def _set_inventory_cooldown(seconds):
 
 def _persist_inventory_snapshot(cache_data):
     """Filter and persist a fresh Steam snapshot against ledger state under locks."""
-    with funpay_orders_lock:
+    with _store_operation_gate.operation(), funpay_orders_lock:
         order_data = load_funpay_orders()
         with delivery_lock:
             db = load_json_for_update(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4432,6 +4431,7 @@ def catalog_wizard_cmd(message):
 
 
 @bot.message_handler(commands=["catalog_add"])
+@_store_operation_gate.operation()
 def catalog_add_cmd(message):
     """Добавить метаданные товара в локальный каталог; без операций продажи."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4456,6 +4456,7 @@ def catalog_add_cmd(message):
 
 
 @bot.message_handler(commands=["catalog_update"])
+@_store_operation_gate.operation()
 def catalog_update_cmd(message):
     """Заменить существующую запись товара в локальном каталоге."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4488,6 +4489,7 @@ def catalog_update_cmd(message):
         bot.send_message(message.chat.id, "⚠️ Товар не обновлён: неверные данные или ID отсутствует в каталоге.", reply_markup=build_admin_keyboard())
 
 @bot.message_handler(commands=["catalog_quantity_set"])
+@_store_operation_gate.operation()
 def catalog_quantity_set_cmd(message):
     """Set only the catalog quantity metadata; does not alter a real warehouse."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4521,6 +4523,7 @@ def catalog_quantity_set_cmd(message):
 
 
 @bot.message_handler(commands=["catalog_funpay_bind"])
+@_store_operation_gate.operation()
 def catalog_funpay_bind_cmd(message):
     """Set or remove only the local catalog's explicit FunPay lot metadata."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4624,6 +4627,7 @@ def playerok_core_preview_cmd(message):
 
 
 @bot.message_handler(commands=["catalog_playerok_bind"])
+@_store_operation_gate.operation()
 def catalog_playerok_bind_cmd(message):
     """Изменить только явную локальную привязку объявления Playerok."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4737,6 +4741,7 @@ def catalog_funpay_preview_cmd(message):
 
 
 @bot.message_handler(commands=["catalog_remove"])
+@_store_operation_gate.operation()
 def catalog_remove_cmd(message):
     """Удалить метаданные товара из локального каталога, не меняя склад."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -4766,6 +4771,7 @@ def catalog_remove_cmd(message):
 
 
 @bot.message_handler(commands=["catalog_price_set"])
+@_store_operation_gate.operation()
 def catalog_price_set_cmd(message):
     """Set only local catalog prices; marketplace prices are never changed."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -7925,7 +7931,7 @@ def handle_all_messages(message):
             if product is None:
                 bot.send_message(message.chat.id, prompt)
             else:
-                with catalog_lock:
+                with _store_operation_gate.operation(), catalog_lock:
                     products = load_catalog(PRODUCTS_FILE)
                     save_catalog(PRODUCTS_FILE, upsert_product(products, product))
                     audit_ok = _append_catalog_audit("add", product.product_id, message.from_user.id, {"source": "wizard"})

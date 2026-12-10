@@ -743,6 +743,7 @@ def test_reservation_picker_rejects_invalid_set_quantities_before_cache_access(r
 
 
 def test_inventory_snapshot_reads_voucher_reservations_after_delivery_lock():
+    from runtime.store_operation_gate import StoreOperationGate
     import copy
     import contextlib
 
@@ -767,6 +768,7 @@ def test_inventory_snapshot_reads_voucher_reservations_after_delivery_lock():
             return False
 
     namespace = {
+        "_store_operation_gate": StoreOperationGate(),
         "funpay_orders_lock": contextlib.nullcontext(),
         "delivery_lock": DeliveryLock(),
         "load_funpay_orders": lambda: {"orders": {}, "consumed_asset_ids": []},
@@ -794,6 +796,7 @@ def test_inventory_snapshot_reads_voucher_reservations_after_delivery_lock():
 
 def test_inventory_snapshot_is_not_persisted_when_voucher_state_is_ambiguous():
     import contextlib
+    from runtime.store_operation_gate import StoreOperationGate
 
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     function = next(
@@ -802,6 +805,7 @@ def test_inventory_snapshot_is_not_persisted_when_voucher_state_is_ambiguous():
     )
     save = Mock()
     namespace = {
+        "_store_operation_gate": StoreOperationGate(),
         "funpay_orders_lock": contextlib.nullcontext(),
         "delivery_lock": contextlib.nullcontext(),
         "load_funpay_orders": lambda: {"orders": {}},
