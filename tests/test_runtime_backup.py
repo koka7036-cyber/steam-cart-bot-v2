@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from io import BytesIO
 import json
 import hashlib
@@ -602,11 +602,22 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
         assert phases == ["paused", "resumed"]
         assert not archive.exists()
     else:
-        backup.create_coordinated_store_backup(source, archive, PASSPHRASE, pause_writers)
+        database = source / "trading_core.sqlite3"
+        with closing(sqlite3.connect(database)) as reader:
+            assert reader.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
+            reader.execute("BEGIN")
+            assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
+            backup.create_coordinated_store_backup(source, archive, PASSPHRASE, pause_writers)
+            assert database.with_name(database.name + "-wal").stat().st_size > 32
+            assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
         restored = tmp_path / "restored"
         assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 5
         assert phases == ["paused", "resumed", "published"]
         assert (restored / "funpay_orders.json").read_text(encoding="utf-8") == '{"captured":true}'
+        with closing(sqlite3.connect(restored / database.name)) as copied:
+            assert copied.execute("SELECT unit_id FROM inventory_units").fetchall() == [
+                ("committed-before-pause",),
+            ]
 
 
 def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
