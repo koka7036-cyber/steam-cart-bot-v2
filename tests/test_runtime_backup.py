@@ -532,7 +532,14 @@ def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path, 
     (runtime / "trading.sqlite3").write_bytes(data)
     backup_file = tmp_path / "corrupt-sqlite.scbkp"
     destination = tmp_path / "restored-runtime"
-    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.create_backup(runtime, backup_file, PASSPHRASE)
+    assert not backup_file.exists()
+
+    # Simulate an archive produced by an older version.
+    backup._publish_archive(
+        backup_file, PASSPHRASE, backup._archive_contents([("trading.sqlite3", data)]),
+    )
 
     with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
         backup.verify_backup(backup_file, PASSPHRASE)
@@ -557,7 +564,13 @@ def test_restore_rejects_sqlite_foreign_key_violation_before_publication(tmp_pat
         connection.execute("INSERT INTO child(parent_id) VALUES (42)")
     backup_file = tmp_path / "broken-relations.scbkp"
     destination = tmp_path / "restored-runtime"
-    backup.create_backup(runtime, backup_file, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
+        backup.create_backup(runtime, backup_file, PASSPHRASE)
+    assert not backup_file.exists()
+    backup._publish_archive(
+        backup_file, PASSPHRASE,
+        backup._archive_contents([(database_path.name, database_path.read_bytes())]),
+    )
 
     with pytest.raises(backup.RuntimeBackupError, match="SQLite.*integrity"):
         backup.restore_backup(backup_file, destination, PASSPHRASE)
