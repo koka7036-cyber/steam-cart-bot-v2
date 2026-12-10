@@ -1016,6 +1016,8 @@ from local_system_status import компоненты_локальной_инфр
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_заказы_панели,
+    прочитать_историю_заказа,
+    прочитать_сводку_заказов,
     прочитать_сводку_склада,
 )
 from heartbeat import записать_heartbeat
@@ -8388,6 +8390,10 @@ def run_bot():
                     лимит=лимит,
                     площадка=площадка,
                     состояние=состояние,
+                ),
+                поставщик_сводки_заказов=lambda: прочитать_сводку_заказов(TRADING_CORE_DB_FILE),
+                поставщик_истории_заказа=lambda площадка, заказ_id, лимит: прочитать_историю_заказа(
+                    TRADING_CORE_DB_FILE, площадка, заказ_id, лимит=лимит,
                 ),
                 поставщик_каталога=lambda: load_catalog(PRODUCTS_FILE),
                 поставщик_финансовых_записей=lambda: load_financial_records(FINANCIAL_RECORDS_FILE),
