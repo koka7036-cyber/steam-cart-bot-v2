@@ -2497,128 +2497,135 @@ class SQLiteТорговоеХранилище:
                         errors.append("ошибка физической целостности SQLite")
                 if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                     errors.append("нарушена ссылка внешнего ключа")
-                if connection.execute(
-                    """SELECT 1 FROM reservations r
-                       LEFT JOIN reservation_units ru ON ru.reservation_id = r.reservation_id
-                       GROUP BY r.reservation_id
-                       HAVING COUNT(ru.unit_id) != r.unit_count LIMIT 1"""
-                ).fetchone() is not None:
-                    errors.append("количество единиц не совпадает с резервом")
-                if connection.execute(
-                    """SELECT 1 FROM inventory_units u
-                       LEFT JOIN reservations r ON r.reservation_id = u.reservation_id
-                       LEFT JOIN reservation_units ru
-                           ON ru.reservation_id = u.reservation_id AND ru.unit_id = u.unit_id
-                       WHERE u.state IN ('reserved', 'manual_review', 'consumed') AND (
-                           r.reservation_id IS NULL
-                           OR r.order_platform != u.order_platform OR r.order_id != u.order_id
-                           OR ru.unit_id IS NULL
-                           OR (u.state = 'reserved' AND r.state != 'reserved')
-                           OR (u.state = 'manual_review' AND r.state != 'manual_review')
-                           OR (u.state = 'consumed' AND r.state != 'consumed')
-                       ) LIMIT 1"""
-                ).fetchone() is not None:
-                    errors.append("обособленная единица резерва или выдачи")
-                if connection.execute(
-                    """SELECT 1 FROM inventory_units
-                       WHERE state = 'available' AND (
-                           reservation_id IS NOT NULL OR order_platform IS NOT NULL OR order_id IS NOT NULL
-                       ) LIMIT 1"""
-                ).fetchone() is not None:
-                    errors.append("свободная единица связана с резервом")
-                if connection.execute(
-                    """SELECT 1 FROM delivery_attempts d
-                       JOIN orders o ON o.platform = d.order_platform AND o.order_id = d.order_id
-                       JOIN reservations r ON r.reservation_id = d.reservation_id
-                       WHERE
-                           (d.state = 'sending' AND (
-                               o.state != 'reserved' OR r.state != 'reserved'
-                           ))
-                           OR (d.state = 'delivered' AND (
-                               o.state != 'delivered' OR r.state != 'consumed'
-                           ))
-                           OR (d.state = 'unknown' AND (
-                               o.state != 'delivery_uncertain' OR r.state != 'manual_review'
-                           ))
-                           OR (d.state IN ('failed', 'manual_review') AND (
-                               o.state != 'manual_review' OR r.state != 'manual_review'
-                           )) LIMIT 1"""
-                ).fetchone() is not None:
-                    errors.append("состояние выдачи расходится с заказом или резервом")
-                if connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supplier_stock_receipts'"
-                ).fetchone() is None:
-                    errors.append("отсутствует таблица квитанций поступлений")
-                imports = connection.execute(
-                    """SELECT supplier_id, supplier_order_id, product_id, quantity, units_sha256
-                       FROM supplier_inventory_imports ORDER BY supplier_id, supplier_order_id"""
-                ).fetchall()
-                for receipt in imports:
-                    units = connection.execute(
-                        """SELECT link.unit_id, inventory.product_id
-                           FROM supplier_inventory_import_units link
-                           LEFT JOIN inventory_units inventory ON inventory.unit_id = link.unit_id
-                           WHERE link.supplier_id = ? AND link.supplier_order_id = ?
-                           ORDER BY link.unit_id""",
-                        (receipt["supplier_id"], receipt["supplier_order_id"]),
-                    ).fetchall()
-                    unit_ids = [row["unit_id"] for row in units]
-                    if (
-                        len(unit_ids) != receipt["quantity"]
-                        or any(row["product_id"] != receipt["product_id"] for row in units)
-                        or _хеш_единиц(unit_ids) != receipt["units_sha256"]
-                    ):
-                        errors.append("состав поставки расходится с общим складом")
-                        break
-                if connection.execute(
-                    """SELECT 1 FROM supplier_inventory_imports receipt
-                       WHERE (receipt.delivery_key_id IS NULL) != (receipt.delivery_hmac IS NULL)
-                          OR (receipt.delivery_key_id IS NOT NULL AND (
-                              length(receipt.delivery_hmac) != 32
-                              OR (SELECT COUNT(*) FROM supplier_inventory_import_units link
-                                  JOIN supplier_delivery_materials material
-                                    ON material.unit_id = link.unit_id
-                                  WHERE link.supplier_id = receipt.supplier_id
-                                    AND link.supplier_order_id = receipt.supplier_order_id
-                                    AND material.key_id = receipt.delivery_key_id) != receipt.quantity
-                              OR (SELECT COUNT(DISTINCT material.ordinal)
-                                  FROM supplier_inventory_import_units link
-                                  JOIN supplier_delivery_materials material
-                                    ON material.unit_id = link.unit_id
-                                  WHERE link.supplier_id = receipt.supplier_id
-                                    AND link.supplier_order_id = receipt.supplier_order_id) != receipt.quantity
-                              OR (SELECT MIN(material.ordinal)
-                                  FROM supplier_inventory_import_units link
-                                  JOIN supplier_delivery_materials material
-                                    ON material.unit_id = link.unit_id
-                                  WHERE link.supplier_id = receipt.supplier_id
-                                    AND link.supplier_order_id = receipt.supplier_order_id) != 0
-                              OR (SELECT MAX(material.ordinal)
-                                  FROM supplier_inventory_import_units link
-                                  JOIN supplier_delivery_materials material
-                                    ON material.unit_id = link.unit_id
-                                  WHERE link.supplier_id = receipt.supplier_id
-                                    AND link.supplier_order_id = receipt.supplier_order_id) != receipt.quantity - 1
-                          ))
-                          OR (receipt.delivery_key_id IS NULL AND EXISTS(
-                              SELECT 1 FROM supplier_inventory_import_units link
-                              JOIN supplier_delivery_materials material ON material.unit_id = link.unit_id
-                              WHERE link.supplier_id = receipt.supplier_id
-                                AND link.supplier_order_id = receipt.supplier_order_id
-                          )) LIMIT 1"""
-                ).fetchone() is not None:
-                    errors.append("защищённое содержимое поставки неполно или привязано неверно")
-                if connection.execute(
-                    """SELECT 1 FROM supplier_inventory_import_units link
-                       JOIN supplier_inventory_imports receipt
-                         ON receipt.supplier_id = link.supplier_id
-                        AND receipt.supplier_order_id = link.supplier_order_id
-                       LEFT JOIN supplier_delivery_materials material ON material.unit_id = link.unit_id
-                       WHERE receipt.delivery_key_id IS NOT NULL AND material.unit_id IS NULL
-                       LIMIT 1"""
-                ).fetchone() is not None:
-                    errors.append("у защищённой единицы отсутствует зашифрованное содержимое")
+                errors.extend(проверить_связи_торгового_ядра(connection))
         except sqlite3.DatabaseError:
             errors.append("база недоступна или повреждена")
             version = -1
         return ОтчётЦелостности(not errors, tuple(errors), version)
+
+
+def проверить_связи_торгового_ядра(connection: sqlite3.Connection) -> list[str]:
+    """Проверить связи данных текущей схемы в соединении с sqlite3.Row."""
+    errors: list[str] = []
+    if connection.execute(
+        """SELECT 1 FROM reservations r
+           LEFT JOIN reservation_units ru ON ru.reservation_id = r.reservation_id
+           GROUP BY r.reservation_id
+           HAVING COUNT(ru.unit_id) != r.unit_count LIMIT 1"""
+    ).fetchone() is not None:
+        errors.append("количество единиц не совпадает с резервом")
+    if connection.execute(
+        """SELECT 1 FROM inventory_units u
+           LEFT JOIN reservations r ON r.reservation_id = u.reservation_id
+           LEFT JOIN reservation_units ru
+               ON ru.reservation_id = u.reservation_id AND ru.unit_id = u.unit_id
+           WHERE u.state IN ('reserved', 'manual_review', 'consumed') AND (
+               r.reservation_id IS NULL
+               OR r.order_platform != u.order_platform OR r.order_id != u.order_id
+               OR ru.unit_id IS NULL
+               OR (u.state = 'reserved' AND r.state != 'reserved')
+               OR (u.state = 'manual_review' AND r.state != 'manual_review')
+               OR (u.state = 'consumed' AND r.state != 'consumed')
+           ) LIMIT 1"""
+    ).fetchone() is not None:
+        errors.append("обособленная единица резерва или выдачи")
+    if connection.execute(
+        """SELECT 1 FROM inventory_units
+           WHERE state = 'available' AND (
+               reservation_id IS NOT NULL OR order_platform IS NOT NULL OR order_id IS NOT NULL
+           ) LIMIT 1"""
+    ).fetchone() is not None:
+        errors.append("свободная единица связана с резервом")
+    if connection.execute(
+        """SELECT 1 FROM delivery_attempts d
+           JOIN orders o ON o.platform = d.order_platform AND o.order_id = d.order_id
+           JOIN reservations r ON r.reservation_id = d.reservation_id
+           WHERE
+               (d.state = 'sending' AND (
+                   o.state != 'reserved' OR r.state != 'reserved'
+               ))
+               OR (d.state = 'delivered' AND (
+                   o.state != 'delivered' OR r.state != 'consumed'
+               ))
+               OR (d.state = 'unknown' AND (
+                   o.state != 'delivery_uncertain' OR r.state != 'manual_review'
+               ))
+               OR (d.state IN ('failed', 'manual_review') AND (
+                   o.state != 'manual_review' OR r.state != 'manual_review'
+               )) LIMIT 1"""
+    ).fetchone() is not None:
+        errors.append("состояние выдачи расходится с заказом или резервом")
+    if connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supplier_stock_receipts'"
+    ).fetchone() is None:
+        errors.append("отсутствует таблица квитанций поступлений")
+    imports = connection.execute(
+        """SELECT supplier_id, supplier_order_id, product_id, quantity, units_sha256
+           FROM supplier_inventory_imports ORDER BY supplier_id, supplier_order_id"""
+    ).fetchall()
+    for receipt in imports:
+        units = connection.execute(
+            """SELECT link.unit_id, inventory.product_id
+               FROM supplier_inventory_import_units link
+               LEFT JOIN inventory_units inventory ON inventory.unit_id = link.unit_id
+               WHERE link.supplier_id = ? AND link.supplier_order_id = ?
+               ORDER BY link.unit_id""",
+            (receipt["supplier_id"], receipt["supplier_order_id"]),
+        ).fetchall()
+        unit_ids = [row["unit_id"] for row in units]
+        if (
+            len(unit_ids) != receipt["quantity"]
+            or any(row["product_id"] != receipt["product_id"] for row in units)
+            or _хеш_единиц(unit_ids) != receipt["units_sha256"]
+        ):
+            errors.append("состав поставки расходится с общим складом")
+            break
+    if connection.execute(
+        """SELECT 1 FROM supplier_inventory_imports receipt
+           WHERE (receipt.delivery_key_id IS NULL) != (receipt.delivery_hmac IS NULL)
+              OR (receipt.delivery_key_id IS NOT NULL AND (
+                  length(receipt.delivery_hmac) != 32
+                  OR (SELECT COUNT(*) FROM supplier_inventory_import_units link
+                      JOIN supplier_delivery_materials material
+                        ON material.unit_id = link.unit_id
+                      WHERE link.supplier_id = receipt.supplier_id
+                        AND link.supplier_order_id = receipt.supplier_order_id
+                        AND material.key_id = receipt.delivery_key_id) != receipt.quantity
+                  OR (SELECT COUNT(DISTINCT material.ordinal)
+                      FROM supplier_inventory_import_units link
+                      JOIN supplier_delivery_materials material
+                        ON material.unit_id = link.unit_id
+                      WHERE link.supplier_id = receipt.supplier_id
+                        AND link.supplier_order_id = receipt.supplier_order_id) != receipt.quantity
+                  OR (SELECT MIN(material.ordinal)
+                      FROM supplier_inventory_import_units link
+                      JOIN supplier_delivery_materials material
+                        ON material.unit_id = link.unit_id
+                      WHERE link.supplier_id = receipt.supplier_id
+                        AND link.supplier_order_id = receipt.supplier_order_id) != 0
+                  OR (SELECT MAX(material.ordinal)
+                      FROM supplier_inventory_import_units link
+                      JOIN supplier_delivery_materials material
+                        ON material.unit_id = link.unit_id
+                      WHERE link.supplier_id = receipt.supplier_id
+                        AND link.supplier_order_id = receipt.supplier_order_id) != receipt.quantity - 1
+              ))
+              OR (receipt.delivery_key_id IS NULL AND EXISTS(
+                  SELECT 1 FROM supplier_inventory_import_units link
+                  JOIN supplier_delivery_materials material ON material.unit_id = link.unit_id
+                  WHERE link.supplier_id = receipt.supplier_id
+                    AND link.supplier_order_id = receipt.supplier_order_id
+              )) LIMIT 1"""
+    ).fetchone() is not None:
+        errors.append("защищённое содержимое поставки неполно или привязано неверно")
+    if connection.execute(
+        """SELECT 1 FROM supplier_inventory_import_units link
+           JOIN supplier_inventory_imports receipt
+             ON receipt.supplier_id = link.supplier_id
+            AND receipt.supplier_order_id = link.supplier_order_id
+           LEFT JOIN supplier_delivery_materials material ON material.unit_id = link.unit_id
+           WHERE receipt.delivery_key_id IS NOT NULL AND material.unit_id IS NULL
+           LIMIT 1"""
+    ).fetchone() is not None:
+        errors.append("у защищённой единицы отсутствует зашифрованное содержимое")
+    return errors

@@ -574,6 +574,20 @@ def _validate_sqlite_bytes(data: bytes, *, required: bool = False) -> None:
             raise RuntimeBackupError("restored SQLite database failed integrity checks")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise RuntimeBackupError("restored SQLite database failed integrity checks")
+        core_tables = connection.execute(
+            "SELECT count(*) FROM sqlite_schema WHERE type = 'table' "
+            "AND name IN ('reservations', 'reservation_units', 'inventory_units')",
+        ).fetchone()[0]
+        if core_tables == 3:
+            from services.sqlite_trading_store import (
+                ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ,
+                проверить_связи_торгового_ядра,
+            )
+
+            if connection.execute("PRAGMA user_version").fetchone()[0] == ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                connection.row_factory = sqlite3.Row
+                if проверить_связи_торгового_ядра(connection):
+                    raise RuntimeBackupError("trading core integrity checks failed")
     except RuntimeBackupError:
         raise
     except (sqlite3.Error, ValueError) as exc:
@@ -651,6 +665,7 @@ def _prompt_passphrase(confirm: bool) -> str:
 
 
 _CLI_BACKUP_ERRORS = {
+    "trading core integrity checks failed": "В базе торгового ядра нарушена согласованность данных.",
     "остановите бота и watchdog, затем укажите --offline-confirmed":
         "Остановите процессы, которые пишут в каталог данных, затем укажите --offline-confirmed.",
     "для онлайн-снимка SQLite укажите --online-confirmed":
