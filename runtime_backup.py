@@ -686,6 +686,7 @@ def _prompt_passphrase(confirm: bool) -> str:
 
 
 _CLI_BACKUP_ERRORS = {
+    "Telegram polling guard is busy": "Нельзя создать копию: бот удерживает блокировку запуска.",
     "backup write verification failed": "Записанная копия повреждена. Архив не опубликован.",
     "backup is missing required files": "В архиве отсутствуют обязательные файлы.",
     "trading core integrity checks failed": "В базе торгового ядра нарушена согласованность данных.",
@@ -740,10 +741,15 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.command == "create":
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
-            result = create_backup(
-                args.data_dir, args.output, _prompt_passphrase(confirm=True),
-                required_files=args.require_file,
-            )
+            from runtime.process_guards import acquire_polling_guard
+
+            with acquire_polling_guard(Path(__file__).resolve().parent) as acquired:
+                if not acquired:
+                    raise RuntimeBackupError("Telegram polling guard is busy")
+                result = create_backup(
+                    args.data_dir, args.output, _prompt_passphrase(confirm=True),
+                    required_files=args.require_file,
+                )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":
             if not args.online_confirmed:
