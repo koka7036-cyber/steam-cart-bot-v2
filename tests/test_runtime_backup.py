@@ -1209,8 +1209,11 @@ def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_pat
     assert "--offline-confirmed" in capsys.readouterr().out
 
 
-def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path):
+@pytest.mark.parametrize("use_windows_credential", [False, True])
+def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path, use_windows_credential):
     from plugin_manager import МенеджерМодулей
+    from services import supplier_delivery_vault
+    from types import SimpleNamespace
 
     source = tmp_path / "source"
     source.mkdir()
@@ -1222,9 +1225,24 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         authorize=lambda *_args: False, verify_source=lambda *_args: False,
     )
     archive = tmp_path / "store.scbkp"
-    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: PASSPHRASE)
+    options = []
+    if use_windows_credential:
+        def get_credential(service, username):
+            assert service == "SteamCartManager/RuntimeBackup"
+            assert username == "backup"
+            return SimpleNamespace(username=username, password=PASSPHRASE)
+
+        monkeypatch.setattr(
+            supplier_delivery_vault, "_создать_windows_credential_backend",
+            lambda: SimpleNamespace(get_credential=get_credential),
+        )
+        options.append("--windows-credential")
+    monkeypatch.setattr(
+        backup, "_prompt_passphrase",
+        lambda confirm: pytest.fail("Запрошен ручной ввод") if confirm and use_windows_credential else PASSPHRASE,
+    )
     assert backup.main([
-        "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed",
+        "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed", *options,
     ]) == 0
     assert backup.main(["verify", "--backup", str(archive), "--require-store-data"]) == 0
     restored = tmp_path / "restored"
@@ -1235,6 +1253,27 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
     assert {path.name for path in restored.iterdir()} == {
         path.name for path in source.iterdir() if path.name != backup.STORE_DATA_LOCK_NAME
     }
+
+
+def test_create_store_windows_credential_failure_does_not_publish(monkeypatch, tmp_path, capsys):
+    from services import supplier_delivery_vault
+
+    def unavailable():
+        raise RuntimeError("synthetic-secret-details")
+
+    monkeypatch.setattr(supplier_delivery_vault, "_создать_windows_credential_backend", unavailable)
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("Запущен ручной ввод"))
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    assert backup.main([
+        "create-store", "--data-dir", str(source), "--output", str(archive),
+        "--offline-confirmed", "--windows-credential",
+    ]) == 1
+    status = capsys.readouterr().out
+    assert "Windows Credential Manager" in status
+    assert "synthetic-secret-details" not in status
+    assert not archive.exists()
 
 
 def test_cli_sqlite_backup_requires_explicit_confirmation_before_prompting(monkeypatch, tmp_path):

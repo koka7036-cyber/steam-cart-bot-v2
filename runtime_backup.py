@@ -795,7 +795,24 @@ def _prompt_passphrase(confirm: bool) -> str:
     return first
 
 
+def _read_windows_backup_passphrase() -> str:
+    from services.supplier_delivery_vault import _создать_windows_credential_backend
+
+    try:
+        backend = _создать_windows_credential_backend()
+        credential = backend.get_credential("SteamCartManager/RuntimeBackup", "backup")
+        if credential is None or credential.username != "backup":
+            raise ValueError
+        passphrase = credential.password
+        _passphrase_bytes(passphrase)
+    except Exception:
+        raise RuntimeBackupError("Windows backup credential is unavailable") from None
+    return passphrase
+
+
 _CLI_BACKUP_ERRORS = {
+    "Windows backup credential is unavailable":
+        "Парольная фраза резервной копии недоступна в Windows Credential Manager.",
     "store data lock is busy": "Каталог магазина занят другим процессом.",
     "secure passphrase input is unavailable": "Скрытый ввод парольной фразы недоступен. Откройте интерактивный терминал.",
     "store JSON is invalid": "Один из JSON-файлов магазина повреждён или имеет неверный формат.",
@@ -832,6 +849,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create", help="создать копию остановленного runtime")
     create_store = commands.add_parser("create-store", help="создать снимок хранилищ остановленного магазина")
+    create_store.add_argument(
+        "--windows-credential", action="store_true",
+        help="прочитать парольную фразу из записи SteamCartManager/RuntimeBackup",
+    )
     for command in (create, create_store):
         command.add_argument("--data-dir", required=True, type=Path)
         command.add_argument("--output", required=True, type=Path)
@@ -878,8 +899,12 @@ def main(argv: Iterable[str] | None = None) -> int:
                     if store_lock is None:
                         raise RuntimeBackupError("store data lock is busy")
                     with store_lock:
+                        passphrase = (
+                            _read_windows_backup_passphrase() if args.windows_credential
+                            else _prompt_passphrase(confirm=True)
+                        )
                         result = create_coordinated_store_backup(
-                            args.data_dir, args.output, _prompt_passphrase(confirm=True), nullcontext,
+                            args.data_dir, args.output, passphrase, nullcontext,
                         )
                 else:
                     result = create_backup(
