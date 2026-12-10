@@ -120,12 +120,17 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
         if not sale_currency or not sale_price.is_finite() or sale_price < 0:
             raise ValueError("sale currency is required")
         required = parse_count(raw[0].get("required_quantity", 1), "required_quantity")
+        expenses = РасходыТовара(0, комиссия_продажи=raw[0].get("sale_fee_rate", 0))
         parsed = []
         for item in raw:
             row_sale_price = Decimal(str(item["sale_price"]))
             row_sale_currency = str(item.get("sale_currency", "")).strip().upper()
             row_required = parse_count(item.get("required_quantity", 1), "required_quantity")
-            if row_sale_price != sale_price or row_sale_currency != sale_currency or row_required != required:
+            row_fee = РасходыТовара(0, комиссия_продажи=item.get("sale_fee_rate", 0)).комиссия_продажи
+            if (
+                row_sale_price != sale_price or row_sale_currency != sale_currency
+                or row_required != required or row_fee != expenses.комиссия_продажи
+            ):
                 raise ValueError("comparison settings must be consistent across candidate rows")
             parsed.append(КандидатПоставщика(
                 str(item["supplier"]),
@@ -139,18 +144,20 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
                 parse_wholesale_tiers(item.get("wholesale_tiers", [])),
                 parse_availability_confirmation(item.get("availability_confirmed")),
                 курс_к_валюте_продажи=item.get("exchange_rate_to_sale"),
+                ставка_комиссии_поставщика=item.get("supplier_fee_rate", 0),
             ))
         confirmed = [item for item in parsed if item.доступность_подтверждена]
         unknown_stock = [item for item in parsed if not item.доступность_подтверждена]
         evaluations = сравнить_поставщиков(
-            confirmed, РасходыТовара(0), sale_price, required, sale_currency,
+            confirmed, expenses, sale_price, required, sale_currency,
         )
         recommendations = рекомендовать_поставщиков(
-            parsed, РасходыТовара(0), sale_price, required, sale_currency,
+            parsed, expenses, sale_price, required, sale_currency,
         )
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise ValueError("supplier comparison settings are invalid") from exc
     lines = ["📦 <b>Сравнение поставщиков</b>", f"Товаров нужно: <b>{required}</b>; цена продажи: <b>{sale_price} {html.escape(redact_text(sale_currency))}</b>"]
+    lines.append(f"В расчёте комиссия продажи: {expenses.комиссия_продажи:.2%}.")
     if not evaluations:
         lines.append("Нет доступных кандидатов с подтверждённым остатком на нужное количество.")
     for evaluation in evaluations:
@@ -164,6 +171,8 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
             )
         if evaluation.порог_опта is not None:
             price_text += f" (опт от {evaluation.порог_опта} шт.)"
+        if candidate.ставка_комиссии_поставщика:
+            price_text += f", комиссия поставщика {candidate.ставка_комиссии_поставщика:.2%}"
         lines.append(
             f"• <b>{html.escape(redact_text(candidate.имя))}</b>: {price_text}, "
             f"себестоимость {evaluation.себестоимость}, прибыль {evaluation.прибыль}, "

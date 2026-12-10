@@ -22,6 +22,7 @@ class КандидатПоставщика:
     оптовые_цены: tuple[СтупеньОптовойЦены, ...] = ()
     доступность_подтверждена: bool | None = None
     курс_к_валюте_продажи: Decimal | None = None
+    ставка_комиссии_поставщика: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if not isinstance(self.имя, str) or not self.имя.strip():
@@ -35,6 +36,7 @@ class КандидатПоставщика:
             success = Decimal(str(self.успешность))
             returns = Decimal(str(self.возвраты))
             risk = Decimal(str(self.риск))
+            supplier_fee = Decimal(str(self.ставка_комиссии_поставщика))
             exchange_rate = (
                 None if self.курс_к_валюте_продажи is None
                 else Decimal(str(self.курс_к_валюте_продажи))
@@ -43,6 +45,9 @@ class КандидатПоставщика:
             raise ValueError("Числовые поля поставщика должны быть корректными") from None
         if not is_within_monetary_range(цена) or цена < 0:
             raise ValueError("Цена не может быть отрицательной или вне денежного диапазона")
+        if not is_within_monetary_range(supplier_fee) or not 0 <= supplier_fee < 1:
+            raise ValueError("Ставка комиссии поставщика должна быть от 0 до 1, не включая 1")
+        object.__setattr__(self, "ставка_комиссии_поставщика", supplier_fee)
         if self.доступно is not None and (
             not isinstance(self.доступно, int) or isinstance(self.доступно, bool) or self.доступно < 0
         ):
@@ -123,7 +128,7 @@ def сравнить_поставщиков(
     if другие_расходы.закупка != 0:
         raise ValueError("другие_расходы должны содержать закупку=0; цена поставщика берётся из кандидата")
     оценки = []
-    calculation_precision = 2 * MAX_SIGNIFICANT_DIGITS + len(str(требуемое_количество)) + 4
+    calculation_precision = 3 * MAX_SIGNIFICANT_DIGITS + len(str(требуемое_количество)) + 4
     for candidate in кандидаты:
         exchange_rate = candidate.курс_к_валюте_продажи
         if candidate.валюта == expected_currency:
@@ -139,8 +144,9 @@ def сравнить_поставщиков(
         with localcontext() as context:
             context.prec = max(context.prec, calculation_precision)
             unit_price = supplier_unit_price * exchange_rate
-            стоимость = другие_расходы.себестоимость + unit_price * требуемое_количество
-            прибыль = другие_расходы.прибыль(цена_продажи) * требуемое_количество - unit_price * требуемое_количество
+            unit_cost = unit_price + unit_price * candidate.ставка_комиссии_поставщика
+            стоимость = (другие_расходы.себестоимость + unit_cost) * требуемое_количество
+            прибыль = (другие_расходы.прибыль(цена_продажи) - unit_cost) * требуемое_количество
         if not is_within_monetary_range(стоимость) or not is_within_monetary_range(прибыль):
             raise ValueError("Результат сравнения вне поддерживаемого денежного диапазона")
         оценки.append(ОценкаПоставщика(

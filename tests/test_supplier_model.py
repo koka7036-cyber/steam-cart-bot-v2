@@ -114,6 +114,8 @@ def test_supplier_comparison_is_independent_of_callers_decimal_precision():
         дополнительные_расходы="0.25",
     )
     expected = сравнить_поставщиков(candidates, expenses, Decimal("20"), 2, "RUB")
+    assert expected[0].себестоимость == Decimal("15.00")
+    assert expected[0].прибыль == Decimal("20.00")
     with localcontext() as context:
         context.prec = 6
         actual = сравнить_поставщиков(candidates, expenses, Decimal("20"), 2, "RUB")
