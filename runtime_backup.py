@@ -160,9 +160,10 @@ def _read_stable_file(path: Path) -> bytes:
     return data
 
 
-def _build_archive(root: Path) -> tuple[bytes, int, int]:
+def _build_archive(root: Path, required_files: Iterable[str] = ()) -> tuple[bytes, int, int]:
     root = root.resolve(strict=True)
     before = _source_files(root)
+    _check_required_files(before, required_files)
 
     def checked_files() -> Iterable[tuple[str, bytes]]:
         for name in sorted(before, key=str.casefold):
@@ -225,7 +226,10 @@ def _output_not_inside(source_dir: Path, output: Path) -> None:
     raise RuntimeBackupError("backup file must be outside the runtime data directory")
 
 
-def create_backup(data_dir: str | Path, output_file: str | Path, passphrase: str) -> dict[str, int]:
+def create_backup(
+    data_dir: str | Path, output_file: str | Path, passphrase: str, *,
+    required_files: Iterable[str] = (),
+) -> dict[str, int]:
     """Create an authenticated encrypted backup without overwriting a file."""
     _passphrase_bytes(passphrase)
     source_input = Path(data_dir).expanduser()
@@ -240,7 +244,8 @@ def create_backup(data_dir: str | Path, output_file: str | Path, passphrase: str
     if output.exists():
         raise RuntimeBackupError("backup destination already exists")
 
-    return _publish_archive(output, passphrase, _build_archive(source))
+    snapshot = _build_archive(source, required_files)
+    return _publish_archive(output, passphrase, snapshot)
 
 
 def _publish_archive(
@@ -516,13 +521,13 @@ def verify_backup(
     """Authenticate and validate a backup without writing restored data."""
     payload = _decrypt_backup(backup_file, passphrase)
     files, _manifest = _archive_members(payload)
-    _check_required_files(files, required_files)
+    _check_required_files((relative for relative, _ in files), required_files)
     return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
 
 
-def _check_required_files(files: list[tuple[str, bytes]], required_files: Iterable[str]) -> None:
+def _check_required_files(paths: Iterable[str], required_files: Iterable[str]) -> None:
     required = {_validated_relative_path(path) for path in required_files}
-    if required and not required.issubset(relative for relative, _ in files):
+    if required and not required.issubset(paths):
         raise RuntimeBackupError("backup is missing required files")
 
 
@@ -632,7 +637,7 @@ def restore_backup(
 
     payload = _decrypt_backup(backup, passphrase)
     files, _manifest = _archive_members(payload)
-    _check_required_files(files, required_files)
+    _check_required_files((relative for relative, _ in files), required_files)
     parent = destination.parent
     parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".scbkp-restore-", dir=parent))
@@ -719,7 +724,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
     restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
-    for command in (verify, restore):
+    for command in (create, verify, restore):
         command.add_argument(
             "--require-file", action="append", default=[],
             help="проверить наличие файла по относительному пути в архиве (можно повторять)",
@@ -730,7 +735,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.command == "create":
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
-            result = create_backup(args.data_dir, args.output, _prompt_passphrase(confirm=True))
+            result = create_backup(
+                args.data_dir, args.output, _prompt_passphrase(confirm=True),
+                required_files=args.require_file,
+            )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":
             if not args.online_confirmed:
