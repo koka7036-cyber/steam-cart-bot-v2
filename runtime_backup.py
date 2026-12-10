@@ -408,6 +408,7 @@ def create_coordinated_store_backup(
     pause_writers: Callable[[], ContextManager[None]],
 ) -> dict[str, int]:
     """Capture store files while the caller has paused all their writers."""
+    from integrations.funpay_cardinal.steam_cart_bridge import ORDER_ID_RE, read_order_event
     from playerok_orders import event_spool_path_for_ledger
 
     _passphrase_bytes(passphrase)
@@ -442,6 +443,30 @@ def create_coordinated_store_backup(
             if total > _MAX_BACKUP_BYTES:
                 raise RuntimeBackupError("runtime data exceeds the backup size limit")
             files.append((name, data))
+        inbox = source / "funpay_cardinal_inbox"
+        if inbox.exists() or inbox.is_symlink():
+            if inbox.is_symlink() or not inbox.is_dir():
+                raise RuntimeBackupError("FunPay inbox is invalid")
+            seen_names: set[str] = set()
+            for path in sorted(inbox.iterdir(), key=lambda item: item.name.casefold()):
+                name = path.name
+                if not name.endswith(".json") or ORDER_ID_RE.fullmatch(name[:-5]) is None:
+                    raise RuntimeBackupError("FunPay inbox contains an unexpected file")
+                relative = _validated_relative_path(f"funpay_cardinal_inbox/{name}")
+                if relative.casefold() in seen_names:
+                    raise RuntimeBackupError("FunPay inbox contains duplicate names")
+                seen_names.add(relative.casefold())
+                data = _read_stable_file(path)
+                try:
+                    event = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+                    if event != read_order_event(inbox, name[:-5]):
+                        raise ValueError("FunPay event changed during backup")
+                except (UnicodeError, ValueError, OSError) as exc:
+                    raise RuntimeBackupError("FunPay inbox event is invalid") from exc
+                total += len(data)
+                if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
+                    raise RuntimeBackupError("runtime data exceeds the backup limit")
+                files.append((relative, data))
     for name, data in files:
         _validate_backup_member(name, data)
     return _publish_archive(output, passphrase, _archive_contents(files))

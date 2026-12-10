@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from io import BytesIO
 import json
 import hashlib
@@ -641,6 +641,55 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             assert copied.execute("SELECT unit_id FROM inventory_units").fetchall() == [
                 ("committed-before-pause",),
             ]
+
+
+def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path):
+    from integrations.funpay_cardinal.steam_cart_bridge import (
+        build_order_event, read_order_event, write_order_event,
+    )
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    event = build_order_event("ABC123", 12, None, 0, created_at=1)
+    write_order_event(source / "funpay_cardinal_inbox", event)
+    archive = tmp_path / "store.scbkp"
+
+    backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    restored = tmp_path / "restored"
+    backup.restore_backup(archive, restored, PASSPHRASE, required_files=backup._STORE_DATA_FILES)
+
+    assert read_order_event(restored / "funpay_cardinal_inbox", "ABC123") == event
+
+
+@pytest.mark.parametrize("filename", ["ABC123.json.tmp", "ABC123.json"])
+def test_coordinated_store_backup_rejects_incomplete_funpay_inbox(tmp_path, filename):
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    inbox = source / "funpay_cardinal_inbox"
+    inbox.mkdir()
+    (inbox / filename).write_text("{}", encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="FunPay inbox"):
+        backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    assert not archive.exists()
 
 
 def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
