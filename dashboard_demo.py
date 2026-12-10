@@ -121,7 +121,7 @@ def создать_демо_сервер(*, порт: int = 0):
             ]}
         raise ValueError("В демо доступен только синтетический диалог")
 
-    def получить_заказы_демо(limit: int, platform: str | None, state: str | None):
+    def получить_заказы_демо(limit: int, platform: str | None, state: str | None, order_id: str | None = None):
         def platform_id(value: str) -> str:
             return value.strip().removesuffix(" (демо)").casefold()
 
@@ -129,6 +129,7 @@ def создать_демо_сервер(*, порт: int = 0):
             order for order in orders
             if (platform is None or platform_id(order.площадка) == platform_id(platform))
             and (state is None or order.состояние == state)
+            and (order_id is None or order.заказ_id == order_id)
         )
         return filtered[:limit]
 

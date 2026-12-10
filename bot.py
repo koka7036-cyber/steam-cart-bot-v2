@@ -8368,13 +8368,14 @@ def run_bot():
                 поставщик_сравнения=lambda: build_supplier_comparison(
                     load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)
                 ),
-                поставщик_заказов=lambda лимит, площадка, состояние: прочитать_заказы_панели(
+                поставщик_заказов=lambda лимит, площадка, состояние, заказ_id=None: прочитать_заказы_панели(
                     TRADING_CORE_DB_FILE,
                     FP_ORDERS_FILE,
                     PLAYEROK_ORDERS_FILE,
                     лимит=лимит,
                     площадка=площадка,
                     состояние=состояние,
+                    заказ_id=заказ_id,
                 ),
                 поставщик_сводки_заказов=lambda: прочитать_сводку_заказов(TRADING_CORE_DB_FILE),
                 поставщик_истории_заказа=lambda площадка, заказ_id, лимит: прочитать_историю_заказа(

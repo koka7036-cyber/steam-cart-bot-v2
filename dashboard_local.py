@@ -182,12 +182,13 @@ def создать_локальный_сервер(
             каталог_данных=root,
         )
 
-    def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
+    def load_dashboard_orders(limit: int, platform: str | None, state: str | None, order_id: str | None = None):
         return прочитать_заказы_панели(
             trading_db, funpay_orders_path, playerok_orders_path,
             лимит=limit,
             площадка=platform,
             состояние=state,
+            заказ_id=order_id,
         )
 
     def snapshot():

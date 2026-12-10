@@ -447,6 +447,13 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
             expect(rows.first.locator("time")).to_have_attribute("datetime", "2024-01-02T00:00:00.000Z")
             expect(rows.first.locator("time")).to_contain_text("02.01.2024")
             expect(rows.first.locator("time")).to_contain_text("UTC")
+            page.locator("#поиск-заказов").fill("DEMO-FP-1001")
+            with page.expect_response(
+                lambda response: "/api/orders?" in response.url and "order_id=DEMO-FP-1001" in response.url
+            ) as exact_order:
+                page.get_by_role("button", name="Найти по точному ID").click()
+            assert exact_order.value.ok
+            expect(rows.first).to_contain_text("DEMO-FP-1001")
             browser.close()
     finally:
         server.shutdown()

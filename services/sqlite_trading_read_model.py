@@ -173,12 +173,13 @@ def прочитать_снимки_заказов(
     лимит: int = 50,
     площадка: str | None = None,
     состояние: str | None = None,
+    заказ_id: str | None = None,
     сверить_с_журналом: set[tuple[str, str]] | None = None,
 ) -> tuple[ЗаписьСнимкаЗаказа, ...] | None:
     """Читает ограниченный список снимков из существующей БД без записи/миграции."""
     if isinstance(лимит, bool) or not isinstance(лимит, int) or not 1 <= лимит <= _МАКС_ЗАКАЗОВ_ПАНЕЛИ:
         raise ValueError("Лимит списка заказов должен быть от 1 до 100")
-    for value, label in ((площадка, "Площадка"), (состояние, "Состояние")):
+    for value, label in ((площадка, "Площадка"), (состояние, "Состояние"), (заказ_id, "Номер заказа")):
         if value is not None and (
             not isinstance(value, str)
             or not value.strip()
@@ -231,6 +232,9 @@ def прочитать_снимки_заказов(
                 )
                 filters.append("platform_identity(platform) = ?")
                 values.append(площадка.strip().casefold())
+            if заказ_id is not None:
+                filters.append("order_id = ?")
+                values.append(заказ_id)
             select = """SELECT platform, order_id, product_id, quantity, state, revision,
                 (SELECT CAST(strftime('%s', audit.created_at) AS INTEGER)
                  FROM audit_log AS audit
@@ -288,11 +292,15 @@ def прочитать_заказы_панели(
     лимит: int,
     площадка: str | None,
     состояние: str | None,
+    заказ_id: str | None = None,
 ) -> tuple[ЗаписьСнимкаЗаказа, ...]:
     """Общий источник заказов обеих панелей для чтения и сверки."""
     ledger_rows = прочитать_журналы_заказов(путь_funpay, путь_playerok)
+    if заказ_id is not None:
+        ledger_rows = tuple(row for row in ledger_rows if row.заказ_id == заказ_id)
     core_rows = прочитать_снимки_заказов(
         база, лимит=_МАКС_ЗАКАЗОВ_ПАНЕЛИ, площадка=площадка, состояние=состояние,
+        заказ_id=заказ_id,
         сверить_с_журналом={(row.площадка, row.заказ_id) for row in ledger_rows},
     )
     return объединить_заказы_панели(

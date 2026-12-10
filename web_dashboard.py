@@ -415,7 +415,7 @@ _HTML = """<!doctype html>
     .панель-фильтров-заказов label { margin-bottom:7px; }
     .панель-фильтров-заказов input,
     .панель-фильтров-заказов select { width:100%; min-width:0; max-width:none; margin:0; }
-    .поиск-заказов-строка { display:flex; min-width:0; gap:8px; }
+    .поиск-заказов-строка { display:flex; flex-wrap:wrap; min-width:0; gap:8px; }
     .поиск-заказов-строка input { flex:1 1 auto; }
     .поиск-заказов-строка button { flex:0 0 auto; margin:0; white-space:nowrap; }
     @media (min-width:761px) and (max-width:1180px) {
@@ -1395,6 +1395,7 @@ _HTML = """<!doctype html>
           <div class="поиск-заказов-строка">
             <input id="поиск-заказов" type="search" maxlength="256" placeholder="Введите часть ID или площадки">
             <button id="показать-заказы" type="button">Загрузить заказы</button>
+            <button id="найти-заказ-по-номеру" type="button">Найти по точному ID</button>
           </div>
         </div>
       </div>
@@ -2914,7 +2915,7 @@ function renderOrdersPage() {
     : query ? `Совпадений по запросу нет.${limitNote}` : 'Заказы по заданным фильтрам не найдены.';
 }
 
-ordersButton.addEventListener('click', async () => {
+async function loadOrders(exactOrderId = '') {
   const generation = ++ordersRequestGeneration;
   const token = tokenInput.value.trim();
   const params = new URLSearchParams({ limit: '100' });
@@ -2922,6 +2923,7 @@ ordersButton.addEventListener('click', async () => {
   const state = document.querySelector('#фильтр-состояния-заказов').value;
   if (platform) params.set('platform', platform);
   if (state) params.set('state', state);
+  if (exactOrderId) params.set('order_id', exactOrderId);
   ordersStatus.textContent = 'Загружаю заказы из локальных источников…';
   try {
     const response = await fetch(`/api/orders?${params}`, {
@@ -2956,6 +2958,16 @@ ordersButton.addEventListener('click', async () => {
     orderNext.disabled = true;
     orderPageLabel.textContent = 'Страница 1 из 1';
     ordersStatus.textContent = 'Не удалось получить список заказов.';
+  }
+}
+ordersButton.addEventListener('click', () => loadOrders());
+document.querySelector('#найти-заказ-по-номеру').addEventListener('click', () => {
+  const exactOrderId = orderSearch.value.trim();
+  if (exactOrderId) {
+    loadOrders(exactOrderId);
+  } else {
+    ordersStatus.textContent = 'Введите точный ID заказа.';
+    orderSearch.focus();
   }
 });
 
@@ -4792,7 +4804,7 @@ def создать_сервер(
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
-    поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
@@ -5279,7 +5291,7 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    if set(params) - {"limit", "platform", "state"} or any(
+                    if set(params) - {"limit", "platform", "state", "order_id"} or any(
                         len(values) != 1 for values in params.values()
                     ):
                         raise ValueError("Неоднозначные параметры списка заказов")
@@ -5303,6 +5315,13 @@ def создать_сервер(
                     state = params.get("state", [None])[0]
                     if state is not None and state not in {item.value for item in СостояниеЗаказа}:
                         raise ValueError("Фильтр состояния задан некорректно")
+                    order_id = params.get("order_id", [None])[0]
+                    if order_id is not None and (
+                        not order_id.strip()
+                        or len(order_id) > 256
+                        or any(ord(char) < 32 or ord(char) == 127 for char in order_id)
+                    ):
+                        raise ValueError("Фильтр номера заказа задан некорректно")
                 except (TypeError, ValueError):
                     self._ответ(
                         400,
@@ -5311,11 +5330,18 @@ def создать_сервер(
                     )
                     return
                 try:
-                    orders = поставщик_заказов(limit, platform, state)
+                    orders = (
+                        поставщик_заказов(limit, platform, state, order_id)
+                        if order_id is not None else поставщик_заказов(limit, platform, state)
+                    )
                     if (
                         not isinstance(orders, (tuple, list))
                         or len(orders) > limit
-                        or any(not isinstance(item, ЗаписьСнимкаЗаказа) for item in orders)
+                        or any(
+                            not isinstance(item, ЗаписьСнимкаЗаказа)
+                            or (order_id is not None and item.заказ_id != order_id)
+                            for item in orders
+                        )
                     ):
                         raise ValueError("Источник вернул неподтверждённый список заказов")
                     payload = {
@@ -6398,7 +6424,7 @@ def запустить_если_включена(
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
-    поставщик_заказов: Callable[[int, str | None, str | None], tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
+    поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
