@@ -392,7 +392,9 @@ def create_coordinated_store_backup(
     passphrase: str,
     pause_writers: Callable[[], ContextManager[None]],
 ) -> dict[str, int]:
-    """Capture the five store files while the caller has paused all their writers."""
+    """Capture store files while the caller has paused all their writers."""
+    from playerok_orders import event_spool_path_for_ledger
+
     _passphrase_bytes(passphrase)
     source_input = Path(data_dir).expanduser()
     output_input = Path(output_file).expanduser()
@@ -408,7 +410,14 @@ def create_coordinated_store_backup(
     total = 0
     with pause_writers():
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
-        for name in _STORE_DATA_FILES:
+        spool = event_spool_path_for_ledger(source / "playerok_orders.json")
+        try:
+            spool.lstat()
+        except FileNotFoundError:
+            names = _STORE_DATA_FILES
+        else:
+            names = (*_STORE_DATA_FILES, spool.name)
+        for name in names:
             path = source / name
             if name in _STORE_DATABASE_TABLES:
                 data, _version = _copy_sqlite_bytes(path, deadline)

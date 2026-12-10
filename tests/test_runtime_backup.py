@@ -564,6 +564,7 @@ def test_store_database_names_require_expected_tables(tmp_path, filename):
 @pytest.mark.parametrize("fail", [False, True])
 def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, monkeypatch, fail):
     from plugin_manager import МенеджерМодулей
+    from playerok_orders import event_spool_path_for_ledger, list_pending_events, queue_pending_event
     from runtime.store_operation_gate import StoreOperationGate
 
     source = tmp_path / "source"
@@ -578,6 +579,10 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             authorize=lambda *_args: False, verify_source=lambda *_args: False,
         )
     phases = []
+    pending_event = {
+        "event_type": "DEAL_STATUS_CHANGED", "deal_id": "pending-deal", "status": "PAID",
+        "has_trade_url": False, "seen_at": 1,
+    }
     gate = StoreOperationGate()
     publish = backup._publish_archive
 
@@ -586,6 +591,7 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
         with gate.operation():
             core.добавить_единицы("test-product", ("committed-before-pause",))
             (source / "funpay_orders.json").write_text('{"captured":true}', encoding="utf-8")
+            queue_pending_event(pending_event, event_spool_path_for_ledger(source / "playerok_orders.json"))
         try:
             with gate.pause(timeout=1):
                 phases.append("paused")
@@ -616,7 +622,9 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             assert database.with_name(database.name + "-wal").stat().st_size > 32
             assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
         restored = tmp_path / "restored"
-        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 5
+        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 6
+        pending = list_pending_events(event_spool_path_for_ledger(restored / "playerok_orders.json"))
+        assert [event["deal_id"] for _, event in pending] == ["pending-deal"]
         assert phases == ["paused", "resumed", "published"]
         assert (restored / "funpay_orders.json").read_text(encoding="utf-8") == '{"captured":true}'
         with closing(sqlite3.connect(restored / database.name)) as copied:
