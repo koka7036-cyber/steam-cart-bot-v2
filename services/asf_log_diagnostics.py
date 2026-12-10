@@ -24,6 +24,9 @@ _KNOWN_EXCEPTIONS = (
     "BadImageFormatException",
 )
 _TYPE_LOAD_EXCEPTIONS = ("ReflectionTypeLoadException", "TypeLoadException")
+_MISSING_COMMAND_INTERFACE = re.compile(
+    r"\bCould not load type ['\"]ArchiSteamFarm\.Plugins\.Interfaces\.IBotCommand2['\"]"
+)
 _KNOWN_PLUGINS = (
     "ASFEnhance",
     "ASFFreeGames",
@@ -259,6 +262,15 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
     )
     type_load_errors = tuple(name for name in exceptions if name in _TYPE_LOAD_EXCEPTIONS)
     if "initplugins" in lowered and "registerbots" not in lowered and type_load_errors:
+        summary = (
+            "В последнем журнале есть ошибка загрузки типов во время инициализации "
+            "плагинов. Упоминание плагина не подтверждает, что именно он вызвал сбой."
+        )
+        if _MISSING_COMMAND_INTERFACE.search(text):
+            summary += (
+                " В журнале указан недоступный интерфейс IBotCommand2. "
+                "Проверьте совместимость сборок плагинов с версией ASF."
+            )
         return _ответ(
             "ошибка_загрузки_типов",
             изменен=changed,
@@ -266,10 +278,7 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
             этап="Инициализация плагинов",
             ошибки=exceptions,
             плагины=plugins,
-            сводка=(
-                "В последнем журнале есть ошибка загрузки типов во время инициализации "
-                "плагинов. Упоминание плагина не подтверждает, что именно он вызвал сбой."
-            ),
+            сводка=summary,
         )
     if "registerbots" in lowered:
         return _ответ(
