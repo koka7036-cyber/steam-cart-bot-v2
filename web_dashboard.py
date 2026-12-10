@@ -1222,6 +1222,7 @@ _HTML = """<!doctype html>
       <div class="сводка-funpay-действия">
         <p>Подробные записи находятся в общем журнале заказов; источник остаётся локальным.</p>
         <button id="показать-заказы-funpay" type="button">Показать заказы FunPay</button>
+        <button id="показать-проверку-funpay" type="button">Заказы на ручной проверке</button>
       </div>
     </div>
     </section>
@@ -2923,11 +2924,15 @@ ordersButton.addEventListener('click', async () => {
   }
 });
 
-document.querySelector('#показать-заказы-funpay').addEventListener('click', () => {
+function openFunPayOrders(state) {
   document.querySelector('#фильтр-площадки-заказов').value = 'FunPay';
+  document.querySelector('#фильтр-состояния-заказов').value = state;
+  orderSearch.value = '';
   activateDashboardPage('раздел-заказы', true);
   ordersButton.click();
-});
+}
+document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFunPayOrders(''));
+document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFunPayOrders('manual_review'));
 
 orderSearch.addEventListener('input', () => {
   orderPage = 1;
