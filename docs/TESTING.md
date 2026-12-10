@@ -1,3 +1,7 @@
+## Совместное offline-восстановление — 2026-12-10
+
+`py -3.12 -m pytest -q tests/test_runtime_backup.py::test_offline_archive_restores_playerok_vouchers_core_and_plugin_database` — **1 passed за 0,79 с**. Весь `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **24 passed за 3,03 с**; `py_compile` и `git diff --check` прошли. Проверены только синтетические остановленные файлы: Playerok ledger, voucher и две SQLite базы. Содержимое шифруется; независимый ключ, горячий снимок и production cutover не проверялись.
+
 ## Стартовая сверка Playerok — 2026-12-10
 
 `py -3.12 -m pytest -q tests/test_playerok_monitor.py::test_initial_sync_error_does_not_construct_or_start_listener tests/test_playerok_monitor.py` — **89 passed за 1,15 с**. Тест использует fake SDK и не запускает websocket listener при `IncompleteDealPage`; production код не менялся. `git diff --check` прошёл.

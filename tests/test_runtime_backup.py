@@ -86,6 +86,57 @@ def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path
     ]
 
 
+def test_offline_archive_restores_playerok_vouchers_core_and_plugin_database(tmp_path):
+    from playerok_orders import load_orders, save_orders, upsert_deal
+
+    runtime = tmp_path / "combined-runtime"
+    runtime.mkdir()
+    voucher_code = "SYNTHETIC-VOUCHER-DO-NOT-USE"
+    (runtime / "vouchers.json").write_text(json.dumps({
+        "admin_id": None,
+        "vouchers": {voucher_code: {"sets": 1, "used": False}},
+    }), encoding="utf-8")
+    orders = {}
+    upsert_deal(orders, deal_id="synthetic-deal", status="PAID",
+                item_id="synthetic-item", chat_id="synthetic-chat",
+                sets=1, event_type="ITEM_PAID")
+    save_orders({"orders": orders}, runtime / "playerok_orders.json")
+
+    core = SQLiteТорговоеХранилище(runtime / "trading_core.sqlite3")
+    core.добавить_единицы("steam-set", ["synthetic-unit-1", "synthetic-unit-2"])
+    order = Заказ("Playerok", "synthetic-deal", "steam-set", 1,
+                  СостояниеЗаказа.ОПЛАЧЕН, "playerok:synthetic-deal")
+    reserve = core.создать(order, 1)
+    with sqlite3.connect(runtime / "plugin_manager.sqlite3") as connection:
+        connection.execute("CREATE TABLE plugin_marker (name TEXT NOT NULL)")
+        connection.execute("INSERT INTO plugin_marker VALUES ('synthetic-plugin')")
+
+    archive = tmp_path / "combined-runtime.scbkp"
+    restored = tmp_path / "combined-restored"
+    assert backup.create_backup(runtime, archive, PASSPHRASE)["files"] == 4
+    ciphertext = archive.read_bytes()
+    assert voucher_code.encode() not in ciphertext
+    assert b"vouchers.json" not in ciphertext
+    assert b"playerok_orders.json" not in ciphertext
+    assert b"trading_core.sqlite3" not in ciphertext
+    assert b"plugin_manager.sqlite3" not in ciphertext
+    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 4
+    assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 4
+
+    assert voucher_code in json.loads((restored / "vouchers.json").read_text(
+        encoding="utf-8"))["vouchers"]
+    assert load_orders(restored / "playerok_orders.json")["orders"]["synthetic-deal"][
+        "platform_status"
+    ] == "paid"
+    restored_core = SQLiteТорговоеХранилище(restored / "trading_core.sqlite3")
+    assert restored_core.получить(reserve.идентификатор) == reserve
+    assert restored_core.проверить_целостность().здорово is True
+    with sqlite3.connect(restored / "plugin_manager.sqlite3") as connection:
+        assert connection.execute("SELECT name FROM plugin_marker").fetchone() == (
+            "synthetic-plugin",
+        )
+
+
 def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):
     runtime = tmp_path / "sqlite-runtime"
     runtime.mkdir()
