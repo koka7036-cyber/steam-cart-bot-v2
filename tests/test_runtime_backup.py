@@ -1152,6 +1152,33 @@ def test_create_store_refuses_data_lock_before_prompting(monkeypatch, tmp_path, 
     assert not archive.exists()
 
 
+def test_bot_refuses_to_start_while_store_data_is_locked(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from runtime.process_guards import acquire_store_data_lock
+
+    project = Path(backup.__file__).resolve().parent
+    held = acquire_store_data_lock(tmp_path)
+    assert held is not None
+    probe = (
+        "import bot; "
+        "bot._configure_runtime_logging = lambda: (_ for _ in ()).throw("
+        "AssertionError('runtime startup reached')); "
+        "bot.run_bot()"
+    )
+    with held:
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=project,
+            env={**os.environ, "CARDBOT_DATA_DIR": str(tmp_path), "TG_TOKEN": "123:synthetic"},
+            capture_output=True, timeout=15, check=False,
+        )
+    assert result.returncode == 26
+    assert {path.name for path in tmp_path.iterdir()} == {backup.STORE_DATA_LOCK_NAME}
+
+
 def test_bot_refused_by_polling_guard_leaves_existing_runtime_untouched(tmp_path):
     import os
     import subprocess
