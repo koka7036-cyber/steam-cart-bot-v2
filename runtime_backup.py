@@ -54,7 +54,26 @@ _STORE_DATA_FILES = (
     "trading_core.sqlite3",
     "plugin_manager.sqlite3",
 )
-_OPTIONAL_STORE_DATA_FILES = ("funpay_config.json", "inventory_cache.json", "products.json")
+_OPTIONAL_STORE_DATA_FILES = (
+    "bot_heartbeat.json",
+    "catalog_audit.jsonl",
+    "financial_records.json",
+    "funpay_config.json",
+    "inventory_cache.json",
+    "market_history.json",
+    "plugins.json",
+    "products.json",
+    "purchase_candidates.json",
+    "steam_account_selection.json",
+    "steam_accounts.json",
+    "steam_inventory_cooldown.json",
+    "steam_session.json",
+    "stock_alert_state.json",
+    "stock_thresholds.json",
+    "supplier_candidates.json",
+    "supplier_health.json",
+    "watchdog_restarts.json",
+)
 _STORE_JSON_FILES = {
     "funpay_orders.json": dict,
     "playerok_orders.json": dict,
@@ -692,7 +711,10 @@ def _reject_duplicate_json_keys(pairs):
 
 
 def _validate_backup_member(relative: str, data: bytes) -> None:
-    json_type = _STORE_JSON_FILES.get(relative.casefold())
+    name = relative.casefold()
+    json_type = _STORE_JSON_FILES.get(name)
+    if json_type is None and name in _OPTIONAL_STORE_DATA_FILES and name.endswith(".json"):
+        json_type = object
     if json_type is not None:
         try:
             parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
