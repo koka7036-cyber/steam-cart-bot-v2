@@ -162,7 +162,7 @@ def test_asf_farming_status_uses_bot_get_and_returns_only_allowlisted_fields(mon
                 "CardsFarmer": {
                     "NowFarming": True,
                     "Paused": False,
-                    "CurrentGamesFarming": [{"AppID": 730, "Name": "CS2"}],
+                    "CurrentGamesFarming": [{"AppID": 730, "GameName": "CS2", "Hidden": secret}],
                     "GamesToFarm": [{"AppID": 10}, {"AppID": 20}],
                     "TimeRemaining": "00:30:00",
                 },
@@ -187,6 +187,7 @@ def test_asf_farming_status_uses_bot_get_and_returns_only_allowlisted_fields(mon
         "состояние_фарма": "активен",
         "игр_сейчас": 1,
         "игр_в_очереди": 2,
+        "текущие_игры": [{"app_id": 730, "название": "CS2"}],
     }
     assert secret not in repr(result)
     assert "192.0.2.10" not in repr(result)

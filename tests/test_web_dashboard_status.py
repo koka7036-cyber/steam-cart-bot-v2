@@ -1829,6 +1829,11 @@ def test_steam_asf_farming_status_returns_only_bounded_allowlisted_fields():
         "игр_сейчас": 1,
         "игр_в_очереди": 2,
         "пароль": secret,
+        "текущие_игры": [
+            {"app_id": 730, "название": "CS2", "пароль": secret},
+            {"app_id": True, "название": "Некорректный App ID"},
+            {"app_id": 440, "название": "Недопустимый\nперенос"},
+        ],
     }
     server, thread, endpoint = _serve_steam_asf_farming_status(
         lambda profile: calls.append(profile) or status,
@@ -1854,6 +1859,7 @@ def test_steam_asf_farming_status_returns_only_bounded_allowlisted_fields():
         "состояние_фарма": "активен",
         "игр_сейчас": 1,
         "игр_в_очереди": 2,
+        "текущие_игры": [{"app_id": 730, "название": "CS2"}],
     }
     assert secret not in json.dumps(payload)
 

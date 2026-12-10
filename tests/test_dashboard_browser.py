@@ -1595,6 +1595,7 @@ def test_farming_page_shares_selected_profile_without_automatic_asf_request():
             assert not any(url.endswith("/api/steam/asf-farming-status") for url in requests)
             button.click()
             expect(farm.locator("#состояние-фарма-asf")).to_contain_text("Демо режим")
+            expect(farm.locator("#состояние-фарма-asf")).to_contain_text("Демонстрационная игра (App ID 440)")
             page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             expect(page.locator("#выбор-профиля-инвентаря-steam")).to_have_value("demo-secondary")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_visible()

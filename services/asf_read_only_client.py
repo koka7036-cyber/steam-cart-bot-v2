@@ -435,9 +435,31 @@ class AsfReadOnlyClient:
         state = "приостановлен" if farmer["Paused"] else (
             "активен" if farmer["NowFarming"] else "не активен"
         )
+        games = safe_asf_farming_games([
+            {"app_id": game.get("AppID"), "название": game.get("GameName")}
+            for game in current[:32] if isinstance(game, dict)
+        ])
         return {
             **base,
             "состояние_фарма": state,
             "игр_сейчас": len(current),
             "игр_в_очереди": len(queued),
+            "текущие_игры": games,
         }
+
+
+def safe_asf_farming_games(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    games = []
+    for row in value[:32]:
+        if not isinstance(row, dict):
+            continue
+        app_id = row.get("app_id")
+        name = row.get("название")
+        if type(app_id) is not int or not 1 <= app_id <= 4_294_967_295:
+            continue
+        if not isinstance(name, str) or not name.strip() or len(name) > 160 or not name.isprintable():
+            continue
+        games.append({"app_id": app_id, "название": name.strip()})
+    return games

@@ -26,7 +26,7 @@ from services.sqlite_trading_read_model import (
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
-from services.asf_read_only_client import safe_asf_plugin_field
+from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugin_field
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 
@@ -4685,8 +4685,14 @@ steamFarmingButton.addEventListener('click', async () => {
       steamFarmingStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
       return;
     }
+    const games = Array.isArray(data.текущие_игры) ? data.текущие_игры : [];
+    const gameNames = games.map(game => `${game.название} (App ID ${game.app_id})`);
+    const gameDetails = gameNames.length
+      ? ` Текущие игры: ${gameNames.join(', ')}.`
+      : '';
+    const missingGames = gameNames.length < data.игр_сейчас ? ' Для части игр названия не получены.' : '';
     if (data.состояние_фарма === 'демо') {
-      steamFarmingStatus.textContent = `Демо режим: условное состояние фарма; игр сейчас: ${data.игр_сейчас}; в очереди: ${data.игр_в_очереди}. Реальный ASF не опрашивался.`;
+      steamFarmingStatus.textContent = `Демо режим: условное состояние фарма; игр сейчас: ${data.игр_сейчас}; в очереди: ${data.игр_в_очереди}. Реальный ASF не опрашивался.${gameDetails}${missingGames}`;
       const demoCell = steamAccountFarmingCells.get(profile);
       if (demoCell) demoCell.textContent = `Демо: фарм не проверялся · уровень не получен`;
       return;
@@ -4694,7 +4700,7 @@ steamFarmingButton.addEventListener('click', async () => {
     const stateText = data.подключено ? `Фарм ${data.состояние_фарма}` : 'ASF не подключён; состояние фарма не подтверждено';
     const currentText = data.игр_сейчас === null ? 'не получено' : String(data.игр_сейчас);
     const queueText = data.игр_в_очереди === null ? 'не получено' : String(data.игр_в_очереди);
-    steamFarmingStatus.textContent = `${stateText} · игр сейчас: ${currentText} · в очереди: ${queueText}.`;
+    steamFarmingStatus.textContent = `${stateText} · игр сейчас: ${currentText} · в очереди: ${queueText}.${gameDetails}${missingGames}`;
     const farmCell = steamAccountFarmingCells.get(profile);
     if (farmCell) {
       farmCell.textContent = data.подключено
@@ -6517,6 +6523,8 @@ def создать_сервер(
                             "игр_сейчас", "игр_в_очереди",
                         )
                     }
+                    if "текущие_игры" in result and (result["подключено"] or result["состояние_фарма"] == "демо"):
+                        safe_result["текущие_игры"] = safe_asf_farming_games(result["текущие_игры"])
                     body = json.dumps(safe_result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Сводка фарма ASF временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
