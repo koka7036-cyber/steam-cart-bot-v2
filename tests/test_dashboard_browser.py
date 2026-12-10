@@ -4208,6 +4208,40 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
+def test_listing_page_shows_demo_bindings_without_marketplace_requests():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            external_requests = []
+            def guard_request(route):
+                if urlsplit(route.request.url).hostname != "127.0.0.1":
+                    external_requests.append(route.request.url)
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/*", guard_request)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click(timeout=1500)
+            page.get_by_role("button", name="Загрузить привязки").click()
+            rows = page.locator("#строки-лотов tr")
+            expect(rows).to_have_count(2)
+            expect(rows.filter(has_text="FunPay")).to_contain_text("900001")
+            expect(rows.filter(has_text="Playerok")).to_contain_text("demo-item-001")
+            page.get_by_label("Площадка лота").select_option("Playerok")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("demo-item-001")
+            assert external_requests == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_system_page_shows_recorded_backup_verification(tmp_path, monkeypatch):
     from runtime_backup import create_backup, verify_backup
 
