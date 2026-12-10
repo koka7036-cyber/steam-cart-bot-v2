@@ -1261,7 +1261,10 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         archive = second
     else:
         assert backup.main([*create_args, "--output", str(archive)]) == 0
-    assert backup.main(["verify", "--backup", str(archive), "--require-store-data"]) == 0
+    if source_option:
+        monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: pytest.fail("Запрошен ручной ввод"))
+    assert backup.main(["verify", "--backup", str(archive), "--require-store-data", *options]) == 0
+    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: PASSPHRASE)
     restored = tmp_path / "restored"
     assert backup.main([
         "restore", "--backup", str(archive), "--destination", str(restored),

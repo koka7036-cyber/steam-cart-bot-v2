@@ -822,6 +822,14 @@ def _read_systemd_backup_passphrase() -> str:
     return passphrase
 
 
+def _backup_passphrase(args: argparse.Namespace, *, confirm: bool) -> str:
+    if args.windows_credential:
+        return _read_windows_backup_passphrase()
+    if args.systemd_credential:
+        return _read_systemd_backup_passphrase()
+    return _prompt_passphrase(confirm=confirm)
+
+
 _CLI_BACKUP_ERRORS = {
     "systemd backup credential is unavailable":
         "Парольная фраза резервной копии недоступна в systemd credentials.",
@@ -863,15 +871,6 @@ def main(argv: Iterable[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create", help="создать копию остановленного runtime")
     create_store = commands.add_parser("create-store", help="создать снимок хранилищ остановленного магазина")
-    passphrase_options = create_store.add_mutually_exclusive_group()
-    passphrase_options.add_argument(
-        "--windows-credential", action="store_true",
-        help="прочитать парольную фразу из записи SteamCartManager/RuntimeBackup",
-    )
-    passphrase_options.add_argument(
-        "--systemd-credential", action="store_true",
-        help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
-    )
     create.add_argument("--output", required=True, type=Path)
     store_output = create_store.add_mutually_exclusive_group(required=True)
     store_output.add_argument("--output", type=Path, help="имя файла нового архива")
@@ -890,6 +889,16 @@ def main(argv: Iterable[str] | None = None) -> int:
     create_sqlite.add_argument("--online-confirmed", action="store_true", help="подтвердить создание снимка указанной базы")
     verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
+    for command in (create_store, verify):
+        passphrase_options = command.add_mutually_exclusive_group()
+        passphrase_options.add_argument(
+            "--windows-credential", action="store_true",
+            help="прочитать парольную фразу из записи SteamCartManager/RuntimeBackup",
+        )
+        passphrase_options.add_argument(
+            "--systemd-credential", action="store_true",
+            help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
+        )
     restore = commands.add_parser("restore", help="восстановить в новый каталог")
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
@@ -921,12 +930,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                     if store_lock is None:
                         raise RuntimeBackupError("store data lock is busy")
                     with store_lock:
-                        if args.windows_credential:
-                            passphrase = _read_windows_backup_passphrase()
-                        elif args.systemd_credential:
-                            passphrase = _read_systemd_backup_passphrase()
-                        else:
-                            passphrase = _prompt_passphrase(confirm=True)
+                        passphrase = _backup_passphrase(args, confirm=True)
                         output = args.output
                         if args.output_dir is not None:
                             timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -955,7 +959,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             )
         elif args.command == "verify":
             result = verify_backup(
-                args.backup, _prompt_passphrase(confirm=False),
+                args.backup, _backup_passphrase(args, confirm=False),
                 required_files=args.require_file,
             )
             print(f"Копия проверена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
