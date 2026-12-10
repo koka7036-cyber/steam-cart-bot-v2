@@ -2666,7 +2666,8 @@ def funpay_background_worker():
     # It does not activate FunPay's built-in "Automatic delivery" field or send external links.
     try:
         migrate_funpay_delivery_config()
-        recover_interrupted_funpay_deliveries()
+        with _store_operation_gate.operation():
+            recover_interrupted_funpay_deliveries()
     except Exception as exc:
         _log_funpay_exception("Не удалось инициализировать безопасный процесс выдачи FunPay", exc)
     last_ping_time = 0
@@ -2699,7 +2700,8 @@ def funpay_background_worker():
                     else:
                         ping_ok = _funpay_connection_is_fresh()
                     if ping_ok:
-                        funpay_check_unread_chats()
+                        with _store_operation_gate.operation():
+                            funpay_check_unread_chats()
         except Exception as exc:
             _log_funpay_exception("Ошибка фонового цикла FunPay", exc)
         time.sleep(15)
