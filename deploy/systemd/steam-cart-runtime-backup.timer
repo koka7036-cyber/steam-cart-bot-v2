@@ -1,0 +1,9 @@
+[Unit]
+Description=Расписание снимков остановленного Steam Cart Manager
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Unit=steam-cart-runtime-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -1,4 +1,5 @@
 import ast
+from contextlib import contextmanager, nullcontext
 import html
 import json
 from pathlib import Path
@@ -748,6 +749,7 @@ def test_funpay_worker_pauses_on_malformed_config_without_repeated_errors():
     namespace = {
         "migrate_funpay_delivery_config": Mock(),
         "recover_interrupted_funpay_deliveries": Mock(),
+        "_store_operation_gate": SimpleNamespace(operation=nullcontext),
         "_log_funpay_exception": log_error,
         "_check_low_stock_and_notify": Mock(),
         "FP_CONFIG_FILE": "config.json",
@@ -787,12 +789,32 @@ def test_funpay_worker_polls_chats_only_after_successful_connection_check(
     class StopWorker(Exception):
         pass
 
-    ping = Mock(return_value=ping_result)
-    chat_poll = Mock()
+    active = False
+
+    @contextmanager
+    def operation():
+        nonlocal active
+        active = True
+        try:
+            yield
+        finally:
+            active = False
+
+    def check_connection(**_kwargs):
+        assert not active
+        return ping_result
+
+    def check_operation():
+        assert active
+
+    ping = Mock(side_effect=check_connection)
+    chat_poll = Mock(side_effect=check_operation)
+    recover = Mock(side_effect=check_operation)
     sleep = Mock(side_effect=StopWorker)
     namespace = {
         "migrate_funpay_delivery_config": Mock(),
-        "recover_interrupted_funpay_deliveries": Mock(),
+        "recover_interrupted_funpay_deliveries": recover,
+        "_store_operation_gate": SimpleNamespace(operation=operation),
         "_log_funpay_exception": Mock(),
         "_check_low_stock_and_notify": Mock(),
         "FP_CONFIG_FILE": "config.json",
@@ -808,7 +830,10 @@ def test_funpay_worker_polls_chats_only_after_successful_connection_check(
         namespace["funpay_background_worker"]()
 
     ping.assert_called_once_with(force_raise=False)
+    recover.assert_called_once_with()
     assert chat_poll.call_count == expected_chat_poll_count
+    namespace["_log_funpay_exception"].assert_not_called()
+    assert not active
 
 
 def test_readonly_status_rejects_admin_identity_from_group_chat():
