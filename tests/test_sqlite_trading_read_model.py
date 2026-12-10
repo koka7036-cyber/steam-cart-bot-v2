@@ -31,6 +31,8 @@ def test_read_only_orders_view_sorts_filters_and_caps_results(tmp_path):
     ):
         assert store.сохранить_снимок_заказа(order, ожидаемая_ревизия=None)
 
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE audit_log SET created_at = '2024-01-01T00:00:00Z'")
     all_orders = прочитать_снимки_заказов(path, лимит=2)
     filtered = прочитать_снимки_заказов(
         path, площадка="Playerok", состояние="paid", лимит=10,
@@ -46,6 +48,30 @@ def test_read_only_orders_view_sorts_filters_and_caps_results(tmp_path):
     assert filtered[1].состояние == "paid"
     assert filtered[1].ревизия == 1
     assert not hasattr(filtered[0], "ключ_идемпотентности")
+
+
+def test_order_limit_prefers_latest_snapshot_update_over_order_id(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    for order_id in ("f-1", "f-9"):
+        assert store.сохранить_снимок_заказа(
+            _заказ("FunPay", order_id, "product", СостояниеЗаказа.ОПЛАЧЕН),
+            ожидаемая_ревизия=None,
+        )
+    assert store.сохранить_снимок_заказа(
+        _заказ("FunPay", "f-9", "product", СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА),
+        ожидаемая_ревизия=1,
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE audit_log SET created_at = '2024-01-01T00:00:00Z'")
+        connection.execute(
+            "UPDATE audit_log SET created_at = '2024-01-02T00:00:00Z' "
+            "WHERE action = 'marketplace_snapshot_updated'"
+        )
+
+    orders = прочитать_снимки_заказов(path, лимит=1)
+
+    assert [(row.заказ_id, row.обновлено) for row in orders] == [("f-9", 1704153600)]
 
 
 def test_orders_read_model_distinguishes_missing_database_from_empty_database(tmp_path):

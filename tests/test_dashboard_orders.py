@@ -112,7 +112,7 @@ def test_dashboard_merges_exact_core_order_identity_and_applies_filters(tmp_path
     })
     core = ЗаписьСнимкаЗаказа(
         "Playerok", "deal-456", "steam-set", 5,
-        СостояниеЗаказа.ОПЛАЧЕН.value, 3,
+        СостояниеЗаказа.ОПЛАЧЕН.value, 3, обновлено=300,
     )
 
     orders = собрать_заказы_панели(
@@ -128,7 +128,7 @@ def test_dashboard_merges_exact_core_order_identity_and_applies_filters(tmp_path
     assert orders[0].состояние == "manual_review"
     assert orders[0].состояние_площадки == "sent"
     assert orders[0].состояние_выдачи == "sent"
-    assert orders[0].обновлено == 200
+    assert orders[0].обновлено == 300
     assert собрать_заказы_панели(
         (core,), funpay_path, playerok_path,
         лимит=10, площадка="FunPay",
