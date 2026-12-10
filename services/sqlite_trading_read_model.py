@@ -169,6 +169,7 @@ def прочитать_снимки_заказов(
     лимит: int = 50,
     площадка: str | None = None,
     состояние: str | None = None,
+    сверить_с_журналом: set[tuple[str, str]] | None = None,
 ) -> tuple[ЗаписьСнимкаЗаказа, ...] | None:
     """Читает ограниченный список снимков из существующей БД без записи/миграции."""
     if isinstance(лимит, bool) or not isinstance(лимит, int) or not 1 <= лимит <= _МАКС_ЗАКАЗОВ_ПАНЕЛИ:
@@ -195,6 +196,7 @@ def прочитать_снимки_заказов(
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA query_only = ON")
             connection.execute("PRAGMA busy_timeout = 1000")
+            connection.execute("BEGIN")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
                 raise ОшибкаЧтенияСводкиСклада("Версия схемы торгового ядра не подтверждена")
@@ -225,14 +227,26 @@ def прочитать_снимки_заказов(
                 )
                 filters.append("platform_identity(platform) = ?")
                 values.append(площадка.strip().casefold())
+            select = (
+                "SELECT platform, order_id, product_id, quantity, state, revision "
+                "FROM marketplace_order_snapshots"
+            )
+            matching_rows = []
+            if сверить_с_журналом:
+                connection.create_function(
+                    "in_order_ledger", 2,
+                    lambda platform, order_id: (platform, order_id) in сверить_с_журналом,
+                    deterministic=True,
+                )
+                matching_where = " WHERE " + " AND ".join([*filters, "in_order_ledger(platform, order_id)"])
+                matching_rows = connection.execute(select + matching_where, values).fetchall()
+                filters.append("NOT in_order_ledger(platform, order_id)")
             if состояние is not None:
                 filters.append("state = ?")
                 values.append(состояние)
             where = " WHERE " + " AND ".join(filters) if filters else ""
             rows = connection.execute(
-                "SELECT platform, order_id, product_id, quantity, state, revision "
-                "FROM marketplace_order_snapshots" + where +
-                " ORDER BY platform, order_id LIMIT ?",
+                select + where + " ORDER BY platform, order_id LIMIT ?",
                 (*values, лимит),
             ).fetchall()
             try:
@@ -245,7 +259,7 @@ def прочитать_снимки_заказов(
                         состояние=row["state"],
                         ревизия=row["revision"],
                     )
-                    for row in rows
+                    for row in (*matching_rows, *rows)
                 )
             except (TypeError, ValueError):
                 raise ОшибкаЧтенияСводкиСклада("Снимки заказов содержат неподтверждённые данные") from None

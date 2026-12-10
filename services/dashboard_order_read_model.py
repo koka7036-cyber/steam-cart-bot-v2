@@ -352,6 +352,26 @@ def собрать_заказы_панели(
     состояние: str | None = None,
 ) -> tuple[ЗаписьСнимкаЗаказа, ...]:
     """Объединить точные локальные записи, не записывая или мигрируя источники."""
+    return объединить_заказы_панели(
+        снимки_ядра, прочитать_журналы_заказов(путь_funpay, путь_playerok),
+        лимит=лимит, площадка=площадка, состояние=состояние,
+    )
+
+
+def прочитать_журналы_заказов(
+    путь_funpay: str | Path, путь_playerok: str | Path,
+) -> tuple[ЗаписьСнимкаЗаказа, ...]:
+    return (*_funpay_orders(путь_funpay), *_playerok_orders(путь_playerok))
+
+
+def объединить_заказы_панели(
+    снимки_ядра: tuple[ЗаписьСнимкаЗаказа, ...] | list[ЗаписьСнимкаЗаказа] | None,
+    записи_журналов: tuple[ЗаписьСнимкаЗаказа, ...],
+    *,
+    лимит: int,
+    площадка: str | None,
+    состояние: str | None,
+) -> tuple[ЗаписьСнимкаЗаказа, ...]:
     if isinstance(лимит, bool) or not isinstance(лимит, int) or not 1 <= лимит <= _MAX_ORDERS:
         raise ValueError("Лимит списка заказов должен быть от 1 до 100")
     if снимки_ядра is None:
@@ -368,7 +388,7 @@ def собрать_заказы_панели(
         raise ValueError("Фильтр состояния не подтверждён")
 
     merged: dict[tuple[str, str], ЗаписьСнимкаЗаказа] = {}
-    for row in (*core_rows, *_funpay_orders(путь_funpay), *_playerok_orders(путь_playerok)):
+    for row in (*core_rows, *записи_журналов):
         identity = (row.площадка, row.заказ_id)
         previous = merged.get(identity)
         if previous is None:

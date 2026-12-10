@@ -842,14 +842,26 @@ def test_local_dashboard_checks_asf_identity_only_after_manual_request(tmp_path,
         thread.join(timeout=2)
 
 
-def test_local_dashboard_filters_core_platform_before_limit(tmp_path):
+@pytest.mark.parametrize("scenario", ["platform", "state", "ledger_conflict"])
+def test_local_dashboard_filters_core_orders_before_limit(tmp_path, scenario):
+    by_state = scenario != "platform"
+    if scenario == "ledger_conflict":
+        (tmp_path / "playerok_orders.json").write_text(json.dumps({"orders": {
+            "z-deal-after-limit": {
+                "deal_id": "z-deal-after-limit",
+                "platform_status": "problem",
+                "fulfillment_status": "problem",
+            },
+        }}), encoding="utf-8")
     store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
     for platform, order_id in [
-        *(("FunPay", f"fp-{index:03d}") for index in range(100)),
-        ("Playerok", "deal-after-limit"),
+        *(("Playerok" if by_state else "FunPay", f"a-{index:03d}") for index in range(100)),
+        ("Playerok", "z-deal-after-limit"),
     ]:
         store.сохранить_снимок_заказа(
-            Заказ(platform, order_id, "STEAM-SET", 1, СостояниеЗаказа.ОПЛАЧЕН, f"key:{order_id}"),
+            Заказ(platform, order_id, "STEAM-SET", 1,
+                  СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА if scenario == "state" and order_id.startswith("z-")
+                  else СостояниеЗаказа.ОПЛАЧЕН, f"key:{order_id}"),
             ожидаемая_ревизия=None,
         )
     server, token = создать_локальный_сервер(
@@ -858,13 +870,16 @@ def test_local_dashboard_filters_core_platform_before_limit(tmp_path):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        state_filter = "&state=manual_review" if by_state else ""
         request = urllib.request.Request(
-            f"http://127.0.0.1:{server.server_port}/api/orders?limit=10&platform=playerok",
+            f"http://127.0.0.1:{server.server_port}/api/orders?limit=10&platform=playerok{state_filter}",
             headers={"Authorization": f"Bearer {token}"},
         )
         with urllib.request.urlopen(request, timeout=2) as response:
             payload = json.loads(response.read().decode("utf-8"))
-        assert [order["заказ_id"] for order in payload["заказы"]] == ["deal-after-limit"]
+        assert [order["заказ_id"] for order in payload["заказы"]] == ["z-deal-after-limit"]
+        if scenario == "ledger_conflict":
+            assert payload["заказы"][0]["источник"] == "sqlite_core+playerok_ledger"
     finally:
         server.shutdown()
         server.server_close()

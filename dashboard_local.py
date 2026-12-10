@@ -34,7 +34,7 @@ from services.sqlite_trading_read_model import (
     прочитать_сводку_склада,
     прочитать_сводку_очереди,
 )
-from services.dashboard_order_read_model import собрать_заказы_панели
+from services.dashboard_order_read_model import объединить_заказы_панели, прочитать_журналы_заказов
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
 
@@ -184,13 +184,14 @@ def создать_локальный_сервер(
         )
 
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None):
+        ledger_rows = прочитать_журналы_заказов(funpay_orders_path, playerok_orders_path)
         core_rows = прочитать_снимки_заказов(
-            trading_db, лимит=100, площадка=platform, состояние=None
+            trading_db, лимит=100, площадка=platform, состояние=state,
+            сверить_с_журналом={(row.площадка, row.заказ_id) for row in ledger_rows},
         )
-        return собрать_заказы_панели(
+        return объединить_заказы_панели(
             core_rows,
-            funpay_orders_path,
-            playerok_orders_path,
+            ledger_rows,
             лимит=limit,
             площадка=platform,
             состояние=state,
