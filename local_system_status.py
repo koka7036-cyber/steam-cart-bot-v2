@@ -217,8 +217,12 @@ def _сводка_резервных_копий(directory: str | Path | None) ->
         f". Проверка записана: {verified:%Y-%m-%d %H:%M UTC}."
         if verified is not None else ", содержимое не проверено."
     )
+    state = (
+        Состояние.ОК if verified is not None and 0 <= age < _ВОЗРАСТ_КОПИИ_СУТКИ_СЕК
+        else Состояние.ПРЕДУПРЕЖДЕНИЕ
+    )
     return КомпонентСостояния(
-        "Резервная копия", Состояние.ПРЕДУПРЕЖДЕНИЕ,
+        "Резервная копия", state,
         подробности=f"Последний файл: {modified_at} ({freshness}){details}",
     )
 

@@ -91,6 +91,7 @@ def test_backup_status_shows_verification_only_for_the_latest_matching_archive(t
     assert runtime_backup.main(["verify", "--backup", str(archive), "--record-verification"]) == 0
 
     status = components(tmp_path, None)["Резервная копия"]
+    assert status.состояние is Состояние.ОК
     assert "Проверка записана" in status.подробности
     assert "private-name" not in status.подробности
 

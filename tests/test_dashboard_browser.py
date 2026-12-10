@@ -4208,6 +4208,43 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
+def test_system_page_shows_recorded_backup_verification(tmp_path, monkeypatch):
+    from runtime_backup import create_backup, verify_backup
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "vouchers.json").write_text("{}", encoding="utf-8")
+    archive = tmp_path / "synthetic-private-name.scbkp"
+    phrase = "synthetic-browser-verification-passphrase-0123456789"
+    create_backup(source, archive, phrase)
+    verify_backup(archive, phrase, record_verification=True)
+    monkeypatch.setenv("CARDBOT_BACKUP_DIR", str(tmp_path))
+    server, token = создать_локальный_сервер(source, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Система", exact=True).click()
+            status = page.locator("#статус-последней-копии")
+            expect(status).to_contain_text("Проверка записана:")
+            expect(status).not_to_contain_text("synthetic-private-name")
+            screenshots = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshots.mkdir(parents=True, exist_ok=True)
+            status.screenshot(path=str(screenshots / "backup-verification-status.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_system_page_renders_responsive_status_tiles(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
