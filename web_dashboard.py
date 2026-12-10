@@ -1446,13 +1446,17 @@ _HTML = """<!doctype html>
     <h2 id="раздел-лоты">Лоты</h2>
     <div class="card">
       <p>Локальные привязки товаров. Состояние лотов и связь с заказами на площадках здесь не проверяются.</p>
-      <div class="панель-лотов" role="group" aria-label="Управление списком лотов">
+      <form class="панель-лотов" id="форма-фильтров-лотов" aria-label="Управление списком лотов">
         <div class="поле-фильтра-заказов">
           <label for="площадка-лота">Площадка лота</label>
           <select id="площадка-лота"><option value="">Все площадки</option><option>FunPay</option><option>Playerok</option></select>
         </div>
-        <button id="загрузить-лоты" type="button">Загрузить привязки</button>
-      </div>
+        <div class="поле-фильтра-заказов">
+          <label for="поиск-лотов">Поиск по лотам</label>
+          <input id="поиск-лотов" type="search" maxlength="256" placeholder="ID лота или товар">
+        </div>
+        <button id="загрузить-лоты" type="submit">Загрузить привязки</button>
+      </form>
       <p id="статус-лотов" role="status" aria-live="polite">Привязки не загружены.</p>
       <div class="таблица-прокрутка">
         <table>
@@ -3037,6 +3041,7 @@ orderNext.addEventListener('click', () => {
 const listingButton = document.querySelector('#загрузить-лоты');
 const listingStatus = document.querySelector('#статус-лотов');
 const listingPlatform = document.querySelector('#площадка-лота');
+const listingSearch = document.querySelector('#поиск-лотов');
 const listingBody = document.querySelector('#строки-лотов');
 const listingPrevious = document.querySelector('#лоты-назад');
 const listingNext = document.querySelector('#лоты-вперёд');
@@ -3044,6 +3049,7 @@ const listingPageLabel = document.querySelector('#страница-лотов');
 const listingPageSize = 25;
 let listingRequest = 0;
 let listingOffset = 0;
+let listingQuery = '';
 
 function renderListingBindings(snapshot) {
   const rows = snapshot.привязки;
@@ -3073,6 +3079,7 @@ async function loadListingBindings(offset = 0) {
   listingStatus.textContent = 'Загружаю привязки…';
   const params = new URLSearchParams({limit: String(listingPageSize), offset: String(offset)});
   if (listingPlatform.value) params.set('platform', listingPlatform.value);
+  if (listingQuery) params.set('q', listingQuery);
   try {
     const response = await fetch(`/api/catalog/bindings?${params}`, {
       headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
@@ -3099,7 +3106,11 @@ async function loadListingBindings(offset = 0) {
 listingPlatform.addEventListener('change', () => {
   if (listingRequest > 0) loadListingBindings();
 });
-listingButton.addEventListener('click', () => loadListingBindings());
+document.querySelector('#форма-фильтров-лотов').addEventListener('submit', event => {
+  event.preventDefault();
+  listingQuery = listingSearch.value.trim();
+  loadListingBindings();
+});
 listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
 listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
 
@@ -5514,12 +5525,16 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    allowed_params = {"limit", "platform", "offset"} if path.endswith("/bindings") else {"limit"}
+                    allowed_params = {"limit", "platform", "offset", "q"} if path.endswith("/bindings") else {"limit"}
                     if set(params) - allowed_params or any(len(values) != 1 for values in params.values()):
                         raise ValueError("Неоднозначные параметры каталога")
                     listing_platform = params.get("platform", [None])[0]
                     if listing_platform not in {None, "FunPay", "Playerok"}:
                         raise ValueError("Некорректная площадка привязки")
+                    raw_query = params.get("q", [""])[0]
+                    if len(raw_query) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in raw_query):
+                        raise ValueError("Некорректный поиск привязки")
+                    listing_query = raw_query.strip().casefold()
                     raw_offset = params.get("offset", ["0"])[0]
                     if not raw_offset.isascii() or not raw_offset.isdigit() or len(raw_offset) > 6:
                         raise ValueError("Некорректное смещение списка привязок")
@@ -5551,12 +5566,18 @@ def создать_сервер(
                                 ("FunPay", product.funpay_lot_id, product.funpay_sets_per_item),
                                 ("Playerok", product.playerok_item_id, product.playerok_sets_per_item),
                             ):
-                                if listing_id is not None and (listing_platform is None or platform == listing_platform):
-                                    bindings.append({
-                                        "площадка": platform, "лот_id": listing_id,
-                                        "товар_id": product.product_id, "название": product.name,
-                                        "комплектов": sets,
-                                    })
+                                if listing_id is None or (listing_platform is not None and platform != listing_platform):
+                                    continue
+                                if listing_query and not any(
+                                    listing_query in value.casefold()
+                                    for value in (listing_id, product.product_id, product.name)
+                                ):
+                                    continue
+                                bindings.append({
+                                    "площадка": platform, "лот_id": listing_id,
+                                    "товар_id": product.product_id, "название": product.name,
+                                    "комплектов": sets,
+                                })
                         payload = {
                             "привязки": bindings[offset:offset + limit],
                             "обрезано": len(bindings) > offset + limit,
