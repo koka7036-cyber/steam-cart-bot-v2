@@ -388,8 +388,12 @@ def объединить_заказы_панели(
         raise ValueError("Фильтр состояния не подтверждён")
 
     merged: dict[tuple[str, str], ЗаписьСнимкаЗаказа] = {}
+    uncertain = СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value
+    uncertain_orders: set[tuple[str, str]] = set()
     for row in (*core_rows, *записи_журналов):
         identity = (row.площадка, row.заказ_id)
+        if состояние == uncertain and row.состояние == uncertain:
+            uncertain_orders.add(identity)
         previous = merged.get(identity)
         if previous is None:
             merged[identity] = row
@@ -424,9 +428,9 @@ def объединить_заказы_панели(
         )
 
     rows = [
-        row for row in merged.values()
+        row for identity, row in merged.items()
         if (площадка is None or _platform_identity(row.площадка) == _platform_identity(площадка))
-        and (состояние is None or row.состояние == состояние)
+        and (состояние is None or row.состояние == состояние or identity in uncertain_orders)
     ]
     rows.sort(key=lambda row: (
         row.обновлено is None,

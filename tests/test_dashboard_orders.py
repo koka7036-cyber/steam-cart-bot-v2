@@ -14,6 +14,27 @@ def _write_ledger(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
+@pytest.mark.parametrize(("core_state", "ledger_state"), [
+    ("paid", "delivery_uncertain"),
+    ("delivery_uncertain", "awaiting_input"),
+])
+def test_uncertain_delivery_filter_includes_conflicting_sources(tmp_path, core_state, ledger_state):
+    funpay_path = tmp_path / "funpay_orders.json"
+    _write_ledger(funpay_path, {"orders": {
+        "fp-order-FP42": {"funpay_order_number": "FP42", "status": ledger_state, "quantity": 1},
+        "fp-order-FP43": {"funpay_order_number": "FP43", "status": "review", "quantity": 1},
+    }})
+    core = [ЗаписьСнимкаЗаказа("FunPay", "FP42", "DEMO-SKU", 1, core_state, 1)]
+    orders = собрать_заказы_панели(
+        core, funpay_path, tmp_path / "playerok_orders.json",
+        площадка="FunPay", состояние="delivery_uncertain",
+    )
+
+    assert [order.заказ_id for order in orders] == ["FP42"]
+    assert orders[0].состояние == "manual_review"
+    assert "расходятся" in orders[0].причина
+
+
 def test_dashboard_unifies_local_order_sources_without_exposing_private_fields(tmp_path):
     funpay_path = tmp_path / "funpay_orders.json"
     playerok_path = tmp_path / "playerok_orders.json"

@@ -964,8 +964,8 @@ _HTML = """<!doctype html>
     .сводка-funpay-метрика dt, .сводка-playerok-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
     .сводка-funpay-метрика dd, .сводка-playerok-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
     .сводка-funpay-подробности, .сводка-playerok-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
-    .сводка-funpay-действия { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--граница); }
-    .сводка-funpay-действия p { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
+    .сводка-площадки-действия { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--граница); }
+    .сводка-площадки-действия p { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
       .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
@@ -1219,10 +1219,11 @@ _HTML = """<!doctype html>
         <div class="сводка-funpay-метрика"><dt>Записи журнала заказов</dt><dd id="сводка-funpay">не подтверждено</dd></div>
       </dl>
       <p id="подробности-funpay" class="сводка-funpay-подробности"></p>
-      <div class="сводка-funpay-действия">
+      <div class="сводка-площадки-действия">
         <p>Подробные записи находятся в общем журнале заказов; источник остаётся локальным.</p>
         <button id="показать-заказы-funpay" type="button">Показать заказы FunPay</button>
         <button id="показать-проверку-funpay" type="button">Заказы на ручной проверке</button>
+        <button type="button" data-неподтверждённая-выдача="FunPay">Неподтверждённые выдачи</button>
       </div>
     </div>
     </section>
@@ -1244,6 +1245,9 @@ _HTML = """<!doctype html>
       </dl>
       <p id="сводка-playerok" class="сводка-playerok-подробности">Сводка очереди не подтверждена.</p>
       <p id="подробности-playerok" class="сводка-playerok-подробности"></p>
+      <div class="сводка-площадки-действия">
+        <button type="button" data-неподтверждённая-выдача="Playerok">Неподтверждённые выдачи</button>
+      </div>
     </div>
     </section>
     <section class="страница" data-page="раздел-steam" hidden>
@@ -2924,15 +2928,20 @@ ordersButton.addEventListener('click', async () => {
   }
 });
 
-function openFunPayOrders(state) {
-  document.querySelector('#фильтр-площадки-заказов').value = 'FunPay';
+function openMarketplaceOrders(platform, state) {
+  document.querySelector('#фильтр-площадки-заказов').value = platform;
   document.querySelector('#фильтр-состояния-заказов').value = state;
   orderSearch.value = '';
   activateDashboardPage('раздел-заказы', true);
   ordersButton.click();
 }
-document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFunPayOrders(''));
-document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFunPayOrders('manual_review'));
+document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openMarketplaceOrders('FunPay', ''));
+document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openMarketplaceOrders('FunPay', 'manual_review'));
+document.querySelectorAll('[data-неподтверждённая-выдача]').forEach(button => {
+  button.addEventListener('click', () => {
+    openMarketplaceOrders(button.getAttribute('data-неподтверждённая-выдача'), 'delivery_uncertain');
+  });
+});
 
 orderSearch.addEventListener('input', () => {
   orderPage = 1;
