@@ -65,6 +65,7 @@ _PLAYEROK_TO_CORE_STATE = {
 _CORE_STATES = frozenset(item.value for item in СостояниеЗаказа)
 _ПРИЧИНА_НЕ_СОХРАНЕНА = "Причина ручной проверки в журнале не сохранена"
 _ПРИЧИНА_РАСХОЖДЕНИЯ_ЯДРА = "Состояния торгового ядра и журнала площадки расходятся"
+_ПРИЧИНА_РАСХОЖДЕНИЯ_КОЛИЧЕСТВА_FUNPAY = "Количество в торговом ядре и журнале FunPay расходится"
 _ПРИЧИНА_КОЛИЧЕСТВО_НЕ_ПОДТВЕРЖДЕНО = "Количество заказа FunPay не подтверждено"
 _ПРИЧИНЫ_FUNPAY = {
     "wrong_recipient": "Получатель Steam не совпадает с ожидаемым",
@@ -87,6 +88,7 @@ _ПРИЧИНЫ_PLAYEROK = frozenset({
 })
 _БЕЗОПАСНЫЕ_ПРИЧИНЫ = frozenset({
     _ПРИЧИНА_НЕ_СОХРАНЕНА, _ПРИЧИНА_РАСХОЖДЕНИЯ_ЯДРА,
+    _ПРИЧИНА_РАСХОЖДЕНИЯ_КОЛИЧЕСТВА_FUNPAY,
     _ПРИЧИНА_КОЛИЧЕСТВО_НЕ_ПОДТВЕРЖДЕНО,
     *_ПРИЧИНЫ_FUNPAY.values(), *_ПРИЧИНЫ_PLAYEROK,
 })
@@ -375,22 +377,30 @@ def собрать_заказы_панели(
         if previous.источник != "sqlite_core" or row.источник == "sqlite_core":
             raise ValueError("Источники заказов содержат повторный ID заказа")
         state_conflicts = previous.состояние != row.состояние
+        quantity_conflicts = (
+            row.источник == "funpay_ledger"
+            and previous.количество is not None
+            and row.количество is not None
+            and previous.количество != row.количество
+        )
+        cause = row.причина or previous.причина
+        if state_conflicts:
+            cause = _ПРИЧИНА_РАСХОЖДЕНИЯ_ЯДРА
+        if quantity_conflicts:
+            cause = _ПРИЧИНА_РАСХОЖДЕНИЯ_КОЛИЧЕСТВА_FUNPAY
         merged[identity] = replace(
             previous,
+            количество=None if quantity_conflicts else previous.количество,
             состояние=(
                 previous.состояние
-                if not state_conflicts
+                if not (state_conflicts or quantity_conflicts)
                 else СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value
             ),
             источник=f"sqlite_core+{row.источник}",
             состояние_площадки=row.состояние_площадки,
             состояние_выдачи=row.состояние_выдачи,
             обновлено=row.обновлено,
-            причина=(
-                _ПРИЧИНА_РАСХОЖДЕНИЯ_ЯДРА
-                if state_conflicts
-                else row.причина or previous.причина
-            ),
+            причина=cause,
         )
 
     rows = [
