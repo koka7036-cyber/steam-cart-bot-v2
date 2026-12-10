@@ -4709,26 +4709,32 @@ def catalog_funpay_preview_cmd(message):
         if len(order_rows) != 1:
             raise ValueError("order is missing or ambiguous")
         event = read_order_event(os.path.join(DATA_DIR, "funpay_cardinal_inbox"), order_id)
-        try:
-            with catalog_lock:
-                products = load_catalog(PRODUCTS_FILE)
-        except (OSError, ValueError, TypeError):
+        if event["lot_id"] is None:
             text = (
-                "⚠️ Локальный каталог недоступен или повреждён. "
-                "Ledger, каталог и склад не изменялись; выдача не запускалась."
+                "ℹ️ Событие Cardinal сохранено без кандидата на лот. "
+                "Сопоставление требует ручной проверки."
             )
         else:
-            candidate = preview_catalog_mapping_for_order(order_id, order_rows[0], event, products)
-            if candidate is None:
-                raise ValueError("catalog mapping is not uniquely verifiable")
-            product_id, sets_per_item = candidate
-            product = next(item for item in products if item.product_id == product_id)
-            text = (
-                f"⚠️ Кандидат каталога: <b>{_safe_html_text(product.name)}</b> "
-                f"(<code>{_safe_html_text(product_id)}</code>), наборов: {sets_per_item}.\n"
-                "ID Cardinal выводится из описания заказа, поэтому соответствие не подтверждено. "
-                "Ledger и склад не изменялись; резерв и выдача не запускались."
-            )
+            try:
+                with catalog_lock:
+                    products = load_catalog(PRODUCTS_FILE)
+            except (OSError, ValueError, TypeError):
+                text = (
+                    "⚠️ Локальный каталог недоступен или повреждён. "
+                    "Ledger, каталог и склад не изменялись; выдача не запускалась."
+                )
+            else:
+                candidate = preview_catalog_mapping_for_order(order_id, order_rows[0], event, products)
+                if candidate is None:
+                    raise ValueError("catalog mapping is not uniquely verifiable")
+                product_id, sets_per_item = candidate
+                product = next(item for item in products if item.product_id == product_id)
+                text = (
+                    f"⚠️ Кандидат каталога: <b>{_safe_html_text(product.name)}</b> "
+                    f"(<code>{_safe_html_text(product_id)}</code>), наборов: {sets_per_item}.\n"
+                    "ID Cardinal выводится из описания заказа, поэтому соответствие не подтверждено. "
+                    "Ledger и склад не изменялись; резерв и выдача не запускались."
+                )
     except (OSError, ValueError, TypeError, KeyError):
         text = (
             "ℹ️ Уникальное сопоставление заказа с локальным товаром не найдено. "

@@ -206,6 +206,25 @@ def test_cardinal_handler_does_not_infer_lot_from_order_description(tmp_path, mo
     assert saved["candidate_count"] == 0
 
 
+@pytest.mark.parametrize(("lot_id", "shortcut_id"), [("invalid", 101), (101, 0), (False, None)])
+def test_cardinal_handler_keeps_order_when_explicit_lot_is_invalid(
+    tmp_path, monkeypatch, lot_id, shortcut_id,
+):
+    monkeypatch.setenv("CARDBOT_DATA_DIR", str(tmp_path))
+    category = SimpleNamespace(id=12)
+    event = SimpleNamespace(
+        order=SimpleNamespace(id="ABC123", subcategory=category),
+        lot_id=lot_id,
+        lot_shortcut=SimpleNamespace(id=shortcut_id),
+    )
+
+    on_new_order(SimpleNamespace(), event)
+
+    saved = read_order_event(tmp_path / "funpay_cardinal_inbox", "ABC123")
+    assert saved["lot_id"] is None
+    assert saved["candidate_count"] == 0
+
+
 def test_cardinal_handler_rejects_conflicting_explicit_lot_fields(tmp_path, monkeypatch):
     monkeypatch.setenv("CARDBOT_DATA_DIR", str(tmp_path))
     class Category:
@@ -222,6 +241,25 @@ def test_cardinal_handler_rejects_conflicting_explicit_lot_fields(tmp_path, monk
         lot_shortcut=lot(102, "Different lot"),
     )
     on_new_order(cardinal, event)
+    saved = read_order_event(tmp_path / "funpay_cardinal_inbox", "ABC123")
+    assert saved["lot_id"] is None
+    assert saved["candidate_count"] == 0
+
+
+def test_cardinal_handler_keeps_order_if_profile_lot_has_invalid_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("CARDBOT_DATA_DIR", str(tmp_path))
+    category = type("Category", (), {"id": 12})()
+    candidate = lot("invalid", "Card set")
+    cardinal = SimpleNamespace(profile=SimpleNamespace(
+        get_sorted_lots=lambda _depth: {category: {1: candidate}},
+    ))
+    event = SimpleNamespace(
+        order=SimpleNamespace(id="ABC123", description="Card set", subcategory=category),
+        lot_id=101,
+    )
+
+    on_new_order(cardinal, event)
+
     saved = read_order_event(tmp_path / "funpay_cardinal_inbox", "ABC123")
     assert saved["lot_id"] is None
     assert saved["candidate_count"] == 0

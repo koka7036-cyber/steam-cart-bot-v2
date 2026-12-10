@@ -60,7 +60,11 @@ def unique_lot_match(order_description, candidates):
             matches.append(candidate)
     if len(matches) != 1:
         return None, len(matches)
-    return _valid_id(getattr(matches[0], "id", None), LOT_ID_RE, "lot id"), 1
+    try:
+        lot_id = _valid_id(getattr(matches[0], "id", None), LOT_ID_RE, "lot id")
+    except ValueError:
+        return None, 1
+    return lot_id, 1
 
 
 def build_order_event(order_id, subcategory_id, lot_id, candidate_count, *, created_at=None):
@@ -163,25 +167,22 @@ def on_new_order(cardinal, event):
     raw_lot_id = getattr(event, "lot_id", None)
     lot_shortcut = getattr(event, "lot_shortcut", None)
     shortcut_lot_id = getattr(lot_shortcut, "id", None)
-    if raw_lot_id is not None and shortcut_lot_id is not None:
-        event_lot_id = _valid_id(raw_lot_id, LOT_ID_RE, "lot id")
-        shortcut_lot_id = _valid_id(shortcut_lot_id, LOT_ID_RE, "lot id")
-        lot_id = event_lot_id if event_lot_id == shortcut_lot_id else None
-    else:
-        explicit_lot_id = raw_lot_id if raw_lot_id is not None else shortcut_lot_id
-        lot_id = (
-            _valid_id(explicit_lot_id, LOT_ID_RE, "lot id")
-            if explicit_lot_id is not None else None
+    try:
+        explicit_ids = {
+            _valid_id(value, LOT_ID_RE, "lot id")
+            for value in (raw_lot_id, shortcut_lot_id) if value is not None
+        }
+    except ValueError:
+        explicit_ids = set()
+    lot_id, count = None, 0
+    if len(explicit_ids) == 1:
+        lots_by_category = cardinal.profile.get_sorted_lots(2)
+        candidates = lots_by_category.get(subcategory, {}).values()
+        candidate_lot_id, candidate_count = unique_lot_match(
+            getattr(order, "description", ""), candidates
         )
-    lots_by_category = cardinal.profile.get_sorted_lots(2)
-    candidates = list(lots_by_category.get(subcategory, {}).values())
-    candidate_lot_id, candidate_count = unique_lot_match(
-        getattr(order, "description", ""), candidates
-    )
-    if lot_id is None or candidate_count != 1 or candidate_lot_id != lot_id:
-        lot_id, count = None, 0
-    else:
-        count = 1
+        if candidate_count == 1 and candidate_lot_id in explicit_ids:
+            lot_id, count = candidate_lot_id, 1
     data_dir = os.getenv("CARDBOT_DATA_DIR", "").strip()
     if not data_dir:
         raise ValueError("CARDBOT_DATA_DIR must be configured for the shared spool")
