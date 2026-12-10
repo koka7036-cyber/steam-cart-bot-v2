@@ -2359,9 +2359,12 @@ function renderOverviewServices(snapshot) {
     overviewServices.append(more);
   }
 }
-function renderOverviewWarnings(snapshot, finance, ordersAvailable) {
+function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {
   overviewWarnings.replaceChildren();
   const warnings = [];
+  if (uncertainDeliveries > 0) {
+    warnings.push(`Неподтверждённые выдачи в торговом ядре: ${uncertainDeliveries}.`);
+  }
   if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
     warnings.push(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
   }
@@ -2654,8 +2657,9 @@ async function loadHomeOverview(token, snapshot) {
     получитьJsonТолькоЧтение('/api/orders/summary', token),
   ]);
   const summaryKeys = ['в_работе', 'ручная_проверка', 'выдача_не_подтверждена'];
-  if (coreOrderSummary?.доступна === true && coreOrderSummary.источник === 'ядро'
-    && summaryKeys.every((key) => Number.isSafeInteger(coreOrderSummary[key]) && coreOrderSummary[key] >= 0)) {
+  const coreOrderSummaryAvailable = coreOrderSummary?.доступна === true && coreOrderSummary.источник === 'ядро'
+    && summaryKeys.every((key) => Number.isSafeInteger(coreOrderSummary[key]) && coreOrderSummary[key] >= 0);
+  if (coreOrderSummaryAvailable) {
     for (const [index, key] of summaryKeys.entries()) {
       overviewCoreOrderMetrics[index].textContent = renderCount(coreOrderSummary[key]);
       overviewCoreOrderMetricDetails[index].textContent = 'Только SQLite-ядро · без журналов площадок.';
@@ -2697,7 +2701,10 @@ async function loadHomeOverview(token, snapshot) {
     overviewOrdersStatus.textContent = 'Снимки заказов временно недоступны.';
   }
   renderOverviewTrend(finance, period);
-  renderOverviewWarnings(snapshot, finance, ordersAvailable);
+  renderOverviewWarnings(
+    snapshot, finance, ordersAvailable,
+    coreOrderSummaryAvailable ? coreOrderSummary.выдача_не_подтверждена : 0
+  );
 }
 overviewPeriod.addEventListener('change', () => {
   if (lastOverviewToken && lastOverviewSnapshot) {
