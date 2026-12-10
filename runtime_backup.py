@@ -96,12 +96,18 @@ def _validated_relative_path(value: object) -> str:
     return value
 
 
-def _source_files(root: Path) -> list[tuple[str, Path]]:
+def _source_files(root: Path) -> dict[str, tuple[int, ...]]:
     if not root.exists() or not root.is_dir() or root.is_symlink():
         raise RuntimeBackupError("runtime data directory is unavailable")
-    entries: list[tuple[str, Path]] = []
+    entries: dict[str, tuple[int, ...]] = {}
     seen_casefold: set[str] = set()
-    for current, directory_names, file_names in os.walk(root, followlinks=False):
+
+    def report_walk_error(exc: OSError) -> None:
+        raise RuntimeBackupError("runtime data could not be inspected") from exc
+
+    for current, directory_names, file_names in os.walk(
+        root, followlinks=False, onerror=report_walk_error,
+    ):
         directory = Path(current)
         for name in directory_names:
             if (directory / name).is_symlink():
@@ -124,12 +130,16 @@ def _source_files(root: Path) -> list[tuple[str, Path]]:
             if folded in seen_casefold:
                 raise RuntimeBackupError("runtime data contains case-colliding paths")
             seen_casefold.add(folded)
-            entries.append((relative, candidate))
+            entries[relative] = _file_signature(info)
             if len(entries) > _MAX_FILES:
                 raise RuntimeBackupError("runtime data has too many files")
     if not entries:
         raise RuntimeBackupError("runtime data directory is empty")
-    return sorted(entries, key=lambda item: item[0].casefold())
+    return entries
+
+
+def _file_signature(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _read_stable_file(path: Path) -> bytes:
@@ -144,9 +154,7 @@ def _read_stable_file(path: Path) -> bytes:
         raise RuntimeBackupError("runtime file could not be read") from exc
     if (
         len(data) != before.st_size
-        or before.st_size != after.st_size
-        or before.st_mtime_ns != after.st_mtime_ns
-        or not stat.S_ISREG(after.st_mode)
+        or _file_signature(before) != _file_signature(after)
     ):
         raise RuntimeBackupError("runtime data changed during backup")
     return data
@@ -154,7 +162,13 @@ def _read_stable_file(path: Path) -> bytes:
 
 def _build_archive(root: Path) -> tuple[bytes, int, int]:
     root = root.resolve(strict=True)
-    return _archive_contents((name, _read_stable_file(path)) for name, path in _source_files(root))
+    before = _source_files(root)
+    archive = _archive_contents(
+        (name, _read_stable_file(root / name)) for name in sorted(before, key=str.casefold)
+    )
+    if _source_files(root) != before:
+        raise RuntimeBackupError("runtime data changed during backup")
+    return archive
 
 
 def _archive_contents(files: Iterable[tuple[str, bytes]]) -> tuple[bytes, int, int]:
