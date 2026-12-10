@@ -36,18 +36,25 @@ if (Test-Path -LiteralPath $target) {
     $backup = Join-Path $backupDirectory "SteamCartManager.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     Move-Item -LiteralPath $target -Destination $backup
 }
+$published = $false
 try {
     Move-Item -LiteralPath $staging -Destination $target
+    $published = $true
+    $shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
+    & $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
 }
 catch {
+    if ($published) {
+        New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
+        $failed = Join-Path $backupDirectory "SteamCartManager.failed-$([guid]::NewGuid().ToString('N'))"
+        Move-Item -LiteralPath $target -Destination $failed
+        Write-Warning "Неудачная сборка перемещена в папку проекта: $failed"
+    }
     if ($backup -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $target)) {
         Move-Item -LiteralPath $backup -Destination $target
     }
     throw
 }
-
-$shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
-& $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
 
 # После успешной установки оставляем три последние копии для ручного отката.
 # Удаляем только каталоги установщика без reparse points внутри папки проекта.
