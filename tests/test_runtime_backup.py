@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 from contextlib import closing, contextmanager, nullcontext
 from io import BytesIO
 import json
@@ -18,6 +19,26 @@ from services.trading_core import Заказ, СостояниеЗаказа
 
 
 PASSPHRASE = "synthetic-test-backup-passphrase-0123456789"
+
+
+def test_store_backup_covers_every_declared_bot_data_file():
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8"))
+    declared = set()
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+            continue
+        arguments = node.value.args
+        if (
+            any(isinstance(target, ast.Name) and target.id.endswith("_FILE") for target in node.targets)
+            and len(arguments) == 2
+            and isinstance(arguments[0], ast.Name)
+            and arguments[0].id == "DATA_DIR"
+            and isinstance(arguments[1], ast.Constant)
+            and isinstance(arguments[1].value, str)
+        ):
+            declared.add(arguments[1].value)
+    covered = set(backup._STORE_DATA_FILES) | set(backup._OPTIONAL_STORE_DATA_FILES)
+    assert declared <= covered
 
 
 def _make_runtime(tmp_path: Path) -> Path:
@@ -588,6 +609,9 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
         "funpay_config.json": '{"seen_msgs":{"synthetic-chat":"processed"}}',
         "inventory_cache.json": '{"synthetic":true}',
         "products.json": "[]",
+        "financial_records.json": '{"synthetic-profit":12}',
+        "steam_accounts.json": '{"test-profile":{}}',
+        "steam_session.json": '{"steamLoginSecure":"synthetic-session-secret"}',
     }
     gate = StoreOperationGate()
     publish = backup._publish_archive
@@ -630,9 +654,10 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             assert database.with_name(database.name + "-wal").stat().st_size > 32
             assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
         restored = tmp_path / "restored"
-        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 9
+        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 12
         for name, content in optional_files.items():
             assert (restored / name).read_text(encoding="utf-8") == content
+        assert b"synthetic-session-secret" not in archive.read_bytes()
         pending = list_pending_events(event_spool_path_for_ledger(restored / "playerok_orders.json"))
         assert [event["deal_id"] for _, event in pending] == ["pending-deal"]
         assert phases == ["paused", "resumed", "published"]
@@ -688,6 +713,26 @@ def test_coordinated_store_backup_rejects_incomplete_funpay_inbox(tmp_path, file
     archive = tmp_path / "store.scbkp"
 
     with pytest.raises(backup.RuntimeBackupError, match="FunPay inbox"):
+        backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    assert not archive.exists()
+
+
+def test_coordinated_store_backup_rejects_invalid_optional_json(tmp_path):
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    (source / "financial_records.json").write_text('{"profit":1,"profit":2}', encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON is invalid"):
         backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
     assert not archive.exists()
 
