@@ -4162,6 +4162,15 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
                 "Демо режим: состояние требует внимания."
             )
             expect(notifications).to_have_attribute("aria-expanded", "true")
+            with page.expect_response(
+                lambda response: "/api/orders?" in response.url and "state=delivery_uncertain" in response.url
+            ) as filtered_orders:
+                page.get_by_role("button", name="Открыть неподтверждённые выдачи").click(timeout=1500)
+            assert filtered_orders.value.ok
+            expect(page.locator("#центр-уведомлений")).to_be_hidden()
+            expect(page.locator("#фильтр-площадки-заказов")).to_have_value("")
+            expect(page.locator("#фильтр-состояния-заказов")).to_be_focused()
+            expect(page.locator("#строки-заказов")).to_contain_text("DEMO-FP-1001")
 
             page.locator("#форма-доступа > summary").click()
             expect(page.locator("#форма")).to_be_visible()
