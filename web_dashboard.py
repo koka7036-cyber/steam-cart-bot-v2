@@ -2163,6 +2163,9 @@ const renderSteamAccountMetadata = (accountName) => {
 };
 steamAccountMetadataProfile.addEventListener('change', () => {
   renderSteamAccountMetadata(steamAccountMetadataProfile.value);
+  steamAccountMetadataStatus.textContent = steamAccountMetadataSubmit.disabled && steamAccountMetadataEditable
+    ? 'Показаны метки выбранного профиля. Сохранение прежнего профиля ещё выполняется.'
+    : 'Показаны метки выбранного профиля.';
 });
 steamAccountMetadataForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -2187,16 +2190,20 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
     });
     if (accountsGeneration !== steamAccountsLoadGeneration) return;
     if (!response.ok) {
-      steamAccountMetadataStatus.textContent = response.status === 401
-        ? 'Токен не принят. Повторно запросите доступ.'
-        : 'Не удалось сохранить метки профиля.';
+      steamAccountMetadataStatus.textContent = profile !== steamAccountMetadataProfile.value
+        ? 'Не удалось сохранить метки ранее выбранного профиля. Метки текущего профиля не менялись.'
+        : response.status === 401
+          ? 'Токен не принят. Повторно запросите доступ.'
+          : 'Не удалось сохранить метки профиля.';
       return;
     }
     const data = await response.json();
     if (accountsGeneration !== steamAccountsLoadGeneration) return;
     if (typeof data.группа !== 'string' || typeof data.роль !== 'string'
       || data.группа.length > 64 || data.роль.length > 48) {
-      steamAccountMetadataStatus.textContent = 'Подтверждение сохранения не прошло проверку.';
+      steamAccountMetadataStatus.textContent = profile !== steamAccountMetadataProfile.value
+        ? 'Ответ сохранения ранее выбранного профиля не прошёл проверку.'
+        : 'Подтверждение сохранения не прошло проверку.';
       return;
     }
     const metadata = {группа: data.группа, роль: data.роль};
@@ -2205,11 +2212,15 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
     if (cell) cell.textContent = metadata.группа || metadata.роль
       ? [metadata.группа, metadata.роль].filter(Boolean).join(' · ')
       : 'Группа и роль не заданы';
-    steamAccountMetadataStatus.textContent = 'Группа и роль сохранены локально.';
+    steamAccountMetadataStatus.textContent = profile === steamAccountMetadataProfile.value
+      ? 'Группа и роль сохранены локально.'
+      : 'Метки ранее выбранного профиля сохранены локально. Метки текущего профиля не менялись.';
     renderSteamAccountFilters();
   } catch {
     if (accountsGeneration === steamAccountsLoadGeneration) {
-      steamAccountMetadataStatus.textContent = 'Не удалось сохранить метки профиля.';
+      steamAccountMetadataStatus.textContent = profile === steamAccountMetadataProfile.value
+        ? 'Не удалось сохранить метки профиля.'
+        : 'Не удалось сохранить метки ранее выбранного профиля. Метки текущего профиля не менялись.';
     }
   } finally {
     if (accountsGeneration === steamAccountsLoadGeneration) {
