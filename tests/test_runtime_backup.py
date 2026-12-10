@@ -794,13 +794,30 @@ def test_verify_normalizes_authenticated_archive_crc_failure(tmp_path):
         backup.verify_backup(backup_file, PASSPHRASE)
 
 
-def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path):
+def test_cli_explains_corrupt_database_without_revealing_path(monkeypatch, tmp_path, capsys):
+    runtime = _make_runtime(tmp_path)
+    (runtime / "private.sqlite3").write_bytes(b"corrupt")
+    archive = tmp_path / "private.scbkp"
+    monkeypatch.setattr(backup, "getpass", lambda *_args: PASSPHRASE)
+
+    assert backup.main([
+        "create", "--data-dir", str(runtime), "--output", str(archive), "--offline-confirmed",
+    ]) == 1
+    output = capsys.readouterr().out
+    assert "SQLite не прошла проверку целостности" in output
+    assert "private" not in output
+    assert PASSPHRASE not in output
+    assert not archive.exists()
+
+
+def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
 
     assert backup.main([
         "create", "--data-dir", str(_make_runtime(tmp_path)),
         "--output", str(tmp_path / "portable.scbkp"),
     ]) == 1
+    assert "--offline-confirmed" in capsys.readouterr().out
 
 
 def test_cli_sqlite_backup_requires_explicit_confirmation_before_prompting(monkeypatch, tmp_path):
