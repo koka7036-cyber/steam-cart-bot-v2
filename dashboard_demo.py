@@ -5,10 +5,14 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import count
+from pathlib import Path
+import os
+import secrets
 
 from dashboard_logs import synthetic_demo_logs
 from product_model import Product
 from services.asf_lifecycle import AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
+from services.asf_command_center import AsfCommandCenter
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -57,6 +61,22 @@ def _demo_maintenance():
 
 def создать_демо_сервер(*, порт: int = 0):
     """Создать loopback сервер с фиктивными записями без чтения runtime-файлов."""
+    demo_accounts = {"accounts": {
+        "demo-primary": {"группа": "ДЕМО: Основные"},
+        "demo-secondary": {"группа": "ДЕМО: Резервные"},
+    }}
+    command_storage = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "SteamCartManager" / "demo-commands"
+    command_center = AsfCommandCenter(
+        lambda: demo_accounts,
+        {
+            "status": lambda profile: (True, f"ДЕМО: {profile}"),
+            "farming": lambda _profile: {"подключено": False, "состояние_фарма": "демо", "игр_сейчас": 1, "игр_в_очереди": 2},
+            "inventory": lambda _profile: {"количество_карточек": 2, "список_обрезан": False},
+            "instance": lambda _profile: {"состояние": "демо", "версия": "7.0.1.0"},
+            "plugins": lambda _profile: [{"название": "DemoPlugin", "версия": "1.0"}],
+        },
+        command_storage / f"history-{secrets.token_hex(12)}.sqlite3",
+    )
     продукт = Product(
         product_id="DEMO-CARD-001", category="Steam", name="ДЕМО: набор карточек",
         source="Демонстрационный поставщик", source_product_id="DEMO-SUP-001",
@@ -156,7 +176,7 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return filtered[:limit]
 
-    return создать_сервер(
+    server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
         поставщик_заказов=получить_заказы_демо,
@@ -265,6 +285,7 @@ def создать_демо_сервер(*, порт: int = 0):
             {"название": "ДЕМО ASFEnhance", "версия": "3.0.0.4"},
             {"название": "ДЕМО ItemsMatcher", "версия": "7.0.1.0"},
         ],
+        центр_команд_asf=command_center,
         поставщик_чата_playerok=demo_playerok_inbox,
         автозагрузка_демо=True,
         режим_панели="demo",
@@ -274,3 +295,4 @@ def создать_демо_сервер(*, порт: int = 0):
         адрес="127.0.0.1",
         порт=порт,
     )
+    return server

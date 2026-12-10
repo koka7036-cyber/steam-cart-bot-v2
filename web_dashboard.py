@@ -1063,6 +1063,7 @@ _HTML = """<!doctype html>
       <a href="#раздел-steam-инвентарь" aria-label="Инвентарь Steam" title="Инвентарь Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 5v4h8V5M8 13h3M8 16h8"/></svg><span class="название-ссылки">Инвентарь Steam</span></a>
       <a href="#раздел-steam-фарм" aria-label="Фарм ASF" title="Фарм ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13h4l3-7 3 12 3-5h3"/></svg><span class="название-ссылки">Фарм ASF</span></a>
       <a href="#раздел-steam-плагины-asf" aria-label="Плагины ASF" title="Плагины ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 10h4v4h-4z"/></svg><span class="название-ссылки">Плагины ASF</span></a>
+      <a href="#раздел-steam-команды-asf" aria-label="Команды ASF" title="Команды ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 10l3 2-3 2m5 1h4"/></svg><span class="название-ссылки">Команды ASF</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="автоматизация" data-group-label="Автоматизация" aria-label="Автоматизация">
@@ -1419,6 +1420,25 @@ _HTML = """<!doctype html>
           <table><thead><tr><th>Название</th><th>Версия</th></tr></thead><tbody id="строки-плагинов-asf"></tbody></table>
         </div>
         <p class="плагины-asf-примечание">ASF проверяется только после нажатия кнопки. В панели отображаются только название и версия; пути, настройки и данные IPC не передаются.</p>
+      </div>
+    </section>
+    <section class="страница" data-page="раздел-steam-команды-asf" hidden>
+      <h2 id="раздел-steam-команды-asf">Команды ASF</h2>
+      <div class="card">
+        <p>Поддерживаемые проверки только для чтения. ASF запрашивается после явного выполнения.</p>
+        <button id="команды-asf-загрузить" type="button">Загрузить команды и профили</button>
+        <label for="команды-asf-поиск">Поиск команды</label>
+        <input id="команды-asf-поиск" type="search" placeholder="Название или описание">
+        <label for="команды-asf-команда">Команда</label>
+        <select id="команды-asf-команда"></select>
+        <p id="команды-asf-описание"></p>
+        <label for="команды-asf-профиль">Профиль или группа</label>
+        <select id="команды-asf-профиль"></select>
+        <button id="команды-asf-предпросмотр" type="button" disabled>Предпросмотр</button>
+        <p id="команды-asf-план" role="status" aria-live="polite">Выберите команду и профиль.</p>
+        <button id="команды-asf-выполнить" type="button" disabled>Выполнить проверку</button>
+        <h3>Результат</h3><div id="команды-asf-результат"></div>
+        <h3>История проверок</h3><div id="команды-asf-история"></div>
       </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
@@ -5085,6 +5105,127 @@ steamInventoryButton.addEventListener('click', async () => {
     if (requestIsCurrent()) steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }
 });
+const commandLoad = document.querySelector('#команды-asf-загрузить');
+const commandSearch = document.querySelector('#команды-asf-поиск');
+const commandSelect = document.querySelector('#команды-asf-команда');
+const commandProfile = document.querySelector('#команды-asf-профиль');
+const commandDescription = document.querySelector('#команды-asf-описание');
+const commandPlan = document.querySelector('#команды-asf-план');
+const commandPreview = document.querySelector('#команды-asf-предпросмотр');
+const commandExecute = document.querySelector('#команды-asf-выполнить');
+const commandResult = document.querySelector('#команды-asf-результат');
+const commandHistory = document.querySelector('#команды-asf-история');
+let commandCatalog = [];
+let commandGeneration = 0;
+let approvedCommand = null;
+
+function resetCommandPreview() {
+  commandGeneration += 1;
+  approvedCommand = null;
+  commandExecute.disabled = true;
+  commandPreview.disabled = !commandSelect.value || !commandProfile.value;
+  commandPlan.textContent = 'Для выполнения проверьте действие и выбранные профили.';
+  commandResult.replaceChildren();
+  commandDescription.textContent = commandCatalog.find(item => item.id === commandSelect.value)?.description || '';
+}
+function commandTarget() {
+  return commandProfile.value.startsWith('group:')
+    ? {group: commandProfile.value.slice(6)} : {profiles: [commandProfile.value.slice(8)]};
+}
+async function commandApi(path, body) {
+  const response = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, ...(body === undefined ? {} : {'Content-Type': 'application/json'})},
+    ...(body === undefined ? {} : {body: JSON.stringify(body)}), cache: 'no-store'
+  });
+  if (!response.ok) throw new Error('Запрос центра команд не выполнен.');
+  return response.json();
+}
+function renderCommandRows(target, rows) {
+  target.replaceChildren();
+  for (const row of rows) {
+    const item = document.createElement('p');
+    item.textContent = `${row.timestamp || ''} · ${row.profile} · ${row.outcome}: ${row.summary}`;
+    target.append(item);
+  }
+  if (!rows.length) target.textContent = 'Записей пока нет.';
+}
+function filterCommandCatalog() {
+  const selected = commandSelect.value;
+  const query = commandSearch.value.trim().toLocaleLowerCase('ru');
+  commandSelect.replaceChildren();
+  for (const item of commandCatalog.filter(entry => entry.available && `${entry.name} ${entry.description}`.toLocaleLowerCase('ru').includes(query))) {
+    const option = document.createElement('option');
+    option.value = item.id;
+    option.textContent = item.name;
+    commandSelect.append(option);
+  }
+  if ([...commandSelect.options].some(option => option.value === selected)) commandSelect.value = selected;
+  resetCommandPreview();
+}
+commandSearch.addEventListener('input', filterCommandCatalog);
+commandSelect.addEventListener('change', resetCommandPreview);
+commandProfile.addEventListener('change', resetCommandPreview);
+commandLoad.addEventListener('click', async () => {
+  resetCommandPreview();
+  commandLoad.disabled = true;
+  commandPlan.textContent = 'Загружаю список команд и профилей…';
+  try {
+    const [catalog, profiles, history] = await Promise.all([
+      commandApi('/api/steam/asf-commands'), commandApi('/api/steam/accounts'), commandApi('/api/steam/asf-command-history')
+    ]);
+    if (!Array.isArray(catalog) || !Array.isArray(profiles.аккаунты) || !Array.isArray(history)) throw new Error('Неверный формат');
+    commandCatalog = catalog;
+    commandProfile.replaceChildren();
+    const groups = new Set();
+    for (const account of profiles.аккаунты) {
+      const option = document.createElement('option');
+      option.value = `profile:${account.имя}`;
+      option.textContent = account.отображаемое_имя || account.имя;
+      commandProfile.append(option);
+      if (account.группа) groups.add(account.группа);
+    }
+    for (const group of groups) {
+      const option = document.createElement('option');
+      option.value = `group:${group}`;
+      option.textContent = `Группа: ${group}`;
+      commandProfile.append(option);
+    }
+    filterCommandCatalog();
+    renderCommandRows(commandHistory, history);
+    commandPlan.textContent = 'Выберите проверку и профиль, затем откройте предпросмотр.';
+  } catch {
+    commandPlan.textContent = 'Не удалось загрузить центр команд ASF.';
+  } finally { commandLoad.disabled = false; }
+});
+commandPreview.addEventListener('click', async () => {
+  const generation = ++commandGeneration;
+  commandExecute.disabled = true;
+  commandPlan.textContent = 'Проверяю выбранные профили…';
+  try {
+    const plan = await commandApi('/api/steam/asf-command-preview', {command: commandSelect.value, ...commandTarget()});
+    if (generation !== commandGeneration) return;
+    approvedCommand = {...plan, ...(commandProfile.value.startsWith('group:') ? {group: commandProfile.value.slice(6)} : {})};
+    commandPlan.textContent = `${plan.name}. Профили: ${plan.profiles.join(', ')}. Только чтение.`;
+    commandExecute.disabled = false;
+  } catch { if (generation === commandGeneration) commandPlan.textContent = 'Предпросмотр недоступен. Проверьте выбор.'; }
+});
+commandExecute.addEventListener('click', async () => {
+  if (!approvedCommand) return;
+  const plan = approvedCommand;
+  const generation = ++commandGeneration;
+  commandExecute.disabled = true;
+  commandPreview.disabled = true;
+  commandPlan.textContent = 'Выполняю выбранные проверки…';
+  try {
+    const rows = await commandApi('/api/steam/asf-command-execute', {command: plan.command, profiles: plan.profiles, ...(plan.group ? {group: plan.group} : {})});
+    if (generation !== commandGeneration) return;
+    renderCommandRows(commandResult, rows);
+    renderCommandRows(commandHistory, await commandApi('/api/steam/asf-command-history'));
+    commandPlan.textContent = 'Проверка завершена. Для повторного запуска откройте новый предпросмотр.';
+  } catch { if (generation === commandGeneration) commandPlan.textContent = 'Не удалось завершить проверку ASF.'; }
+  finally { if (generation === commandGeneration) { approvedCommand = null; commandPreview.disabled = false; } }
+});
 if (demoAutoLoad) form.requestSubmit();
 """
 
@@ -5187,6 +5328,7 @@ def создать_сервер(
     управление_процессом_asf: Callable[[dict[str, str]], dict[str, str]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
+    центр_команд_asf: Any | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
@@ -5309,6 +5451,16 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path in {"/api/steam/asf-commands", "/api/steam/asf-command-history"}:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if центр_команд_asf is None:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                data = центр_команд_asf.catalog() if path.endswith("commands") else центр_команд_asf.history()
+                self._ответ(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/":
                 page = _HTML
                 if управление_процессом_asf is not None and режим_панели == "local_read_only":
@@ -6461,6 +6613,38 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path in {"/api/steam/asf-command-preview", "/api/steam/asf-command-execute"}:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if центр_команд_asf is None:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+                        raise ValueError("Нужен JSON")
+                    raw_length = self.headers.get("Content-Length", "")
+                    if not raw_length.isascii() or not raw_length.isdigit() or not 1 <= int(raw_length) <= 2048:
+                        raise ValueError("Некорректный размер")
+                    data = json.loads(self.rfile.read(int(raw_length)).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("Некорректный запрос")
+                    if path.endswith("preview"):
+                        if set(data) not in ({"command", "profiles"}, {"command", "group"}):
+                            raise ValueError("Некорректные параметры")
+                        result = центр_команд_asf.preview(data["command"], data.get("profiles"), group=data.get("group"))
+                    else:
+                        if set(data) not in ({"command", "profiles"}, {"command", "profiles", "group"}):
+                            raise ValueError("Некорректные параметры")
+                        result = центр_команд_asf.execute(data["command"], data["profiles"], group=data.get("group"))
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+                    self._ответ(400, "Некорректный запрос команды ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Центр команд ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path not in {
                 "/api/steam/inventory",
                 "/api/steam/asf-status",
