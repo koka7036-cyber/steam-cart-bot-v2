@@ -1,0 +1,11 @@
+[Unit]
+Description=Зашифрованный снимок остановленного Steam Cart Manager
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/steam-cart-bot-v2
+LoadCredentialEncrypted=steam-cart-runtime-backup:%h/steam-cart-bot-v2/var/credentials/runtime-backup.cred
+ExecStart=%h/steam-cart-bot-v2/.venv/bin/python -m runtime_backup create-store --data-dir %h/steam-cart-bot-v2/var/store-data --output-dir %h/steam-cart-bot-v2/var/backups --offline-confirmed --systemd-credential
+UMask=0077
+TimeoutStartSec=180s
+NoNewPrivileges=yes
