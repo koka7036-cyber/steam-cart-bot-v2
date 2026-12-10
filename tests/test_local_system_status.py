@@ -59,6 +59,25 @@ def test_backup_status_reports_latest_archive_time_without_claiming_integrity(tm
     assert "secret-name" not in backup.подробности
 
 
+@pytest.mark.parametrize(("age", "expected"), [
+    (-61, "в будущем"),
+    (3600, "менее суток"),
+    (86400, "сутки или больше"),
+])
+def test_backup_status_explains_archive_age(tmp_path, monkeypatch, age, expected):
+    now = 1_700_000_000
+    archive = tmp_path / "store.scbkp"
+    archive.write_bytes(b"opaque")
+    os.utime(archive, (now - age, now - age))
+    monkeypatch.setattr("local_system_status.time.time", lambda: now)
+
+    backup = components(tmp_path, None)["Резервная копия"]
+
+    assert backup.состояние is Состояние.ПРЕДУПРЕЖДЕНИЕ
+    assert expected in backup.подробности
+    assert "содержимое не проверено" in backup.подробности
+
+
 def test_empty_configured_backup_directory_is_a_warning(tmp_path):
     backup_dir = tmp_path / "empty"
     backup_dir.mkdir()
