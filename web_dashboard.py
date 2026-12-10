@@ -2362,9 +2362,9 @@ function renderOverviewServices(snapshot) {
 function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {
   overviewWarnings.replaceChildren();
   const warnings = [];
-  if (uncertainDeliveries > 0) {
-    warnings.push(`Неподтверждённые выдачи в торговом ядре: ${uncertainDeliveries}.`);
-  }
+  const deliveryWarning = uncertainDeliveries > 0
+    ? `Неподтверждённые выдачи в торговом ядре: ${uncertainDeliveries}.` : null;
+  if (deliveryWarning) warnings.push(deliveryWarning);
   if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
     warnings.push(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
   }
@@ -2390,16 +2390,29 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
     item.textContent = warning;
     overviewWarnings.append(item);
   }
-  renderNotificationCenter(warnings);
+  renderNotificationCenter(warnings, deliveryWarning);
 }
-function renderNotificationCenter(warnings) {
+function renderNotificationCenter(warnings, deliveryWarning) {
   const actionable = warnings.filter((warning) =>
     warning !== 'Критических проблем в доступном локальном снимке нет.'
   ).slice(0, 8);
   notificationList.replaceChildren();
   for (const warning of actionable) {
     const item = document.createElement('li');
-    item.textContent = warning;
+    if (warning === deliveryWarning) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = warning;
+      button.setAttribute('aria-label', 'Открыть неподтверждённые выдачи');
+      button.addEventListener('click', () => {
+        setNotificationCenterOpen(false);
+        openFilteredOrders('', 'delivery_uncertain');
+        document.querySelector('#фильтр-состояния-заказов').focus();
+      });
+      item.append(button);
+    } else {
+      item.textContent = warning;
+    }
     notificationList.append(item);
   }
   if (actionable.length === 0) {
@@ -2946,18 +2959,18 @@ ordersButton.addEventListener('click', async () => {
   }
 });
 
-function openMarketplaceOrders(platform, state) {
+function openFilteredOrders(platform, state) {
   document.querySelector('#фильтр-площадки-заказов').value = platform;
   document.querySelector('#фильтр-состояния-заказов').value = state;
   orderSearch.value = '';
   activateDashboardPage('раздел-заказы', true);
   ordersButton.click();
 }
-document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openMarketplaceOrders('FunPay', ''));
-document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openMarketplaceOrders('FunPay', 'manual_review'));
+document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
+document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
 document.querySelectorAll('[data-неподтверждённая-выдача]').forEach(button => {
   button.addEventListener('click', () => {
-    openMarketplaceOrders(button.getAttribute('data-неподтверждённая-выдача'), 'delivery_uncertain');
+    openFilteredOrders(button.getAttribute('data-неподтверждённая-выдача'), 'delivery_uncertain');
   });
 });
 
