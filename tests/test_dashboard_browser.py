@@ -4149,9 +4149,12 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
 
             notifications = page.get_by_role("button", name="Открыть уведомления")
             expect(notifications).to_have_attribute("aria-expanded", "false")
-            expect(page.locator("#счётчик-уведомлений")).to_have_text("2")
+            expect(page.locator("#счётчик-уведомлений")).to_have_text("3")
             notifications.click()
             expect(page.locator("#центр-уведомлений")).to_be_visible()
+            expect(page.locator("#список-уведомлений li").first).to_have_text(
+                "Неподтверждённые выдачи в торговом ядре: 1."
+            )
             expect(page.locator("#список-уведомлений")).to_contain_text(
                 "В очереди Playerok ручная проверка: 1."
             )
