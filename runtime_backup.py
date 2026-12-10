@@ -152,12 +152,14 @@ def _read_stable_file(path: Path) -> bytes:
 
 def _build_archive(root: Path) -> tuple[bytes, int, int]:
     root = root.resolve(strict=True)
-    files = _source_files(root)
+    return _archive_contents((name, _read_stable_file(path)) for name, path in _source_files(root))
+
+
+def _archive_contents(files: Iterable[tuple[str, bytes]]) -> tuple[bytes, int, int]:
     records: list[dict[str, object]] = []
     contents: list[tuple[str, bytes]] = []
     total_size = 0
-    for relative, path in files:
-        data = _read_stable_file(path)
+    for relative, data in files:
         total_size += len(data)
         if total_size > _MAX_BACKUP_BYTES:
             raise RuntimeBackupError("runtime data exceeds the backup size limit")
@@ -191,7 +193,7 @@ def _build_archive(root: Path) -> tuple[bytes, int, int]:
     payload = buffer.getvalue()
     if len(payload) > _MAX_BACKUP_BYTES:
         raise RuntimeBackupError("compressed backup exceeds the supported size")
-    return payload, len(files), total_size
+    return payload, len(contents), total_size
 
 
 def _output_not_inside(source_dir: Path, output: Path) -> None:
@@ -217,7 +219,13 @@ def create_backup(data_dir: str | Path, output_file: str | Path, passphrase: str
     if output.exists():
         raise RuntimeBackupError("backup destination already exists")
 
-    archive, file_count, source_bytes = _build_archive(source)
+    return _publish_archive(output, passphrase, _build_archive(source))
+
+
+def _publish_archive(
+    output: Path, passphrase: str, snapshot: tuple[bytes, int, int],
+) -> dict[str, int]:
+    archive, file_count, source_bytes = snapshot
     salt = secrets.token_bytes(_SALT_BYTES)
     nonce = secrets.token_bytes(_NONCE_BYTES)
     header = _MAGIC + salt + nonce
@@ -281,39 +289,38 @@ def create_sqlite_backup(
     if source_info.st_size > _MAX_BACKUP_BYTES:
         raise RuntimeBackupError("SQLite backup source exceeds the supported size")
 
-    with tempfile.TemporaryDirectory(prefix="scb-sqlite-backup-") as temporary_dir:
-        snapshot_dir = Path(temporary_dir)
-        snapshot_file = snapshot_dir / "trading.sqlite3"
-        try:
-            source_uri = source.as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as source_connection:
-                source_connection.execute("PRAGMA query_only = ON")
-                with closing(sqlite3.connect(snapshot_file, timeout=30)) as snapshot_connection:
-                    source_connection.backup(snapshot_connection, pages=256, sleep=0.1)
-                    # The online backup preserves WAL settings; make the standalone snapshot
-                    # portable so encrypted archive validation can deserialize it in memory.
-                    snapshot_connection.execute("PRAGMA journal_mode = DELETE").fetchone()
-                    integrity = snapshot_connection.execute("PRAGMA integrity_check").fetchall()
-                    foreign_key_error = snapshot_connection.execute(
-                        "PRAGMA foreign_key_check"
-                    ).fetchone()
-                    schema_version = int(
-                        snapshot_connection.execute("PRAGMA user_version").fetchone()[0]
-                    )
-            if integrity != [("ok",)] or foreign_key_error is not None:
-                raise RuntimeBackupError("SQLite snapshot failed integrity checks")
-            if snapshot_file.stat().st_size > _MAX_BACKUP_BYTES:
-                raise RuntimeBackupError("SQLite snapshot exceeds the supported size")
-        except RuntimeBackupError:
-            raise
-        except (sqlite3.Error, OSError, ValueError) as exc:
-            raise RuntimeBackupError("SQLite backup could not be completed") from exc
+    try:
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as source_connection:
+            source_connection.execute("PRAGMA query_only = ON")
+            page_size = source_connection.execute("PRAGMA page_size").fetchone()[0]
 
-        result = create_backup(snapshot_dir, output, passphrase)
-        verified = verify_backup(output, passphrase)
-        if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
-            raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
-        return {**result, "schema_version": schema_version}
+            def check_size(_status: int, _remaining: int, total: int) -> None:
+                if total * page_size > _MAX_BACKUP_BYTES:
+                    raise RuntimeBackupError("SQLite snapshot exceeds the supported size")
+
+            with closing(sqlite3.connect(":memory:")) as snapshot_connection:
+                snapshot_connection.execute("PRAGMA temp_store = MEMORY")
+                snapshot_connection.execute("PRAGMA trusted_schema = OFF")
+                source_connection.backup(snapshot_connection, pages=256, progress=check_size)
+                schema_version = snapshot_connection.execute("PRAGMA user_version").fetchone()[0]
+                snapshot = snapshot_connection.serialize()
+                # The backup API has already copied committed WAL pages. Normalize
+                # the serialized SQLite read/write format bytes for standalone use.
+                if snapshot[18:20] == b"\x02\x02":
+                    snapshot = snapshot[:18] + b"\x01\x01" + snapshot[20:]
+        _validate_sqlite_bytes(snapshot)
+    except RuntimeBackupError:
+        raise
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise RuntimeBackupError("SQLite backup could not be completed") from exc
+
+    result = _publish_archive(
+        output, passphrase, _archive_contents([("trading.sqlite3", snapshot)]),
+    )
+    verified = verify_backup(output, passphrase)
+    if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
+        raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
+    return {**result, "schema_version": schema_version}
 
 
 def _decrypt_backup(backup_file: str | Path, passphrase: str) -> bytes:
