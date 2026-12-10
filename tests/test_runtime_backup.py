@@ -583,6 +583,11 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
         "event_type": "DEAL_STATUS_CHANGED", "deal_id": "pending-deal", "status": "PAID",
         "has_trade_url": False, "seen_at": 1,
     }
+    optional_files = {
+        "funpay_config.json": '{"seen_msgs":{"synthetic-chat":"processed"}}',
+        "inventory_cache.json": '{"synthetic":true}',
+        "products.json": "[]",
+    }
     gate = StoreOperationGate()
     publish = backup._publish_archive
 
@@ -592,6 +597,8 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             core.добавить_единицы("test-product", ("committed-before-pause",))
             (source / "funpay_orders.json").write_text('{"captured":true}', encoding="utf-8")
             queue_pending_event(pending_event, event_spool_path_for_ledger(source / "playerok_orders.json"))
+            for name, content in optional_files.items():
+                (source / name).write_text(content, encoding="utf-8")
         try:
             with gate.pause(timeout=1):
                 phases.append("paused")
@@ -622,7 +629,9 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             assert database.with_name(database.name + "-wal").stat().st_size > 32
             assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
         restored = tmp_path / "restored"
-        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 6
+        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 9
+        for name, content in optional_files.items():
+            assert (restored / name).read_text(encoding="utf-8") == content
         pending = list_pending_events(event_spool_path_for_ledger(restored / "playerok_orders.json"))
         assert [event["deal_id"] for _, event in pending] == ["pending-deal"]
         assert phases == ["paused", "resumed", "published"]

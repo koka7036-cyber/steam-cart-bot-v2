@@ -51,6 +51,7 @@ _STORE_DATA_FILES = (
     "trading_core.sqlite3",
     "plugin_manager.sqlite3",
 )
+_OPTIONAL_STORE_DATA_FILES = ("funpay_config.json", "inventory_cache.json", "products.json")
 _STORE_DATABASE_TABLES = {
     "trading_core.sqlite3": frozenset({
         "orders", "inventory_units", "reservations", "reservation_units", "audit_log",
@@ -411,14 +412,14 @@ def create_coordinated_store_backup(
     with pause_writers():
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
-        try:
-            spool.lstat()
-        except FileNotFoundError:
-            names = _STORE_DATA_FILES
-        else:
-            names = (*_STORE_DATA_FILES, spool.name)
-        for name in names:
+        optional_names = (*_OPTIONAL_STORE_DATA_FILES, spool.name)
+        for name in (*_STORE_DATA_FILES, *optional_names):
             path = source / name
+            if name in optional_names:
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
             if name in _STORE_DATABASE_TABLES:
                 data, _version = _copy_sqlite_bytes(path, deadline)
             else:
