@@ -231,10 +231,14 @@ def прочитать_снимки_заказов(
                 )
                 filters.append("platform_identity(platform) = ?")
                 values.append(площадка.strip().casefold())
-            select = (
-                "SELECT platform, order_id, product_id, quantity, state, revision "
-                "FROM marketplace_order_snapshots"
-            )
+            select = """SELECT platform, order_id, product_id, quantity, state, revision,
+                (SELECT CAST(strftime('%s', audit.created_at) AS INTEGER)
+                 FROM audit_log AS audit
+                 WHERE audit.order_platform = snapshot.platform
+                   AND audit.order_id = snapshot.order_id
+                   AND audit.action IN ('marketplace_snapshot_created', 'marketplace_snapshot_updated')
+                 ORDER BY audit.audit_id DESC LIMIT 1) AS updated_at
+                FROM marketplace_order_snapshots AS snapshot"""
             matching_rows = []
             if сверить_с_журналом:
                 connection.create_function(
@@ -250,7 +254,7 @@ def прочитать_снимки_заказов(
                 values.append(состояние)
             where = " WHERE " + " AND ".join(filters) if filters else ""
             rows = connection.execute(
-                select + where + " ORDER BY platform, order_id LIMIT ?",
+                select + where + " ORDER BY updated_at DESC, platform, order_id LIMIT ?",
                 (*values, лимит),
             ).fetchall()
             try:
@@ -262,6 +266,7 @@ def прочитать_снимки_заказов(
                         количество=row["quantity"],
                         состояние=row["state"],
                         ревизия=row["revision"],
+                        обновлено=row["updated_at"],
                     )
                     for row in (*matching_rows, *rows)
                 )
