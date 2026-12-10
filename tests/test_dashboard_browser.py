@@ -387,6 +387,33 @@ def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize("marketplace", ["FunPay", "Playerok"])
+def test_marketplace_summary_opens_uncertain_deliveries(marketplace):
+    with создать_демо_сервер(порт=0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as playwright_driver:
+                browser = playwright_driver.chromium.launch()
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+                page.get_by_role("link", name=marketplace, exact=True).click()
+                with page.expect_response(
+                    lambda response: "/api/orders?" in response.url
+                    and f"platform={marketplace}" in response.url
+                    and "state=delivery_uncertain" in response.url,
+                    timeout=3000,
+                ) as results:
+                    page.get_by_role("button", name="Неподтверждённые выдачи", exact=True).click(timeout=1500)
+                assert results.value.ok
+                expect(page.locator("#фильтр-площадки-заказов")).to_have_value(marketplace)
+                expect(page.locator("#фильтр-состояния-заказов")).to_have_value("delivery_uncertain")
+                browser.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
 def test_funpay_summary_opens_the_filtered_unified_order_list():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
