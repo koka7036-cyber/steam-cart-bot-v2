@@ -1591,6 +1591,12 @@ def test_asf_installations_demo_checks_only_after_click():
             result = page.locator("#список-установок-asf")
             expect(result).to_contain_text("Демонстрационная установка · версия файла 7.0.1.0 · остановлен")
             expect(result).not_to_contain_text("synthetic-asf-directory")
+            assert not any("/api/system/asf-update-preview" in url for url in requests)
+            page.locator("#предпросмотр-обновления-asf").click()
+            preview = page.locator("#сводка-обновления-asf")
+            expect(preview).to_contain_text("Установленная версия новее стабильной")
+            expect(preview).to_contain_text("ASF-win-x64.zip")
+            expect(preview).to_contain_text("7.0.0.11")
             browser.close()
     finally:
         server.shutdown()
