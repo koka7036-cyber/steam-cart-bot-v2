@@ -43,6 +43,18 @@ def test_comparison_rejects_mismatched_sale_fees():
         build_supplier_comparison([candidate(), dict(candidate("other"), sale_fee_rate="0.1")])
 
 
+@pytest.mark.parametrize(("sale_price", "label"), [
+    ("10", "убыточно после комиссий"),
+    ("12.5", "без прибыли после комиссий"),
+])
+def test_comparison_explains_why_confirmed_supplier_is_not_profitable(sale_price, label):
+    row = dict(candidate(sale_price=sale_price), sale_fee_rate="0.2")
+    text = build_supplier_comparison([row])
+
+    assert label in text
+    assert "Нет вариантов с положительной расчётной прибылью." in text
+
+
 def test_empty_supplier_comparison_uses_russian_read_only_notice():
     text = build_supplier_comparison([])
 

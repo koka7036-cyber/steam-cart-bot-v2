@@ -160,9 +160,16 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
     lines.append(f"В расчёте комиссия продажи: {expenses.комиссия_продажи:.2%}.")
     if not evaluations:
         lines.append("Нет доступных кандидатов с подтверждённым остатком на нужное количество.")
+    elif not recommendations:
+        lines.append("Нет вариантов с положительной расчётной прибылью.")
     for evaluation in evaluations:
         candidate = evaluation.кандидат
-        mark = "пробный расчёт" if evaluation in recommendations else "доминируется"
+        if evaluation.прибыль < 0:
+            mark = "убыточно после комиссий"
+        elif evaluation.прибыль == 0:
+            mark = "без прибыли после комиссий"
+        else:
+            mark = "пробный расчёт" if evaluation in recommendations else "доминируется"
         price_text = f"цена {evaluation.применённая_цена} {html.escape(redact_text(candidate.валюта))}"
         if candidate.валюта != sale_currency:
             price_text += (
