@@ -2108,7 +2108,7 @@ const inventoryPageLabel = document.querySelector('#страница-склад�
 const warehouseHistoryButton = document.querySelector('#загрузить-историю-склада');
 const warehouseHistoryStatus = document.querySelector('#статус-истории-склада');
 const warehouseHistoryBody = document.querySelector('#строки-истории-склада');
-const formatWarehouseTimeUtc = (value) => {
+const formatTimeUtc = (value) => {
   if (typeof value !== 'string') return String(value);
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return value;
@@ -2771,6 +2771,17 @@ function renderOrdersPage() {
     const orderId = document.createElement('strong');
     orderId.textContent = order.заказ_id;
     orderSummary.append(source, orderId);
+    if (Number.isSafeInteger(order.обновлено) && order.обновлено > 0) {
+      const date = new Date(order.обновлено * 1000);
+      if (Number.isFinite(date.getTime())) {
+        const updated = document.createElement('small');
+        const time = document.createElement('time');
+        time.dateTime = date.toISOString();
+        time.textContent = `${formatTimeUtc(time.dateTime)} UTC`;
+        updated.append('Обновлено: ', time);
+        orderSummary.append(updated);
+      }
+    }
     orderCell.append(orderSummary);
 
     const productCell = document.createElement('td');
@@ -3326,7 +3337,7 @@ warehouseHistoryButton.addEventListener('click', async () => {
     for (const item of data.операции) {
       const row = document.createElement('tr');
       const labels = ['Время (UTC)', 'Операция', 'Товар', 'Количество'];
-      for (const [index, value] of [formatWarehouseTimeUtc(item.дата_время), item.действие, item.товар_id || '—', item.количество ?? '—'].entries()) {
+      for (const [index, value] of [formatTimeUtc(item.дата_время), item.действие, item.товар_id || '—', item.количество ?? '—'].entries()) {
         const cell = document.createElement('td');
         cell.dataset.label = labels[index];
         cell.textContent = String(value);
@@ -3846,7 +3857,7 @@ form.addEventListener('submit', async (event) => {
         `использовано ${coreWarehouse.использовано}, ручная проверка ${coreWarehouse.ручная_проверка}.`
       : 'Локальный склад торгового ядра: не подтверждён.';
     document.querySelector('#обновлено').textContent =
-      `Обновлено (UTC): ${formatWarehouseTimeUtc(data.обновлено)}`;
+      `Обновлено (UTC): ${formatTimeUtc(data.обновлено)}`;
     const list = document.querySelector('#компоненты');
     list.replaceChildren();
     for (const component of data.компоненты) {

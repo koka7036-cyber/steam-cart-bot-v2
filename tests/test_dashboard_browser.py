@@ -444,6 +444,9 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
             expect(rows).to_have_count(1)
             expect(rows.first).to_contain_text("DEMO-FP-1001")
             expect(rows.first).to_contain_text("FunPay")
+            expect(rows.first.locator("time")).to_have_attribute("datetime", "2024-01-02T00:00:00.000Z")
+            expect(rows.first.locator("time")).to_contain_text("02.01.2024")
+            expect(rows.first.locator("time")).to_contain_text("UTC")
             browser.close()
     finally:
         server.shutdown()
