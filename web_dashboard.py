@@ -971,6 +971,8 @@ _HTML = """<!doctype html>
     .сводка-funpay-подробности, .сводка-playerok-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
     .сводка-площадки-действия { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--граница); }
     .сводка-площадки-действия p { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
+    .панель-лотов { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+    .панель-лотов select { min-width: min(185px, 100%); }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
       .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
@@ -1037,6 +1039,7 @@ _HTML = """<!doctype html>
       <a href="#раздел-сообщения" aria-label="Сообщения покупателей" title="Сообщения покупателей"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5h16v11H9l-5 3v-14Z"/><path d="M8 9h8M8 13h5"/></svg><span class="название-ссылки">Сообщения покупателей</span></a>
       <a href="#раздел-каталог" aria-label="Каталог" title="Каталог"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg><span class="название-ссылки">Каталог</span></a>
       <a href="#раздел-склад" aria-label="Склад" title="Склад"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span class="название-ссылки">Склад</span></a>
+      <a href="#раздел-лоты" aria-label="Лоты" title="Лоты"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h7l9 9-7 7-9-9V4Z"/><circle cx="8" cy="8" r="1"/></svg><span class="название-ссылки">Лоты</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="площадки" data-group-label="Площадки" aria-label="Площадки">
@@ -1436,6 +1439,35 @@ _HTML = """<!doctype html>
         <button id="предыдущая-страница-каталога" type="button" disabled>Назад</button>
         <span id="страница-каталога" aria-live="polite">Страница 1 из 1</span>
         <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
+      </div>
+    </div>
+    </section>
+    <section class="страница" data-page="раздел-лоты" hidden>
+    <h2 id="раздел-лоты">Лоты</h2>
+    <div class="card">
+      <p>Локальные привязки товаров. Состояние лотов и связь с заказами на площадках здесь не проверяются.</p>
+      <form class="панель-лотов" id="форма-фильтров-лотов" aria-label="Управление списком лотов">
+        <div class="поле-фильтра-заказов">
+          <label for="площадка-лота">Площадка лота</label>
+          <select id="площадка-лота"><option value="">Все площадки</option><option>FunPay</option><option>Playerok</option></select>
+        </div>
+        <div class="поле-фильтра-заказов">
+          <label for="поиск-лотов">Поиск по лотам</label>
+          <input id="поиск-лотов" type="search" maxlength="256" placeholder="ID лота или товар">
+        </div>
+        <button id="загрузить-лоты" type="submit">Загрузить привязки</button>
+      </form>
+      <p id="статус-лотов" role="status" aria-live="polite">Привязки не загружены.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Площадка</th><th>Лот или карточка</th><th>Товар</th><th>Комплектов</th></tr></thead>
+          <tbody id="строки-лотов"></tbody>
+        </table>
+      </div>
+      <div class="панель-лотов" aria-label="Страницы лотов">
+        <button id="лоты-назад" type="button" disabled>Назад</button>
+        <span id="страница-лотов" aria-live="polite">Страница 1</span>
+        <button id="лоты-вперёд" type="button" disabled>Вперёд</button>
       </div>
     </div>
     </section>
@@ -3005,6 +3037,82 @@ orderNext.addEventListener('click', () => {
   orderPage += 1;
   renderOrdersPage();
 });
+
+const listingButton = document.querySelector('#загрузить-лоты');
+const listingStatus = document.querySelector('#статус-лотов');
+const listingPlatform = document.querySelector('#площадка-лота');
+const listingSearch = document.querySelector('#поиск-лотов');
+const listingBody = document.querySelector('#строки-лотов');
+const listingPrevious = document.querySelector('#лоты-назад');
+const listingNext = document.querySelector('#лоты-вперёд');
+const listingPageLabel = document.querySelector('#страница-лотов');
+const listingPageSize = 25;
+let listingRequest = 0;
+let listingOffset = 0;
+let listingQuery = '';
+
+function renderListingBindings(snapshot) {
+  const rows = snapshot.привязки;
+  listingBody.replaceChildren();
+  for (const binding of rows) {
+    const row = listingBody.insertRow();
+    for (const value of [
+      binding.площадка, binding.лот_id, `${binding.название} (${binding.товар_id})`, binding.комплектов
+    ]) {
+      row.insertCell().textContent = String(value);
+    }
+  }
+  listingStatus.textContent = rows.length
+    ? `Привязки ${listingOffset + 1}–${listingOffset + rows.length} из ${snapshot.всего}.`
+    : 'На этой странице привязок нет.';
+  listingPageLabel.textContent = `Страница ${Math.floor(listingOffset / listingPageSize) + 1}`;
+  listingPrevious.disabled = listingOffset === 0;
+  listingNext.disabled = !snapshot.обрезано;
+}
+
+async function loadListingBindings(offset = 0) {
+  const request = ++listingRequest;
+  listingButton.disabled = true;
+  listingPrevious.disabled = true;
+  listingNext.disabled = true;
+  listingBody.replaceChildren();
+  listingStatus.textContent = 'Загружаю привязки…';
+  const params = new URLSearchParams({limit: String(listingPageSize), offset: String(offset)});
+  if (listingPlatform.value) params.set('platform', listingPlatform.value);
+  if (listingQuery) params.set('q', listingQuery);
+  try {
+    const response = await fetch(`/api/catalog/bindings?${params}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
+      cache: 'no-store'
+    });
+    if (request !== listingRequest) return;
+    if (!response.ok) {
+      listingStatus.textContent = response.status === 401
+        ? 'Для загрузки привязок требуется вход в панель.'
+        : 'Локальные привязки временно недоступны.';
+      return;
+    }
+    const snapshot = await response.json();
+    if (request === listingRequest) {
+      listingOffset = offset;
+      renderListingBindings(snapshot);
+    }
+  } catch {
+    if (request === listingRequest) listingStatus.textContent = 'Не удалось загрузить локальные привязки.';
+  } finally {
+    if (request === listingRequest) listingButton.disabled = false;
+  }
+}
+listingPlatform.addEventListener('change', () => {
+  if (listingRequest > 0) loadListingBindings();
+});
+document.querySelector('#форма-фильтров-лотов').addEventListener('submit', event => {
+  event.preventDefault();
+  listingQuery = listingSearch.value.trim();
+  loadListingBindings();
+});
+listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
+listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
 
 function renderCatalogPage() {
   const query = catalogSearch.value.trim().toLocaleLowerCase('ru');
@@ -5404,7 +5512,7 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
-            if path == "/api/catalog":
+            if path in {"/api/catalog", "/api/catalog/bindings"}:
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -5417,8 +5525,20 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                    allowed_params = {"limit", "platform", "offset", "q"} if path.endswith("/bindings") else {"limit"}
+                    if set(params) - allowed_params or any(len(values) != 1 for values in params.values()):
                         raise ValueError("Неоднозначные параметры каталога")
+                    listing_platform = params.get("platform", [None])[0]
+                    if listing_platform not in {None, "FunPay", "Playerok"}:
+                        raise ValueError("Некорректная площадка привязки")
+                    raw_query = params.get("q", [""])[0]
+                    if len(raw_query) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in raw_query):
+                        raise ValueError("Некорректный поиск привязки")
+                    listing_query = raw_query.strip().casefold()
+                    raw_offset = params.get("offset", ["0"])[0]
+                    if not raw_offset.isascii() or not raw_offset.isdigit() or len(raw_offset) > 6:
+                        raise ValueError("Некорректное смещение списка привязок")
+                    offset = int(raw_offset)
                     raw_limit = params.get("limit", ["50"])[0]
                     if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
                         raise ValueError("Некорректный лимит каталога")
@@ -5439,6 +5559,33 @@ def создать_сервер(
                     if any(not isinstance(item, Product) for item in products):
                         raise ValueError("Источник вернул неподтверждённый товар")
                     ordered = sorted(products, key=lambda item: item.product_id)
+                    if path == "/api/catalog/bindings":
+                        bindings = []
+                        for product in ordered:
+                            for platform, listing_id, sets in (
+                                ("FunPay", product.funpay_lot_id, product.funpay_sets_per_item),
+                                ("Playerok", product.playerok_item_id, product.playerok_sets_per_item),
+                            ):
+                                if listing_id is None or (listing_platform is not None and platform != listing_platform):
+                                    continue
+                                if listing_query and not any(
+                                    listing_query in value.casefold()
+                                    for value in (listing_id, product.product_id, product.name)
+                                ):
+                                    continue
+                                bindings.append({
+                                    "площадка": platform, "лот_id": listing_id,
+                                    "товар_id": product.product_id, "название": product.name,
+                                    "комплектов": sets,
+                                })
+                        payload = {
+                            "привязки": bindings[offset:offset + limit],
+                            "обрезано": len(bindings) > offset + limit,
+                            "всего": len(bindings),
+                        }
+                        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                        self._ответ(200, body, "application/json; charset=utf-8")
+                        return
                     rows = []
                     for product in ordered[:limit]:
                         fields = (

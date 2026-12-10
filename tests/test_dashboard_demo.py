@@ -24,6 +24,8 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         orders = get("/api/orders")
         order_summary = get("/api/orders/summary")
         catalog = get("/api/catalog")
+        playerok_bindings = get("/api/catalog/bindings?limit=1&platform=Playerok")
+        next_bindings = get("/api/catalog/bindings?limit=1&offset=1")
         inventory = get("/api/inventory")
         warehouse_history = get("/api/inventory/history")
         logs = get("/api/logs")
@@ -40,6 +42,10 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         server.server_close()
         thread.join(timeout=2)
 
+    assert playerok_bindings["обрезано"] is False
+    assert [row["лот_id"] for row in playerok_bindings["привязки"]] == ["demo-item-001"]
+    assert next_bindings["всего"] == 2
+    assert [row["лот_id"] for row in next_bindings["привязки"]] == ["demo-item-001"]
     assert status["компоненты"][0]["имя"] == "Демо режим"
     assert status["модули"]["доступность"] == "доступна"
     assert len(status["модули"]["манифесты"]) == 1

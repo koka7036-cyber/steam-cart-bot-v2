@@ -4208,6 +4208,95 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
+def test_listing_page_shows_demo_bindings_without_marketplace_requests(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            external_requests = []
+            def guard_request(route):
+                if urlsplit(route.request.url).hostname != "127.0.0.1":
+                    external_requests.append(route.request.url)
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/*", guard_request)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click(timeout=1500)
+            page.get_by_role("button", name="Загрузить привязки").click()
+            rows = page.locator("#строки-лотов tr")
+            expect(rows).to_have_count(2)
+            expect(rows.filter(has_text="FunPay")).to_contain_text("900001")
+            expect(rows.filter(has_text="Playerok")).to_contain_text("demo-item-001")
+            screenshots = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshots / "listing-bindings-desktop.png"))
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.get_by_label("Площадка лота").select_option("Playerok")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("demo-item-001")
+            assert page.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth")
+            page.screenshot(path=str(screenshots / "listing-bindings-mobile.png"), full_page=True)
+            assert external_requests == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_listing_page_paginates_bound_catalog_and_resets_on_filter():
+    from product_model import Product
+    from system_status import собрать_снимок
+
+    products = [
+        Product(f"product-{i:03}", "Steam", f"Товар {i}", "local", f"local-{i}",
+                1, 2, "RUB", 0, "steam", "низкий", funpay_lot_id=str(1000 + i),
+                funpay_sets_per_item=1)
+        for i in range(26)
+    ]
+    token = "listing-pagination-browser-fixture-001"
+    server = создать_сервер(lambda: собрать_снимок([]), token, поставщик_каталога=lambda: products, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.get_by_role("button", name="Загрузить привязки").click()
+            rows = page.locator("#строки-лотов tr")
+            expect(rows).to_have_count(25)
+            page.locator("#лоты-вперёд").click()
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("1025")
+            expect(page.locator("#лоты-вперёд")).to_be_disabled()
+            page.get_by_label("Площадка лота").select_option("FunPay")
+            expect(rows).to_have_count(25)
+            expect(page.locator("#страница-лотов")).to_have_text("Страница 1")
+            search = page.get_by_label("Поиск по лотам")
+            search.fill("1025")
+            search.press("Enter")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("1025")
+            search.fill("Товар 0")
+            search.press("Enter")
+            expect(rows.first).to_contain_text("1000")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_system_page_shows_recorded_backup_verification(tmp_path, monkeypatch):
     from runtime_backup import create_backup, verify_backup
 
