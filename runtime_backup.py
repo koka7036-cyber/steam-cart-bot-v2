@@ -29,6 +29,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from backup_verification import archive_signature, write_verification_record
 from runtime.process_guards import STORE_DATA_LOCK_NAME
 
 
@@ -599,11 +600,19 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
 
 def verify_backup(
     backup_file: str | Path, passphrase: str, *, required_files: Iterable[str] = (),
+    record_verification: bool = False,
 ) -> dict[str, int]:
     """Authenticate and validate a backup without writing restored data."""
+    archive = Path(backup_file).expanduser()
+    before = archive.lstat() if record_verification else None
     payload = _decrypt_backup(backup_file, passphrase)
     files, _manifest = _archive_members(payload)
     _check_required_files((relative for relative, _ in files), required_files)
+    if before is not None:
+        after = archive.lstat()
+        if not stat.S_ISREG(after.st_mode) or archive_signature(before) != archive_signature(after):
+            raise RuntimeBackupError("backup changed during verification")
+        write_verification_record(archive, after)
     return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
 
 
@@ -831,6 +840,7 @@ def _backup_passphrase(args: argparse.Namespace, *, confirm: bool) -> str:
 
 
 _CLI_BACKUP_ERRORS = {
+    "backup changed during verification": "Архив изменился во время проверки. Отметка проверки не записана.",
     "systemd backup credential is unavailable":
         "Парольная фраза резервной копии недоступна в systemd credentials.",
     "Windows backup credential is unavailable":
@@ -893,6 +903,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     create_sqlite.add_argument("--online-confirmed", action="store_true", help="подтвердить создание снимка указанной базы")
     verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
+    verify.add_argument("--record-verification", action="store_true", help="сохранить локальную отметку проверки для панели")
     for command in (create_store, verify):
         passphrase_options = command.add_mutually_exclusive_group()
         passphrase_options.add_argument(
@@ -965,6 +976,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             result = verify_backup(
                 args.backup, _backup_passphrase(args, confirm=False),
                 required_files=args.require_file,
+                record_verification=args.record_verification,
             )
             print(f"Копия проверена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         else:

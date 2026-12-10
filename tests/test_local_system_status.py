@@ -78,6 +78,35 @@ def test_backup_status_explains_archive_age(tmp_path, monkeypatch, age, expected
     assert "содержимое не проверено" in backup.подробности
 
 
+def test_backup_status_shows_verification_only_for_the_latest_matching_archive(tmp_path, monkeypatch):
+    import runtime_backup
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "vouchers.json").write_text("{}", encoding="utf-8")
+    archive = tmp_path / "private-name.scbkp"
+    phrase = "synthetic-backup-verification-test-0123456789"
+    runtime_backup.create_backup(source, archive, phrase)
+    monkeypatch.setattr(runtime_backup, "_prompt_passphrase", lambda confirm: phrase)
+    assert runtime_backup.main(["verify", "--backup", str(archive), "--record-verification"]) == 0
+
+    status = components(tmp_path, None)["Резервная копия"]
+    assert "Проверка записана" in status.подробности
+    assert "private-name" not in status.подробности
+
+    newer = tmp_path / "newer.scbkp"
+    newer.write_bytes(b"opaque")
+    timestamp = archive.stat().st_mtime + 10
+    os.utime(newer, (timestamp, timestamp))
+    assert "содержимое не проверено" in components(tmp_path, None)["Резервная копия"].подробности
+    newer.unlink()
+
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(archive.read_bytes())
+    replacement.replace(archive)
+    assert "содержимое не проверено" in components(tmp_path, None)["Резервная копия"].подробности
+
+
 def test_backup_status_keeps_remaining_archive_during_rotation(tmp_path, monkeypatch):
     remaining = tmp_path / "remaining.scbkp"
     removed = tmp_path / "removed.scbkp"

@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backup_verification import read_verification_time
 from system_status import КомпонентСостояния, Состояние
 
 
@@ -167,6 +168,7 @@ def _сводка_резервных_копий(directory: str | Path | None) ->
         if not stat.S_ISDIR(root_info.st_mode):
             return _ошибка_резервирования("Настроенный каталог резервных копий недоступен.")
         latest: tuple[float, str] | None = None
+        latest_archive: tuple[Path, os.stat_result] | None = None
         for index, entry in enumerate(root.iterdir(), start=1):
             if index > _МАКС_ФАЙЛОВ_КАТАЛОГА:
                 return КомпонентСостояния(
@@ -185,6 +187,7 @@ def _сводка_резервных_копий(directory: str | Path | None) ->
             candidate = (info.st_mtime, entry.name.casefold())
             if latest is None or candidate > latest:
                 latest = candidate
+                latest_archive = entry, info
     except FileNotFoundError:
         return КомпонентСостояния(
             "Резервная копия", Состояние.ПРЕДУПРЕЖДЕНИЕ,
@@ -209,9 +212,14 @@ def _сводка_резервных_копий(directory: str | Path | None) ->
         freshness = "файлу сутки или больше"
     else:
         freshness = "файлу менее суток"
+    verified = read_verification_time(*latest_archive) if latest_archive is not None else None
+    details = (
+        f". Проверка записана: {verified:%Y-%m-%d %H:%M UTC}."
+        if verified is not None else ", содержимое не проверено."
+    )
     return КомпонентСостояния(
         "Резервная копия", Состояние.ПРЕДУПРЕЖДЕНИЕ,
-        подробности=f"Последний файл: {modified_at} ({freshness}), содержимое не проверено.",
+        подробности=f"Последний файл: {modified_at} ({freshness}){details}",
     )
 
 

@@ -60,7 +60,7 @@ $ApplicationFiles = @(
     'supplier_littlefox_http.py', 'supplier_model.py',
     'supplier_purchase.py', 'supplier_purchase_journal.py',
     'supplier_health.py', 'supplier_preview.py', 'services/supplier_health_monitor.py',
-    'system_status.py', 'local_system_status.py',
+    'system_status.py', 'local_system_status.py', 'backup_verification.py',
     'telegram_handler_checks.py', 'web_dashboard.py',
     'watchdog_model.py', 'watchdog_runner.py', 'watchdog_status.py'
 )
