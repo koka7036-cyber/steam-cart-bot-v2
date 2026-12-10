@@ -268,6 +268,24 @@ def test_dashboard_reports_reason_when_core_and_marketplace_statuses_conflict(tm
     assert order.причина == "Состояния торгового ядра и журнала площадки расходятся"
 
 
+@pytest.mark.parametrize(("quantity", "state"), [(1, "paid"), (2, "manual_review"), (None, "paid")])
+def test_dashboard_compares_funpay_quantity_with_core(tmp_path, quantity, state):
+    funpay = tmp_path / "funpay_orders.json"
+    playerok = tmp_path / "playerok_orders.json"
+    _write_ledger(funpay, {"orders": {"fp-order-FP1": {
+        "funpay_order_number": "FP1", "status": "awaiting_input", "quantity": quantity,
+    }}})
+    _write_ledger(playerok, {"orders": {}})
+    core = ЗаписьСнимкаЗаказа("FunPay", "FP1", "steam-set", 1, "paid", 1)
+
+    (order,) = собрать_заказы_панели((core,), funpay, playerok, лимит=10)
+
+    assert order.состояние == state
+    assert order.количество == (None if state == "manual_review" else 1)
+    if state == "manual_review":
+        assert order.причина == "Количество в торговом ядре и журнале FunPay расходится"
+
+
 @pytest.mark.parametrize("reason", ["<img src=x onerror=alert(1)>", ["wrong_recipient"]])
 def test_dashboard_reason_dto_rejects_untrusted_free_text(reason):
     with pytest.raises(ValueError, match="безопасный список"):
