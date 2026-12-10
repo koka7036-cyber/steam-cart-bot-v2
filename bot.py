@@ -241,19 +241,19 @@ def update_funpay_config(mutator):
         return config
 
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(message)s"
-logging.basicConfig(
-    level=logging.INFO,
-    handlers=[
-        RotatingFileHandler(
-            os.path.join(DATA_DIR, "bot_errors.log"),
-            maxBytes=5 * 1024 * 1024,
-            backupCount=3,
-            encoding="utf-8",
-        )
-    ],
-)
-for _handler in logging.getLogger().handlers:
-    _handler.setFormatter(RedactingFormatter(_LOG_FORMAT))
+
+
+def _configure_runtime_logging():
+    handler = RotatingFileHandler(
+        os.path.join(DATA_DIR, "bot_errors.log"),
+        maxBytes=5 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8",
+    )
+    handler.setFormatter(RedactingFormatter(_LOG_FORMAT))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    if handler not in logging.getLogger().handlers:
+        handler.close()
 
 
 def log_funpay_audit(order_id, event, state_before, action, result, error=None, source="funpay", correlation_id=None):
@@ -8344,6 +8344,7 @@ def run_bot():
         if _update_recovery_marker_blocks_startup():
             logging.error("Маркер восстановления обновления появился во время ожидания; запуск заблокирован.")
             raise SystemExit(24)
+        _configure_runtime_logging()
         validate_required_handlers(bot.message_handlers)
         _recover_trading_core_before_workers()
         HeartbeatService(

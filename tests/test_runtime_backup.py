@@ -944,6 +944,25 @@ def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, 
     assert not list(tmp_path.iterdir())
 
 
+def test_bot_refused_by_polling_guard_leaves_existing_runtime_untouched(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from runtime.process_guards import acquire_polling_guard
+
+    project = Path(backup.__file__).resolve().parent
+    with acquire_polling_guard(project) as acquired:
+        assert acquired
+        result = subprocess.run(
+            [sys.executable, str(project / "bot.py")],
+            env={**os.environ, "CARDBOT_DATA_DIR": str(tmp_path), "TG_TOKEN": "123:synthetic"},
+            capture_output=True, timeout=15, check=False,
+        )
+    assert result.returncode == 23
+    assert not list(tmp_path.iterdir())
+
+
 def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
 
