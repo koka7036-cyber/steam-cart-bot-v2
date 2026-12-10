@@ -51,6 +51,12 @@ _STORE_DATA_FILES = (
     "trading_core.sqlite3",
     "plugin_manager.sqlite3",
 )
+_STORE_DATABASE_TABLES = {
+    "trading_core.sqlite3": frozenset({
+        "orders", "inventory_units", "reservations", "reservation_units", "audit_log",
+    }),
+    "plugin_manager.sqlite3": frozenset({"plugin_current", "plugin_versions", "plugin_audit"}),
+}
 _WINDOWS_RESERVED_NAMES = {
     "CON", "PRN", "AUX", "NUL",
     *(f"COM{i}" for i in range(1, 10)),
@@ -579,11 +585,15 @@ def _rename_directory_no_replace(source: Path, destination: Path) -> None:
 
 def _validate_backup_member(relative: str, data: bytes) -> None:
     _validate_sqlite_bytes(
-        data, required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
+        data,
+        required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
+        required_tables=_STORE_DATABASE_TABLES.get(relative.casefold(), frozenset()),
     )
 
 
-def _validate_sqlite_bytes(data: bytes, *, required: bool = False) -> None:
+def _validate_sqlite_bytes(
+    data: bytes, *, required: bool = False, required_tables: frozenset[str] = frozenset(),
+) -> None:
     """Проверить SQLite-содержимое архива без открытия БД на запись."""
     if not data.startswith(b"SQLite format 3\x00"):
         if required:
@@ -599,6 +609,12 @@ def _validate_sqlite_bytes(data: bytes, *, required: bool = False) -> None:
             raise RuntimeBackupError("restored SQLite database failed integrity checks")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise RuntimeBackupError("restored SQLite database failed integrity checks")
+        if required_tables:
+            tables = {
+                row[0] for row in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
+            }
+            if not required_tables.issubset(tables):
+                raise RuntimeBackupError("SQLite is missing required store database tables")
         core_tables = connection.execute(
             "SELECT count(*) FROM sqlite_schema WHERE type = 'table' "
             "AND name IN ('reservations', 'reservation_units', 'inventory_units')",
@@ -684,15 +700,18 @@ def restore_backup(
 
 def _prompt_passphrase(confirm: bool) -> str:
     first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
-    _passphrase_bytes(first)
+    encoded = _passphrase_bytes(first)
     if confirm:
         second = getpass("Повторите парольную фразу резервной копии: ")
-        if not secrets.compare_digest(first, second):
+        if not secrets.compare_digest(encoded, second.encode("utf-8")):
             raise RuntimeBackupError("backup passphrases do not match")
     return first
 
 
 _CLI_BACKUP_ERRORS = {
+    "backup passphrases do not match": "Парольные фразы резервной копии не совпадают.",
+    "SQLite is missing required store database tables":
+        "В базе SQLite отсутствуют обязательные таблицы магазина.",
     "Telegram polling guard is busy": "Нельзя создать копию: бот удерживает блокировку запуска.",
     "backup write verification failed": "Записанная копия повреждена. Архив не опубликован.",
     "backup is missing required files": "В архиве отсутствуют обязательные файлы.",
