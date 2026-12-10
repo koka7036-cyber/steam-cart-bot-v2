@@ -1248,9 +1248,19 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         backup, "_prompt_passphrase",
         lambda confirm: pytest.fail("Запрошен ручной ввод") if confirm and source_option else PASSPHRASE,
     )
-    assert backup.main([
-        "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed", *options,
-    ]) == 0
+    create_args = ["create-store", "--data-dir", str(source), "--offline-confirmed", *options]
+    if source_option:
+        output_dir = tmp_path / "archives"
+        create_args.extend(("--output-dir", str(output_dir)))
+        assert backup.main(create_args) == 0
+        first, = output_dir.glob("store-*.scbkp")
+        original = first.read_bytes()
+        assert backup.main(create_args) == 0
+        second, = set(output_dir.glob("store-*.scbkp")) - {first}
+        assert first.read_bytes() == original
+        archive = second
+    else:
+        assert backup.main([*create_args, "--output", str(archive)]) == 0
     assert backup.main(["verify", "--backup", str(archive), "--require-store-data"]) == 0
     restored = tmp_path / "restored"
     assert backup.main([

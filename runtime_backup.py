@@ -872,9 +872,12 @@ def main(argv: Iterable[str] | None = None) -> int:
         "--systemd-credential", action="store_true",
         help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
     )
+    create.add_argument("--output", required=True, type=Path)
+    store_output = create_store.add_mutually_exclusive_group(required=True)
+    store_output.add_argument("--output", type=Path, help="имя файла нового архива")
+    store_output.add_argument("--output-dir", type=Path, help="каталог для архива с уникальным именем")
     for command in (create, create_store):
         command.add_argument("--data-dir", required=True, type=Path)
-        command.add_argument("--output", required=True, type=Path)
         command.add_argument(
             "--offline-confirmed", action="store_true",
             help="подтвердить остановку бота, watchdog и других писателей",
@@ -924,9 +927,15 @@ def main(argv: Iterable[str] | None = None) -> int:
                             passphrase = _read_systemd_backup_passphrase()
                         else:
                             passphrase = _prompt_passphrase(confirm=True)
+                        output = args.output
+                        if args.output_dir is not None:
+                            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                            output = args.output_dir / f"store-{timestamp}-{secrets.token_hex(4)}.scbkp"
                         result = create_coordinated_store_backup(
-                            args.data_dir, args.output, passphrase, nullcontext,
+                            args.data_dir, output, passphrase, nullcontext,
                         )
+                        if args.output_dir is not None:
+                            print(f"Имя архива: {output.name}")
                 else:
                     result = create_backup(
                         args.data_dir, args.output, _prompt_passphrase(confirm=True),
