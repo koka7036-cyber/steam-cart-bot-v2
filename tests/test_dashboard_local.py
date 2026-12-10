@@ -21,6 +21,63 @@ from services.sqlite_trading_store import SQLiteТорговоеХранилищ
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 
 
+@pytest.mark.parametrize("endpoint", ["asf-process-demo", "asf-process"])
+def test_local_dashboard_rejects_demo_asf_process_controls(tmp_path, endpoint):
+    server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/system/{endpoint}",
+            data=json.dumps({"действие": "start"}).encode("utf-8"),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        assert error.value.code == 405
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_registered_asf_control_requires_bearer_token(tmp_path):
+    preview = {"действие": "запуск", "экземпляр": "Тестовый экземпляр", "подтверждение": "A" * 32}
+    calls = []
+
+    def control(payload):
+        calls.append(payload)
+        return preview
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, управление_процессом_asf=control,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        with urllib.request.urlopen(base, timeout=2) as response:
+            assert 'id="панель-процесса-asf" data-enabled="true"' in response.read().decode("utf-8")
+        request = urllib.request.Request(
+            base + "/api/system/asf-process", method="POST",
+            data=json.dumps({"действие": "start"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        assert error.value.code == 401
+        assert calls == []
+        request.add_header("Authorization", f"Bearer {token}")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            assert json.loads(response.read()) == preview
+        assert calls == [{"действие": "start"}]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_reads_installed_plugins_without_exposing_or_changing_packages(tmp_path):
     package = b"synthetic-private-plugin-payload"
     plugin_db = tmp_path / "plugin_manager.sqlite3"

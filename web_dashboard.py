@@ -764,6 +764,7 @@ _HTML = """<!doctype html>
     .профили-dotnet h4,.профили-dotnet p { margin:0; }
     .профили-dotnet p { color:var(--текст-вторичный); font-size:.84rem; }
     .профили-dotnet button { justify-self:start; }
+    #панель-процесса-asf[hidden] { display:none; }
     .профили-инвентарь { margin-top:14px; }
     .профили-инвентарь h3 { margin:0 0 10px; }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
@@ -1360,6 +1361,18 @@ _HTML = """<!doctype html>
                 <li>При ошибке остановите новый экземпляр и восстановите программу и профиль из одной совместной резервной копии.</li>
               </ol>
             </details>
+          </div>
+          <div class="профили-dotnet" id="панель-процесса-asf" hidden>
+            <h4>Управление процессом ASF</h4>
+            <label for="действие-процесса-asf">Действие</label>
+            <select id="действие-процесса-asf">
+              <option value="start">Запустить</option>
+              <option value="stop">Остановить</option>
+              <option value="restart">Перезапустить</option>
+            </select>
+            <button id="подготовить-операцию-asf" type="button">Предпросмотр действия</button>
+            <button id="подтвердить-операцию-asf" type="button" disabled>Подтвердить действие</button>
+            <p id="итог-операции-asf" role="status" aria-live="polite">Для выбранного действия нужен предпросмотр.</p>
           </div>
           <div class="профили-dotnet">
             <h4>Среда .NET для ASF</h4>
@@ -4770,6 +4783,52 @@ const asfInstallationsButton = document.querySelector('#проверить-ус�
 const asfInstallationDirectory = document.querySelector('#каталог-установки-asf');
 const asfInstallationsStatus = document.querySelector('#сводка-установок-asf');
 const asfInstallationsList = document.querySelector('#список-установок-asf');
+const asfProcessPanel = document.querySelector('#панель-процесса-asf');
+asfProcessPanel.hidden = !demoAutoLoad && asfProcessPanel.dataset.enabled !== 'true';
+const asfProcessAction = document.querySelector('#действие-процесса-asf');
+const asfProcessPrepare = document.querySelector('#подготовить-операцию-asf');
+const asfProcessConfirm = document.querySelector('#подтвердить-операцию-asf');
+const asfProcessResult = document.querySelector('#итог-операции-asf');
+let asfProcessToken = '';
+asfProcessAction.addEventListener('change', () => {
+  asfProcessToken = '';
+  asfProcessConfirm.disabled = true;
+  asfProcessResult.textContent = 'Для выбранного действия нужен предпросмотр.';
+});
+const sendAsfProcessRequest = async (payload) => {
+  asfProcessToken = '';
+  asfProcessAction.disabled = true;
+  asfProcessPrepare.disabled = true;
+  asfProcessConfirm.disabled = true;
+  try {
+    const response = await fetch(demoAutoLoad ? '/api/system/asf-process-demo' : '/api/system/asf-process', {
+      method: 'POST',
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, 'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      asfProcessResult.textContent = response.status === 409
+        ? 'Действие недоступно для текущего состояния. Выберите действие и повторите предпросмотр.'
+        : 'Не удалось выполнить действие ASF.';
+      return;
+    }
+    const data = await response.json();
+    if (data.подтверждение) {
+      asfProcessToken = data.подтверждение;
+      asfProcessResult.textContent = `${data.экземпляр} · ${data.действие}. Подтвердите в течение 60 секунд.`;
+    } else {
+      asfProcessResult.textContent = `${demoAutoLoad ? 'Демо: экземпляр' : 'Экземпляр ASF'} ${data.состояние}.`;
+    }
+  } catch {
+    asfProcessResult.textContent = 'Не удалось выполнить действие ASF.';
+  } finally {
+    asfProcessAction.disabled = false;
+    asfProcessPrepare.disabled = false;
+    asfProcessConfirm.disabled = !asfProcessToken;
+  }
+};
+asfProcessPrepare.addEventListener('click', () => sendAsfProcessRequest({действие: asfProcessAction.value}));
+asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({подтверждение: asfProcessToken}));
 const asfUpdateVersion = document.querySelector('#версия-для-обновления-asf');
 const asfUpdateButton = document.querySelector('#предпросмотр-обновления-asf');
 const asfUpdateStatus = document.querySelector('#сводка-обновления-asf');
@@ -5125,6 +5184,7 @@ def создать_сервер(
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_предпросмотра_asf: Callable[[str], dict[str, str | None]] | None = None,
+    управление_процессом_asf: Callable[[dict[str, str]], dict[str, str]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
@@ -5251,6 +5311,11 @@ def создать_сервер(
             path = urlsplit(self.path).path
             if path == "/":
                 page = _HTML
+                if управление_процессом_asf is not None and режим_панели == "local_read_only":
+                    page = page.replace(
+                        'id="панель-процесса-asf" hidden',
+                        'id="панель-процесса-asf" data-enabled="true" hidden', 1,
+                    )
                 if автозагрузка_демо:
                     page = page.replace(
                         '<input id="токен" type="password" autocomplete="current-password" required>',
@@ -6403,6 +6468,8 @@ def создать_сервер(
                 "/api/steam/asf-farming-status",
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
+                "/api/system/asf-process-demo",
+                "/api/system/asf-process",
             }:
                 self._метод_запрещён()
                 return
@@ -6411,6 +6478,39 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path in {"/api/system/asf-process-demo", "/api/system/asf-process"}:
+                expected_mode = "demo" if path.endswith("-demo") else "local_read_only"
+                if режим_панели != expected_mode or управление_процессом_asf is None:
+                    self._метод_запрещён()
+                    return
+                try:
+                    raw_length = self.headers.get("Content-Length", "")
+                    if (
+                        self.headers.get_content_type() != "application/json"
+                        or not re.fullmatch(r"[0-9]{1,3}", raw_length)
+                        or not 1 <= int(raw_length) <= 256
+                    ):
+                        raise ValueError("Некорректный запрос")
+                    payload = json.loads(self.rfile.read(int(raw_length)).decode("utf-8"))
+                    if not isinstance(payload, dict) or len(payload) != 1:
+                        raise ValueError("Некорректный запрос")
+                    key, value = next(iter(payload.items()))
+                    if not isinstance(value, str) or not (
+                        (key == "действие" and value in {"start", "stop", "restart"})
+                        or (key == "подтверждение" and re.fullmatch(r"[A-Za-z0-9_-]{32}", value))
+                    ):
+                        raise ValueError("Некорректный запрос")
+                except ValueError:
+                    self._ответ(400, "Некорректный запрос ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = управление_процессом_asf(payload)
+                except (ValueError, RuntimeError, OSError):
+                    self._ответ(409, "Действие ASF недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/steam/account-metadata":
                 if (

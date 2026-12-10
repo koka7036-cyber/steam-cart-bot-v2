@@ -1,11 +1,14 @@
 """Изолированные синтетические данные для демонстрации Web Dashboard."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import count
 
 from dashboard_logs import synthetic_demo_logs
 from product_model import Product
+from services.asf_lifecycle import AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -30,6 +33,26 @@ _ДЕМО_МАНИФЕСТЫ = (
         "зависимости": [],
     },
 )
+
+
+class _DemoAsfHost:
+    def __init__(self):
+        self._ids = count(1)
+        self._process = None
+
+    def inspect(self):
+        return AsfSnapshot("demo-asf", self._process)
+
+    def start(self, binary_id):
+        self._process = ProcessIdentity(pid=next(self._ids), created_at=0)
+
+    def stop(self, expected):
+        self._process = None
+
+
+@contextmanager
+def _demo_maintenance():
+    yield True
 
 
 def создать_демо_сервер(*, порт: int = 0):
@@ -245,6 +268,9 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_чата_playerok=demo_playerok_inbox,
         автозагрузка_демо=True,
         режим_панели="demo",
+        управление_процессом_asf=AsfControlSession(
+            AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "Демонстрационный экземпляр",
+        ),
         адрес="127.0.0.1",
         порт=порт,
     )
