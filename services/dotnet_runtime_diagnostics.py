@@ -1,4 +1,4 @@
-"""Read-only inspection of shared Microsoft.NETCore.App runtimes."""
+"""Read-only inspection of shared .NET and ASP.NET Core runtimes."""
 from __future__ import annotations
 
 import os
@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 
-_ВЕРСИЯ = re.compile(r"(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)\Z")
+_ВЕРСИЯ = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}\Z")
 
 
 def _стандартные_корни() -> tuple[Path, ...]:
@@ -30,6 +30,16 @@ def _стандартные_корни() -> tuple[Path, ...]:
     return tuple(unique)
 
 
+def _версии_среды(root: Path, framework: str) -> set[str]:
+    try:
+        return {
+            entry.name for entry in (root / "shared" / framework).iterdir()
+            if _ВЕРСИЯ.fullmatch(entry.name) and entry.is_dir()
+        }
+    except OSError:
+        return set()
+
+
 def прочитать_состояние_dotnet(
     корни: Iterable[str | os.PathLike[str]] | None = None,
 ) -> dict[str, object]:
@@ -44,35 +54,30 @@ def прочитать_состояние_dotnet(
                 "проверено": False,
                 "версии": [],
                 "net_11_установлен": False,
+                "версии_aspnet": [],
+                "пара_11_найдена": False,
             }
         roots = _стандартные_корни()
     else:
         roots = tuple(Path(root) for root in корни)
 
-    versions: dict[tuple[int, int, int], str] = {}
+    versions: set[str] = set()
+    aspnet_versions: set[str] = set()
+    paired = False
     for root in roots:
-        runtime_root = root / "shared" / "Microsoft.NETCore.App"
-        try:
-            entries = tuple(runtime_root.iterdir())
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        except OSError:
-            continue
-        for entry in entries:
-            match = _ВЕРСИЯ.fullmatch(entry.name)
-            if match is None:
-                continue
-            try:
-                if not entry.is_dir():
-                    continue
-            except OSError:
-                continue
-            version = tuple(int(match.group(part)) for part in ("major", "minor", "patch"))
-            versions[version] = entry.name
+        runtime = _версии_среды(root, "Microsoft.NETCore.App")
+        aspnet = _версии_среды(root, "Microsoft.AspNetCore.App")
+        versions.update(runtime)
+        aspnet_versions.update(aspnet)
+        paired |= (
+            any(version.startswith("11.0.") for version in runtime)
+            and any(version.startswith("11.0.") for version in aspnet)
+        )
 
-    ordered = [versions[key] for key in sorted(versions)]
     return {
         "проверено": True,
-        "версии": ordered,
-        "net_11_установлен": any(version[:2] == (11, 0) for version in versions),
+        "версии": sorted(versions, key=lambda version: tuple(map(int, version.split(".")))),
+        "net_11_установлен": any(version.startswith("11.0.") for version in versions),
+        "версии_aspnet": sorted(aspnet_versions, key=lambda version: tuple(map(int, version.split(".")))),
+        "пара_11_найдена": paired,
     }

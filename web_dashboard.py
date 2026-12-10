@@ -4589,22 +4589,27 @@ steamDotnetButton.addEventListener('click', async () => {
     const data = await response.json();
     if (typeof data.проверено !== 'boolean'
       || typeof data.net_11_установлен !== 'boolean'
-      || !Array.isArray(data.версии)
-      || !data.версии.every(version => typeof version === 'string'
-        && /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(version))
-      || data.net_11_установлен !== data.версии.some(version => version.startsWith('11.0.'))) {
+      || typeof data.пара_11_найдена !== 'boolean'
+      || ![data.версии, data.версии_aspnet].every(list => Array.isArray(list)
+        && list.every(version => typeof version === 'string'
+          && /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(version)))
+      || data.net_11_установлен !== data.версии.some(version => version.startsWith('11.0.'))
+      || (data.пара_11_найдена && (!data.net_11_установлен
+        || !data.версии_aspnet.some(version => version.startsWith('11.0.'))))) {
       steamDotnetStatus.textContent = 'Ответ диагностики .NET не прошёл проверку формата.';
       return;
     }
     const versions = data.версии.length ? data.версии.join(', ') : 'версии runtime не обнаружены';
+    const aspnetVersions = data.версии_aspnet.length ? data.версии_aspnet.join(', ') : 'версии не обнаружены';
     if (demoAutoLoad) {
-      steamDotnetStatus.textContent = `Демо: пример установленного .NET — ${versions}. Система пользователя не сканировалась.`;
+      steamDotnetStatus.textContent = `Демо: пример установленного .NET — ${versions}, ASP.NET Core — ${aspnetVersions}. Система пользователя не сканировалась.`;
     } else if (!data.проверено) {
       steamDotnetStatus.textContent = 'Проверка стандартных каталогов .NET для ASF недоступна на этой ОС.';
-    } else if (data.net_11_установлен) {
-      steamDotnetStatus.textContent = `Обнаружена общая среда .NET 11.0. Версии: ${versions}. Сборка ASF и IPC не проверялись.`;
     } else {
-      steamDotnetStatus.textContent = `Общая среда Microsoft.NETCore.App 11.0 не найдена в стандартных каталогах Windows (${versions}). Это не исключает автономную сборку ASF.`;
+      const pair = data.пара_11_найдена
+        ? 'Обе среды 11.0 для Generic ASF обнаружены в одном каталоге .NET.'
+        : 'Обе среды 11.0 для Generic ASF в одном каталоге .NET не найдены.';
+      steamDotnetStatus.textContent = `${pair} .NET: ${versions}. ASP.NET Core: ${aspnetVersions}. Windows-сборка ASF может использовать встроенную среду.`;
     }
   } catch {
     steamDotnetStatus.textContent = 'Не удалось прочитать состояние стандартных каталогов .NET.';
@@ -5063,23 +5068,32 @@ def создать_сервер(
                 try:
                     payload = поставщик_среды_dotnet()
                     versions = payload.get("версии") if isinstance(payload, dict) else None
+                    aspnet_versions = payload.get("версии_aspnet") if isinstance(payload, dict) else None
                     if (
                         not isinstance(payload, dict)
-                        or set(payload) != {"проверено", "версии", "net_11_установлен"}
+                        or set(payload) != {"проверено", "версии", "net_11_установлен", "версии_aspnet", "пара_11_найдена"}
                         or type(payload.get("проверено")) is not bool
                         or type(payload.get("net_11_установлен")) is not bool
-                        or not isinstance(versions, list)
-                        or len(versions) > 64
+                        or type(payload.get("пара_11_найдена")) is not bool
                         or any(
-                            not isinstance(version, str)
-                            or len(version) > 32
-                            or _DOTNET_RUNTIME_VERSION.fullmatch(version) is None
-                            for version in versions
+                            not isinstance(items, list)
+                            or len(items) > 64
+                            or any(
+                                not isinstance(version, str)
+                                or len(version) > 32
+                                or _DOTNET_RUNTIME_VERSION.fullmatch(version) is None
+                                for version in items
+                            )
+                            or len(set(items)) != len(items)
+                            for items in (versions, aspnet_versions)
                         )
-                        or len(set(versions)) != len(versions)
                         or payload["net_11_установлен"] != any(
                             version.startswith("11.0.") for version in versions
                         )
+                        or (payload["пара_11_найдена"] and (
+                            not payload["net_11_установлен"]
+                            or not any(version.startswith("11.0.") for version in aspnet_versions)
+                        ))
                     ):
                         raise ValueError("Неподтверждённый результат диагностики .NET")
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

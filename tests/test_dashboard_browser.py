@@ -1867,6 +1867,7 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
             expect(page.locator("#состояние-dotnet-asf")).to_contain_text(
                 "Демо: пример установленного .NET — 11.0.0"
             )
+            expect(page.locator("#состояние-dotnet-asf")).to_contain_text("ASP.NET Core — 11.0.0")
             expect(page.locator("#состояние-dotnet-asf")).to_contain_text(
                 "Система пользователя не сканировалась"
             )
