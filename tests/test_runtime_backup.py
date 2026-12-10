@@ -564,6 +564,7 @@ def test_store_database_names_require_expected_tables(tmp_path, filename):
 @pytest.mark.parametrize("fail", [False, True])
 def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, monkeypatch, fail):
     from plugin_manager import МенеджерМодулей
+    from runtime.store_operation_gate import StoreOperationGate
 
     source = tmp_path / "source"
     source.mkdir()
@@ -577,18 +578,22 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             authorize=lambda *_args: False, verify_source=lambda *_args: False,
         )
     phases = []
+    gate = StoreOperationGate()
     publish = backup._publish_archive
 
     @contextmanager
     def pause_writers():
-        core.добавить_единицы("test-product", ("committed-before-pause",))
-        (source / "funpay_orders.json").write_text('{"captured":true}', encoding="utf-8")
-        phases.append("paused")
+        with gate.operation():
+            core.добавить_единицы("test-product", ("committed-before-pause",))
+            (source / "funpay_orders.json").write_text('{"captured":true}', encoding="utf-8")
         try:
-            yield
+            with gate.pause(timeout=1):
+                phases.append("paused")
+                yield
         finally:
-            phases.append("resumed")
-            (source / "funpay_orders.json").write_text('{"captured":false}', encoding="utf-8")
+            with gate.operation():
+                phases.append("resumed")
+                (source / "funpay_orders.json").write_text('{"captured":false}', encoding="utf-8")
 
     def publish_after_resume(*args):
         assert phases == ["paused", "resumed"]
