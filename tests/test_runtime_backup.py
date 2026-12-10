@@ -105,8 +105,13 @@ def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path
     ]
 
 
-def test_offline_archive_restores_playerok_vouchers_core_and_plugin_database(tmp_path):
+def test_offline_archive_restores_both_marketplaces_vouchers_core_and_plugins(tmp_path):
+    from hashlib import sha256
+
+    from funpay_orders import register_payment
     from playerok_orders import load_orders, save_orders, upsert_deal
+    from plugin_manager import МенеджерМодулей
+    from plugin_registry import МанифестМодуля
 
     runtime = tmp_path / "combined-runtime"
     runtime.mkdir()
@@ -120,40 +125,70 @@ def test_offline_archive_restores_playerok_vouchers_core_and_plugin_database(tmp
                 item_id="synthetic-item", chat_id="synthetic-chat",
                 sets=1, event_type="ITEM_PAID")
     save_orders({"orders": orders}, runtime / "playerok_orders.json")
+    funpay_orders = {}
+    payment = dict(node_id="123", buyer="Synthetic Buyer", text="Заказ #123456 оплачен",
+                   sets_per_item=5, quantity=2)
+    _, created = register_payment(funpay_orders, **payment)
+    assert created
+    (runtime / "funpay_orders.json").write_text(
+        json.dumps({"orders": funpay_orders}), encoding="utf-8",
+    )
 
     core = SQLiteТорговоеХранилище(runtime / "trading_core.sqlite3")
     core.добавить_единицы("steam-set", ["synthetic-unit-1", "synthetic-unit-2"])
     order = Заказ("Playerok", "synthetic-deal", "steam-set", 1,
                   СостояниеЗаказа.ОПЛАЧЕН, "playerok:synthetic-deal")
     reserve = core.создать(order, 1)
-    with sqlite3.connect(runtime / "plugin_manager.sqlite3") as connection:
-        connection.execute("CREATE TABLE plugin_marker (name TEXT NOT NULL)")
-        connection.execute("INSERT INTO plugin_marker VALUES ('synthetic-plugin')")
+    package = b"synthetic combined backup plugin"
+    manager = МенеджерМодулей(
+        runtime / "plugin_manager.sqlite3",
+        authorize=lambda actor, action, name: True,
+        verify_source=lambda item, content: True,
+    )
+    manager.установить(МанифестМодуля(
+        название="test-catalog",
+        версия="1.0.0",
+        автор_источник="synthetic-test-source",
+        контрольная_сумма=sha256(package).hexdigest(),
+        совместимая_версия_проекта=">=3.0",
+        лицензия="MIT",
+    ), package, actor_id=7)
 
     archive = tmp_path / "combined-runtime.scbkp"
     restored = tmp_path / "combined-restored"
-    assert backup.create_backup(runtime, archive, PASSPHRASE)["files"] == 4
+    assert backup.create_backup(runtime, archive, PASSPHRASE)["files"] == 5
     ciphertext = archive.read_bytes()
     assert voucher_code.encode() not in ciphertext
     assert b"vouchers.json" not in ciphertext
     assert b"playerok_orders.json" not in ciphertext
+    assert b"funpay_orders.json" not in ciphertext
     assert b"trading_core.sqlite3" not in ciphertext
     assert b"plugin_manager.sqlite3" not in ciphertext
-    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 4
-    assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 4
+    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 5
+    assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 5
 
     assert voucher_code in json.loads((restored / "vouchers.json").read_text(
         encoding="utf-8"))["vouchers"]
     assert load_orders(restored / "playerok_orders.json")["orders"]["synthetic-deal"][
         "platform_status"
     ] == "paid"
+    recovered_funpay = json.loads((restored / "funpay_orders.json").read_text(
+        encoding="utf-8",
+    ))["orders"]
+    recovered_payment, created = register_payment(recovered_funpay, **payment)
+    assert not created
+    assert recovered_payment["sets_total"] == 10
+    assert len(recovered_funpay) == 1
     restored_core = SQLiteТорговоеХранилище(restored / "trading_core.sqlite3")
     assert restored_core.получить(reserve.идентификатор) == reserve
     assert restored_core.проверить_целостность().здорово is True
-    with sqlite3.connect(restored / "plugin_manager.sqlite3") as connection:
-        assert connection.execute("SELECT name FROM plugin_marker").fetchone() == (
-            "synthetic-plugin",
-        )
+    recovered_manager = МенеджерМодулей(
+        restored / "plugin_manager.sqlite3",
+        authorize=lambda actor, action, name: False,
+        verify_source=lambda item, content: False,
+    )
+    assert recovered_manager.список()[0]["версия"] == "1.0.0"
+    assert recovered_manager._get_package("test-catalog", "1.0.0") == package
 
 
 def test_sqlite_trading_state_survives_encrypted_backup_restore(tmp_path):

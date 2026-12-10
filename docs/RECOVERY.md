@@ -22,7 +22,7 @@
 
 ## Проверка 2026-12-10: общий зашифрованный offline-архив
 
-Изолированный тест `tests/test_runtime_backup.py` подтвердил verify/restore одного архива с синтетическими `playerok_orders.json`, `vouchers.json`, `trading_core.sqlite3` и `plugin_manager.sqlite3`. После восстановления проверены заказ Playerok, voucher-код, резерв ядра и запись плагина. Это тест остановленных файлов, а не доказательство согласованного снимка работающего магазина. Автоматический scheduler и независимый recovery key остаются открытыми в Issue #555. Draft PR #177 не подходит для прямого merge: копирует voucher-коды в plaintext и пропускает обе SQLite базы.
+Изолированный тест `tests/test_runtime_backup.py` подтвердил verify/restore одного архива с синтетическими `funpay_orders.json`, `playerok_orders.json`, `vouchers.json`, `trading_core.sqlite3` и `plugin_manager.sqlite3`. После восстановления проверены повтор события FunPay без дублирования заказа, статус заказа Playerok, код ваучера, резерв ядра, версия и содержимое пакета плагина. Прошли все 32 теста восстановления из этого набора. Откат — отмена коммита. Это тест остановленных файлов, а не доказательство согласованного снимка работающего магазина. Автоматический scheduler и независимый recovery key остаются открытыми в Issue #555. Draft PR #177 не подходит для прямого merge: копирует voucher-коды в plaintext и пропускает обе SQLite базы.
 
 ## Ручная зашифрованная копия внешнего keyring Supplier Vault
 
