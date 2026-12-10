@@ -23,6 +23,26 @@ def test_comparison_renders_nondominated_supplier():
     assert "Только для просмотра · пробный расчёт" in text
 
 
+def test_comparison_includes_supplier_and_sales_fees_for_each_unit():
+    first = candidate("vendor-a", price="10", required_quantity=2)
+    second = candidate("vendor-b", price="11", required_quantity=2)
+    first.update(supplier_fee_rate="0.2", sale_fee_rate="0.1")
+    second.update(sale_fee_rate="0.1")
+
+    text = build_supplier_comparison([first, second])
+
+    assert "себестоимость 24" in text
+    assert "прибыль 12" in text
+    assert "себестоимость 22" in text
+    assert "прибыль 14" in text
+    assert "комиссия поставщика" in text and "комиссия продажи" in text
+
+
+def test_comparison_rejects_mismatched_sale_fees():
+    with pytest.raises(ValueError, match="invalid"):
+        build_supplier_comparison([candidate(), dict(candidate("other"), sale_fee_rate="0.1")])
+
+
 def test_empty_supplier_comparison_uses_russian_read_only_notice():
     text = build_supplier_comparison([])
 
