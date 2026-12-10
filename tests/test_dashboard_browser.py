@@ -1314,6 +1314,229 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
         thread.join(timeout=2)
 
 
+def test_asf_status_for_previous_profile_is_cleared_on_profile_change():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/steam/asf-status", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "сообщение_asf": "Состояние только первого профиля",
+                    "связь_steamid64": "не подтверждена",
+                }, ensure_ascii=False),
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            selector = page.locator("#выбор-профиля-инвентаря-steam")
+            selector.select_option("demo-primary")
+            page.locator("#проверить-статус-asf").click()
+            expect(page.locator("#статус-asf")).to_contain_text("Состояние только первого профиля")
+
+            selector.select_option("demo-secondary")
+            expect(page.locator("#статус-asf")).to_contain_text("Статус ASF ещё не запрашивался")
+            expect(page.locator("#статус-asf")).not_to_contain_text("первого профиля")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_late_asf_status_for_previous_profile_cannot_replace_new_profile_state():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.add_init_script("""
+              const originalFetch = window.fetch.bind(window);
+              window.__asfStatusFetchSettled = 0;
+              window.fetch = (...args) => {
+                const pending = originalFetch(...args);
+                if (String(args[0]).includes('/api/steam/asf-status')) {
+                  pending.then(
+                    () => { window.__asfStatusFetchSettled += 1; },
+                    () => { window.__asfStatusFetchSettled += 1; }
+                  );
+                }
+                return pending;
+              };
+            """)
+            page.route("**/api/steam/asf-status", lambda route: pending.append(route))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            selector = page.locator("#выбор-профиля-инвентаря-steam")
+            selector.select_option("demo-primary")
+            with page.expect_request(lambda request: "/api/steam/asf-status" in request.url):
+                page.locator("#проверить-статус-asf").click()
+            expect(page.locator("#статус-asf")).to_contain_text("Запрашиваю статус ASF")
+            selector.select_option("demo-secondary")
+            expect(page.locator("#статус-asf")).to_contain_text("Статус ASF ещё не запрашивался")
+            assert len(pending) == 1
+            pending[0].fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "сообщение_asf": "Запоздалый ответ первого профиля",
+                    "связь_steamid64": "не подтверждена",
+                }, ensure_ascii=False),
+            )
+            page.wait_for_function("window.__asfStatusFetchSettled === 1")
+            expect(page.locator("#статус-asf")).not_to_contain_text("Запоздалый")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_asf_status_is_cleared_when_profile_reload_fails():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    account_requests = []
+
+    def account_route(route):
+        account_requests.append(route.request.url)
+        if len(account_requests) == 1:
+            route.continue_()
+        else:
+            route.fulfill(status=503, content_type="text/plain", body="недоступно")
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/steam/accounts", account_route)
+            page.route("**/api/steam/asf-status", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "сообщение_asf": "Старое состояние ASF",
+                    "связь_steamid64": "не подтверждена",
+                }, ensure_ascii=False),
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            page.locator("#проверить-статус-asf").click()
+            expect(page.locator("#статус-asf")).to_contain_text("Старое состояние ASF")
+
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            expect(page.locator("#статус-загрузки-профилей-инвентаря")).to_contain_text(
+                "Список профилей временно недоступен"
+            )
+            expect(page.locator("#статус-asf")).to_contain_text("Статус ASF ещё не запрашивался")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_profile_change_clears_identity_farming_and_inventory_snapshots():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            selector = page.locator("#выбор-профиля-инвентаря-steam")
+            selector.select_option("demo-primary")
+            page.locator("#проверить-привязку-steamid-asf").click()
+            page.locator("#проверить-фарм-asf").click()
+            page.locator("#снять-снимок-инвентаря-steam").click()
+            expect(page.locator("#статус-привязки-steam-asf")).to_contain_text("Демо режим")
+            expect(page.locator("#состояние-фарма-asf")).to_contain_text("Демо режим")
+            expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Профиль ASF")
+
+            selector.select_option("demo-secondary")
+            expect(page.locator("#статус-привязки-steam-asf")).to_contain_text("ещё не проверялась")
+            expect(page.locator("#состояние-фарма-asf")).to_contain_text("ещё не запрашивалось")
+            expect(page.locator("#статус-инвентаря-steam")).to_contain_text("ещё не запрашивался")
+            expect(page.locator("#строки-инвентаря-steam tr")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("endpoint,button,status,reset_text", [
+    ("/api/steam/asf-identity-check", "#проверить-привязку-steamid-asf",
+     "#статус-привязки-steam-asf", "ещё не проверялась"),
+    ("/api/steam/asf-farming-status", "#проверить-фарм-asf",
+     "#состояние-фарма-asf", "ещё не запрашивалось"),
+    ("/api/steam/inventory", "#снять-снимок-инвентаря-steam",
+     "#статус-инвентаря-steam", "ещё не запрашивался"),
+])
+def test_late_steam_profile_response_does_not_restore_old_snapshot(
+    endpoint, button, status, reset_text,
+):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.add_init_script(f"""
+              const originalFetch = window.fetch.bind(window);
+              window.__profileFetchSettled = 0;
+              window.fetch = (...args) => {{
+                const request = originalFetch(...args);
+                if (String(args[0]).includes({json.dumps(endpoint)})) {{
+                  request.then(
+                    () => {{ window.__profileFetchSettled += 1; }},
+                    () => {{ window.__profileFetchSettled += 1; }}
+                  );
+                }}
+                return request;
+              }};
+            """)
+            page.route(f"**{endpoint}", lambda route: pending.append(route))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            selector = page.locator("#выбор-профиля-инвентаря-steam")
+            selector.select_option("demo-primary")
+            with page.expect_request(lambda request: endpoint in request.url):
+                page.locator(button).click()
+            assert len(pending) == 1
+            selector.select_option("demo-secondary")
+            expect(page.locator(status)).to_contain_text(reset_text)
+            pending[0].continue_()
+            page.wait_for_function("window.__profileFetchSettled === 1")
+            expect(page.locator(status)).to_contain_text(reset_text)
+            if endpoint == "/api/steam/inventory":
+                expect(page.locator("#строки-инвентаря-steam tr")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_inventory_page_has_explicit_read_only_inventory_action():
     assert 'data-page="раздел-steam-инвентарь"' in _HTML
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML

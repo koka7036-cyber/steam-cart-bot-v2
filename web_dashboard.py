@@ -2133,6 +2133,8 @@ const asfPluginsStatus = document.querySelector('#статус-плагинов-
 const asfPluginsBody = document.querySelector('#строки-плагинов-asf');
 let steamAccountsLoadGeneration = 0;
 let asfPluginsRequestGeneration = 0;
+let steamAsfStatusRequestGeneration = 0;
+let steamProfileGeneration = 0;
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamInventoryProfilesStatus = document.querySelector('#статус-загрузки-профилей-инвентаря');
 const setSteamAccountsStatus = (message) => {
@@ -2224,6 +2226,17 @@ const steamDotnetButton = document.querySelector('#проверить-dotnet-asf
 const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf');
 const steamAsfLogButton = document.querySelector('#проверить-журнал-asf');
 const steamAsfLogStatus = document.querySelector('#сводка-журнала-asf');
+const clearSteamProfileSnapshots = () => {
+  steamProfileGeneration += 1;
+  steamAsfStatusRequestGeneration += 1;
+  steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
+  steamIdentityCheckStatus.textContent = 'Привязка SteamID64 ещё не проверялась.';
+  steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
+  steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
+  steamInventoryBody.replaceChildren();
+  steamIdentityOverview.textContent = 'Не проверена';
+  steamInventoryOverview.textContent = 'Не загружен';
+};
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
 document.querySelector('#режим-режима').textContent = demoAutoLoad
@@ -4048,6 +4061,7 @@ steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters)
 const loadSteamAccounts = async () => {
   const requestGeneration = ++steamAccountsLoadGeneration;
   asfPluginsRequestGeneration += 1;
+  clearSteamProfileSnapshots();
   const token = tokenInput.value.trim();
   setSteamAccountsStatus('Загружаю локальные профили…');
   steamAccountsBody.replaceChildren();
@@ -4240,6 +4254,9 @@ const loadSteamAccounts = async () => {
 steamAccountsButton.addEventListener('click', loadSteamAccounts);
 steamInventoryLoadProfilesButton.addEventListener('click', loadSteamAccounts);
 asfPluginsLoadProfilesButton.addEventListener('click', loadSteamAccounts);
+steamInventoryProfile.addEventListener('change', () => {
+  clearSteamProfileSnapshots();
+});
 asfPluginsProfile.addEventListener('change', () => {
   asfPluginsRequestGeneration += 1;
   asfPluginsBody.replaceChildren();
@@ -4311,6 +4328,9 @@ asfPluginsButton.addEventListener('click', async () => {
 steamIdentityCheckButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
+  const requestGeneration = steamProfileGeneration;
+  const requestIsCurrent = () => requestGeneration === steamProfileGeneration
+    && profile === steamInventoryProfile.value;
   steamIdentityCheckStatus.textContent = 'Проверяю профиль Steam в ASF…';
   try {
     const response = await fetch('/api/steam/asf-identity-check', {
@@ -4322,6 +4342,7 @@ steamIdentityCheckButton.addEventListener('click', async () => {
       body: JSON.stringify({профиль: profile}),
       cache: 'no-store'
     });
+    if (!requestIsCurrent()) return;
     if (!response.ok) {
       steamIdentityCheckStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите проверку.'
@@ -4329,6 +4350,7 @@ steamIdentityCheckButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (!requestIsCurrent()) return;
     if (typeof data.подключено !== 'boolean'
       || !['подтверждено', 'не_совпадает', 'не_подключен', 'демо'].includes(data.состояние)
       || !(data.совпадает === true || data.совпадает === false || data.совпадает === null)) {
@@ -4360,12 +4382,17 @@ steamIdentityCheckButton.addEventListener('click', async () => {
     }
     steamIdentityOverview.textContent = tableMessages[data.состояние];
   } catch {
-    steamIdentityCheckStatus.textContent = 'Не удалось проверить привязку ASF.';
+    if (requestIsCurrent()) steamIdentityCheckStatus.textContent = 'Не удалось проверить привязку ASF.';
   }
 });
 steamAsfStatusButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
+  const requestGeneration = ++steamAsfStatusRequestGeneration;
+  const requestIsCurrent = () => (
+    requestGeneration === steamAsfStatusRequestGeneration
+    && profile === steamInventoryProfile.value
+  );
   steamAsfStatus.textContent = 'Запрашиваю статус ASF…';
   try {
     const response = await fetch('/api/steam/asf-status', {
@@ -4377,6 +4404,7 @@ steamAsfStatusButton.addEventListener('click', async () => {
       body: JSON.stringify({профиль: profile}),
       cache: 'no-store'
     });
+    if (!requestIsCurrent()) return;
     if (!response.ok) {
       steamAsfStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите состояние.'
@@ -4384,6 +4412,7 @@ steamAsfStatusButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (!requestIsCurrent()) return;
     if (typeof data.сообщение_asf !== 'string' || data.сообщение_asf.length > 4000
       || data.связь_steamid64 !== 'не подтверждена') {
       steamAsfStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
@@ -4391,12 +4420,15 @@ steamAsfStatusButton.addEventListener('click', async () => {
     }
     steamAsfStatus.textContent = `Ответ ASF (связь со SteamID64 не подтверждена): ${data.сообщение_asf}`;
   } catch {
-    steamAsfStatus.textContent = 'Не удалось получить статус ASF.';
+    if (requestIsCurrent()) steamAsfStatus.textContent = 'Не удалось получить статус ASF.';
   }
 });
 steamFarmingButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
+  const requestGeneration = steamProfileGeneration;
+  const requestIsCurrent = () => requestGeneration === steamProfileGeneration
+    && profile === steamInventoryProfile.value;
   steamFarmingStatus.textContent = 'Запрашиваю read-only состояние фарма ASF…';
   try {
     const response = await fetch('/api/steam/asf-farming-status', {
@@ -4408,6 +4440,7 @@ steamFarmingButton.addEventListener('click', async () => {
       body: JSON.stringify({профиль: profile}),
       cache: 'no-store'
     });
+    if (!requestIsCurrent()) return;
     if (!response.ok) {
       steamFarmingStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите состояние.'
@@ -4415,6 +4448,7 @@ steamFarmingButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (!requestIsCurrent()) return;
     const states = ['активен', 'приостановлен', 'не активен', 'не подтверждено', 'демо'];
     const validCount = value => value === null || (Number.isInteger(value) && value >= 0 && value <= 100000);
     if (!data || typeof data.профиль_asf !== 'string' || data.профиль_asf.length > 128
@@ -4442,7 +4476,7 @@ steamFarmingButton.addEventListener('click', async () => {
         : 'ASF не подключён · фарм не подтверждён · уровень не получен';
     }
   } catch {
-    steamFarmingStatus.textContent = 'Не удалось получить состояние фарма ASF.';
+    if (requestIsCurrent()) steamFarmingStatus.textContent = 'Не удалось получить состояние фарма ASF.';
   }
 });
 steamDotnetButton.addEventListener('click', async () => {
@@ -4561,6 +4595,9 @@ steamAsfLogButton.addEventListener('click', async () => {
 steamInventoryButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
+  const requestGeneration = steamProfileGeneration;
+  const requestIsCurrent = () => requestGeneration === steamProfileGeneration
+    && profile === steamInventoryProfile.value;
   steamInventoryStatus.textContent = 'Запрашиваю ASF Inventory 753/6…';
   steamInventoryBody.replaceChildren();
   try {
@@ -4573,6 +4610,7 @@ steamInventoryButton.addEventListener('click', async () => {
       body: JSON.stringify({профиль: profile}),
       cache: 'no-store'
     });
+    if (!requestIsCurrent()) return;
     if (!response.ok) {
       steamInventoryStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите состояние.'
@@ -4580,6 +4618,7 @@ steamInventoryButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (!requestIsCurrent()) return;
     if (data.связь_steamid64 !== 'не подтверждена' || !Array.isArray(data.карточки)) {
       steamInventoryStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
       return;
@@ -4598,7 +4637,7 @@ steamInventoryButton.addEventListener('click', async () => {
     steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Полные наборы и доступность передачи не подтверждены.`;
     steamInventoryOverview.textContent = `${data.количество_карточек} карточек в снимке`;
   } catch {
-    steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
+    if (requestIsCurrent()) steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }
 });
 if (demoAutoLoad) form.requestSubmit();
