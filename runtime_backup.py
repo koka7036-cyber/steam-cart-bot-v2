@@ -500,7 +500,9 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
             actual_total += len(data)
             if len(data) != expected_size or hashlib.sha256(data).hexdigest() != expected_digest:
                 raise RuntimeBackupError("backup file integrity check failed")
-            _validate_sqlite_bytes(data)
+            _validate_sqlite_bytes(
+                data, required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
+            )
             restored.append((relative, data))
         return restored, manifest
 
@@ -547,9 +549,11 @@ def _rename_directory_no_replace(source: Path, destination: Path) -> None:
         raise OSError(error, os.strerror(error), str(destination))
 
 
-def _validate_sqlite_bytes(data: bytes) -> None:
+def _validate_sqlite_bytes(data: bytes, *, required: bool = False) -> None:
     """Проверить SQLite-содержимое архива без открытия БД на запись."""
     if not data.startswith(b"SQLite format 3\x00"):
+        if required:
+            raise RuntimeBackupError("restored SQLite database failed integrity checks: invalid header")
         return
     connection = sqlite3.connect(":memory:")
     try:
