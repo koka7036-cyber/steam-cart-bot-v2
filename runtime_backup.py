@@ -6,7 +6,7 @@ never overwrites an existing runtime directory.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import errno
 from getpass import getpass
@@ -801,9 +801,14 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create", help="создать копию остановленного runtime")
-    create.add_argument("--data-dir", required=True, type=Path)
-    create.add_argument("--output", required=True, type=Path)
-    create.add_argument("--offline-confirmed", action="store_true", help="подтвердить остановку бота и watchdog")
+    create_store = commands.add_parser("create-store", help="создать снимок хранилищ остановленного магазина")
+    for command in (create, create_store):
+        command.add_argument("--data-dir", required=True, type=Path)
+        command.add_argument("--output", required=True, type=Path)
+        command.add_argument(
+            "--offline-confirmed", action="store_true",
+            help="подтвердить остановку бота, watchdog и других писателей",
+        )
     create_sqlite = commands.add_parser(
         "create-sqlite", help="создать согласованную зашифрованную копию работающей SQLite-базы",
     )
@@ -827,10 +832,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
 
     args = parser.parse_args(argv)
-    if args.command != "create-sqlite" and args.require_store_data:
+    if args.command in {"create", "verify", "restore"} and args.require_store_data:
         args.require_file.extend(_STORE_DATA_FILES)
     try:
-        if args.command == "create":
+        if args.command in {"create", "create-store"}:
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
             from runtime.process_guards import acquire_polling_guard
@@ -838,10 +843,13 @@ def main(argv: Iterable[str] | None = None) -> int:
             with acquire_polling_guard(Path(__file__).resolve().parent) as acquired:
                 if not acquired:
                     raise RuntimeBackupError("Telegram polling guard is busy")
-                result = create_backup(
-                    args.data_dir, args.output, _prompt_passphrase(confirm=True),
-                    required_files=args.require_file,
-                )
+                passphrase = _prompt_passphrase(confirm=True)
+                if args.command == "create-store":
+                    result = create_coordinated_store_backup(args.data_dir, args.output, passphrase, nullcontext)
+                else:
+                    result = create_backup(
+                        args.data_dir, args.output, passphrase, required_files=args.require_file,
+                    )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":
             if not args.online_confirmed:

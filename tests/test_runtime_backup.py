@@ -1079,7 +1079,8 @@ def test_cli_restore_refuses_missing_required_file_before_creating_destination(
     ).read_bytes()
 
 
-def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("command", ["create", "create-store"])
+def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, capsys, command):
     from runtime.process_guards import acquire_polling_guard
 
     def fail_prompt(confirm):
@@ -1089,7 +1090,7 @@ def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, 
     with acquire_polling_guard(Path(backup.__file__).resolve().parent) as acquired:
         assert acquired
         assert backup.main([
-            "create", "--data-dir", str(tmp_path), "--output",
+            command, "--data-dir", str(tmp_path), "--output",
             str(tmp_path / "store.scbkp"), "--offline-confirmed",
         ]) == 1
     assert "бот удерживает блокировку" in capsys.readouterr().out
@@ -1115,14 +1116,41 @@ def test_bot_refused_by_polling_guard_leaves_existing_runtime_untouched(tmp_path
     assert not list(tmp_path.iterdir())
 
 
-def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("command", ["create", "create-store"])
+def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys, command):
     monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
 
     assert backup.main([
-        "create", "--data-dir", str(_make_runtime(tmp_path)),
+        command, "--data-dir", str(_make_runtime(tmp_path)),
         "--output", str(tmp_path / "portable.scbkp"),
     ]) == 1
     assert "--offline-confirmed" in capsys.readouterr().out
+
+
+def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path):
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    archive = tmp_path / "store.scbkp"
+    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: PASSPHRASE)
+    assert backup.main([
+        "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed",
+    ]) == 0
+    assert backup.main(["verify", "--backup", str(archive), "--require-store-data"]) == 0
+    restored = tmp_path / "restored"
+    assert backup.main([
+        "restore", "--backup", str(archive), "--destination", str(restored),
+        "--restore-confirmed", "--require-store-data",
+    ]) == 0
+    assert {path.name for path in restored.iterdir()} == {path.name for path in source.iterdir()}
 
 
 def test_cli_sqlite_backup_requires_explicit_confirmation_before_prompting(monkeypatch, tmp_path):
