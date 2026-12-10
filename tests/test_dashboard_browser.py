@@ -1933,6 +1933,7 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
     provider_payload = {
         "состояние": "ошибка_загрузки_типов",
         "изменен": "2026-12-09T12:00:00Z",
+        "версия_asf": "7.0.1.0",
         "этап": "Инициализация плагинов",
         "ошибки": ["TypeLoadException"],
         "плагины": ["ASFEnhance"],
@@ -1966,6 +1967,7 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
             )
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("ASFEnhance")
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text("Версия ASF в журнале: 7.0.1.0")
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(
                 "Время изменения файла:"
             )
@@ -1980,7 +1982,7 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
             assert len(log_requests) == 1
             assert log_requests[0][0] == "GET"
             provider_payload.update(
-                состояние="dotnet_не_найден", этап="Запуск среды .NET", ошибки=[], плагины=[],
+                состояние="dotnet_не_найден", этап="Запуск среды .NET", ошибки=[], плагины=[], версия_asf=None,
             )
             page.get_by_role("button", name="Проверить последний журнал ASF").click()
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("отсутствии совместимой среды .NET")
