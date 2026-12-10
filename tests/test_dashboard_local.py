@@ -1,9 +1,11 @@
 import hashlib
 import json
+import sqlite3
 import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing
 from decimal import Decimal
 from hashlib import sha256
 
@@ -889,6 +891,33 @@ def test_local_dashboard_filters_core_orders_before_limit(tmp_path, scenario):
         assert [order["заказ_id"] for order in payload["заказы"]] == ["z-deal-after-limit"]
         if scenario == "ledger_conflict":
             assert payload["заказы"][0]["источник"] == "sqlite_core+playerok_ledger"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_dashboard_finds_exact_order_outside_recent_list(tmp_path):
+    database = tmp_path / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database)
+    for index in range(101):
+        order_id = f"FP{index:03}"
+        assert store.сохранить_снимок_заказа(Заказ(
+            "FunPay", order_id, "DEMO-SKU", 1, СостояниеЗаказа.ОПЛАЧЕН, f"test:{order_id}",
+        ), ожидаемая_ревизия=None)
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute("UPDATE audit_log SET created_at='2024-01-01T00:00:00Z'")
+    server, token = создать_локальный_сервер(tmp_path, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/orders?platform=FunPay&order_id=FP100",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            orders = json.load(response)["заказы"]
+        assert [order["заказ_id"] for order in orders] == ["FP100"]
     finally:
         server.shutdown()
         server.server_close()
