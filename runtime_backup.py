@@ -160,9 +160,10 @@ def _read_stable_file(path: Path) -> bytes:
     return data
 
 
-def _build_archive(root: Path) -> tuple[bytes, int, int]:
+def _build_archive(root: Path, required_files: Iterable[str] = ()) -> tuple[bytes, int, int]:
     root = root.resolve(strict=True)
     before = _source_files(root)
+    _check_required_files(before, required_files)
 
     def checked_files() -> Iterable[tuple[str, bytes]]:
         for name in sorted(before, key=str.casefold):
@@ -225,7 +226,10 @@ def _output_not_inside(source_dir: Path, output: Path) -> None:
     raise RuntimeBackupError("backup file must be outside the runtime data directory")
 
 
-def create_backup(data_dir: str | Path, output_file: str | Path, passphrase: str) -> dict[str, int]:
+def create_backup(
+    data_dir: str | Path, output_file: str | Path, passphrase: str, *,
+    required_files: Iterable[str] = (),
+) -> dict[str, int]:
     """Create an authenticated encrypted backup without overwriting a file."""
     _passphrase_bytes(passphrase)
     source_input = Path(data_dir).expanduser()
@@ -240,7 +244,8 @@ def create_backup(data_dir: str | Path, output_file: str | Path, passphrase: str
     if output.exists():
         raise RuntimeBackupError("backup destination already exists")
 
-    return _publish_archive(output, passphrase, _build_archive(source))
+    snapshot = _build_archive(source, required_files)
+    return _publish_archive(output, passphrase, snapshot)
 
 
 def _publish_archive(
@@ -510,11 +515,20 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
         return restored, manifest
 
 
-def verify_backup(backup_file: str | Path, passphrase: str) -> dict[str, int]:
+def verify_backup(
+    backup_file: str | Path, passphrase: str, *, required_files: Iterable[str] = (),
+) -> dict[str, int]:
     """Authenticate and validate a backup without writing restored data."""
     payload = _decrypt_backup(backup_file, passphrase)
     files, _manifest = _archive_members(payload)
+    _check_required_files((relative for relative, _ in files), required_files)
     return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
+
+
+def _check_required_files(paths: Iterable[str], required_files: Iterable[str]) -> None:
+    required = {_validated_relative_path(path) for path in required_files}
+    if required and not required.issubset(paths):
+        raise RuntimeBackupError("backup is missing required files")
 
 
 def _rename_directory_no_replace(source: Path, destination: Path) -> None:
@@ -600,6 +614,8 @@ def restore_backup(
     backup_file: str | Path,
     destination_dir: str | Path,
     passphrase: str,
+    *,
+    required_files: Iterable[str] = (),
 ) -> dict[str, int]:
     """Restore only into a new destination; never overwrite existing files."""
     backup_input = Path(backup_file).expanduser()
@@ -621,6 +637,7 @@ def restore_backup(
 
     payload = _decrypt_backup(backup, passphrase)
     files, _manifest = _archive_members(payload)
+    _check_required_files((relative for relative, _ in files), required_files)
     parent = destination.parent
     parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".scbkp-restore-", dir=parent))
@@ -665,6 +682,7 @@ def _prompt_passphrase(confirm: bool) -> str:
 
 
 _CLI_BACKUP_ERRORS = {
+    "backup is missing required files": "В архиве отсутствуют обязательные файлы.",
     "trading core integrity checks failed": "В базе торгового ядра нарушена согласованность данных.",
     "остановите бота и watchdog, затем укажите --offline-confirmed":
         "Остановите процессы, которые пишут в каталог данных, затем укажите --offline-confirmed.",
@@ -706,13 +724,21 @@ def main(argv: Iterable[str] | None = None) -> int:
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
     restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
+    for command in (create, verify, restore):
+        command.add_argument(
+            "--require-file", action="append", default=[],
+            help="проверить наличие файла по относительному пути в архиве (можно повторять)",
+        )
 
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
-            result = create_backup(args.data_dir, args.output, _prompt_passphrase(confirm=True))
+            result = create_backup(
+                args.data_dir, args.output, _prompt_passphrase(confirm=True),
+                required_files=args.require_file,
+            )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":
             if not args.online_confirmed:
@@ -726,12 +752,18 @@ def main(argv: Iterable[str] | None = None) -> int:
                 f"размер — {result['source_bytes']} байт."
             )
         elif args.command == "verify":
-            result = verify_backup(args.backup, _prompt_passphrase(confirm=False))
+            result = verify_backup(
+                args.backup, _prompt_passphrase(confirm=False),
+                required_files=args.require_file,
+            )
             print(f"Копия проверена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         else:
             if not args.restore_confirmed:
                 raise RuntimeBackupError("для восстановления укажите --restore-confirmed")
-            result = restore_backup(args.backup, args.destination, _prompt_passphrase(confirm=False))
+            result = restore_backup(
+                args.backup, args.destination, _prompt_passphrase(confirm=False),
+                required_files=args.require_file,
+            )
             print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")
         return 0
     except (OSError, ValueError) as exc:
