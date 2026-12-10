@@ -4208,7 +4208,7 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
         thread.join(timeout=2)
 
 
-def test_listing_page_shows_demo_bindings_without_marketplace_requests():
+def test_listing_page_shows_demo_bindings_without_marketplace_requests(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -4231,9 +4231,15 @@ def test_listing_page_shows_demo_bindings_without_marketplace_requests():
             expect(rows).to_have_count(2)
             expect(rows.filter(has_text="FunPay")).to_contain_text("900001")
             expect(rows.filter(has_text="Playerok")).to_contain_text("demo-item-001")
+            screenshots = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshots / "listing-bindings-desktop.png"))
+            page.set_viewport_size({"width": 390, "height": 844})
             page.get_by_label("Площадка лота").select_option("Playerok")
             expect(rows).to_have_count(1)
             expect(rows.first).to_contain_text("demo-item-001")
+            assert page.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth")
+            page.screenshot(path=str(screenshots / "listing-bindings-mobile.png"), full_page=True)
             assert external_requests == []
             browser.close()
     finally:

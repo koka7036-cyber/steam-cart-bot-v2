@@ -971,6 +971,8 @@ _HTML = """<!doctype html>
     .сводка-funpay-подробности, .сводка-playerok-подробности { margin:0; color:var(--текст-вторичный); line-height:1.55; overflow-wrap:anywhere; }
     .сводка-площадки-действия { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; padding-top:16px; border-top:1px solid var(--граница); }
     .сводка-площадки-действия p { margin:0; color:var(--текст-вторичный); font-size:.88rem; }
+    .панель-лотов { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+    .панель-лотов select { min-width: min(185px, 100%); }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
       .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
@@ -1444,9 +1446,13 @@ _HTML = """<!doctype html>
     <h2 id="раздел-лоты">Лоты</h2>
     <div class="card">
       <p>Локальные привязки товаров. Состояние лотов и связь с заказами на площадках здесь не проверяются.</p>
-      <button id="загрузить-лоты" type="button">Загрузить привязки</button>
-      <label for="площадка-лота">Площадка лота</label>
-      <select id="площадка-лота"><option value="">Все площадки</option><option>FunPay</option><option>Playerok</option></select>
+      <div class="панель-лотов" role="group" aria-label="Управление списком лотов">
+        <div class="поле-фильтра-заказов">
+          <label for="площадка-лота">Площадка лота</label>
+          <select id="площадка-лота"><option value="">Все площадки</option><option>FunPay</option><option>Playerok</option></select>
+        </div>
+        <button id="загрузить-лоты" type="button">Загрузить привязки</button>
+      </div>
       <p id="статус-лотов" role="status" aria-live="polite">Привязки не загружены.</p>
       <div class="таблица-прокрутка">
         <table>
@@ -3027,13 +3033,10 @@ const listingButton = document.querySelector('#загрузить-лоты');
 const listingStatus = document.querySelector('#статус-лотов');
 const listingPlatform = document.querySelector('#площадка-лота');
 const listingBody = document.querySelector('#строки-лотов');
-let listingSnapshot = null;
+let listingRequest = 0;
 
-function renderListingBindings() {
-  if (listingSnapshot === null) return;
-  const rows = listingSnapshot.привязки.filter(item =>
-    !listingPlatform.value || item.площадка === listingPlatform.value
-  );
+function renderListingBindings(snapshot) {
+  const rows = snapshot.привязки;
   listingBody.replaceChildren();
   for (const binding of rows) {
     const row = listingBody.insertRow();
@@ -3044,36 +3047,40 @@ function renderListingBindings() {
     }
   }
   listingStatus.textContent = rows.length ? `Показано привязок: ${rows.length}.` : 'Привязок для выбранной площадки нет.';
-  if (listingSnapshot.обрезано) listingStatus.textContent += ' Доступны первые 100 привязок каталога.';
+  if (snapshot.обрезано) listingStatus.textContent += ' Показаны первые 100 привязок по фильтру.';
 }
 
-listingPlatform.addEventListener('change', renderListingBindings);
-listingButton.addEventListener('click', async () => {
+async function loadListingBindings() {
+  const request = ++listingRequest;
   listingButton.disabled = true;
-  listingSnapshot = null;
   listingBody.replaceChildren();
   listingStatus.textContent = 'Загружаю привязки…';
+  const params = new URLSearchParams({limit: '100'});
+  if (listingPlatform.value) params.set('platform', listingPlatform.value);
   try {
-    const response = await fetch('/api/catalog/bindings?limit=100', {
+    const response = await fetch(`/api/catalog/bindings?${params}`, {
       headers: {Authorization: `Bearer ${tokenInput.value.trim()}`},
       cache: 'no-store'
     });
+    if (request !== listingRequest) return;
     if (!response.ok) {
       listingStatus.textContent = response.status === 401
         ? 'Для загрузки привязок требуется вход в панель.'
         : 'Локальные привязки временно недоступны.';
       return;
     }
-    listingSnapshot = await response.json();
-    renderListingBindings();
+    const snapshot = await response.json();
+    if (request === listingRequest) renderListingBindings(snapshot);
   } catch {
-    listingSnapshot = null;
-    listingBody.replaceChildren();
-    listingStatus.textContent = 'Не удалось загрузить локальные привязки.';
+    if (request === listingRequest) listingStatus.textContent = 'Не удалось загрузить локальные привязки.';
   } finally {
-    listingButton.disabled = false;
+    if (request === listingRequest) listingButton.disabled = false;
   }
+}
+listingPlatform.addEventListener('change', () => {
+  if (listingRequest > 0) loadListingBindings();
 });
+listingButton.addEventListener('click', loadListingBindings);
 
 function renderCatalogPage() {
   const query = catalogSearch.value.trim().toLocaleLowerCase('ru');
@@ -5486,8 +5493,12 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                    allowed_params = {"limit", "platform"} if path.endswith("/bindings") else {"limit"}
+                    if set(params) - allowed_params or any(len(values) != 1 for values in params.values()):
                         raise ValueError("Неоднозначные параметры каталога")
+                    listing_platform = params.get("platform", [None])[0]
+                    if listing_platform not in {None, "FunPay", "Playerok"}:
+                        raise ValueError("Некорректная площадка привязки")
                     raw_limit = params.get("limit", ["50"])[0]
                     if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
                         raise ValueError("Некорректный лимит каталога")
@@ -5515,7 +5526,7 @@ def создать_сервер(
                                 ("FunPay", product.funpay_lot_id, product.funpay_sets_per_item),
                                 ("Playerok", product.playerok_item_id, product.playerok_sets_per_item),
                             ):
-                                if listing_id is not None:
+                                if listing_id is not None and (listing_platform is None or platform == listing_platform):
                                     bindings.append({
                                         "площадка": platform, "лот_id": listing_id,
                                         "товар_id": product.product_id, "название": product.name,
