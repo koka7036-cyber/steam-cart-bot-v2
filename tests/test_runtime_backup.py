@@ -551,6 +551,34 @@ def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path, 
     assert not list(tmp_path.glob(".scbkp-restore-*"))
 
 
+def test_backup_rejects_inconsistent_core_reservation(tmp_path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    database = runtime / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database)
+    store.добавить_единицы("steam-set", ["synthetic-unit"])
+    store.создать(Заказ("FunPay", "order-1", "steam-set", 1,
+                      СостояниеЗаказа.ОПЛАЧЕН, "synthetic-order"), 1)
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE reservations SET unit_count = 2")
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert connection.execute("PRAGMA foreign_key_check").fetchone() is None
+
+    archive = tmp_path / "bad-reservation.scbkp"
+    with pytest.raises(backup.RuntimeBackupError, match="trading core integrity"):
+        backup.create_backup(runtime, archive, PASSPHRASE)
+    assert not archive.exists()
+    backup._publish_archive(
+        archive, PASSPHRASE, backup._archive_contents([(database.name, database.read_bytes())]),
+    )
+    with pytest.raises(backup.RuntimeBackupError, match="trading core integrity"):
+        backup.verify_backup(archive, PASSPHRASE)
+    destination = tmp_path / "restored"
+    with pytest.raises(backup.RuntimeBackupError, match="trading core integrity"):
+        backup.restore_backup(archive, destination, PASSPHRASE)
+    assert not destination.exists()
+
+
 def test_restore_rejects_sqlite_foreign_key_violation_before_publication(tmp_path):
     runtime = tmp_path / "runtime-with-broken-relations"
     runtime.mkdir()
