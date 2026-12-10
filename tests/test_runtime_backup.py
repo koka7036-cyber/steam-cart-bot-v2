@@ -927,6 +927,23 @@ def test_cli_restore_refuses_missing_required_file_before_creating_destination(
     ).read_bytes()
 
 
+def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, capsys):
+    from runtime.process_guards import acquire_polling_guard
+
+    def fail_prompt(confirm):
+        pytest.fail("Запрос пароля при занятой блокировке")
+
+    monkeypatch.setattr(backup, "_prompt_passphrase", fail_prompt)
+    with acquire_polling_guard(Path(backup.__file__).resolve().parent) as acquired:
+        assert acquired
+        assert backup.main([
+            "create", "--data-dir", str(tmp_path), "--output",
+            str(tmp_path / "store.scbkp"), "--offline-confirmed",
+        ]) == 1
+    assert "бот удерживает блокировку" in capsys.readouterr().out
+    assert not list(tmp_path.iterdir())
+
+
 def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
 

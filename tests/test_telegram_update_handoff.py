@@ -587,7 +587,9 @@ def test_windows_launcher_and_python_polling_each_hold_single_instance_guards():
     assert "if _instance_mutex is None:" in run_bot
     assert "kernel32.CloseHandle(_instance_mutex)" in run_bot
     assert "kernel32.ReleaseMutex(deployment_mutex)" in run_bot
-    assert 'return acquire_posix_file_lock("telegram-polling", BASE_DIR)' in source
+    assert "return acquire_polling_instance(BASE_DIR)" in source
+    process_guards = read_project_file("runtime/process_guards.py")
+    assert 'return acquire_posix_file_lock("telegram-polling", project_dir)' in process_guards
     assert 'acquire_posix_file_lock("deployment", BASE_DIR, timeout_ms=timeout_ms)' in source
     assert "deployment_mutex.close()" in run_bot
     assert "_instance_mutex.close()" in run_bot

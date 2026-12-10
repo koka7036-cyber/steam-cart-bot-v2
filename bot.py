@@ -8269,27 +8269,9 @@ def handle_all_messages(message):
                 parse_mode="Markdown"
             )
 def acquire_python_instance_mutex():
-    # This guard also covers direct "py bot.py" launches, outside start.bat.
-    if os.name != "nt":
-        from runtime.process_guards import acquire_posix_file_lock
-        return acquire_posix_file_lock("telegram-polling", BASE_DIR)
+    from runtime.process_guards import acquire_polling_instance
 
-    import ctypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    create_mutex = kernel32.CreateMutexW
-    create_mutex.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
-    create_mutex.restype = ctypes.c_void_p
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.CloseHandle.restype = ctypes.c_bool
-    ctypes.set_last_error(0)
-    handle = create_mutex(None, True, "Local\\CardBotPythonTelegramPolling")
-    if not handle:
-        raise ctypes.WinError(ctypes.get_last_error())
-    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
-        kernel32.CloseHandle(handle)
-        return None
-    return handle
+    return acquire_polling_instance(BASE_DIR)
 
 
 def acquire_deployment_guard(timeout_ms=180000):

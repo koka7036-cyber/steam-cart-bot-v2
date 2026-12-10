@@ -7,8 +7,53 @@ import re
 import stat
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
+
+
+def acquire_polling_instance(project_dir: str | os.PathLike[str]):
+    """Return the existing Telegram polling guard, or None if occupied."""
+    if os.name != "nt":
+        return acquire_posix_file_lock("telegram-polling", project_dir)
+
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_mutex = kernel32.CreateMutexW
+    create_mutex.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    create_mutex.restype = ctypes.c_void_p
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [ctypes.c_void_p]
+    close_handle.restype = ctypes.c_bool
+    ctypes.set_last_error(0)
+    handle = create_mutex(None, True, "Local\\CardBotPythonTelegramPolling")
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    if error == 183:  # ERROR_ALREADY_EXISTS
+        close_handle(handle)
+        return None
+    return handle
+
+
+@contextmanager
+def acquire_polling_guard(project_dir: str | os.PathLike[str]):
+    handle = acquire_polling_instance(project_dir)
+    try:
+        yield handle is not None
+    finally:
+        if handle is not None:
+            if os.name == "nt":
+                import ctypes
+
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
+                kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+                kernel32.ReleaseMutex(handle)
+                kernel32.CloseHandle(handle)
+            else:
+                handle.close()
 
 
 def acquire_posix_file_lock(
