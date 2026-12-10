@@ -694,6 +694,56 @@ def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path):
     assert read_order_event(restored / "funpay_cardinal_inbox", "ABC123") == event
 
 
+def test_coordinated_store_backup_restores_supplier_health_directory(tmp_path):
+    from plugin_manager import МенеджерМодулей
+    from supplier_health import записать_результат_каталога, _прочитать
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    fingerprint = "a" * 64
+    state = source / "supplier_health" / f"{fingerprint}.json"
+    записать_результат_каталога(
+        state, успех=True, длительность_мс=42, provider_fingerprint=fingerprint, время=1,
+    )
+    archive = tmp_path / "store.scbkp"
+
+    backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    restored = tmp_path / "restored"
+    backup.restore_backup(archive, restored, PASSPHRASE)
+
+    assert _прочитать(restored / "supplier_health" / state.name) == _прочитать(state)
+
+
+@pytest.mark.parametrize("filename", ["unfinished.tmp", f"{'a' * 64}.json"])
+def test_coordinated_store_backup_rejects_invalid_supplier_health(tmp_path, filename):
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    health_dir = source / "supplier_health"
+    health_dir.mkdir()
+    (health_dir / filename).write_text("{}", encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="supplier health"):
+        backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    assert not archive.exists()
+
+
 @pytest.mark.parametrize("filename", ["ABC123.json.tmp", "ABC123.json"])
 def test_coordinated_store_backup_rejects_incomplete_funpay_inbox(tmp_path, filename):
     from plugin_manager import МенеджерМодулей

@@ -15,6 +15,7 @@ import json
 import lzma
 import os
 from pathlib import Path, PurePosixPath
+import re
 import secrets
 import shutil
 import sqlite3
@@ -429,6 +430,7 @@ def create_coordinated_store_backup(
     """Capture store files while the caller has paused all their writers."""
     from integrations.funpay_cardinal.steam_cart_bridge import ORDER_ID_RE, read_order_event
     from playerok_orders import event_spool_path_for_ledger
+    from supplier_health import _прочитать as read_supplier_health
 
     _passphrase_bytes(passphrase)
     source_input = Path(data_dir).expanduser()
@@ -482,6 +484,25 @@ def create_coordinated_store_backup(
                         raise ValueError("FunPay event changed during backup")
                 except (UnicodeError, ValueError, OSError) as exc:
                     raise RuntimeBackupError("FunPay inbox event is invalid") from exc
+                total += len(data)
+                if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
+                    raise RuntimeBackupError("runtime data exceeds the backup limit")
+                files.append((relative, data))
+        health_dir = source / "supplier_health"
+        if health_dir.exists() or health_dir.is_symlink():
+            if health_dir.is_symlink() or not health_dir.is_dir():
+                raise RuntimeBackupError("supplier health directory is invalid")
+            for path in sorted(health_dir.iterdir(), key=lambda item: item.name.casefold()):
+                if re.fullmatch(r"[0-9a-f]{64}\.json", path.name) is None:
+                    raise RuntimeBackupError("supplier health directory contains an unexpected file")
+                relative = _validated_relative_path(f"supplier_health/{path.name}")
+                data = _read_stable_file(path)
+                try:
+                    parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+                    if parsed != read_supplier_health(path):
+                        raise ValueError("supplier health changed during backup")
+                except (UnicodeError, ValueError, OSError) as exc:
+                    raise RuntimeBackupError("supplier health state is invalid") from exc
                 total += len(data)
                 if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
                     raise RuntimeBackupError("runtime data exceeds the backup limit")
@@ -715,6 +736,8 @@ def _validate_backup_member(relative: str, data: bytes) -> None:
     json_type = _STORE_JSON_FILES.get(name)
     if json_type is None and name in _OPTIONAL_STORE_DATA_FILES and name.endswith(".json"):
         json_type = object
+    if json_type is None and name.startswith("supplier_health/") and name.endswith(".json"):
+        json_type = dict
     if json_type is not None:
         try:
             parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
