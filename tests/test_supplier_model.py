@@ -27,6 +27,15 @@ def test_имя_поставщика_должно_быть_строкой(name):
         candidate(name, "10")
 
 
+def test_сравнение_проверяет_курс_только_при_достаточном_остатке():
+    foreign = КандидатПоставщика("foreign", "10", 1, "1", "1", "0", "0", "USD")
+    local = candidate("local", "10", available=2)
+
+    result = сравнить_поставщиков([foreign, local], РасходыТовара(0), Decimal(20), 2, "RUB")
+
+    assert [evaluation.кандидат for evaluation in result] == [local]
+
+
 def test_сравнение_исключает_недоступного_поставщика_и_помечает_доминируемого():
     candidates = [candidate("cheap", "10", speed="2"), candidate("fast", "12", speed="1"), candidate("none", "1", available=0)]
     result = сравнить_поставщиков(candidates, РасходыТовара(0), Decimal(20), 1, "RUB")
