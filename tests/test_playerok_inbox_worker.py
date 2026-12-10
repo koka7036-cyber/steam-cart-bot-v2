@@ -353,3 +353,15 @@ def test_bot_shutdown_signals_and_joins_playerok_worker(monkeypatch):
     namespace["_stop_playerok_core_inbox_worker"]()
 
     assert calls == ["stop", ("join", 3)]
+
+
+def test_bot_shutdown_stops_playerok_monitor_before_inbox_worker():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    start = source.index("def run_bot():")
+    run_bot = source[start:]
+    finally_block = run_bot[run_bot.index("    finally:"):]
+
+    assert "stop_playerok_monitor()" in finally_block
+    assert finally_block.index("stop_playerok_monitor()") < finally_block.index(
+        "_stop_playerok_core_inbox_worker()"
+    )
