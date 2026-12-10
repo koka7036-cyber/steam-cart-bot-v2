@@ -1,3 +1,7 @@
+## 2026-12-10 — браузерный CI закреплён на Ubuntu 24.04
+
+После смены образа `ubuntu-latest` на `ubuntu-26.04` release `20261207.23` job Dashboard browser PR #552 остановился до тестов: `playwright install --with-deps chromium` получил `Unable to locate package` для набора шрифтов. Предыдущий образ Ubuntu 26.04 release `20261129.15` проходил этот шаг. Браузерный job закреплён на `ubuntu-24.04`, поддерживаемой платформе Playwright; результат нового CI требуется проверить. Код приложения и установленная версия не менялись. Откат — вернуть `runs-on: ubuntu-latest` после исправления пакетов в новом образе.
+
 ## 2026-12-10 — установлено уточнение статуса меток Steam
 
 PR #551 объединён в `main` после успешных Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK, CodeQL и Dependency Review проверок. Из того же дерева собрана и установлена панель: SHA-256 исходного и установленного EXE — `53C109623D193244B1C11B225DF1882A374290DEA0F9FA262DB444E02690A8A2`; установленный `--smoke-check` вернул 0. Прежняя версия (`0D0BEDD45F18FEE7BB2855644E3AC2116851BFA9DC1649AF98EC6FA93240AEA5`) сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261210-120421-a90755b3`; осталось три резервные сборки. На рабочем столе файлов Manager нет; Manager и ASF после проверки не запущены. Откат приложения — восстановить указанную копию; откат кода — revert merge-коммита PR #551.
