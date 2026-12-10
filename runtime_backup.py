@@ -650,6 +650,26 @@ def _prompt_passphrase(confirm: bool) -> str:
     return first
 
 
+_CLI_BACKUP_ERRORS = {
+    "остановите бота и watchdog, затем укажите --offline-confirmed":
+        "Остановите процессы, которые пишут в каталог данных, затем укажите --offline-confirmed.",
+    "для онлайн-снимка SQLite укажите --online-confirmed":
+        "Для онлайн-снимка SQLite укажите --online-confirmed.",
+    "для восстановления укажите --restore-confirmed":
+        "Для восстановления в новый каталог укажите --restore-confirmed.",
+    "restored SQLite database failed integrity checks":
+        "SQLite не прошла проверку целостности.",
+    "restored SQLite database failed integrity checks: invalid header":
+        "SQLite не прошла проверку целостности: неверный заголовок.",
+    "backup authentication failed":
+        "Не удалось подтвердить подлинность архива. Проверьте парольную фразу и файл.",
+    "backup destination already exists": "Файл архива уже существует.",
+    "restore destination already exists": "Каталог восстановления уже существует.",
+    "runtime data changed during backup": "Данные изменились во время копирования.",
+    "При копировании SQLite истекло время ожидания": "При копировании SQLite истекло время ожидания.",
+}
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Утилита зашифрованного резервного копирования Steam Cart Bot",
@@ -699,9 +719,10 @@ def main(argv: Iterable[str] | None = None) -> int:
             result = restore_backup(args.backup, args.destination, _prompt_passphrase(confirm=False))
             print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")
         return 0
-    except (RuntimeBackupError, OSError, ValueError) as exc:
-        # Exception text is intentionally omitted: paths and platform details may be sensitive.
-        print(f"Операция резервного копирования не выполнена ({type(exc).__name__}).")
+    except (OSError, ValueError) as exc:
+        # Show only fixed messages. Raw exceptions may contain private paths.
+        explanation = _CLI_BACKUP_ERRORS.get(str(exc)) if isinstance(exc, RuntimeBackupError) else None
+        print(explanation or f"Операция резервного копирования не выполнена ({type(exc).__name__}).")
         return 1
 
 
