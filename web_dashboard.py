@@ -2774,7 +2774,9 @@ function renderOrdersPage() {
     const productId = document.createElement('strong');
     productId.textContent = order.товар_id || 'Товар не сопоставлен';
     const quantity = document.createElement('small');
-    quantity.textContent = `${renderCount(order.количество)} шт.`;
+    quantity.textContent = Number.isInteger(order.количество)
+      ? `${order.количество} шт.`
+      : 'Количество не подтверждено';
     productSummary.append(productId, quantity);
     productCell.append(productSummary);
 

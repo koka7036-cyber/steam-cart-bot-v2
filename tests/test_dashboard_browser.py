@@ -16,8 +16,46 @@ from playwright.sync_api import expect, sync_playwright
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 from dashboard_local import создать_локальный_сервер
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
-from services.trading_core import ТорговоеСобытие
+from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 from web_dashboard import _HTML, создать_сервер
+
+
+def test_local_dashboard_explains_funpay_quantity_conflict(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
+    store.сохранить_снимок_заказа(
+        Заказ("FunPay", "FP42", "STEAM-SET", 1, СостояниеЗаказа.ОПЛАЧЕН, "synthetic-fp42"),
+        ожидаемая_ревизия=None,
+    )
+    (tmp_path / "funpay_orders.json").write_text(json.dumps({"orders": {
+        "fp-order-FP42": {"funpay_order_number": "FP42", "status": "awaiting_input", "quantity": 2},
+    }}), encoding="utf-8")
+    token = "local-dashboard-quantity-conflict-test-token"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            page.locator("#фильтр-состояния-заказов").select_option("manual_review")
+            page.get_by_role("button", name="Загрузить заказы").click()
+            row = page.locator("#строки-заказов tr").filter(has_text="FP42")
+            expect(row).to_contain_text("Ручная проверка")
+            expect(row).to_contain_text("Количество в торговом ядре и журнале FunPay расходится")
+            expect(row.locator(".ячейка-товара small")).to_have_text("Количество не подтверждено")
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "funpay-quantity-conflict.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
