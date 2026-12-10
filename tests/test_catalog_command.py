@@ -441,7 +441,9 @@ def test_catalog_funpay_preview_reads_order_spooled_without_valid_lot(monkeypatc
     record = {"status": "awaiting_input", "funpay_order_number": "ABC123",
               "sets_per_item": 5, "reservation": None}
     monkeypatch.setattr(bot, "load_funpay_orders", lambda: {"orders": {"key": record}})
-    monkeypatch.setattr(bot, "load_catalog", lambda _path: ())
+    monkeypatch.setattr(
+        bot, "load_catalog", lambda _path: pytest.fail("Каталог прочитан для события без кандидата"),
+    )
 
     def reject_write(*_args, **_kwargs):
         pytest.fail("Команда предпросмотра вызвала операцию записи или выдачи")
@@ -458,7 +460,7 @@ def test_catalog_funpay_preview_reads_order_spooled_without_valid_lot(monkeypatc
 
     bot.catalog_funpay_preview_cmd(message)
 
-    assert "сопоставление заказа с локальным товаром не найдено" in outputs[-1].lower()
+    assert "событие cardinal сохранено без кандидата на лот" in outputs[-1].lower()
     assert record["status"] == "awaiting_input"
     assert record["reservation"] is None
 
