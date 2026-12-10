@@ -2568,6 +2568,58 @@ def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypat
         thread.join(timeout=2)
 
 
+def test_steam_profile_reload_discards_late_metadata_save_response(tmp_path):
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "active": "main",
+        "accounts": {"main": {
+            "display_name": "Основной профиль",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    token = "steam-metadata-stale-response-token-0001"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/steam/account-metadata", lambda route: pending.append(route))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                      wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
+
+            page.locator("#группа-профиля-steam").fill("Устаревшая группа")
+            with page.expect_request(lambda request: "/api/steam/account-metadata" in request.url):
+                page.get_by_role("button", name="Сохранить группу и роль").click()
+            assert len(pending) == 1
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
+            expect(page.locator("#статус-меток-профиля-steam")).to_contain_text(
+                "Метки хранятся отдельно"
+            )
+            with page.expect_response(lambda response: "/api/steam/account-metadata" in response.url):
+                pending.pop().fulfill(status=200, content_type="application/json",
+                                      body=json.dumps({"группа": "Устаревшая группа", "роль": ""},
+                                                      ensure_ascii=False))
+            expect(page.locator("#строки-профилей-steam")).not_to_contain_text("Устаревшая группа")
+            expect(page.locator("#статус-меток-профиля-steam")).to_contain_text(
+                "Метки хранятся отдельно"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_demo_steam_account_search_filters_configured_profiles():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -2168,6 +2168,7 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const profile = steamAccountMetadataProfile.value;
   if (!steamAccountMetadataEditable || !profile) return;
+  const accountsGeneration = steamAccountsLoadGeneration;
   steamAccountMetadataSubmit.disabled = true;
   steamAccountMetadataStatus.textContent = 'Сохраняю локальные метки профиля…';
   try {
@@ -2184,6 +2185,7 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
       }),
       cache: 'no-store'
     });
+    if (accountsGeneration !== steamAccountsLoadGeneration) return;
     if (!response.ok) {
       steamAccountMetadataStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите доступ.'
@@ -2191,6 +2193,7 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
       return;
     }
     const data = await response.json();
+    if (accountsGeneration !== steamAccountsLoadGeneration) return;
     if (typeof data.группа !== 'string' || typeof data.роль !== 'string'
       || data.группа.length > 64 || data.роль.length > 48) {
       steamAccountMetadataStatus.textContent = 'Подтверждение сохранения не прошло проверку.';
@@ -2205,9 +2208,13 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
     steamAccountMetadataStatus.textContent = 'Группа и роль сохранены локально.';
     renderSteamAccountFilters();
   } catch {
-    steamAccountMetadataStatus.textContent = 'Не удалось сохранить метки профиля.';
+    if (accountsGeneration === steamAccountsLoadGeneration) {
+      steamAccountMetadataStatus.textContent = 'Не удалось сохранить метки профиля.';
+    }
   } finally {
-    steamAccountMetadataSubmit.disabled = !steamAccountMetadataEditable;
+    if (accountsGeneration === steamAccountsLoadGeneration) {
+      steamAccountMetadataSubmit.disabled = !steamAccountMetadataEditable;
+    }
   }
 });
 const steamAccountSearch = document.querySelector('#поиск-профилей-steam');
