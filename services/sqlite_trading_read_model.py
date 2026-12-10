@@ -218,8 +218,13 @@ def прочитать_снимки_заказов(
             filters = []
             values: list[object] = []
             if площадка is not None:
-                filters.append("platform = ?")
-                values.append(площадка.strip())
+                connection.create_function(
+                    "platform_identity", 1,
+                    lambda value: value.strip().casefold() if isinstance(value, str) else None,
+                    deterministic=True,
+                )
+                filters.append("platform_identity(platform) = ?")
+                values.append(площадка.strip().casefold())
             if состояние is not None:
                 filters.append("state = ?")
                 values.append(состояние)

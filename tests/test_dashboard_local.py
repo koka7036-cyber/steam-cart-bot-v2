@@ -842,6 +842,35 @@ def test_local_dashboard_checks_asf_identity_only_after_manual_request(tmp_path,
         thread.join(timeout=2)
 
 
+def test_local_dashboard_filters_core_platform_before_limit(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
+    for platform, order_id in [
+        *(("FunPay", f"fp-{index:03d}") for index in range(100)),
+        ("Playerok", "deal-after-limit"),
+    ]:
+        store.сохранить_снимок_заказа(
+            Заказ(platform, order_id, "STEAM-SET", 1, СостояниеЗаказа.ОПЛАЧЕН, f"key:{order_id}"),
+            ожидаемая_ревизия=None,
+        )
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-dashboard-platform-filter-token",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/orders?limit=10&platform=playerok",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert [order["заказ_id"] for order in payload["заказы"]] == ["deal-after-limit"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path):
     funpay_path = tmp_path / "funpay_orders.json"
     playerok_path = tmp_path / "playerok_orders.json"
