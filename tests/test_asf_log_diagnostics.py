@@ -37,6 +37,28 @@ def test_register_bots_marker_is_not_described_as_asf_running(tmp_path):
     assert "не подтверждает" in result["сводка"].lower()
 
 
+@pytest.mark.parametrize(("first", "last", "state", "errors", "plugins"), [
+    ("RegisterBots()", "InitPlugins()\nTypeLoadException: ASFEnhance",
+     "ошибка_загрузки_типов", ["TypeLoadException"], ["ASFEnhance"]),
+    ("InitPlugins()\nTypeLoadException: ASFEnhance", "RegisterBots()",
+     "достигнута_регистрация_ботов", [], []),
+])
+def test_log_summary_uses_latest_asf_startup(tmp_path, first, last, state, errors, plugins):
+    log = (
+        "2026-12-03 23:41:20|ArchiSteamFarm-11111|INFO|ASF|InitCore() ArchiSteamFarm V7.0.0.11\n"
+        f"{first}\n"
+        "2026-12-03 23:42:20|ArchiSteamFarm-22222|INFO|ASF|InitCore() ArchiSteamFarm V7.0.1.0\n"
+        f"{last}\n"
+    )
+    (tmp_path / "asf.log").write_text(log, encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == state
+    assert result["ошибки"] == errors
+    assert result["плагины"] == plugins
+
+
 def test_missing_log_returns_neutral_status_without_path(tmp_path):
     result = прочитать_сводку_журнала_asf(tmp_path)
 

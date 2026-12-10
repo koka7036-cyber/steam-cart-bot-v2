@@ -12,6 +12,9 @@ from typing import Any
 
 _LIMIT_BYTES = 1024 * 1024
 _REPARSE_POINT = 0x0400
+_STARTUP_MARKER = re.compile(
+    r"(?m)^[^\r\n]*\|INFO\|ASF\|InitCore\(\) ArchiSteamFarm V[0-9]+(?:\.[0-9]+){2,3}\b"
+)
 _KNOWN_EXCEPTIONS = (
     "ReflectionTypeLoadException",
     "TypeLoadException",
@@ -225,6 +228,10 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
         )
 
     text = raw.decode("utf-8", errors="replace")
+    startup_offset = 0
+    for marker in _STARTUP_MARKER.finditer(text):
+        startup_offset = marker.start()
+    text = text[startup_offset:]
     lowered = text.casefold()
     exceptions = tuple(
         name for name in _KNOWN_EXCEPTIONS
