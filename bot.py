@@ -1017,6 +1017,8 @@ from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_заказы_панели,
     прочитать_историю_заказа,
+    прочитать_историю_операций_склада,
+    прочитать_остатки_склада,
     прочитать_сводку_заказов,
     прочитать_сводку_склада,
 )
@@ -8396,6 +8398,12 @@ def run_bot():
                     TRADING_CORE_DB_FILE, площадка, заказ_id, лимит=лимит,
                 ),
                 поставщик_каталога=lambda: load_catalog(PRODUCTS_FILE),
+                поставщик_остатков_склада=lambda лимит: прочитать_остатки_склада(
+                    TRADING_CORE_DB_FILE, лимит=лимит,
+                ),
+                поставщик_истории_склада=lambda лимит: прочитать_историю_операций_склада(
+                    TRADING_CORE_DB_FILE, лимит=лимит,
+                ),
                 поставщик_финансовых_записей=lambda: load_financial_records(FINANCIAL_RECORDS_FILE),
                 поставщик_рынка=lambda лимит: build_market_dashboard_snapshot(
                     load_catalog(PRODUCTS_FILE), MARKET_HISTORY_FILE, limit=лимит

@@ -90,6 +90,32 @@ def test_startup_recovery_fails_closed_with_safe_russian_log(tmp_path):
     assert "private database details" not in repr(messages)
 
 
+def test_runtime_dashboard_reads_warehouse_balances_and_history(tmp_path):
+    from services.sqlite_trading_read_model import (
+        прочитать_историю_операций_склада,
+        прочитать_остатки_склада,
+    )
+
+    database = tmp_path / "synthetic-trading.sqlite3"
+    SQLiteТорговоеХранилище(database).добавить_единицы("synthetic-set", ["synthetic-unit"])
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    call = next(
+        node for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == "запустить_если_включена"
+    )
+    providers = {keyword.arg: keyword.value for keyword in call.keywords}
+    namespace = {
+        "TRADING_CORE_DB_FILE": database,
+        "прочитать_остатки_склада": прочитать_остатки_склада,
+        "прочитать_историю_операций_склада": прочитать_историю_операций_склада,
+    }
+    for name in ("поставщик_остатков_склада", "поставщик_истории_склада"):
+        provider = eval(compile(ast.Expression(providers[name]), "bot.py", "eval"), namespace)
+        (row,) = provider(1)
+        assert row.товар_id == "synthetic-set"
+
+
 def test_runtime_invokes_recovery_after_both_startup_guards_before_workers():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     start = source.index("def run_bot():")
