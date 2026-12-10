@@ -18,6 +18,7 @@ from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from services.asf_dashboard_profiles import get_asf_ipc_scope
 from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
+from services.asf_installations import read_asf_installations
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -311,6 +312,7 @@ def создать_локальный_сервер(
         поставщик_сводки_фарма_asf=read_asf_farming_status,
         поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
+        поставщик_установок_asf=read_asf_installations,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
         поставщик_чата_playerok=read_playerok_inbox,
