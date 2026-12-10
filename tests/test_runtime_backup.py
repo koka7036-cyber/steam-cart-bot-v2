@@ -838,6 +838,22 @@ def test_cli_explains_corrupt_database_without_revealing_path(monkeypatch, tmp_p
     assert not archive.exists()
 
 
+def test_cli_verify_checks_required_files_without_restoring(monkeypatch, tmp_path, capsys):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "funpay_orders.json").write_text('{"orders": {}}', encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+    backup.create_backup(source, archive, PASSPHRASE)
+    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: PASSPHRASE)
+    args = ["verify", "--backup", str(archive), "--require-file", "funpay_orders.json"]
+
+    assert backup.main(args) == 0
+    assert "Копия проверена" in capsys.readouterr().out
+    assert backup.main([*args, "--require-file", "playerok_orders.json"]) == 1
+    assert "отсутствуют обязательные файлы" in capsys.readouterr().out
+    assert set(tmp_path.iterdir()) == {source, archive}
+
+
 def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("must not prompt"))
 

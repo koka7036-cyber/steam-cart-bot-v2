@@ -510,10 +510,15 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
         return restored, manifest
 
 
-def verify_backup(backup_file: str | Path, passphrase: str) -> dict[str, int]:
+def verify_backup(
+    backup_file: str | Path, passphrase: str, *, required_files: Iterable[str] = (),
+) -> dict[str, int]:
     """Authenticate and validate a backup without writing restored data."""
+    required = {_validated_relative_path(path) for path in required_files}
     payload = _decrypt_backup(backup_file, passphrase)
     files, _manifest = _archive_members(payload)
+    if not required.issubset(relative for relative, _ in files):
+        raise RuntimeBackupError("backup is missing required files")
     return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
 
 
@@ -665,6 +670,7 @@ def _prompt_passphrase(confirm: bool) -> str:
 
 
 _CLI_BACKUP_ERRORS = {
+    "backup is missing required files": "В архиве отсутствуют обязательные файлы.",
     "trading core integrity checks failed": "В базе торгового ядра нарушена согласованность данных.",
     "остановите бота и watchdog, затем укажите --offline-confirmed":
         "Остановите процессы, которые пишут в каталог данных, затем укажите --offline-confirmed.",
@@ -702,6 +708,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     create_sqlite.add_argument("--online-confirmed", action="store_true", help="подтвердить создание снимка указанной базы")
     verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
+    verify.add_argument(
+        "--require-file", action="append", default=[],
+        help="проверить наличие файла по относительному пути в архиве (можно повторять)",
+    )
     restore = commands.add_parser("restore", help="восстановить в новый каталог")
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
@@ -726,7 +736,10 @@ def main(argv: Iterable[str] | None = None) -> int:
                 f"размер — {result['source_bytes']} байт."
             )
         elif args.command == "verify":
-            result = verify_backup(args.backup, _prompt_passphrase(confirm=False))
+            result = verify_backup(
+                args.backup, _prompt_passphrase(confirm=False),
+                required_files=args.require_file,
+            )
             print(f"Копия проверена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         else:
             if not args.restore_confirmed:
