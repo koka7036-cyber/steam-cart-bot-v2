@@ -1,3 +1,7 @@
+## Стартовая сверка Playerok — 2026-12-10
+
+`py -3.12 -m pytest -q tests/test_playerok_monitor.py::test_initial_sync_error_does_not_construct_or_start_listener tests/test_playerok_monitor.py` — **89 passed за 1,15 с**. Тест использует fake SDK и не запускает websocket listener при `IncompleteDealPage`; production код не менялся. `git diff --check` прошёл.
+
 ## Остановка Playerok-монитора — 2026-12-10
 
 Регрессии на fake SDK сначала подтвердили отсутствие `PlayerokMonitor.stop()` и cleanup в `run_bot()`, затем отдельно воспроизвели потерю статуса ошибки при повторном stop. После правки `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_playerok_event_spool.py tests/test_playerok_event_adapter.py` — **186 passed за 4,82 с**. Полный `py -3.12 -m pytest -q` — **3083 passed, 13 skipped за 260,50 с**. `py -3.12 -m compileall -q bot.py playerok_monitor.py` и `git diff --check` — успешно. Живой Playerok API, бот и реальные сделки не запускались.
