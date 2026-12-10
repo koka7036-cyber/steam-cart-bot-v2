@@ -5888,6 +5888,7 @@ def status_cmd(message):
 
 
 @bot.message_handler(commands=["start"])
+@_store_operation_gate.operation()
 def start_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     configured_admin_raw = os.getenv("TG_ADMIN_ID", "").strip()
@@ -5963,6 +5964,7 @@ def start_cmd(message):
         )
 
 @bot.message_handler(commands=["reset"])
+@_store_operation_gate.operation()
 def reset_voucher_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
@@ -6071,6 +6073,7 @@ def _archive_funpay_ledger(source_path, stamp):
 
 
 @bot.message_handler(commands=["fpcoldstart"])
+@_store_operation_gate.operation()
 def funpay_cold_start_cmd(message):
     """Safely archive and clear only the FunPay order ledger after confirmation."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -6635,6 +6638,7 @@ def funpay_order_steam_callback(call):
 
 
 @bot.message_handler(commands=["fpreceiver"])
+@_store_operation_gate.operation()
 def funpay_expected_recipient_cmd(message):
     """Store an explicitly operator-verified Steam ID before any uncertain send."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -6741,6 +6745,7 @@ def funpay_expected_recipient_cmd(message):
 
 
 @bot.message_handler(commands=["fpofferresolve"])
+@_store_operation_gate.operation()
 def funpay_offer_resolve_cmd(message):
     """Manually reconcile an offer only after its real status was checked in Steam."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -6953,6 +6958,7 @@ def _reservation_assets_present_on_steam(reservation):
 
 
 @bot.message_handler(commands=["fprefundresolve"])
+@_store_operation_gate.operation()
 def funpay_refund_resolve_cmd(message):
     """Restore a refund reservation only after exact assets are proven on Steam."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -7012,6 +7018,7 @@ def funpay_refund_resolve_cmd(message):
 
 
 @bot.message_handler(commands=["fprelease"])
+@_store_operation_gate.operation()
 def funpay_release_cmd(message):
     """Release an undelivered reservation by its journal key, with an audit note."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -7796,6 +7803,7 @@ def stock_status_cmd(message):
     "🟢 Коды FunPay (1 сет)", "🟢 Коды FunPay (5 сетов)",
     "🔵 Коды Playerok (1 сет)", "🔵 Коды Playerok (5 сетов)"
 ])
+@_store_operation_gate.operation()
 def gen_codes_formatted(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if message.chat.id != db["admin_id"]:
