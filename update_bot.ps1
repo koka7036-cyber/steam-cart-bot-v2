@@ -33,7 +33,7 @@ $ApplicationFiles = @(
     'product_catalog.py', 'product_faq.py', 'product_model.py', 'profit_model.py', 'pricing_model.py', 'purchase_preview.py',
     'purchase_preview_text.py', 'replenishment_model.py', 'replenishment_preview.py',
     'risk_control.py', 'runtime_backup.py', 'runtime/__init__.py', 'runtime/health_service.py',
-    'runtime/process_guards.py',
+    'runtime/process_guards.py', 'runtime/store_operation_gate.py',
     'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
     'services/__init__.py', 'services/funpay_order_service.py', 'services/funpay_service.py',
     'services/marketplace_order_adapter.py', 'services/trading_core.py',

@@ -1024,6 +1024,7 @@ from services.sqlite_trading_read_model import (
 )
 from heartbeat import записать_heartbeat
 from runtime.health_service import HeartbeatService
+from runtime.store_operation_gate import StoreOperationGate
 from runtime.update_service import build_update_available_message, parse_update_status
 from ai_consultant import проанализировать
 from supplier_http import (
@@ -4124,6 +4125,9 @@ def _process_playerok_core_inbox(limit=1):
     return consumer.обработать(limit)
 
 
+_store_operation_gate = StoreOperationGate()
+
+
 def start_playerok_core_inbox_worker():
     """Запустить локальную read-only сверку, если Playerok уже используется."""
     global _playerok_core_worker_thread
@@ -4143,7 +4147,7 @@ def start_playerok_core_inbox_worker():
     _playerok_core_worker_stop.clear()
     try:
         worker = PlayerokInboxWorker(
-            _process_playerok_core_inbox,
+            _store_operation_gate.operation()(_process_playerok_core_inbox),
             batch_size=10,
             interval_seconds=15,
             logger=logging.getLogger(__name__),
@@ -4213,7 +4217,7 @@ def start_playerok_monitor():
         user_agent=os.getenv("PLAYEROK_USER_AGENT", ""),
         one_set_item_id=os.getenv("PLAYEROK_ITEM_1_SET_ID", ""),
         five_set_item_id=os.getenv("PLAYEROK_ITEM_5_SET_ID", ""),
-        on_event=handle_playerok_event,
+        on_event=_store_operation_gate.operation()(handle_playerok_event),
         on_status=handle_playerok_monitor_status,
         recovery_ledger=(PLAYEROK_ORDERS_FILE, playerok_orders_lock),
     )
