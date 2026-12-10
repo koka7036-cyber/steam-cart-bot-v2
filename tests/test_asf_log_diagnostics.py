@@ -27,6 +27,22 @@ def test_type_load_failure_summary_is_allowlisted_and_does_not_return_log_text(t
     assert raw_log not in json.dumps(result, ensure_ascii=False)
 
 
+def test_missing_asf_plugin_interface_is_described_without_log_details(tmp_path):
+    (tmp_path / "asf.log").write_text(
+        "InitPlugins()\n"
+        "System.TypeLoadException: Could not load type "
+        "'ArchiSteamFarm.Plugins.Interfaces.IBotCommand2' from assembly 'private-assembly'.\n",
+        encoding="utf-8",
+    )
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "интерфейс_ibotcommand2_недоступен"
+    assert "IBotCommand2" in result["сводка"]
+    assert "совместимость" in result["сводка"]
+    assert "private-assembly" not in json.dumps(result, ensure_ascii=False)
+
+
 def test_register_bots_marker_is_not_described_as_asf_running(tmp_path):
     (tmp_path / "asf.log").write_text("RegisterBots()\n", encoding="utf-8")
 
