@@ -514,12 +514,16 @@ def verify_backup(
     backup_file: str | Path, passphrase: str, *, required_files: Iterable[str] = (),
 ) -> dict[str, int]:
     """Authenticate and validate a backup without writing restored data."""
-    required = {_validated_relative_path(path) for path in required_files}
     payload = _decrypt_backup(backup_file, passphrase)
     files, _manifest = _archive_members(payload)
-    if not required.issubset(relative for relative, _ in files):
-        raise RuntimeBackupError("backup is missing required files")
+    _check_required_files(files, required_files)
     return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
+
+
+def _check_required_files(files: list[tuple[str, bytes]], required_files: Iterable[str]) -> None:
+    required = {_validated_relative_path(path) for path in required_files}
+    if required and not required.issubset(relative for relative, _ in files):
+        raise RuntimeBackupError("backup is missing required files")
 
 
 def _rename_directory_no_replace(source: Path, destination: Path) -> None:
@@ -605,6 +609,8 @@ def restore_backup(
     backup_file: str | Path,
     destination_dir: str | Path,
     passphrase: str,
+    *,
+    required_files: Iterable[str] = (),
 ) -> dict[str, int]:
     """Restore only into a new destination; never overwrite existing files."""
     backup_input = Path(backup_file).expanduser()
@@ -626,6 +632,7 @@ def restore_backup(
 
     payload = _decrypt_backup(backup, passphrase)
     files, _manifest = _archive_members(payload)
+    _check_required_files(files, required_files)
     parent = destination.parent
     parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".scbkp-restore-", dir=parent))
@@ -708,14 +715,15 @@ def main(argv: Iterable[str] | None = None) -> int:
     create_sqlite.add_argument("--online-confirmed", action="store_true", help="подтвердить создание снимка указанной базы")
     verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
-    verify.add_argument(
-        "--require-file", action="append", default=[],
-        help="проверить наличие файла по относительному пути в архиве (можно повторять)",
-    )
     restore = commands.add_parser("restore", help="восстановить в новый каталог")
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
     restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
+    for command in (verify, restore):
+        command.add_argument(
+            "--require-file", action="append", default=[],
+            help="проверить наличие файла по относительному пути в архиве (можно повторять)",
+        )
 
     args = parser.parse_args(argv)
     try:
@@ -744,7 +752,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         else:
             if not args.restore_confirmed:
                 raise RuntimeBackupError("для восстановления укажите --restore-confirmed")
-            result = restore_backup(args.backup, args.destination, _prompt_passphrase(confirm=False))
+            result = restore_backup(
+                args.backup, args.destination, _prompt_passphrase(confirm=False),
+                required_files=args.require_file,
+            )
             print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")
         return 0
     except (OSError, ValueError) as exc:
