@@ -678,7 +678,7 @@ _HTML = """<!doctype html>
     .профили-метрика span,.профили-метрика small { display:block; color:var(--текст-вторичный); font-size:.8rem; }
     .профили-метрика strong { display:block; margin:6px 0 3px; font-size:1.16rem; }
     .профили-панели { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
-    .профили-фильтры { display:grid; grid-template-columns:minmax(220px,1fr) minmax(180px,.45fr); align-items:end; gap:12px; margin:14px 0; }
+    .профили-фильтры { display:grid; grid-template-columns:minmax(220px,1fr) repeat(3,minmax(150px,.45fr)); align-items:end; gap:12px; margin:14px 0; }
     .профили-фильтры label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-фильтры input,.профили-фильтры select { display:block; width:100%; margin-top:6px; }
     .профили-таблица table { min-width:1240px; }
@@ -1301,6 +1301,8 @@ _HTML = """<!doctype html>
             <option value="confirmed">Подтверждена</option><option value="mismatch">Не совпадает</option>
             <option value="offline">ASF не подключён</option><option value="demo">Демо-проверка</option>
           </select></label>
+          <label for="фильтр-группы-профилей-steam">Группа профилей<select id="фильтр-группы-профилей-steam"><option value="all">Все группы</option><option value="empty">Без группы</option></select></label>
+          <label for="сортировка-профилей-steam">Сортировка профилей<select id="сортировка-профилей-steam"><option value="original">Порядок конфигурации</option><option value="name">По имени: А–Я</option><option value="name-desc">По имени: Я–А</option><option value="group">По группе</option></select></label>
         </div>
         <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
         <div class="таблица-прокрутка профили-таблица">
@@ -2335,9 +2337,11 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
     if (cell) cell.textContent = metadata.группа || metadata.роль
       ? [metadata.группа, metadata.роль].filter(Boolean).join(' · ')
       : 'Группа и роль не заданы';
+    if (cell) cell.closest('tr').dataset.groupName = metadata.группа;
     steamAccountMetadataStatus.textContent = profile === steamAccountMetadataProfile.value
       ? 'Группа и роль сохранены локально.'
       : 'Метки ранее выбранного профиля сохранены локально. Метки текущего профиля не менялись.';
+    refreshSteamAccountGroups();
     renderSteamAccountFilters();
   } catch {
     if (accountsGeneration === steamAccountsLoadGeneration) {
@@ -2353,6 +2357,8 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
 });
 const steamAccountSearch = document.querySelector('#поиск-профилей-steam');
 const steamAccountIdentityFilter = document.querySelector('#фильтр-статуса-профилей-steam');
+const steamAccountGroupFilter = document.querySelector('#фильтр-группы-профилей-steam');
+const steamAccountSort = document.querySelector('#сортировка-профилей-steam');
 const steamAccountCount = document.querySelector('#количество-профилей-steam');
 const steamIdentityOverview = document.querySelector('#состояние-привязки-профилей-steam');
 const steamInventoryOverview = document.querySelector('#состояние-инвентаря-профилей-steam');
@@ -4325,21 +4331,47 @@ comparisonButton.addEventListener('click', async () => {
   }
 });
 
-function renderSteamAccountFilters() {
+function refreshSteamAccountGroups() {
+  const selected = steamAccountGroupFilter.value;
+  const groups = [...new Set([...steamAccountsBody.children].map(row => row.dataset.groupName).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'ru'));
+  steamAccountGroupFilter.replaceChildren(
+    new Option('Все группы', 'all'), new Option('Без группы', 'empty'),
+    ...groups.map(group => new Option(group, `group:${group}`))
+  );
+  steamAccountGroupFilter.value = [...steamAccountGroupFilter.options].some(option => option.value === selected)
+    ? selected : 'all';
+}
+function renderSteamAccountFilters(updateStatus = true) {
   const query = steamAccountSearch.value.trim().toLocaleLowerCase('ru');
   const identityState = steamAccountIdentityFilter.value;
+  const group = steamAccountGroupFilter.value;
+  const sort = steamAccountSort.value;
+  const rows = [...steamAccountsBody.querySelectorAll('tr')];
+  rows.sort((a, b) => {
+    if (sort === 'original') return Number(a.dataset.originalIndex) - Number(b.dataset.originalIndex);
+    if (sort === 'group') return a.dataset.groupName.localeCompare(b.dataset.groupName, 'ru')
+      || a.dataset.profileName.localeCompare(b.dataset.profileName, 'ru');
+    const result = a.dataset.profileName.localeCompare(b.dataset.profileName, 'ru');
+    return sort === 'name-desc' ? -result : result;
+  });
+  steamAccountsBody.append(...rows);
   let visible = 0;
-  for (const row of steamAccountsBody.querySelectorAll('tr')) {
+  for (const row of rows) {
     const matchesText = row.textContent.toLocaleLowerCase('ru').includes(query);
     const matchesState = identityState === 'all' || row.dataset.identityState === identityState;
-    row.hidden = !matchesText || !matchesState;
+    const matchesGroup = group === 'all' || (group === 'empty' ? !row.dataset.groupName
+      : group === `group:${row.dataset.groupName}`);
+    row.hidden = !matchesText || !matchesState || !matchesGroup;
     if (!row.hidden) visible += 1;
   }
   const total = steamAccountsBody.children.length;
-  if (total) setSteamAccountsStatus(`Найдено: ${visible} из ${total} профилей.`);
+  if (total && updateStatus) setSteamAccountsStatus(`Найдено: ${visible} из ${total} профилей.`);
 }
 steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
 steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
+steamAccountGroupFilter.addEventListener('change', renderSteamAccountFilters);
+steamAccountSort.addEventListener('change', renderSteamAccountFilters);
 const loadSteamAccounts = async () => {
   const requestGeneration = ++steamAccountsLoadGeneration;
   asfPluginsRequestGeneration += 1;
@@ -4417,6 +4449,9 @@ const loadSteamAccounts = async () => {
       steamAccountMetadataRecords.set(account.имя, metadata);
       const row = document.createElement('tr');
       const profileName = account.отображаемое_имя || account.имя;
+      row.dataset.profileName = profileName;
+      row.dataset.groupName = metadata.группа;
+      row.dataset.originalIndex = String(steamAccountsBody.children.length);
       const profileCell = document.createElement('td');
       profileCell.dataset.label = 'Профиль и ASF';
       const profileContent = document.createElement('span');
@@ -4499,6 +4534,8 @@ const loadSteamAccounts = async () => {
     setSteamAccountsStatus(steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
       : 'Профили не прошли проверку формата.');
+    refreshSteamAccountGroups();
+    renderSteamAccountFilters(false);
     steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
     asfPluginsProfile.disabled = steamAccountsBody.children.length === 0;

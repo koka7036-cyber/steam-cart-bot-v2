@@ -2791,6 +2791,9 @@ def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypat
                 "Группа и роль сохранены локально.",
             )
             expect(page.locator("#строки-профилей-steam")).to_contain_text("Основные · Фарм")
+            groups = page.get_by_label("Группа профилей")
+            groups.select_option(label="Основные")
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
             assert json.loads(
                 (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
             ) == {"version": 1, "accounts": {"main": {"группа": "Основные", "роль": "Фарм"}}}
@@ -2962,6 +2965,61 @@ def test_demo_steam_account_search_filters_configured_profiles():
             expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-002")
             expect(page.locator("#строки-профилей-steam tr:visible")).not_to_contain_text("DEMO-STEAM-001")
             expect(page.locator("#статус-профилей-steam")).to_contain_text("Найдено: 1 из 2")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_steam_account_group_filter_and_sort():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+            def accounts_with_groups(route):
+                response = route.fetch()
+                payload = response.json()
+                first, second = payload["аккаунты"]
+                first["группа"] = "Резерв"
+                second["группа"] = "Основные"
+                third = {**first, "имя": "third", "отображаемое_имя": "Третий",
+                         "steam_id": "DEMO-STEAM-003", "группа": ""}
+                payload["аккаунты"] = [first, second, third]
+                route.fulfill(response=response, json=payload)
+
+            page.route("**/api/steam/accounts", accounts_with_groups)
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                      wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            rows = page.locator("#строки-профилей-steam tr")
+            expect(rows).to_have_count(3)
+
+            groups = page.get_by_label("Группа профилей")
+            expect(groups.locator("option")).to_have_count(4)
+            groups.select_option(label="Основные")
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_contain_text("Основные")
+            groups.select_option(label="Без группы")
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
+            expect(page.locator("#строки-профилей-steam tr:visible")).to_contain_text("Третий")
+
+            groups.select_option("all")
+            page.get_by_label("Сортировка профилей").select_option("group")
+            assert rows.evaluate_all("items => items.map(row => row.dataset.groupName)") == [
+                "", "Основные", "Резерв"
+            ]
+            page.get_by_label("Сортировка профилей").select_option("name-desc")
+            names = rows.evaluate_all("items => items.map(row => row.dataset.profileName)")
+            assert names == rows.evaluate_all(
+                "items => items.map(row => row.dataset.profileName)"
+                ".sort((a, b) => -a.localeCompare(b, 'ru'))"
+            )
             browser.close()
     finally:
         server.shutdown()
