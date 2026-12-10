@@ -2135,6 +2135,9 @@ let steamAccountsLoadGeneration = 0;
 let asfPluginsRequestGeneration = 0;
 let steamAsfStatusRequestGeneration = 0;
 let steamProfileGeneration = 0;
+let steamIdentityRequestGeneration = 0;
+let steamFarmingRequestGeneration = 0;
+let steamInventoryRequestGeneration = 0;
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamInventoryProfilesStatus = document.querySelector('#статус-загрузки-профилей-инвентаря');
 const setSteamAccountsStatus = (message) => {
@@ -4328,8 +4331,10 @@ asfPluginsButton.addEventListener('click', async () => {
 steamIdentityCheckButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
-  const requestGeneration = steamProfileGeneration;
-  const requestIsCurrent = () => requestGeneration === steamProfileGeneration
+  const profileGeneration = steamProfileGeneration;
+  const requestGeneration = ++steamIdentityRequestGeneration;
+  const requestIsCurrent = () => profileGeneration === steamProfileGeneration
+    && requestGeneration === steamIdentityRequestGeneration
     && profile === steamInventoryProfile.value;
   steamIdentityCheckStatus.textContent = 'Проверяю профиль Steam в ASF…';
   try {
@@ -4426,8 +4431,10 @@ steamAsfStatusButton.addEventListener('click', async () => {
 steamFarmingButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
-  const requestGeneration = steamProfileGeneration;
-  const requestIsCurrent = () => requestGeneration === steamProfileGeneration
+  const profileGeneration = steamProfileGeneration;
+  const requestGeneration = ++steamFarmingRequestGeneration;
+  const requestIsCurrent = () => profileGeneration === steamProfileGeneration
+    && requestGeneration === steamFarmingRequestGeneration
     && profile === steamInventoryProfile.value;
   steamFarmingStatus.textContent = 'Запрашиваю read-only состояние фарма ASF…';
   try {
@@ -4595,8 +4602,10 @@ steamAsfLogButton.addEventListener('click', async () => {
 steamInventoryButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
-  const requestGeneration = steamProfileGeneration;
-  const requestIsCurrent = () => requestGeneration === steamProfileGeneration
+  const profileGeneration = steamProfileGeneration;
+  const requestGeneration = ++steamInventoryRequestGeneration;
+  const requestIsCurrent = () => profileGeneration === steamProfileGeneration
+    && requestGeneration === steamInventoryRequestGeneration
     && profile === steamInventoryProfile.value;
   steamInventoryStatus.textContent = 'Запрашиваю ASF Inventory 753/6…';
   steamInventoryBody.replaceChildren();
