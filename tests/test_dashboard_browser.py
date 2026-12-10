@@ -1591,6 +1591,14 @@ def test_farming_page_shares_selected_profile_without_automatic_asf_request():
             expect(button).to_be_disabled()
             farm.locator("#загрузить-профили-инвентаря-steam").click()
             farm.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            assert not any("/api/steam/asf-instance?" in url for url in requests)
+            farm.locator("#проверить-экземпляр-asf").click()
+            expect(farm.locator("#состояние-экземпляра-asf")).to_contain_text(
+                "Демо: пример ответа IPC · версия ASF 7.0.1.0 · проверено в"
+            )
+            farm.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
+            expect(farm.locator("#состояние-экземпляра-asf")).to_contain_text("ещё не проверялся")
+            farm.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_hidden()
             assert not any(url.endswith("/api/steam/asf-farming-status") for url in requests)
             button.click()
