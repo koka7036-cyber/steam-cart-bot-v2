@@ -1099,6 +1099,8 @@ def test_dotnet_runtime_check_is_authorized_and_runs_only_on_explicit_get(tmp_pa
             "проверено": True,
             "версии": ["8.0.12", "11.0.0"],
             "net_11_установлен": True,
+            "версии_aspnet": ["11.0.0"],
+            "пара_11_найдена": True,
         }
 
     monkeypatch.setattr(dashboard_local, "прочитать_состояние_dotnet", provider)
@@ -1123,6 +1125,8 @@ def test_dotnet_runtime_check_is_authorized_and_runs_only_on_explicit_get(tmp_pa
             "проверено": True,
             "версии": ["8.0.12", "11.0.0"],
             "net_11_установлен": True,
+            "версии_aspnet": ["11.0.0"],
+            "пара_11_найдена": True,
         }
         assert calls == ["called"]
     finally:
