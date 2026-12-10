@@ -175,7 +175,11 @@ def _сводка_резервных_копий(directory: str | Path | None) ->
                 )
             if entry.suffix.casefold() != ".scbkp":
                 continue
-            info = entry.lstat()
+            try:
+                info = entry.lstat()
+            except FileNotFoundError:
+                # Ротация могла удалить файл после чтения списка.
+                continue
             if not stat.S_ISREG(info.st_mode):
                 continue
             candidate = (info.st_mtime, entry.name.casefold())

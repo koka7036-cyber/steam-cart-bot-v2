@@ -78,6 +78,25 @@ def test_backup_status_explains_archive_age(tmp_path, monkeypatch, age, expected
     assert "содержимое не проверено" in backup.подробности
 
 
+def test_backup_status_keeps_remaining_archive_during_rotation(tmp_path, monkeypatch):
+    remaining = tmp_path / "remaining.scbkp"
+    removed = tmp_path / "removed.scbkp"
+    remaining.write_bytes(b"opaque")
+    os.utime(remaining, (1_700_000_123, 1_700_000_123))
+    original_iterdir = Path.iterdir
+
+    def list_during_rotation(path):
+        if path == tmp_path:
+            return iter((removed, remaining))
+        return original_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", list_during_rotation)
+    backup = components(tmp_path, None)["Резервная копия"]
+
+    assert "2023-11-14 22:15 UTC" in backup.подробности
+    assert "содержимое не проверено" in backup.подробности
+
+
 def test_empty_configured_backup_directory_is_a_warning(tmp_path):
     backup_dir = tmp_path / "empty"
     backup_dir.mkdir()
