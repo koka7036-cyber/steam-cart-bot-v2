@@ -810,7 +810,21 @@ def _read_windows_backup_passphrase() -> str:
     return passphrase
 
 
+def _read_systemd_backup_passphrase() -> str:
+    from services.supplier_systemd_credentials import прочитать_systemd_credential
+
+    try:
+        contents = прочитать_systemd_credential("steam-cart-runtime-backup")
+        passphrase = contents.decode("utf-8").removesuffix("\n").removesuffix("\r")
+        _passphrase_bytes(passphrase)
+    except ValueError:
+        raise RuntimeBackupError("systemd backup credential is unavailable") from None
+    return passphrase
+
+
 _CLI_BACKUP_ERRORS = {
+    "systemd backup credential is unavailable":
+        "Парольная фраза резервной копии недоступна в systemd credentials.",
     "Windows backup credential is unavailable":
         "Парольная фраза резервной копии недоступна в Windows Credential Manager.",
     "store data lock is busy": "Каталог магазина занят другим процессом.",
@@ -849,9 +863,14 @@ def main(argv: Iterable[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create", help="создать копию остановленного runtime")
     create_store = commands.add_parser("create-store", help="создать снимок хранилищ остановленного магазина")
-    create_store.add_argument(
+    passphrase_options = create_store.add_mutually_exclusive_group()
+    passphrase_options.add_argument(
         "--windows-credential", action="store_true",
         help="прочитать парольную фразу из записи SteamCartManager/RuntimeBackup",
+    )
+    passphrase_options.add_argument(
+        "--systemd-credential", action="store_true",
+        help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
     )
     for command in (create, create_store):
         command.add_argument("--data-dir", required=True, type=Path)
@@ -899,10 +918,12 @@ def main(argv: Iterable[str] | None = None) -> int:
                     if store_lock is None:
                         raise RuntimeBackupError("store data lock is busy")
                     with store_lock:
-                        passphrase = (
-                            _read_windows_backup_passphrase() if args.windows_credential
-                            else _prompt_passphrase(confirm=True)
-                        )
+                        if args.windows_credential:
+                            passphrase = _read_windows_backup_passphrase()
+                        elif args.systemd_credential:
+                            passphrase = _read_systemd_backup_passphrase()
+                        else:
+                            passphrase = _prompt_passphrase(confirm=True)
                         result = create_coordinated_store_backup(
                             args.data_dir, args.output, passphrase, nullcontext,
                         )

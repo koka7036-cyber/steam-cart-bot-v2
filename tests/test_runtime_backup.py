@@ -1209,8 +1209,8 @@ def test_cli_requires_offline_confirmation_before_prompting(monkeypatch, tmp_pat
     assert "--offline-confirmed" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("use_windows_credential", [False, True])
-def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path, use_windows_credential):
+@pytest.mark.parametrize("source_option", [None, "--windows-credential", "--systemd-credential"])
+def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path, source_option):
     from plugin_manager import МенеджерМодулей
     from services import supplier_delivery_vault
     from types import SimpleNamespace
@@ -1225,8 +1225,8 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         authorize=lambda *_args: False, verify_source=lambda *_args: False,
     )
     archive = tmp_path / "store.scbkp"
-    options = []
-    if use_windows_credential:
+    options = [source_option] if source_option else []
+    if source_option == "--windows-credential":
         def get_credential(service, username):
             assert service == "SteamCartManager/RuntimeBackup"
             assert username == "backup"
@@ -1236,10 +1236,17 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
             supplier_delivery_vault, "_создать_windows_credential_backend",
             lambda: SimpleNamespace(get_credential=get_credential),
         )
-        options.append("--windows-credential")
+    if source_option == "--systemd-credential":
+        from services import supplier_systemd_credentials
+
+        def read_credential(name):
+            assert name == "steam-cart-runtime-backup"
+            return (PASSPHRASE + "\n").encode("utf-8")
+
+        monkeypatch.setattr(supplier_systemd_credentials, "прочитать_systemd_credential", read_credential, raising=False)
     monkeypatch.setattr(
         backup, "_prompt_passphrase",
-        lambda confirm: pytest.fail("Запрошен ручной ввод") if confirm and use_windows_credential else PASSPHRASE,
+        lambda confirm: pytest.fail("Запрошен ручной ввод") if confirm and source_option else PASSPHRASE,
     )
     assert backup.main([
         "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed", *options,
