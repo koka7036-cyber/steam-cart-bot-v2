@@ -1537,6 +1537,93 @@ def test_late_steam_profile_response_does_not_restore_old_snapshot(
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize("endpoint,button,status,first_data,second_data,new_text,old_text", [
+    (
+        "/api/steam/asf-identity-check", "#проверить-привязку-steamid-asf",
+        "#статус-привязки-steam-asf",
+        {"подключено": False, "состояние": "не_подключен", "совпадает": None},
+        {"подключено": False, "состояние": "демо", "совпадает": None},
+        "Демо режим", "Профиль ASF не подключён",
+    ),
+    (
+        "/api/steam/asf-farming-status", "#проверить-фарм-asf",
+        "#состояние-фарма-asf",
+        {"профиль_asf": "DemoPrimary", "подключено": True, "состояние_фарма": "активен",
+         "игр_сейчас": 1, "игр_в_очереди": 2},
+        {"профиль_asf": "DemoPrimary", "подключено": False, "состояние_фарма": "демо",
+         "игр_сейчас": 0, "игр_в_очереди": 0},
+        "Демо режим", "Фарм активен",
+    ),
+    (
+        "/api/steam/inventory", "#снять-снимок-инвентаря-steam",
+        "#статус-инвентаря-steam",
+        {"профиль_asf": "Старый", "связь_steamid64": "не подтверждена",
+         "карточки": [], "количество_карточек": 0},
+        {"профиль_asf": "Новый", "связь_steamid64": "не подтверждена",
+         "карточки": [], "количество_карточек": 0},
+        "Профиль ASF: Новый", "Профиль ASF: Старый",
+    ),
+])
+def test_older_same_profile_response_cannot_replace_newer_snapshot(
+    endpoint, button, status, first_data, second_data, new_text, old_text,
+):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    requests = []
+
+    def request_route(route):
+        requests.append(route.request.url)
+        if len(requests) == 1:
+            pending.append(route)
+        else:
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(second_data, ensure_ascii=False))
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.add_init_script(f"""
+              const originalFetch = window.fetch.bind(window);
+              window.__sameProfileFetchSettled = 0;
+              window.fetch = (...args) => {{
+                const request = originalFetch(...args);
+                if (String(args[0]).includes({json.dumps(endpoint)})) {{
+                  request.then(
+                    () => {{ window.__sameProfileFetchSettled += 1; }},
+                    () => {{ window.__sameProfileFetchSettled += 1; }}
+                  );
+                }}
+                return request;
+              }};
+            """)
+            page.route(f"**{endpoint}", request_route)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#загрузить-профили-инвентаря-steam").click()
+            page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
+            with page.expect_request(lambda request: endpoint in request.url):
+                page.locator(button).click()
+            with page.expect_response(lambda response: endpoint in response.url):
+                page.locator(button).click()
+            expect(page.locator(status)).to_contain_text(new_text)
+            assert len(pending) == 1
+            pending[0].fulfill(status=200, content_type="application/json",
+                               body=json.dumps(first_data, ensure_ascii=False))
+            page.wait_for_function("window.__sameProfileFetchSettled === 2")
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            expect(page.locator(status)).to_contain_text(new_text)
+            expect(page.locator(status)).not_to_contain_text(old_text)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_inventory_page_has_explicit_read_only_inventory_action():
     assert 'data-page="раздел-steam-инвентарь"' in _HTML
     assert 'id="снять-снимок-инвентаря-steam"' in _HTML
