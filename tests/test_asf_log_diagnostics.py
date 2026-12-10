@@ -37,7 +37,7 @@ def test_missing_asf_plugin_interface_is_described_without_log_details(tmp_path)
 
     result = прочитать_сводку_журнала_asf(tmp_path)
 
-    assert result["состояние"] == "ошибка_загрузки_типов"
+    assert result["состояние"] == "интерфейс_ibotcommand2_недоступен"
     assert "IBotCommand2" in result["сводка"]
     assert "совместимость" in result["сводка"]
     assert "private-assembly" not in json.dumps(result, ensure_ascii=False)

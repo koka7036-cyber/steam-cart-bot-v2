@@ -1927,12 +1927,13 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
         thread.join(timeout=2)
 
 
-def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
+@pytest.mark.parametrize("state", ["ошибка_загрузки_типов", "интерфейс_ibotcommand2_недоступен"])
+def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state):
     from system_status import собрать_снимок
 
     token = "asf-log-local-browser-test-token-00001"
     provider_payload = {
-        "состояние": "ошибка_загрузки_типов",
+        "состояние": state,
         "изменен": "2026-12-09T12:00:00Z",
         "версия_asf": "7.0.1.0",
         "этап": "Инициализация плагинов",
@@ -1964,7 +1965,8 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary():
             page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             page.get_by_role("button", name="Проверить последний журнал ASF").click()
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(
-                "ошибка загрузки типов при инициализации плагинов"
+                "недоступный интерфейс IBotCommand2" if state == "интерфейс_ibotcommand2_недоступен"
+                else "ошибка загрузки типов при инициализации плагинов"
             )
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("ASFEnhance")

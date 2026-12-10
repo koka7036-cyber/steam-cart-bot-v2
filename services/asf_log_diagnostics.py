@@ -262,17 +262,19 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
     )
     type_load_errors = tuple(name for name in exceptions if name in _TYPE_LOAD_EXCEPTIONS)
     if "initplugins" in lowered and "registerbots" not in lowered and type_load_errors:
+        state = "ошибка_загрузки_типов"
         summary = (
             "В последнем журнале есть ошибка загрузки типов во время инициализации "
             "плагинов. Упоминание плагина не подтверждает, что именно он вызвал сбой."
         )
         if _MISSING_COMMAND_INTERFACE.search(text):
+            state = "интерфейс_ibotcommand2_недоступен"
             summary += (
                 " В журнале указан недоступный интерфейс IBotCommand2. "
                 "Проверьте совместимость сборок плагинов с версией ASF."
             )
         return _ответ(
-            "ошибка_загрузки_типов",
+            state,
             изменен=changed,
             версия_asf=версия_asf,
             этап="Инициализация плагинов",
