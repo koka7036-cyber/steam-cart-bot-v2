@@ -433,7 +433,7 @@ def test_plugin_manager_state_survives_encrypted_backup_restore(tmp_path):
     assert audit[0]["actor_id"] == 7
 
 
-def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp_path):
+def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp_path, monkeypatch):
     database_path = tmp_path / "active-trading.sqlite3"
     store = SQLiteТорговоеХранилище(database_path)
     with sqlite3.connect(database_path) as connection:
@@ -453,7 +453,11 @@ def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp
 
         backup_file = tmp_path / "online-trading.scbkp"
         restored_dir = tmp_path / "online-restored"
-        created = backup.create_sqlite_backup(database_path, backup_file, PASSPHRASE)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(backup.tempfile, "TemporaryDirectory", lambda *a, **kw: pytest.fail(
+                "Online backup must not stage a plaintext database on disk"
+            ))
+            created = backup.create_sqlite_backup(database_path, backup_file, PASSPHRASE)
         assert created["files"] == 1
         assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1
         backup.restore_backup(backup_file, restored_dir, PASSPHRASE)
