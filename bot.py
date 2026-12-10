@@ -1078,6 +1078,7 @@ from storefront_preview import (
     select_storefront_products,
 )
 
+_store_operation_gate = StoreOperationGate()
 
 def load_funpay_orders():
     """Load the FunPay order ledger fail-closed; never replace corruption with an empty ledger."""
@@ -2588,6 +2589,7 @@ def funpay_check_unread_chats():
     except Exception as exc:
         _log_funpay_exception("Ошибка проверки непрочитанных чатов FunPay", exc)
 @bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("fporderselect:"))
+@_store_operation_gate.operation()
 def handle_funpay_order_selection(call):
     """Deliver only after the admin selects one exact active order from the same chat."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
@@ -3102,6 +3104,7 @@ def get_sent_steam_offer_statuses():
     return statuses, None
 
 
+@_store_operation_gate.operation()
 def _strictly_reconcile_accepted_offers(statuses):
     """Complete accepted offers only after buyer and reserved asset-count checks."""
     changed = []
@@ -3581,6 +3584,7 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     )
 
 
+@_store_operation_gate.operation()
 def execute_delivery(chat_id, code, trade_url, db):
     # Serialize a delivery transaction and re-read the code under the lock.
     with delivery_lock:
@@ -4125,9 +4129,6 @@ def _process_playerok_core_inbox(limit=1):
         загрузить_каталог=load_products,
     )
     return consumer.обработать(limit)
-
-
-_store_operation_gate = StoreOperationGate()
 
 
 def start_playerok_core_inbox_worker():
