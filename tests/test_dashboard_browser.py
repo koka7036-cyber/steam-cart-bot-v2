@@ -4248,6 +4248,47 @@ def test_listing_page_shows_demo_bindings_without_marketplace_requests(tmp_path)
         thread.join(timeout=2)
 
 
+def test_listing_page_paginates_bound_catalog_and_resets_on_filter():
+    from product_model import Product
+    from system_status import собрать_снимок
+
+    products = [
+        Product(f"product-{i:03}", "Steam", f"Товар {i}", "local", f"local-{i}",
+                1, 2, "RUB", 0, "steam", "низкий", funpay_lot_id=str(1000 + i),
+                funpay_sets_per_item=1)
+        for i in range(26)
+    ]
+    token = "listing-pagination-browser-fixture-001"
+    server = создать_сервер(lambda: собрать_снимок([]), token, поставщик_каталога=lambda: products, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.get_by_role("button", name="Загрузить привязки").click()
+            rows = page.locator("#строки-лотов tr")
+            expect(rows).to_have_count(25)
+            page.locator("#лоты-вперёд").click()
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("1025")
+            expect(page.locator("#лоты-вперёд")).to_be_disabled()
+            page.get_by_label("Площадка лота").select_option("FunPay")
+            expect(rows).to_have_count(25)
+            expect(page.locator("#страница-лотов")).to_have_text("Страница 1")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_system_page_shows_recorded_backup_verification(tmp_path, monkeypatch):
     from runtime_backup import create_backup, verify_backup
 

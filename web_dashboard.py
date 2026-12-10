@@ -1460,6 +1460,11 @@ _HTML = """<!doctype html>
           <tbody id="строки-лотов"></tbody>
         </table>
       </div>
+      <div class="панель-лотов" aria-label="Страницы лотов">
+        <button id="лоты-назад" type="button" disabled>Назад</button>
+        <span id="страница-лотов" aria-live="polite">Страница 1</span>
+        <button id="лоты-вперёд" type="button" disabled>Вперёд</button>
+      </div>
     </div>
     </section>
     <section class="страница" data-page="раздел-сообщения" hidden>
@@ -3033,7 +3038,12 @@ const listingButton = document.querySelector('#загрузить-лоты');
 const listingStatus = document.querySelector('#статус-лотов');
 const listingPlatform = document.querySelector('#площадка-лота');
 const listingBody = document.querySelector('#строки-лотов');
+const listingPrevious = document.querySelector('#лоты-назад');
+const listingNext = document.querySelector('#лоты-вперёд');
+const listingPageLabel = document.querySelector('#страница-лотов');
+const listingPageSize = 25;
 let listingRequest = 0;
+let listingOffset = 0;
 
 function renderListingBindings(snapshot) {
   const rows = snapshot.привязки;
@@ -3046,16 +3056,22 @@ function renderListingBindings(snapshot) {
       row.insertCell().textContent = String(value);
     }
   }
-  listingStatus.textContent = rows.length ? `Показано привязок: ${rows.length}.` : 'Привязок для выбранной площадки нет.';
-  if (snapshot.обрезано) listingStatus.textContent += ' Показаны первые 100 привязок по фильтру.';
+  listingStatus.textContent = rows.length
+    ? `Привязки ${listingOffset + 1}–${listingOffset + rows.length} из ${snapshot.всего}.`
+    : 'На этой странице привязок нет.';
+  listingPageLabel.textContent = `Страница ${Math.floor(listingOffset / listingPageSize) + 1}`;
+  listingPrevious.disabled = listingOffset === 0;
+  listingNext.disabled = !snapshot.обрезано;
 }
 
-async function loadListingBindings() {
+async function loadListingBindings(offset = 0) {
   const request = ++listingRequest;
   listingButton.disabled = true;
+  listingPrevious.disabled = true;
+  listingNext.disabled = true;
   listingBody.replaceChildren();
   listingStatus.textContent = 'Загружаю привязки…';
-  const params = new URLSearchParams({limit: '100'});
+  const params = new URLSearchParams({limit: String(listingPageSize), offset: String(offset)});
   if (listingPlatform.value) params.set('platform', listingPlatform.value);
   try {
     const response = await fetch(`/api/catalog/bindings?${params}`, {
@@ -3070,7 +3086,10 @@ async function loadListingBindings() {
       return;
     }
     const snapshot = await response.json();
-    if (request === listingRequest) renderListingBindings(snapshot);
+    if (request === listingRequest) {
+      listingOffset = offset;
+      renderListingBindings(snapshot);
+    }
   } catch {
     if (request === listingRequest) listingStatus.textContent = 'Не удалось загрузить локальные привязки.';
   } finally {
@@ -3080,7 +3099,9 @@ async function loadListingBindings() {
 listingPlatform.addEventListener('change', () => {
   if (listingRequest > 0) loadListingBindings();
 });
-listingButton.addEventListener('click', loadListingBindings);
+listingButton.addEventListener('click', () => loadListingBindings());
+listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
+listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
 
 function renderCatalogPage() {
   const query = catalogSearch.value.trim().toLocaleLowerCase('ru');
@@ -5493,12 +5514,16 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    allowed_params = {"limit", "platform"} if path.endswith("/bindings") else {"limit"}
+                    allowed_params = {"limit", "platform", "offset"} if path.endswith("/bindings") else {"limit"}
                     if set(params) - allowed_params or any(len(values) != 1 for values in params.values()):
                         raise ValueError("Неоднозначные параметры каталога")
                     listing_platform = params.get("platform", [None])[0]
                     if listing_platform not in {None, "FunPay", "Playerok"}:
                         raise ValueError("Некорректная площадка привязки")
+                    raw_offset = params.get("offset", ["0"])[0]
+                    if not raw_offset.isascii() or not raw_offset.isdigit() or len(raw_offset) > 6:
+                        raise ValueError("Некорректное смещение списка привязок")
+                    offset = int(raw_offset)
                     raw_limit = params.get("limit", ["50"])[0]
                     if not raw_limit.isascii() or not raw_limit.isdigit() or len(raw_limit) > 3:
                         raise ValueError("Некорректный лимит каталога")
@@ -5532,7 +5557,11 @@ def создать_сервер(
                                         "товар_id": product.product_id, "название": product.name,
                                         "комплектов": sets,
                                     })
-                        payload = {"привязки": bindings[:limit], "обрезано": len(bindings) > limit}
+                        payload = {
+                            "привязки": bindings[offset:offset + limit],
+                            "обрезано": len(bindings) > offset + limit,
+                            "всего": len(bindings),
+                        }
                         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                         self._ответ(200, body, "application/json; charset=utf-8")
                         return
