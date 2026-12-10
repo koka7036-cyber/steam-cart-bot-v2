@@ -29,6 +29,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from runtime.process_guards import STORE_DATA_LOCK_NAME
 
 
 _MAGIC = b"SCBKP\x00\x01"
@@ -137,6 +138,8 @@ def _source_files(root: Path) -> dict[str, tuple[int, ...]]:
             if (directory / name).is_symlink():
                 raise RuntimeBackupError("runtime data contains a symbolic link")
         for name in file_names:
+            if directory == root and name.casefold() == STORE_DATA_LOCK_NAME:
+                continue
             if name.casefold().endswith(("-wal", "-shm", "-journal")):
                 raise RuntimeBackupError(
                     "Обнаружен SQLite WAL/журнал; обычная копия работающей базы небезопасна"
@@ -793,6 +796,7 @@ def _prompt_passphrase(confirm: bool) -> str:
 
 
 _CLI_BACKUP_ERRORS = {
+    "store data lock is busy": "Каталог магазина занят другим процессом.",
     "secure passphrase input is unavailable": "Скрытый ввод парольной фразы недоступен. Откройте интерактивный терминал.",
     "store JSON is invalid": "Один из JSON-файлов магазина повреждён или имеет неверный формат.",
     "backup passphrases do not match": "Парольные фразы резервной копии не совпадают.",
@@ -864,17 +868,23 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.command in {"create", "create-store"}:
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
-            from runtime.process_guards import acquire_polling_guard
+            from runtime.process_guards import acquire_polling_guard, acquire_store_data_lock
 
             with acquire_polling_guard(Path(__file__).resolve().parent) as acquired:
                 if not acquired:
                     raise RuntimeBackupError("Telegram polling guard is busy")
-                passphrase = _prompt_passphrase(confirm=True)
                 if args.command == "create-store":
-                    result = create_coordinated_store_backup(args.data_dir, args.output, passphrase, nullcontext)
+                    store_lock = acquire_store_data_lock(args.data_dir)
+                    if store_lock is None:
+                        raise RuntimeBackupError("store data lock is busy")
+                    with store_lock:
+                        result = create_coordinated_store_backup(
+                            args.data_dir, args.output, _prompt_passphrase(confirm=True), nullcontext,
+                        )
                 else:
                     result = create_backup(
-                        args.data_dir, args.output, passphrase, required_files=args.require_file,
+                        args.data_dir, args.output, _prompt_passphrase(confirm=True),
+                        required_files=args.require_file,
                     )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":

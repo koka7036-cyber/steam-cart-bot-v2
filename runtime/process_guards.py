@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import errno
 import os
 import re
 import stat
@@ -10,6 +11,51 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
+
+
+STORE_DATA_LOCK_NAME = ".cardbot-store-data.lock"
+
+
+def acquire_store_data_lock(data_dir: str | os.PathLike[str]) -> BinaryIO | None:
+    """Lock a store directory across cooperating processes on the same host."""
+    path = Path(data_dir).resolve(strict=True) / STORE_DATA_LOCK_NAME
+    try:
+        previous = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(previous.st_mode) or (
+            getattr(previous, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise OSError("store lock is not a regular file")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    stream = os.fdopen(os.open(path, flags, 0o600), "r+b", buffering=0)
+    try:
+        opened = os.fstat(stream.fileno())
+        current = path.lstat()
+        if not (
+            stat.S_ISREG(current.st_mode)
+            and not getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and os.path.samestat(opened, current)
+        ):
+            raise OSError("store lock changed during open")
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        stream.close()
+        if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            return None
+        raise
+    except BaseException:
+        stream.close()
+        raise
+    return stream
 
 
 def acquire_polling_instance(project_dir: str | os.PathLike[str]):

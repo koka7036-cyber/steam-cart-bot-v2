@@ -1135,6 +1135,23 @@ def test_offline_cli_refuses_while_polling_guard_is_held(monkeypatch, tmp_path, 
     assert not list(tmp_path.iterdir())
 
 
+def test_create_store_refuses_data_lock_before_prompting(monkeypatch, tmp_path, capsys):
+    from runtime.process_guards import acquire_store_data_lock
+
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("Запрос пароля при занятом каталоге"))
+    held = acquire_store_data_lock(source)
+    assert held is not None
+    with held:
+        assert backup.main([
+            "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed",
+        ]) == 1
+    assert "Каталог магазина занят другим процессом" in capsys.readouterr().out
+    assert not archive.exists()
+
+
 def test_bot_refused_by_polling_guard_leaves_existing_runtime_untouched(tmp_path):
     import os
     import subprocess
@@ -1188,7 +1205,9 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         "restore", "--backup", str(archive), "--destination", str(restored),
         "--restore-confirmed", "--require-store-data",
     ]) == 0
-    assert {path.name for path in restored.iterdir()} == {path.name for path in source.iterdir()}
+    assert {path.name for path in restored.iterdir()} == {
+        path.name for path in source.iterdir() if path.name != backup.STORE_DATA_LOCK_NAME
+    }
 
 
 def test_cli_sqlite_backup_requires_explicit_confirmation_before_prompting(monkeypatch, tmp_path):

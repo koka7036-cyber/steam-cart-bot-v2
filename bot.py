@@ -24,6 +24,7 @@ from funpay_risk import (
     получатель_подтверждён_для_предпросмотра,
 )
 from runtime_paths import resolve_runtime_paths
+from runtime.process_guards import acquire_store_data_lock
 from runtime.store_operation_gate import StoreOperationGate
 from steam_asf import получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf, получить_статус_бота_asf
 from log_redaction import RedactingFormatter, redact_text, register_secret
@@ -99,6 +100,7 @@ CATALOG_AUDIT_FILE = os.path.join(DATA_DIR, "catalog_audit.jsonl")
 catalog_lock = threading.Lock()
 funpay_config_lock = threading.RLock()
 _store_operation_gate = StoreOperationGate()
+_store_data_lock = None
 STOCK_THRESHOLDS_FILE = os.path.join(DATA_DIR, "stock_thresholds.json")
 STOCK_ALERT_STATE_FILE = os.path.join(DATA_DIR, "stock_alert_state.json")
 FINANCIAL_RECORDS_FILE = os.path.join(DATA_DIR, "financial_records.json")
@@ -8344,7 +8346,7 @@ def _update_recovery_marker_blocks_startup():
 
 def run_bot():
     """Start the singleton polling process; importing bot.py remains side-effect free."""
-    global _instance_mutex
+    global _instance_mutex, _store_data_lock
     if _update_recovery_marker_blocks_startup():
         logging.error("Маркер восстановления обновления присутствует; автоматический запуск бота заблокирован.")
         raise SystemExit(24)
@@ -8366,6 +8368,15 @@ def run_bot():
         if _update_recovery_marker_blocks_startup():
             logging.error("Маркер восстановления обновления появился во время ожидания; запуск заблокирован.")
             raise SystemExit(24)
+        try:
+            _store_data_lock = acquire_store_data_lock(DATA_DIR)
+        except OSError as exc:
+            logging.error("Не удалось заблокировать каталог магазина (%s).", type(exc).__name__)
+            raise SystemExit(26)
+        if _store_data_lock is None:
+            logging.error("Каталог магазина занят другим процессом.")
+            raise SystemExit(26)
+        # Keep the handle until process exit, including while daemon workers shut down.
         _configure_runtime_logging()
         validate_required_handlers(bot.message_handlers)
         _recover_trading_core_before_workers()
