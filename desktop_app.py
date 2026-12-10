@@ -136,12 +136,36 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     return разборщик
 
 
+def _проверить_демо_запуск() -> int:
+    from http.client import HTTPConnection
+
+    try:
+        with создать_демо_сервер(порт=0) as сервер:
+            поток = threading.Thread(target=сервер.serve_forever, daemon=True)
+            поток.start()
+            соединение = HTTPConnection("127.0.0.1", сервер.server_port, timeout=5)
+            try:
+                соединение.request("GET", "/")
+                страница = соединение.getresponse()
+                if страница.status != 200 or b"/app.js" not in страница.read():
+                    return 1
+                соединение.request("GET", "/app.js")
+                скрипт = соединение.getresponse()
+                if скрипт.status != 200 or b"/api/status" not in скрипт.read():
+                    return 1
+                return 0
+            finally:
+                соединение.close()
+                сервер.shutdown()
+                поток.join(timeout=3)
+    except Exception:
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     аргументы = _создать_аргументы().parse_args(argv)
     if аргументы.smoke_check:
-        # GUI backends can hang in non-interactive CI sessions; packaging is checked
-        # by the hidden imports in the PyInstaller command and browser tests.
-        return 0
+        return _проверить_демо_запуск()
     сервер = None
     поток_сервера = None
     остановка = None
