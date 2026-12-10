@@ -89,6 +89,26 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
         throw "Ожидались два ярлыка внутри проекта, найдено: $($shortcuts.Count)."
     }
     Write-Host 'PASS: новая версия установлена, предыдущая сохранена в var\desktop-app-backups.'
+
+    $failedExecutableContent = 'test-install-failed-executable'
+    [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), $failedExecutableContent)
+    Set-Content -LiteralPath (Join-Path $scriptDirectory 'create_windows_shortcuts.ps1') -Value "throw 'synthetic shortcut failure'" -Encoding utf8
+    $rejectedInstall = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1')) `
+        -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    if ($rejectedInstall.ExitCode -eq 0) {
+        throw 'Ожидался ненулевой код при сбое создания ярлыков.'
+    }
+    if ([System.IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent) {
+        throw 'Сбой создания ярлыков оставил неудачную версию установленной.'
+    }
+    $failedCopies = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'SteamCartManager.failed-*')
+    if ($failedCopies.Count -ne 1 -or [System.IO.File]::ReadAllText((Join-Path $failedCopies[0].FullName 'SteamCartManager.exe')) -ne $failedExecutableContent) {
+        throw 'Неудачная сборка не сохранена отдельно для диагностики.'
+    }
+    Write-Host 'PASS: после ошибки создания ярлыков восстановлена предыдущая установка.'
 }
 finally {
     $env:LOCALAPPDATA = $originalLocalAppData
