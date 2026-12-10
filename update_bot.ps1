@@ -33,7 +33,7 @@ $ApplicationFiles = @(
     'product_catalog.py', 'product_faq.py', 'product_model.py', 'profit_model.py', 'pricing_model.py', 'purchase_preview.py',
     'purchase_preview_text.py', 'replenishment_model.py', 'replenishment_preview.py',
     'risk_control.py', 'runtime_backup.py', 'runtime/__init__.py', 'runtime/health_service.py',
-    'runtime/process_guards.py',
+    'runtime/process_guards.py', 'runtime/store_operation_gate.py',
     'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
     'services/__init__.py', 'services/funpay_order_service.py', 'services/funpay_service.py',
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
@@ -60,7 +60,7 @@ $ApplicationFiles = @(
     'supplier_littlefox_http.py', 'supplier_model.py',
     'supplier_purchase.py', 'supplier_purchase_journal.py',
     'supplier_health.py', 'supplier_preview.py', 'services/supplier_health_monitor.py',
-    'system_status.py', 'local_system_status.py',
+    'system_status.py', 'local_system_status.py', 'backup_verification.py',
     'telegram_handler_checks.py', 'web_dashboard.py',
     'watchdog_model.py', 'watchdog_runner.py', 'watchdog_status.py'
 )

@@ -6,6 +6,7 @@ import random
 import sys
 import threading
 import types
+from contextlib import contextmanager
 from pathlib import Path
 import pytest
 
@@ -926,6 +927,44 @@ def test_initial_sync_preserves_event_before_failed_callback(monkeypatch, tmp_pa
     assert asyncio.run(restarted._replay_pending_events()) is None
     assert replayed == [pending[0][1]]
     assert list_pending_events(spool_path) == []
+
+
+def test_durable_playerok_callback_coordinates_spool_writes(tmp_path, monkeypatch):
+    phases = []
+    active = False
+
+    @contextmanager
+    def operation():
+        nonlocal active
+        active = True
+        try:
+            yield
+        finally:
+            active = False
+
+    def queue(_event, _path):
+        assert active
+        phases.append("queued")
+        return "event-id"
+
+    def callback(_event):
+        assert not active
+        phases.append("processed")
+
+    def acknowledge(_event_id, _path):
+        assert active
+        phases.append("acknowledged")
+        return True
+
+    monkeypatch.setattr(playerok_monitor, "queue_pending_event", queue)
+    monkeypatch.setattr(playerok_monitor, "acknowledge_pending_event", acknowledge)
+    monitor = PlayerokMonitor(
+        token="test", on_event=callback,
+        recovery_ledger=(tmp_path / "playerok_orders.json", threading.RLock()),
+        recovery_operation=operation,
+    )
+    assert asyncio.run(monitor._deliver_event({})) is True
+    assert phases == ["queued", "processed", "acknowledged"]
 
 
 def test_startup_replays_local_event_before_playerok_profile_request(monkeypatch, tmp_path):

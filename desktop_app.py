@@ -26,10 +26,10 @@ def создать_демо_сервер(*, порт: int):
     return create_server(порт=порт)
 
 
-def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int):
+def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None):
     from dashboard_local import создать_локальный_сервер as create_server
 
-    return create_server(каталог_данных, порт=порт)
+    return create_server(каталог_данных, порт=порт, управление_процессом_asf=управление_процессом_asf)
 
 
 def _путь_данных_приложения() -> Path:
@@ -132,6 +132,9 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик = argparse.ArgumentParser(description="Steam Cart Manager для Windows")
     разборщик.add_argument("--local", action="store_true", help="открыть локальные данные только для чтения")
     разборщик.add_argument("--data-dir", default=r"C:\CardBot", help="каталог разрешённых данных магазина")
+    разборщик.add_argument("--asf-executable", type=Path, help="явно выбранный локальный ArchiSteamFarm.exe")
+    разборщик.add_argument("--asf-work-dir", type=Path, help="рабочий каталог выбранного экземпляра ASF")
+    разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
     return разборщик
 
@@ -163,7 +166,11 @@ def _проверить_демо_запуск() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    аргументы = _создать_аргументы().parse_args(argv)
+    разборщик = _создать_аргументы()
+    аргументы = разборщик.parse_args(argv)
+    регистрация_asf = (аргументы.asf_executable, аргументы.asf_work_dir, аргументы.asf_sha256)
+    if any(регистрация_asf) and (not all(регистрация_asf) or not аргументы.local or аргументы.smoke_check):
+        разборщик.error("Для управления ASF укажите --local и все три параметра регистрации ASF.")
     if аргументы.smoke_check:
         return _проверить_демо_запуск()
     сервер = None
@@ -182,8 +189,25 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         if аргументы.local:
-            сервер, токен = создать_локальный_сервер(Path(аргументы.data_dir), порт=0)
-            заголовок = "Steam Cart Manager — только чтение"
+            каталог_данных = Path(аргументы.data_dir)
+            if all(регистрация_asf):
+                from runtime.asf_maintenance import asf_maintenance
+                from services.asf_lifecycle import AsfControlSession, AsfLifecycle
+                from services.asf_windows_host import WindowsAsfProcessHost
+
+                каталог_данных = каталог_данных.resolve(strict=True)
+                host = WindowsAsfProcessHost(*регистрация_asf)
+                session = AsfControlSession(
+                    AsfLifecycle(host, lambda: asf_maintenance(Path(__file__).parent, каталог_данных)),
+                    str(аргументы.asf_work_dir),
+                )
+                сервер, токен = создать_локальный_сервер(
+                    каталог_данных, порт=0, управление_процессом_asf=session,
+                )
+                заголовок = "Steam Cart Manager — управление ASF"
+            else:
+                сервер, токен = создать_локальный_сервер(каталог_данных, порт=0)
+                заголовок = "Steam Cart Manager — только чтение"
         else:
             сервер = создать_демо_сервер(порт=0)
             токен = None

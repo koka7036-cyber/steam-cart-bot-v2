@@ -15,8 +15,9 @@ import re
 import threading
 import time
 from _thread import RLock
+from contextlib import nullcontext
 from pathlib import Path
-from typing import AbstractSet, Any, Callable
+from typing import AbstractSet, Any, Callable, ContextManager
 from urllib.parse import parse_qs, urlparse
 
 from playerok_orders import (
@@ -132,6 +133,7 @@ class PlayerokMonitor:
         on_event: Callable[[dict], bool | None] | None = None,
         on_status: Callable[[dict], None] | None = None,
         recovery_ledger: tuple[str | os.PathLike[str], RLock] | None = None,
+        recovery_operation: Callable[[], ContextManager[None]] = nullcontext,
     ) -> None:
         self._token = (token or "").strip()
         self._user_agent = (user_agent or _DEFAULT_USER_AGENT).strip()
@@ -140,6 +142,7 @@ class PlayerokMonitor:
         self._on_event = on_event or (lambda _event: None)
         self._on_status = on_status or (lambda _status: None)
         self._recovery_ledger = recovery_ledger
+        self._recovery_operation = recovery_operation
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -189,14 +192,14 @@ class PlayerokMonitor:
         if self._recovery_ledger is not None:
             path, lock = self._recovery_ledger
             spool_path = event_spool_path_for_ledger(path)
-            with lock:
+            with self._recovery_operation(), lock:
                 event_id = queue_pending_event(event, spool_path)
         result = await asyncio.to_thread(self._on_event, event)
         if result is False:
             return False
         if event_id is not None:
             path, lock = self._recovery_ledger
-            with lock:
+            with self._recovery_operation(), lock:
                 # Another identical callback may already have acknowledged it.
                 acknowledge_pending_event(event_id, event_spool_path_for_ledger(path))
         return True
@@ -216,7 +219,7 @@ class PlayerokMonitor:
                 result = await asyncio.to_thread(self._on_event, event)
                 if result is False:
                     return "PendingEventProcessingFailed"
-                with lock:
+                with self._recovery_operation(), lock:
                     if not acknowledge_pending_event(event_id, spool_path):
                         return "PendingEventAcknowledgementFailed"
             except Exception as exc:
@@ -378,7 +381,7 @@ class PlayerokMonitor:
                 continue
 
             try:
-                with lock:
+                with self._recovery_operation(), lock:
                     ledger = load_orders(path, migrate=False)
                     current = ledger["orders"].get(deal_id)
                     after_get = path.stat()
@@ -422,7 +425,7 @@ class PlayerokMonitor:
             return "RecoveryEventProcessingFailed"
 
         try:
-            with lock:
+            with self._recovery_operation(), lock:
                 ledger = load_orders(path, migrate=False)
                 current = ledger["orders"].get(snapshot["deal_id"])
                 if (

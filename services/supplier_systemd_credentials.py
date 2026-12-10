@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import sys
 from collections.abc import Mapping
@@ -26,6 +27,20 @@ def настройка_keyring_из_systemd_credentials(
     Содержимое не записывается в `os.environ`, а передаётся существующему
     строгому parser-у напрямую в памяти. Файл открывается только на чтение.
     """
+    contents = прочитать_systemd_credential(_ИМЯ_CREDENTIAL, environment)
+    try:
+        keyring_json = contents.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ОшибкаКонфигурацииКлючей("Credential keyring должен содержать UTF-8 JSON") from None
+    return настройка_keyring_из_окружения({"STEAM_CART_SUPPLIER_VAULT_KEYRING": keyring_json})
+
+
+def прочитать_systemd_credential(
+    имя: str, environment: Mapping[str, str] | None = None,
+) -> bytes:
+    """Прочитать именованный credential без перехода по ссылкам."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", имя):
+        raise ОшибкаКонфигурацииКлючей("Некорректное имя systemd credential")
     if environment is None:
         environment = os.environ
     if not isinstance(environment, Mapping):
@@ -69,7 +84,7 @@ def настройка_keyring_из_systemd_credentials(
                 "Каталог systemd credentials должен быть директорией"
             )
         credential_fd = os.open(
-            _ИМЯ_CREDENTIAL,
+            имя,
             os.O_RDONLY
             | os.O_NOFOLLOW
             | getattr(os, "O_CLOEXEC", 0)
@@ -92,15 +107,7 @@ def настройка_keyring_из_systemd_credentials(
             raise ОшибкаКонфигурацииКлючей(
                 "Credential keyring превышает допустимый размер"
             )
-        try:
-            keyring_json = contents.decode("utf-8")
-        except UnicodeDecodeError:
-            raise ОшибкаКонфигурацииКлючей(
-                "Credential keyring должен содержать UTF-8 JSON"
-            ) from None
-        return настройка_keyring_из_окружения(
-            {"STEAM_CART_SUPPLIER_VAULT_KEYRING": keyring_json}
-        )
+        return contents
     except ОшибкаКонфигурацииКлючей:
         raise
     except OSError:

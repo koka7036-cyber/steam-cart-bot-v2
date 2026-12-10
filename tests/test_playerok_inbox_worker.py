@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from runtime.store_operation_gate import StoreOperationGate
+
 
 def _worker_class():
     try:
@@ -76,6 +78,7 @@ def _bot_worker_starter(monkeypatch, *, token, database_exists):
             warning=lambda message, *args: __import__("logging").warning(message, *args),
         ),
         "PlayerokInboxWorker": FakeWorker,
+        "_store_operation_gate": StoreOperationGate(),
         "_process_playerok_core_inbox": lambda _limit: None,
     }
     isolated = ast.Module(body=[function], type_ignores=[])

@@ -97,6 +97,8 @@ def test_json_state_writer_refuses_to_replace_funpay_config_when_strict_read_fai
 
 
 def _load_funpay_config_updater(initial_config):
+    from runtime.store_operation_gate import StoreOperationGate
+
     tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
     definitions = {
         node.name: node for node in tree.body
@@ -115,6 +117,7 @@ def _load_funpay_config_updater(initial_config):
         saves.append(dict(config))
 
     namespace = {
+        "_store_operation_gate": StoreOperationGate(),
         "funpay_config_lock": threading.RLock(),
         "load_json_for_update": load_latest,
         "_validate_funpay_config": None,
