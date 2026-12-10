@@ -1,7 +1,10 @@
 altgraph==0.17.5
 bottle==0.13.5
+certifi==2026.11.20
 cffi==2.1.1
+charset-normalizer==3.5.3
 clr_loader==0.3.1
+idna==3.21
 packaging==26.4
 pefile==2024.8.26
 pip==26.3
@@ -12,5 +15,7 @@ pyinstaller-hooks-contrib==2026.10
 pythonnet==3.2.1
 pywebview==6.2.1
 pywin32-ctypes==0.2.3
+requests==2.34.2
 setuptools==84.2.1
 typing_extensions==4.16.0
+urllib3==2.8.0
