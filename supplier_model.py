@@ -130,6 +130,8 @@ def сравнить_поставщиков(
     оценки = []
     calculation_precision = 3 * MAX_SIGNIFICANT_DIGITS + len(str(требуемое_количество)) + 4
     for candidate in кандидаты:
+        if candidate.доступно is not None and candidate.доступно < требуемое_количество:
+            continue
         exchange_rate = candidate.курс_к_валюте_продажи
         if candidate.валюта == expected_currency:
             if exchange_rate is not None and exchange_rate != Decimal("1"):
@@ -137,8 +139,6 @@ def сравнить_поставщиков(
             exchange_rate = Decimal("1")
         elif exchange_rate is None:
             raise ValueError("Для иностранной валюты нужен явный курс к валюте продажи")
-        if candidate.доступно is not None and candidate.доступно < требуемое_количество:
-            continue
         tier = candidate.ступень_для_количества(требуемое_количество)
         supplier_unit_price = tier.цена_единицы if tier is not None else candidate.цена_единицы
         with localcontext() as context:
