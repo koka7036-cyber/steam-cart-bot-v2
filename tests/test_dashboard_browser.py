@@ -1573,6 +1573,31 @@ def test_asf_status_is_cleared_when_profile_reload_fails():
         thread.join(timeout=2)
 
 
+def test_asf_installations_demo_checks_only_after_click():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь")
+            expect(page.locator("#сводка-установок-asf")).to_contain_text("ещё не выполнялась")
+            assert not any("/api/system/asf-installations" in url for url in requests)
+            page.locator("#каталог-установки-asf").fill(r"C:\synthetic-asf-directory")
+            page.locator("#проверить-установки-asf").click()
+            result = page.locator("#список-установок-asf")
+            expect(result).to_contain_text("Демонстрационная установка · версия файла 7.0.1.0 · остановлен")
+            expect(result).not_to_contain_text("synthetic-asf-directory")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_farming_page_shares_selected_profile_without_automatic_asf_request():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

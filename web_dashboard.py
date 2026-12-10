@@ -1341,6 +1341,14 @@ _HTML = """<!doctype html>
             </div>
           </div>
           <div class="профили-dotnet">
+            <h4>Установки ASF на этом ПК</h4>
+            <label for="каталог-установки-asf">Локальный каталог ASF (необязательно)</label>
+            <input id="каталог-установки-asf" type="text" maxlength="512">
+            <button id="проверить-установки-asf" type="button">Проверить установки и процессы</button>
+            <p id="сводка-установок-asf" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+            <ul id="список-установок-asf" hidden></ul>
+          </div>
+          <div class="профили-dotnet">
             <h4>Среда .NET для ASF</h4>
             <p>Проверяются только стандартные каталоги общего .NET runtime 11.0. ASF не запускается; автономная сборка может включать runtime отдельно.</p>
             <button id="проверить-dotnet-asf" type="button">Проверить .NET 11.0</button>
@@ -4745,6 +4753,40 @@ steamFarmingButton.addEventListener('click', async () => {
     if (requestIsCurrent()) steamFarmingStatus.textContent = 'Не удалось получить состояние фарма ASF.';
   }
 });
+const asfInstallationsButton = document.querySelector('#проверить-установки-asf');
+const asfInstallationDirectory = document.querySelector('#каталог-установки-asf');
+const asfInstallationsStatus = document.querySelector('#сводка-установок-asf');
+const asfInstallationsList = document.querySelector('#список-установок-asf');
+asfInstallationsButton.addEventListener('click', async () => {
+  const directory = asfInstallationDirectory.value.trim();
+  asfInstallationsButton.disabled = true;
+  asfInstallationDirectory.disabled = true;
+  asfInstallationsList.replaceChildren();
+  asfInstallationsList.hidden = true;
+  asfInstallationsStatus.textContent = 'Проверяю локальные файлы и процессы ASF…';
+  try {
+    const query = directory ? `?${new URLSearchParams({directory})}` : '';
+    const response = await fetch(`/api/system/asf-installations${query}`, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка недоступна');
+    const data = await response.json();
+    for (const installation of data.установки) {
+      const item = document.createElement('li');
+      item.textContent = `${installation.каталог} · версия файла ${installation.версия || 'не определена'} · ${installation.состояние}`;
+      asfInstallationsList.append(item);
+    }
+    asfInstallationsList.hidden = !data.установки.length;
+    asfInstallationsStatus.textContent = !data.проверено
+      ? 'Проверка неполная. Часть файлов или процессов недоступна.'
+      : (data.установки.length ? `Найдено установок: ${data.установки.length}.` : 'В проверенных каталогах ASF не найден.');
+  } catch {
+    asfInstallationsStatus.textContent = 'Не удалось проверить локальные установки ASF.';
+  } finally {
+    asfInstallationDirectory.disabled = false;
+    asfInstallationsButton.disabled = false;
+  }
+});
 steamDotnetButton.addEventListener('click', async () => {
   steamDotnetButton.disabled = true;
   steamDotnetStatus.textContent = 'Проверяю стандартные каталоги .NET; ASF не запускается…';
@@ -5016,6 +5058,7 @@ def создать_сервер(
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
+    поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
@@ -5248,6 +5291,31 @@ def создать_сервер(
                         raise ValueError("Ответ Playerok слишком большой")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/asf-installations":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, strict_parsing=True)
+                    directories = params.get("directory", [""])
+                    if set(params) - {"directory"} or len(directories) != 1:
+                        raise ValueError("Выберите один каталог")
+                    directory = directories[0]
+                    if len(directory) > 512 or any(not char.isprintable() for char in directory):
+                        raise ValueError("Некорректный каталог")
+                except ValueError:
+                    self._ответ(400, "Некорректный каталог ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_установок_asf is None:
+                        raise ValueError("Проверка недоступна")
+                    payload = поставщик_установок_asf(directory)
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Проверка установок ASF недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
