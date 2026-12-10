@@ -10,7 +10,11 @@ from pathlib import Path
 import sqlite3
 import time
 
-from services.dashboard_order_read_model import ЗаписьСнимкаЗаказа
+from services.dashboard_order_read_model import (
+    ЗаписьСнимкаЗаказа,
+    объединить_заказы_панели,
+    прочитать_журналы_заказов,
+)
 from services.sqlite_trading_store import ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 from services.trading_core import СостояниеЗаказа
 
@@ -269,6 +273,26 @@ def прочитать_снимки_заказов(
         raise ОшибкаЧтенияСводкиСклада(
             "Локальная база торгового ядра недоступна или повреждена"
         ) from None
+
+
+def прочитать_заказы_панели(
+    база: str | Path,
+    путь_funpay: str | Path,
+    путь_playerok: str | Path,
+    *,
+    лимит: int,
+    площадка: str | None,
+    состояние: str | None,
+) -> tuple[ЗаписьСнимкаЗаказа, ...]:
+    """Общий источник заказов обеих панелей для чтения и сверки."""
+    ledger_rows = прочитать_журналы_заказов(путь_funpay, путь_playerok)
+    core_rows = прочитать_снимки_заказов(
+        база, лимит=_МАКС_ЗАКАЗОВ_ПАНЕЛИ, площадка=площадка, состояние=состояние,
+        сверить_с_журналом={(row.площадка, row.заказ_id) for row in ledger_rows},
+    )
+    return объединить_заказы_панели(
+        core_rows, ledger_rows, лимит=лимит, площадка=площадка, состояние=состояние,
+    )
 
 
 def прочитать_остатки_склада(
