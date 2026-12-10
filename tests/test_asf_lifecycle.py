@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from services.asf_lifecycle import AsfLifecycle, AsfSnapshot, ProcessIdentity
+from services.asf_lifecycle import AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 
 
 _PROCESS = ProcessIdentity(pid=101, created_at=1000)
@@ -152,3 +152,17 @@ def test_lifecycle_of_isolated_local_child_process():
         if host.child is not None and host.child.poll() is None:
             host.child.kill()
             host.child.wait(timeout=5)
+
+
+def test_control_session_invalidates_previous_token_and_consumes_current_token():
+    host = FakeHost(process=None)
+    session = AsfControlSession(AsfLifecycle(host, _idle), "Тестовый экземпляр")
+    first = session({"действие": "start"})
+    second = session({"действие": "start"})
+    assert first["подтверждение"] != second["подтверждение"]
+    with pytest.raises(ValueError, match="новое подтверждение"):
+        session({"подтверждение": first["подтверждение"]})
+    assert session({"подтверждение": second["подтверждение"]}) == {"состояние": "запущен"}
+    with pytest.raises(ValueError, match="новое подтверждение"):
+        session({"подтверждение": second["подтверждение"]})
+    assert host.calls == [("start", "binary-v1")]

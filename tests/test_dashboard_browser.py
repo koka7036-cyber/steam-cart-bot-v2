@@ -1573,6 +1573,34 @@ def test_asf_status_is_cleared_when_profile_reload_fails():
         thread.join(timeout=2)
 
 
+def test_asf_process_demo_requires_confirmation_for_each_operation():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь")
+            action = page.locator("#действие-процесса-asf")
+            prepare = page.locator("#подготовить-операцию-asf")
+            confirm = page.locator("#подтвердить-операцию-asf")
+            result = page.locator("#итог-операции-asf")
+            expect(confirm).to_be_disabled()
+            for operation, state in [("start", "запущен"), ("restart", "запущен"), ("stop", "остановлен")]:
+                action.select_option(operation)
+                prepare.click()
+                expect(result).to_contain_text("Демонстрационный экземпляр")
+                confirm.click()
+                expect(result).to_contain_text(f"Демо: экземпляр {state}.")
+                expect(confirm).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_asf_installations_demo_checks_only_after_click():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

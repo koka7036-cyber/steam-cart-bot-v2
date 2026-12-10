@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -114,3 +115,40 @@ class AsfLifecycle:
             if current.process is None or current.binary_id != expected.binary_id:
                 raise RuntimeError("Запуск ожидаемого экземпляра ASF не подтверждён.")
         return current
+
+
+class AsfControlSession:
+    """Хранит одно подтверждение между запросами панели."""
+
+    def __init__(self, lifecycle: AsfLifecycle, display_name: str) -> None:
+        self._lifecycle = lifecycle
+        self._display_name = display_name
+        self._lock = Lock()
+        self._pending: tuple[str, AsfConfirmation] | None = None
+
+    def __call__(self, request: dict[str, str]) -> dict[str, str]:
+        if not self._lock.acquire(blocking=False):
+            raise RuntimeError("Уже выполняется операция ASF.")
+        try:
+            if set(request) == {"действие"}:
+                self._pending = None
+                confirmation = self._lifecycle.preview(request["действие"])
+                token = secrets.token_urlsafe(24)
+                self._pending = (token, confirmation)
+                return {
+                    "подтверждение": token,
+                    "экземпляр": self._display_name,
+                    "действие": _ACTION_LABELS[confirmation.action],
+                }
+            if set(request) != {"подтверждение"}:
+                raise ValueError("Некорректный запрос управления ASF.")
+            if self._pending is None or not secrets.compare_digest(
+                request["подтверждение"], self._pending[0],
+            ):
+                raise ValueError("Требуется новое подтверждение операции ASF.")
+            _, confirmation = self._pending
+            self._pending = None
+            result = self._lifecycle.execute(confirmation, authorized=True)
+            return {"состояние": "запущен" if result.process is not None else "остановлен"}
+        finally:
+            self._lock.release()
