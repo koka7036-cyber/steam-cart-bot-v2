@@ -2568,6 +2568,60 @@ def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypat
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize("response_status", [200, 503])
+def test_steam_metadata_save_response_names_prior_profile_after_switch(tmp_path, response_status):
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "active": "first",
+        "accounts": {
+            "first": {"steam_id": "76561198000000001", "asf_bot": "first-asf"},
+            "second": {"steam_id": "76561198000000002", "asf_bot": "second-asf"},
+        },
+    }), encoding="utf-8")
+    token = "steam-metadata-switch-token-0001"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/steam/account-metadata", lambda route: pending.append(route))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                      wait_until="domcontentloaded")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
+            page.locator("#группа-профиля-steam").fill("Первая группа")
+            with page.expect_request(lambda request: "/api/steam/account-metadata" in request.url):
+                page.get_by_role("button", name="Сохранить группу и роль").click()
+            assert len(pending) == 1
+            page.locator("#профиль-меток-steam").select_option("second")
+            expect(page.locator("#группа-профиля-steam")).to_have_value("")
+            with page.expect_response(lambda response: "/api/steam/account-metadata" in response.url):
+                pending.pop().fulfill(status=response_status, content_type="application/json",
+                                      body=json.dumps({"группа": "Первая группа", "роль": ""},
+                                                      ensure_ascii=False))
+            expect(page.locator("#статус-меток-профиля-steam")).to_have_text(
+                "Метки ранее выбранного профиля сохранены локально. Метки текущего профиля не менялись."
+                if response_status == 200 else
+                "Не удалось сохранить метки ранее выбранного профиля. Метки текущего профиля не менялись."
+            )
+            if response_status == 200:
+                expect(page.locator("#строки-профилей-steam tr").first).to_contain_text("Первая группа")
+            else:
+                expect(page.locator("#строки-профилей-steam tr").first).not_to_contain_text("Первая группа")
+            expect(page.locator("#строки-профилей-steam tr").nth(1)).not_to_contain_text("Первая группа")
+            expect(page.locator("#группа-профиля-steam")).to_have_value("")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_profile_reload_discards_late_metadata_save_response(tmp_path):
     config_path = tmp_path / "steam_accounts.json"
     config_path.write_text(json.dumps({
