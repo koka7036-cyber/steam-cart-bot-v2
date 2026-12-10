@@ -2705,6 +2705,7 @@ let inventoryPage = 1;
 let inventoryLimitReached = false;
 const orderPageSize = 10;
 let orderRows = [];
+let ordersRequestGeneration = 0;
 let orderPage = 1;
 let orderLimitReached = false;
 const catalogPageSize = 10;
@@ -2878,6 +2879,7 @@ function renderOrdersPage() {
 }
 
 ordersButton.addEventListener('click', async () => {
+  const generation = ++ordersRequestGeneration;
   const token = tokenInput.value.trim();
   const params = new URLSearchParams({ limit: '100' });
   const platform = document.querySelector('#фильтр-площадки-заказов').value.trim();
@@ -2890,6 +2892,7 @@ ordersButton.addEventListener('click', async () => {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (generation !== ordersRequestGeneration) return;
     if (!response.ok) {
       orderRows = [];
       orderLimitReached = false;
@@ -2903,11 +2906,13 @@ ordersButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (generation !== ordersRequestGeneration) return;
     orderRows = data.заказы;
     orderLimitReached = data.заказы.length === data.лимит;
     orderPage = 1;
     renderOrdersPage();
   } catch {
+    if (generation !== ordersRequestGeneration) return;
     orderRows = [];
     orderLimitReached = false;
     ordersBody.replaceChildren();

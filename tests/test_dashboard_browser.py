@@ -20,6 +20,46 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+@pytest.mark.parametrize("old_status", [200, 503])
+def test_orders_keep_latest_filter_result(old_status):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            page.locator("#строки-заказов tr").first.wait_for()
+            page.route("**/api/orders?*platform=FunPay*", lambda route: pending.append(route))
+            button = page.get_by_role("button", name="Загрузить заказы")
+            platform = page.locator("#фильтр-площадки-заказов")
+            platform.fill("FunPay")
+            with page.expect_request(lambda request: "platform=FunPay" in request.url):
+                button.click()
+            platform.fill("Несуществующая")
+            button.click()
+            status = page.locator("#статус-заказов")
+            expect(status).to_have_text("Заказы по заданным фильтрам не найдены.")
+            route = pending.pop()
+            with page.expect_response(lambda response: "platform=FunPay" in response.url):
+                if old_status == 200:
+                    route.fulfill(response=route.fetch())
+                else:
+                    route.fulfill(status=503, json={})
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            expect(status).to_have_text("Заказы по заданным фильтрам не найдены.")
+            expect(page.locator("#строки-заказов tr")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_explains_funpay_quantity_conflict(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
     store.сохранить_снимок_заказа(
