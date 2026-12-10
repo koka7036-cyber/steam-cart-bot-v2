@@ -827,6 +827,59 @@ def test_sync_reports_callback_persistence_failure(monkeypatch):
     assert asyncio.run(monitor._sync_open_deals(Account())) == (0, "EventProcessingFailed")
 
 
+def test_initial_sync_error_does_not_construct_or_start_listener(monkeypatch):
+    state = {"listener_constructions": 0, "listener_started": False}
+
+    class FakeAccountClient:
+        def __init__(self, *, token, user_agent):
+            assert token == "synthetic-token"
+            assert user_agent
+
+        @property
+        def me(self):
+            async def load_profile():
+                return types.SimpleNamespace(username="synthetic-seller", id="seller-1")
+            return load_profile()
+
+    class FakePlayerokListener:
+        def __init__(self, account):
+            state["listener_constructions"] += 1
+
+        async def start(self):
+            state["listener_started"] = True
+
+    package = types.ModuleType("PyPlayerokAPI")
+    package.__path__ = []
+    account_module = types.ModuleType("PyPlayerokAPI.account")
+    account_module.AccountClient = FakeAccountClient
+    stream_module = types.ModuleType("PyPlayerokAPI.stream")
+    stream_module.PlayerokAccountListener = FakePlayerokListener
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI", package)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.account", account_module)
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.stream", stream_module)
+
+    monitor = PlayerokMonitor(token="synthetic-token")
+
+    async def no_pending_events():
+        return None
+
+    async def no_recovery_error(_account, _blocked_ids):
+        return None
+
+    async def incomplete_initial_sync(_account, _blocked_ids):
+        return 0, "IncompleteDealPage"
+
+    monkeypatch.setattr(monitor, "_replay_pending_events", no_pending_events)
+    monkeypatch.setattr(monitor, "_recover_known_deals", no_recovery_error)
+    monkeypatch.setattr(monitor, "_sync_open_deals", incomplete_initial_sync)
+
+    asyncio.run(monitor._run())
+
+    assert state == {"listener_constructions": 0, "listener_started": False}
+    assert monitor.status()["state"] == "error"
+    assert monitor.status()["last_sync_error"] == "IncompleteDealPage"
+
+
 def test_initial_sync_preserves_event_before_failed_callback(monkeypatch, tmp_path):
     from playerok_orders import event_spool_path_for_ledger, list_pending_events
 
