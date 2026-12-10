@@ -659,6 +659,23 @@ def test_wrong_passphrase_and_tampering_fail_before_restore(tmp_path):
         backup.verify_backup(backup_file, PASSPHRASE)
 
 
+def test_create_does_not_publish_damaged_archive(monkeypatch, tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "vouchers.json").write_text("{}", encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+    real_fsync = backup.os.fsync
+
+    def damage_before_sync(fd):
+        backup.os.ftruncate(fd, 16)
+        real_fsync(fd)
+
+    monkeypatch.setattr(backup.os, "fsync", damage_before_sync)
+    with pytest.raises(backup.RuntimeBackupError, match="backup write verification failed"):
+        backup.create_backup(source, archive, PASSPHRASE)
+    assert set(tmp_path.iterdir()) == {source}
+
+
 def test_create_refuses_overwrite_and_backup_inside_source(tmp_path):
     runtime = _make_runtime(tmp_path)
     output = tmp_path / "portable.scbkp"

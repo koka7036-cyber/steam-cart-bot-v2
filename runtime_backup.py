@@ -268,6 +268,10 @@ def _publish_archive(
             stream.write(encrypted)
             stream.flush()
             os.fsync(stream.fileno())
+        with temporary.open("rb") as stream:
+            written_digest = hashlib.file_digest(stream, "sha256").digest()
+        if written_digest != hashlib.sha256(encrypted).digest():
+            raise RuntimeBackupError("backup write verification failed")
         try:
             os.link(temporary, output)
         except FileExistsError as exc:
@@ -683,6 +687,7 @@ def _prompt_passphrase(confirm: bool) -> str:
 
 _CLI_BACKUP_ERRORS = {
     "Telegram polling guard is busy": "Нельзя создать копию: бот удерживает блокировку запуска.",
+    "backup write verification failed": "Записанная копия повреждена. Архив не опубликован.",
     "backup is missing required files": "В архиве отсутствуют обязательные файлы.",
     "trading core integrity checks failed": "В базе торгового ядра нарушена согласованность данных.",
     "остановите бота и watchdog, затем укажите --offline-confirmed":
