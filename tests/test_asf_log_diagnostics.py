@@ -55,6 +55,7 @@ def test_log_summary_uses_latest_asf_startup(tmp_path, first, last, state, error
     result = прочитать_сводку_журнала_asf(tmp_path)
 
     assert result["состояние"] == state
+    assert result["версия_asf"] == "7.0.1.0"
     assert result["ошибки"] == errors
     assert result["плагины"] == plugins
 
@@ -80,6 +81,7 @@ def test_dotnet_host_failure_after_prior_asf_startup_is_reported_without_paths(t
     result = прочитать_сводку_журнала_asf(tmp_path)
 
     assert result["состояние"] == "dotnet_не_найден"
+    assert result["версия_asf"] is None
     assert result["этап"] == "Запуск среды .NET"
     assert "private-directory" not in json.dumps(result, ensure_ascii=False)
 

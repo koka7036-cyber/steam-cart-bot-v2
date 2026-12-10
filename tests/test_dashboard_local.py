@@ -1138,6 +1138,7 @@ def test_asf_log_diagnostics_is_authorized_and_runs_only_on_explicit_get(tmp_pat
     payload = {
         "состояние": "ошибка_загрузки_типов",
         "изменен": "2026-12-09T12:00:00Z",
+        "версия_asf": "7.0.1.0",
         "этап": "Инициализация плагинов",
         "ошибки": ["TypeLoadException"],
         "плагины": ["ASFEnhance"],

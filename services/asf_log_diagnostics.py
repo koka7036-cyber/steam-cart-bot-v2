@@ -13,7 +13,7 @@ from typing import Any
 _LIMIT_BYTES = 1024 * 1024
 _REPARSE_POINT = 0x0400
 _STARTUP_MARKER = re.compile(
-    r"(?m)^(?:[^\r\n]*\|INFO\|ASF\|InitCore\(\) ArchiSteamFarm V[0-9]+(?:\.[0-9]+){2,3}\b"
+    r"(?m)^(?:[^\r\n]*\|INFO\|ASF\|InitCore\(\) ArchiSteamFarm V(?P<version>[0-9]+(?:\.[0-9]+){2,3})(?![.\w])"
     r"|(?P<dotnet>You must install(?: or update)? \.NET to run this application\.)[ \t\r]*$)"
 )
 _KNOWN_EXCEPTIONS = (
@@ -113,6 +113,7 @@ def _ответ(
     состояние: str,
     *,
     изменен: str | None = None,
+    версия_asf: str | None = None,
     этап: str = "Не определён",
     ошибки: tuple[str, ...] = (),
     плагины: tuple[str, ...] = (),
@@ -121,6 +122,7 @@ def _ответ(
     return {
         "состояние": состояние,
         "изменен": изменен,
+        "версия_asf": версия_asf,
         "этап": этап,
         "ошибки": list(ошибки),
         "плагины": list(плагины),
@@ -235,6 +237,7 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
     changed = datetime.fromtimestamp(log_info.st_mtime, timezone.utc).isoformat(
         timespec="seconds"
     ).replace("+00:00", "Z")
+    версия_asf = None
     if latest_startup is not None:
         if latest_startup.group("dotnet"):
             return _ответ(
@@ -244,6 +247,9 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
                 сводка="В журнале запуска ASF есть сообщение об отсутствии совместимой среды .NET.",
             )
         text = text[latest_startup.start():]
+        version = latest_startup.group("version")
+        if all(len(component) <= 6 for component in version.split(".")):
+            версия_asf = version
     lowered = text.casefold()
     exceptions = tuple(
         name for name in _KNOWN_EXCEPTIONS
@@ -258,6 +264,7 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
         return _ответ(
             "ошибка_загрузки_типов",
             изменен=changed,
+            версия_asf=версия_asf,
             этап="Инициализация плагинов",
             ошибки=exceptions,
             плагины=plugins,
@@ -270,6 +277,7 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
         return _ответ(
             "достигнута_регистрация_ботов",
             изменен=changed,
+            версия_asf=версия_asf,
             этап="Регистрация ботов",
             ошибки=exceptions,
             плагины=plugins,
@@ -282,6 +290,7 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
         return _ответ(
             "ошибка_запуска",
             изменен=changed,
+            версия_asf=версия_asf,
             ошибки=exceptions,
             плагины=plugins,
             сводка="В последнем журнале есть ошибка запуска ASF; этап по безопасным признакам не определён.",
@@ -289,5 +298,6 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
     return _ответ(
         "недостаточно_сведений",
         изменен=changed,
+        версия_asf=версия_asf,
         сводка="В последнем журнале не найдены распознаваемые признаки запуска ASF.",
     )

@@ -41,6 +41,7 @@ _MAX_PLAYEROK_CHATS_PER_RESPONSE = 24
 _MAX_PLAYEROK_MESSAGES_PER_RESPONSE = 24
 _DOTNET_RUNTIME_VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
 _ASF_LOG_CHANGED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+_ASF_LOG_VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}")
 _ASF_LOG_EXCEPTIONS = {
     "ReflectionTypeLoadException", "TypeLoadException", "FileNotFoundException",
     "FileLoadException", "BadImageFormatException",
@@ -4651,10 +4652,12 @@ steamAsfLogButton.addEventListener('click', async () => {
       'FreeGamesClaimer', 'AchievementUnlocker'
     ];
     if (!data || typeof data !== 'object'
-      || Object.keys(data).sort().join(',') !== 'изменен,ошибки,плагины,сводка,состояние,этап'
+      || Object.keys(data).sort().join(',') !== 'версия_asf,изменен,ошибки,плагины,сводка,состояние,этап'
       || !Object.hasOwn(summaries, data.состояние)
       || data.сводка !== summaries[data.состояние]
       || !['Не определён', 'Инициализация плагинов', 'Регистрация ботов', 'Запуск среды .NET'].includes(data.этап)
+      || !(data.версия_asf === null || (typeof data.версия_asf === 'string'
+        && /^[0-9]{1,6}(?:[.][0-9]{1,6}){2,3}$/.test(data.версия_asf)))
       || !Array.isArray(data.ошибки)
       || !data.ошибки.every(value => allowedErrors.includes(value))
       || !Array.isArray(data.плагины)
@@ -4673,6 +4676,7 @@ steamAsfLogButton.addEventListener('click', async () => {
       ? `${new Date(data.изменен).toLocaleString('ru-RU', {timeZone: 'UTC'})} UTC`
       : 'время изменения неизвестно';
     const findings = [
+      data.версия_asf ? `Версия ASF в журнале: ${data.версия_asf}.` : '',
       data.этап !== 'Не определён' ? `Этап: ${data.этап}.` : '',
       data.ошибки.length ? `Типы ошибок: ${data.ошибки.join(', ')}.` : '',
       data.плагины.length ? `Упоминания модулей: ${data.плагины.join(', ')}.` : ''
@@ -4741,15 +4745,20 @@ if (demoAutoLoad) form.requestSubmit();
 
 def _безопасная_сводка_журнала_asf(payload: object) -> dict[str, Any]:
     """Проверить контракт ASF и заменить текст поставщика фиксированной сводкой."""
-    fields = {"состояние", "изменен", "этап", "ошибки", "плагины", "сводка"}
+    fields = {"состояние", "изменен", "версия_asf", "этап", "ошибки", "плагины", "сводка"}
     if not isinstance(payload, dict) or set(payload) != fields:
         raise ValueError("Неверный формат сводки ASF")
     state = payload.get("состояние")
     changed = payload.get("изменен")
+    version = payload.get("версия_asf")
     errors = payload.get("ошибки")
     plugins = payload.get("плагины")
     if state not in _ASF_LOG_SUMMARIES:
         raise ValueError("Неизвестный статус журнала ASF")
+    if version is not None and (
+        not isinstance(version, str) or _ASF_LOG_VERSION.fullmatch(version) is None
+    ):
+        raise ValueError("Неверная версия в журнале ASF")
     if changed is not None:
         if not isinstance(changed, str) or _ASF_LOG_CHANGED_AT.fullmatch(changed) is None:
             raise ValueError("Неверное время изменения журнала ASF")
@@ -4776,6 +4785,7 @@ def _безопасная_сводка_журнала_asf(payload: object) -> di
     return {
         "состояние": state,
         "изменен": changed,
+        "версия_asf": version,
         "этап": _ASF_LOG_STAGES.get(state, "Не определён"),
         "ошибки": errors,
         "плагины": plugins,
