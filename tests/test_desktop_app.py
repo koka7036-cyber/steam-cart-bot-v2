@@ -54,6 +54,10 @@ class _Окно:
         self.height = 900
         self.events = type("События", (), {"closed": _Событие(), "resized": _Событие(), "loaded": _Событие()})()
         self.js_calls = []
+        self.url = None
+
+    def get_current_url(self):
+        return self.url
 
     def evaluate_js(self, code):
         self.js_calls.append(code)
@@ -67,6 +71,8 @@ class _Webview:
 
     def create_window(self, title, url, **options):
         self.options = (title, url, options)
+        if self.window.url is None:
+            self.window.url = url
         return self.window
 
     def start(self, **options):
@@ -171,8 +177,24 @@ def test_local_read_only_mode_enters_ephemeral_token_only_into_own_page(desktop_
     assert len(view.window.js_calls) == 1
     assert token in view.window.js_calls[0]
     assert "requestSubmit" in view.window.js_calls[0]
+    assert 'window.location.origin !== "http://127.0.0.1:43210"' in view.window.js_calls[0]
     assert "js_api" not in view.options[2]
     assert server.закрыт
+
+
+@pytest.mark.parametrize("foreign_url", ["https://example.invalid/", "http://127.0.0.1:12345/"])
+def test_local_read_only_mode_skips_authentication_on_other_origins(
+    desktop_app, monkeypatch, tmp_path, foreign_url,
+):
+    server = _Сервер()
+    view = _Webview()
+    view.window.url = foreign_url
+    monkeypatch.setattr(desktop_app, "создать_локальный_сервер", lambda *_args, порт: (server, "synthetic-token"))
+    monkeypatch.setattr(desktop_app, "_путь_данных_приложения", lambda: tmp_path / "appdata")
+    monkeypatch.setitem(sys.modules, "webview", view)
+
+    assert desktop_app.main(["--local", "--data-dir", str(tmp_path / "shop")]) == 0
+    assert view.window.js_calls == []
 
 
 def test_native_window_startup_error_closes_server_and_shows_safe_message(
