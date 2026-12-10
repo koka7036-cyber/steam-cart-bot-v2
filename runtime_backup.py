@@ -163,9 +163,14 @@ def _read_stable_file(path: Path) -> bytes:
 def _build_archive(root: Path) -> tuple[bytes, int, int]:
     root = root.resolve(strict=True)
     before = _source_files(root)
-    archive = _archive_contents(
-        (name, _read_stable_file(root / name)) for name in sorted(before, key=str.casefold)
-    )
+
+    def checked_files() -> Iterable[tuple[str, bytes]]:
+        for name in sorted(before, key=str.casefold):
+            data = _read_stable_file(root / name)
+            _validate_backup_member(name, data)
+            yield name, data
+
+    archive = _archive_contents(checked_files())
     if _source_files(root) != before:
         raise RuntimeBackupError("runtime data changed during backup")
     return archive
@@ -500,9 +505,7 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
             actual_total += len(data)
             if len(data) != expected_size or hashlib.sha256(data).hexdigest() != expected_digest:
                 raise RuntimeBackupError("backup file integrity check failed")
-            _validate_sqlite_bytes(
-                data, required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
-            )
+            _validate_backup_member(relative, data)
             restored.append((relative, data))
         return restored, manifest
 
@@ -547,6 +550,12 @@ def _rename_directory_no_replace(source: Path, destination: Path) -> None:
         if error == errno.EEXIST:
             raise FileExistsError(error, os.strerror(error), str(destination))
         raise OSError(error, os.strerror(error), str(destination))
+
+
+def _validate_backup_member(relative: str, data: bytes) -> None:
+    _validate_sqlite_bytes(
+        data, required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
+    )
 
 
 def _validate_sqlite_bytes(data: bytes, *, required: bool = False) -> None:
