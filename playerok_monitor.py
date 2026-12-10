@@ -142,6 +142,9 @@ class PlayerokMonitor:
         self._recovery_ledger = recovery_ledger
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._task: asyncio.Task | None = None
+        self._stop_requested = threading.Event()
         self._state = {
             "state": "not_configured" if not self._token else "stopped",
             "username": None,
@@ -226,7 +229,8 @@ class PlayerokMonitor:
             return False
         with self._lock:
             if self._thread and self._thread.is_alive():
-                return True
+                return not self._stop_requested.is_set()
+            self._stop_requested.clear()
             self._thread = threading.Thread(
                 target=self._thread_main,
                 name="PlayerokReadOnlyMonitor",
@@ -235,14 +239,51 @@ class PlayerokMonitor:
             self._thread.start()
             return True
 
+    def stop(self, timeout: float = 10.0) -> bool:
+        """Stop the listener on its event loop and wait for its thread to exit."""
+        with self._lock:
+            thread = self._thread
+            if thread is None or not thread.is_alive():
+                return True
+            cancel_task = not self._stop_requested.is_set()
+            self._stop_requested.set()
+            loop = self._loop
+            task = self._task
+
+        if (
+            cancel_task
+            and loop is not None
+            and loop.is_running()
+            and task is not None
+            and not task.done()
+        ):
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
+        if thread is threading.current_thread():
+            return False
+        thread.join(timeout=max(0.0, float(timeout)))
+        return not thread.is_alive()
+
     def _thread_main(self) -> None:
         try:
             asyncio.run(self._run())
+        except asyncio.CancelledError:
+            if self._stop_requested.is_set():
+                self._set_status("stopped")
+            else:
+                self._set_status("error", error="CancelledError")
         except Exception as exc:
             # Do not log the SDK exception text; it can contain request headers
             # or session data. The exception type is enough for initial diagnosis.
             self._set_status("error", error=type(exc).__name__)
             logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
+        finally:
+            with self._lock:
+                self._thread = None
+                self._loop = None
+                self._task = None
 
     async def _recover_known_deals(self, account: Any, blocked_ids: set[str]) -> str | None:
         if self._recovery_ledger is None:
@@ -537,6 +578,12 @@ class PlayerokMonitor:
             return scanned, type(exc).__name__
 
     async def _run(self) -> None:
+        with self._lock:
+            self._loop = asyncio.get_running_loop()
+            self._task = asyncio.current_task()
+        if self._stop_requested.is_set():
+            self._set_status("stopped")
+            return
         self._set_status("connecting")
         spool_error = await self._replay_pending_events()
         if spool_error is not None:
@@ -665,12 +712,21 @@ class PlayerokMonitor:
         if installed == 0:
             raise RuntimeError("Playerok listener exposes no supported event routes")
 
-        # The SDK's start() is async and must be awaited inside this loop.
-        await listener.start()
-        self._set_status("listening", username=str(username))
-        # The SDK owns reconnects and websocket lifecycle. Keep the event loop alive.
-        while True:
-            await asyncio.sleep(30)
+        await self._serve_listener(listener, str(username))
+
+    async def _serve_listener(self, listener: Any, username: str) -> None:
+        """Keep the SDK listener alive and always close its async resources."""
+        try:
+            # The SDK start() is async and must be awaited inside this loop.
+            await listener.start()
+            self._set_status("listening", username=username)
+            # The SDK owns reconnects and websocket lifecycle.
+            while True:
+                await asyncio.sleep(30)
+        finally:
+            await listener.stop()
+            if self._stop_requested.is_set():
+                self._set_status("stopped")
 
 
 def monitor_enabled_from_environment() -> bool:

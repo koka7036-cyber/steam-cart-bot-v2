@@ -1,3 +1,7 @@
+## Остановка Playerok-монитора — 2026-12-10
+
+Регрессии на fake SDK сначала подтвердили отсутствие `PlayerokMonitor.stop()` и cleanup в `run_bot()`, затем отдельно воспроизвели потерю статуса ошибки при повторном stop. После правки `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_playerok_event_spool.py tests/test_playerok_event_adapter.py` — **186 passed за 4,82 с**. Полный `py -3.12 -m pytest -q` — **3083 passed, 13 skipped за 260,50 с**. `py -3.12 -m compileall -q bot.py playerok_monitor.py` и `git diff --check` — успешно. Живой Playerok API, бот и реальные сделки не запускались.
+
 ## Установленная Windows-демо-панель — 2026-12-09
 
 `scripts/build_windows_app.ps1` собрал приложение и завершил встроенный `--smoke-check` с кодом 0. `scripts/install_windows_app.ps1` завершился успешно; SHA-256 сборки и установленного EXE совпадает (`3A1AB159F1D50139615001FE635A96EB445C794E9466615A99825D69B26B1E24`). Новый GUI-визуальный снимок не подтверждён: компьютерное управление было остановлено Escape. Повторный Python/browser набор не запускался; CI на том же исходном коде прошёл до установки.
