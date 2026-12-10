@@ -20,6 +20,35 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_demo_asf_command_center_preview_execute_and_history():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Команды ASF").click()
+            page.get_by_role("button", name="Загрузить команды и профили").click()
+            expect(page.locator("#команды-asf-команда option")).to_have_count(5)
+            page.locator("#команды-asf-поиск").fill("фарм")
+            expect(page.locator("#команды-asf-команда option")).to_have_count(1)
+            page.locator("#команды-asf-поиск").fill("")
+            page.locator("#команды-asf-команда").select_option("status")
+            page.locator("#команды-asf-профиль").select_option("profile:demo-primary")
+            page.get_by_role("button", name="Предпросмотр").click()
+            expect(page.locator("#команды-asf-план")).to_contain_text("demo-primary")
+            page.get_by_role("button", name="Выполнить проверку").click()
+            expect(page.locator("#команды-asf-результат")).to_contain_text("успех")
+            expect(page.locator("#команды-asf-история")).to_contain_text("demo-primary")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 @pytest.mark.parametrize("old_status", [200, 503])
 def test_orders_keep_latest_filter_result(old_status):
     server = создать_демо_сервер(порт=0)

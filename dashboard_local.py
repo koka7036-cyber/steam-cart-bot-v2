@@ -17,6 +17,7 @@ from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
 from services.asf_dashboard_profiles import get_asf_ipc_scope
+from services.asf_command_center import AsfCommandCenter
 from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
 from services.asf_installations import read_asf_installations
 from services.asf_update_preview import preview_asf_update
@@ -273,6 +274,14 @@ def создать_локальный_сервер(
             сводка_очереди=queue_summary,
         )
 
+    command_center = AsfCommandCenter(
+        load_steam_accounts,
+        {"status": read_asf_status, "farming": read_asf_farming_status,
+         "inventory": read_steam_inventory, "instance": read_asf_instance_status,
+         "plugins": read_asf_plugins},
+        Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        / "SteamCartManager" / "asf-command-history.sqlite3",
+    )
     server = создать_сервер(
         snapshot,
         access_token,
@@ -318,6 +327,7 @@ def создать_локальный_сервер(
         поставщик_предпросмотра_asf=preview_asf_update,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
+        центр_команд_asf=command_center,
         поставщик_чата_playerok=read_playerok_inbox,
         поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(

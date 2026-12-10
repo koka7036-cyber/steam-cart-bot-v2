@@ -1608,3 +1608,7 @@ py -3.12 -m pytest -q
 ## Серверная часть центра команд ASF — 2026-12-10
 
 `py -3.12 -m pytest tests/test_asf_command_center.py tests/test_asf_status_command.py tests/test_asf_plugins.py tests/test_asf_dashboard_profiles.py -q` — **48 passed**. Новые 18 сценариев проверяют отклонение неизвестных команд и профилей, предпросмотр без IPC, частичный отказ, безопасное постоянное хранение, форматы ответов, таймаут и предел зависших callbacks. Первоначальный запуск подтвердил отсутствие нового модуля; после реализации тесты прошли. Все callbacks синтетические. HTTP/UI и упакованная программа пока не проверялись для этой функции.
+
+## Центр команд ASF: HTTP и браузер — 2026-12-10
+
+`py -3.12 -m pytest tests/test_asf_command_center.py tests/test_asf_command_http.py tests/test_dashboard_browser.py::test_demo_asf_command_center_preview_execute_and_history -q` — **21 passed**. Chromium прошёл выбор, поиск, предпросмотр, выполнение и историю. HTTP тест проверяет авторизацию и запрет неизвестных команды и профиля. Реальный ASF не запускался. Откат — отмена коммитов ветки центра команд.

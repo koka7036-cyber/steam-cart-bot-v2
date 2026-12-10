@@ -122,3 +122,15 @@ def test_adapter_timeout_has_distinct_outcome(tmp_path):
         raise TimeoutError("secret")
     center = AsfCommandCenter(profiles, {"status": adapter}, tmp_path / "h.db")
     assert center.execute("status", ["one"])[0]["outcome"] == "таймаут"
+
+
+def test_group_change_after_preview_is_rejected_before_ipc(tmp_path):
+    state = profiles()
+    calls = []
+    center = AsfCommandCenter(lambda: state, {"status": calls.append}, tmp_path / "h.db")
+    plan = center.preview("status", group="Фарм")
+    state["accounts"]["two"]["группа"] = "Резерв"
+    with pytest.raises(ValueError, match="Состав группы"):
+        center.execute(plan["command"], plan["profiles"], group="Фарм")
+    assert calls == []
+    assert center.history() == []

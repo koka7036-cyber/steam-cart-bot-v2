@@ -128,8 +128,10 @@ class AsfCommandCenter:
         finally:
             self._slots.release()
 
-    def execute(self, command, profiles):
+    def execute(self, command, profiles, *, group=None):
         selected = self.preview(command, profiles)["profiles"]
+        if group is not None and self.preview(command, group=group)["profiles"] != selected:
+            raise ValueError("Состав группы изменился после предпросмотра")
         deadline = time.monotonic() + self._timeout
         rows = []
         for profile in selected:
