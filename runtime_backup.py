@@ -700,15 +700,16 @@ def restore_backup(
 
 def _prompt_passphrase(confirm: bool) -> str:
     first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
-    _passphrase_bytes(first)
+    encoded = _passphrase_bytes(first)
     if confirm:
         second = getpass("Повторите парольную фразу резервной копии: ")
-        if not secrets.compare_digest(first, second):
+        if not secrets.compare_digest(encoded, second.encode("utf-8")):
             raise RuntimeBackupError("backup passphrases do not match")
     return first
 
 
 _CLI_BACKUP_ERRORS = {
+    "backup passphrases do not match": "Парольные фразы резервной копии не совпадают.",
     "SQLite is missing required store database tables":
         "В базе SQLite отсутствуют обязательные таблицы магазина.",
     "Telegram polling guard is busy": "Нельзя создать копию: бот удерживает блокировку запуска.",

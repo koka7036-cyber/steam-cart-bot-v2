@@ -897,6 +897,12 @@ def test_verify_normalizes_authenticated_archive_crc_failure(tmp_path):
         backup.verify_backup(backup_file, PASSPHRASE)
 
 
+def test_backup_passphrase_confirmation_accepts_unicode(monkeypatch):
+    phrase = "синтетическая-парольная-фраза-для-теста"
+    monkeypatch.setattr(backup, "getpass", lambda prompt: phrase)
+    assert backup._prompt_passphrase(confirm=True) == phrase
+
+
 def test_cli_explains_corrupt_database_without_revealing_path(monkeypatch, tmp_path, capsys):
     runtime = _make_runtime(tmp_path)
     (runtime / "private.sqlite3").write_bytes(b"corrupt")
