@@ -1,5 +1,9 @@
 # Восстановление торгового ядра
 
+## Проверка 2026-12-10: общий зашифрованный offline-архив
+
+Изолированный тест `tests/test_runtime_backup.py` подтвердил verify/restore одного архива с синтетическими `playerok_orders.json`, `vouchers.json`, `trading_core.sqlite3` и `plugin_manager.sqlite3`. После восстановления проверены заказ Playerok, voucher-код, резерв ядра и запись плагина. Это тест остановленных файлов, а не доказательство согласованного снимка работающего магазина. Автоматический scheduler и независимый recovery key остаются открытыми в Issue #555. Draft PR #177 не подходит для прямого merge: копирует voucher-коды в plaintext и пропускает обе SQLite базы.
+
 ## Ручная зашифрованная копия внешнего keyring Supplier Vault
 
 Для офлайн-копии существующих версий ключей используйте `scripts/manage_supplier_vault_keyring_backup.py`. Команды выполняются только вручную и сами не запускают бота, ASF, поставщика или runtime:
