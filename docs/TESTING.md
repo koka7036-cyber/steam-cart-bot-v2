@@ -1,3 +1,7 @@
+## Отказ обычного архива при активном SQLite WAL — 2026-12-10
+
+Тест с открытой WAL-транзакцией сначала показал, что `create_backup()` создаёт обычный архив, затем подтвердил `RuntimeBackupError` до записи выходного файла. Связанные три теста — **3 passed**; весь `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **25 passed за 3,26 с**. `py_compile` и `git diff --check` прошли. Проверка использует только синтетическую базу и не удостоверяет согласованность горячего снимка всей папки.
+
 ## Совместное offline-восстановление — 2026-12-10
 
 `py -3.12 -m pytest -q tests/test_runtime_backup.py::test_offline_archive_restores_playerok_vouchers_core_and_plugin_database` — **1 passed за 0,79 с**. Весь `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **24 passed за 3,03 с**; `py_compile` и `git diff --check` прошли. Проверены только синтетические остановленные файлы: Playerok ledger, voucher и две SQLite базы. Содержимое шифруется; независимый ключ, горячий снимок и production cutover не проверялись.

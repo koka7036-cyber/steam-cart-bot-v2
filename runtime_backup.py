@@ -105,6 +105,10 @@ def _source_files(root: Path) -> list[tuple[str, Path]]:
             if (directory / name).is_symlink():
                 raise RuntimeBackupError("runtime data contains a symbolic link")
         for name in file_names:
+            if name.casefold().endswith(("-wal", "-shm", "-journal")):
+                raise RuntimeBackupError(
+                    "Обнаружен SQLite WAL/журнал; обычная копия работающей базы небезопасна"
+                )
             candidate = directory / name
             try:
                 info = candidate.lstat()

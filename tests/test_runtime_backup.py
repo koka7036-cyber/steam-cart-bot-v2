@@ -466,6 +466,29 @@ def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp
         anchor.close()
 
 
+def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
+    runtime = tmp_path / "active-runtime"
+    runtime.mkdir()
+    database = runtime / "trading_core.sqlite3"
+    with sqlite3.connect(database) as writer:
+        writer.execute("PRAGMA journal_mode = WAL")
+        writer.execute("PRAGMA wal_autocheckpoint = 0")
+        writer.execute("CREATE TABLE marker (value TEXT NOT NULL)")
+    reader = sqlite3.connect(database)
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM marker").fetchone()
+    try:
+        with sqlite3.connect(database) as writer:
+            writer.execute("INSERT INTO marker VALUES ('uncheckpointed')")
+        assert database.with_name(database.name + "-wal").exists()
+        archive = tmp_path / "unsafe-live-copy.scbkp"
+        with pytest.raises(backup.RuntimeBackupError, match="SQLite WAL"):
+            backup.create_backup(runtime, archive, PASSPHRASE)
+        assert not archive.exists()
+    finally:
+        reader.close()
+
+
 def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path):
     runtime = tmp_path / "runtime-with-corrupt-database"
     runtime.mkdir()
