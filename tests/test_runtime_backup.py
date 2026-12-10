@@ -537,6 +537,29 @@ def test_online_sqlite_snapshot_deadline_publishes_no_archive(tmp_path, monkeypa
     assert not archive.exists()
 
 
+@pytest.mark.parametrize("filename", ["trading_core.sqlite3", "plugin_manager.sqlite3"])
+def test_store_database_names_require_expected_tables(tmp_path, filename):
+    source = tmp_path / "source"
+    source.mkdir()
+    database = source / filename
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+    db.close()
+    archive = tmp_path / "store.scbkp"
+    destination = tmp_path / "restored"
+    with pytest.raises(backup.RuntimeBackupError, match="required store database tables"):
+        backup.create_backup(source, archive, PASSPHRASE)
+    assert not archive.exists()
+    backup._publish_archive(
+        archive, PASSPHRASE, backup._archive_contents([(filename, database.read_bytes())]),
+    )
+    with pytest.raises(backup.RuntimeBackupError, match="required store database tables"):
+        backup.verify_backup(archive, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="required store database tables"):
+        backup.restore_backup(archive, destination, PASSPHRASE)
+    assert not destination.exists()
+
+
 def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
     runtime = tmp_path / "active-runtime"
     runtime.mkdir()
