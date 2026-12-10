@@ -172,6 +172,7 @@ def test_demo_app_closes_loopback_server_when_native_window_closes(desktop_app, 
     assert options["y"] == 0
     assert options["min_size"] == (960, 640)
     assert options["resizable"] is True
+    assert options["zoomable"] is True
     assert "js_api" not in options
     assert view.start_options["private_mode"] is False
     assert view.start_options["storage_path"] == str(tmp_path / "appdata" / "webview")

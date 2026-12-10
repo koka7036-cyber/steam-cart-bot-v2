@@ -200,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             y=0,
             min_size=_МИНИМАЛЬНЫЙ_РАЗМЕР,
             resizable=True,
+            zoomable=True,
             text_select=True,
             confirm_close=False,
         )
