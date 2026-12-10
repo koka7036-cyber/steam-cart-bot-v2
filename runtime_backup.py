@@ -22,7 +22,7 @@ import stat
 import tempfile
 from time import monotonic as _monotonic
 import zlib
-from typing import Iterable
+from typing import Callable, ContextManager, Iterable
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from cryptography.exceptions import InvalidTag
@@ -158,7 +158,11 @@ def _file_signature(info: os.stat_result) -> tuple[int, ...]:
 def _read_stable_file(path: Path) -> bytes:
     try:
         before = path.stat(follow_symlinks=False)
-        if not stat.S_ISREG(before.st_mode) or before.st_size > _MAX_BACKUP_BYTES:
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or before.st_size > _MAX_BACKUP_BYTES
+        ):
             raise RuntimeBackupError("runtime file exceeds the backup limit")
         with path.open("rb") as stream:
             data = stream.read(_MAX_BACKUP_BYTES + 1)
@@ -316,13 +320,30 @@ def create_sqlite_backup(
         raise RuntimeBackupError("backup destination already exists")
     try:
         source = source_input.resolve(strict=True)
-        source_info = source.stat()
     except OSError as exc:
         raise RuntimeBackupError("SQLite backup source is unavailable") from exc
     output = output_input.resolve()
     if not source.is_file() or source == output:
         raise RuntimeBackupError("SQLite backup source or destination is invalid")
+    snapshot, schema_version = _copy_sqlite_bytes(source, _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS)
+    _validate_sqlite_bytes(snapshot)
+    result = _publish_archive(
+        output, passphrase, _archive_contents([("trading.sqlite3", snapshot)]),
+    )
+    verified = verify_backup(output, passphrase)
+    if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
+        raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
+    return {**result, "schema_version": schema_version}
+
+
+def _copy_sqlite_bytes(source: Path, deadline: float) -> tuple[bytes, int]:
     try:
+        source_info = source.lstat()
+        if (
+            not stat.S_ISREG(source_info.st_mode)
+            or getattr(source_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise RuntimeBackupError("SQLite backup source or destination is invalid")
         with source.open("rb") as stream:
             header = stream.read(16)
     except OSError as exc:
@@ -332,7 +353,6 @@ def create_sqlite_backup(
     if source_info.st_size > _MAX_BACKUP_BYTES:
         raise RuntimeBackupError("SQLite backup source exceeds the supported size")
 
-    deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
     try:
         # Keep individual busy waits short so the backup callback can enforce
         # the overall copy deadline even if SQLite keeps retrying.
@@ -358,19 +378,49 @@ def create_sqlite_backup(
                 # the serialized SQLite read/write format bytes for standalone use.
                 if snapshot[18:20] == b"\x02\x02":
                     snapshot = snapshot[:18] + b"\x01\x01" + snapshot[20:]
-        _validate_sqlite_bytes(snapshot)
     except RuntimeBackupError:
         raise
     except (sqlite3.Error, OSError, ValueError) as exc:
         raise RuntimeBackupError("SQLite backup could not be completed") from exc
 
-    result = _publish_archive(
-        output, passphrase, _archive_contents([("trading.sqlite3", snapshot)]),
-    )
-    verified = verify_backup(output, passphrase)
-    if verified["files"] != 1 or verified["source_bytes"] != result["source_bytes"]:
-        raise RuntimeBackupError("SQLite backup verification did not match its snapshot")
-    return {**result, "schema_version": schema_version}
+    return snapshot, schema_version
+
+
+def create_coordinated_store_backup(
+    data_dir: str | Path,
+    output_file: str | Path,
+    passphrase: str,
+    pause_writers: Callable[[], ContextManager[None]],
+) -> dict[str, int]:
+    """Capture the five store files while the caller has paused all their writers."""
+    _passphrase_bytes(passphrase)
+    source_input = Path(data_dir).expanduser()
+    output_input = Path(output_file).expanduser()
+    if source_input.is_symlink() or output_input.is_symlink():
+        raise RuntimeBackupError("backup source or destination is unavailable")
+    source = source_input.resolve()
+    output = output_input.resolve()
+    _output_not_inside(source, output)
+    if output.exists():
+        raise RuntimeBackupError("backup destination already exists")
+
+    files = []
+    total = 0
+    with pause_writers():
+        deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
+        for name in _STORE_DATA_FILES:
+            path = source / name
+            if name in _STORE_DATABASE_TABLES:
+                data, _version = _copy_sqlite_bytes(path, deadline)
+            else:
+                data = _read_stable_file(path)
+            total += len(data)
+            if total > _MAX_BACKUP_BYTES:
+                raise RuntimeBackupError("runtime data exceeds the backup size limit")
+            files.append((name, data))
+    for name, data in files:
+        _validate_backup_member(name, data)
+    return _publish_archive(output, passphrase, _archive_contents(files))
 
 
 def _decrypt_backup(backup_file: str | Path, passphrase: str) -> bytes:

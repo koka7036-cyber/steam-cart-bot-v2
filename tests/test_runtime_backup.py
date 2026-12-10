@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from io import BytesIO
 import json
 import hashlib
@@ -558,6 +559,54 @@ def test_store_database_names_require_expected_tables(tmp_path, filename):
     with pytest.raises(backup.RuntimeBackupError, match="required store database tables"):
         backup.restore_backup(archive, destination, PASSPHRASE)
     assert not destination.exists()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, monkeypatch, fail):
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    core = SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    if not fail:
+        МенеджерМодулей(
+            source / "plugin_manager.sqlite3",
+            authorize=lambda *_args: False, verify_source=lambda *_args: False,
+        )
+    phases = []
+    publish = backup._publish_archive
+
+    @contextmanager
+    def pause_writers():
+        core.добавить_единицы("test-product", ("committed-before-pause",))
+        (source / "funpay_orders.json").write_text('{"captured":true}', encoding="utf-8")
+        phases.append("paused")
+        try:
+            yield
+        finally:
+            phases.append("resumed")
+            (source / "funpay_orders.json").write_text('{"captured":false}', encoding="utf-8")
+
+    def publish_after_resume(*args):
+        assert phases == ["paused", "resumed"]
+        phases.append("published")
+        return publish(*args)
+
+    monkeypatch.setattr(backup, "_publish_archive", publish_after_resume)
+    if fail:
+        with pytest.raises(backup.RuntimeBackupError):
+            backup.create_coordinated_store_backup(source, archive, PASSPHRASE, pause_writers)
+        assert phases == ["paused", "resumed"]
+        assert not archive.exists()
+    else:
+        backup.create_coordinated_store_backup(source, archive, PASSPHRASE, pause_writers)
+        restored = tmp_path / "restored"
+        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 5
+        assert phases == ["paused", "resumed", "published"]
+        assert (restored / "funpay_orders.json").read_text(encoding="utf-8") == '{"captured":true}'
 
 
 def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
