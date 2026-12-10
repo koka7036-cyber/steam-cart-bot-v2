@@ -906,6 +906,30 @@ def test_cli_create_requires_specified_files_before_publishing(monkeypatch, tmp_
     assert backup.verify_backup(archive, PASSPHRASE, required_files=["funpay_orders.json"])["files"] == 1
 
 
+def test_cli_store_profile_rejects_missing_plugin_db(monkeypatch, tmp_path, capsys):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    archive = tmp_path / "store.scbkp"
+    destination = tmp_path / "restored"
+    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: PASSPHRASE)
+    assert backup.main([
+        "create", "--data-dir", str(source), "--output", str(archive),
+        "--offline-confirmed", "--require-store-data",
+    ]) == 1
+    assert not archive.exists()
+    backup.create_backup(source, archive, PASSPHRASE)
+    assert backup.main(["verify", "--backup", str(archive), "--require-store-data"]) == 1
+    assert backup.main([
+        "restore", "--backup", str(archive), "--destination", str(destination),
+        "--restore-confirmed", "--require-store-data",
+    ]) == 1
+    assert not destination.exists()
+    assert capsys.readouterr().out.count("отсутствуют обязательные файлы") == 3
+
+
 def test_cli_verify_checks_required_files_without_restoring(monkeypatch, tmp_path, capsys):
     source = tmp_path / "source"
     source.mkdir()

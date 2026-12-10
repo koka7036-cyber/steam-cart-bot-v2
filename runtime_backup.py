@@ -44,6 +44,13 @@ _SQLITE_COPY_TIMEOUT_SECONDS = 30
 _MAX_FILES = 10_000
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MANIFEST_NAME = "__steam_cart_bot_backup_manifest__.json"
+_STORE_DATA_FILES = (
+    "funpay_orders.json",
+    "playerok_orders.json",
+    "vouchers.json",
+    "trading_core.sqlite3",
+    "plugin_manager.sqlite3",
+)
 _WINDOWS_RESERVED_NAMES = {
     "CON", "PRN", "AUX", "NUL",
     *(f"COM{i}" for i in range(1, 10)),
@@ -732,11 +739,17 @@ def main(argv: Iterable[str] | None = None) -> int:
     restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
     for command in (create, verify, restore):
         command.add_argument(
+            "--require-store-data", action="store_true",
+            help="требовать журналы FunPay и Playerok, ваучеры и базы ядра и плагинов",
+        )
+        command.add_argument(
             "--require-file", action="append", default=[],
             help="проверить наличие файла по относительному пути в архиве (можно повторять)",
         )
 
     args = parser.parse_args(argv)
+    if args.command != "create-sqlite" and args.require_store_data:
+        args.require_file.extend(_STORE_DATA_FILES)
     try:
         if args.command == "create":
             if not args.offline_confirmed:
