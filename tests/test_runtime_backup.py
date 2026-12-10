@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 import sqlite3
 import struct
+import warnings
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import pytest
@@ -977,6 +978,43 @@ def test_verify_normalizes_authenticated_archive_crc_failure(tmp_path):
 
     with pytest.raises(backup.RuntimeBackupError, match="archive content is invalid"):
         backup.verify_backup(backup_file, PASSPHRASE)
+
+
+@pytest.mark.parametrize(("filename", "content"), [
+    ("vouchers.json", b'{"vouchers":'),
+    ("playerok_orders.pending-events.json", b"[]"),
+    ("funpay_orders.json", b'{"orders":{},"orders":{}}'),
+    ("products.json", b"{}"),
+])
+def test_store_json_is_checked_before_creation_and_restore(tmp_path, filename, content):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / filename).write_bytes(content)
+    archive = tmp_path / "store.scbkp"
+    destination = tmp_path / "restored"
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON"):
+        backup.create_backup(source, archive, PASSPHRASE)
+    assert not archive.exists()
+    backup._publish_archive(
+        archive, PASSPHRASE, backup._archive_contents([(filename, content)]),
+    )
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON"):
+        backup.verify_backup(archive, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON"):
+        backup.restore_backup(archive, destination, PASSPHRASE)
+    assert not destination.exists()
+
+
+def test_backup_aborts_before_echoing_passphrase(monkeypatch):
+    from getpass import GetPassWarning
+
+    def fallback(_prompt):
+        warnings.warn("synthetic terminal unavailable", GetPassWarning)
+        pytest.fail("Запущен ввод парольной фразы с эхом")
+
+    monkeypatch.setattr(backup, "getpass", fallback)
+    with pytest.raises(backup.RuntimeBackupError, match="secure passphrase input"):
+        backup._prompt_passphrase(confirm=True)
 
 
 def test_backup_passphrase_confirmation_accepts_unicode(monkeypatch):

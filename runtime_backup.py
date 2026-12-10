@@ -9,7 +9,7 @@ import argparse
 from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 import errno
-from getpass import getpass
+from getpass import GetPassWarning, getpass
 import hashlib
 import json
 import lzma
@@ -21,6 +21,7 @@ import sqlite3
 import stat
 import tempfile
 from time import monotonic as _monotonic
+import warnings
 import zlib
 from typing import Callable, ContextManager, Iterable
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
@@ -52,6 +53,15 @@ _STORE_DATA_FILES = (
     "plugin_manager.sqlite3",
 )
 _OPTIONAL_STORE_DATA_FILES = ("funpay_config.json", "inventory_cache.json", "products.json")
+_STORE_JSON_FILES = {
+    "funpay_orders.json": dict,
+    "playerok_orders.json": dict,
+    "playerok_orders.pending-events.json": dict,
+    "vouchers.json": dict,
+    "funpay_config.json": dict,
+    "inventory_cache.json": dict,
+    "products.json": list,
+}
 _STORE_DATABASE_TABLES = {
     "trading_core.sqlite3": frozenset({
         "orders", "inventory_units", "reservations", "reservation_units", "audit_log",
@@ -524,19 +534,11 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
             raise RuntimeBackupError("backup manifest is missing")
 
         try:
-            def reject_duplicate_json_keys(pairs):
-                result = {}
-                for key, value in pairs:
-                    if key in result:
-                        raise ValueError("duplicate JSON object key")
-                    result[key] = value
-                return result
-
             manifest_raw = _read_archive_member(
                 archive, info_by_name[_MANIFEST_NAME], _MAX_MANIFEST_BYTES
             )
             manifest = json.loads(
-                manifest_raw.decode("utf-8"), object_pairs_hook=reject_duplicate_json_keys
+                manifest_raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys
             )
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             raise RuntimeBackupError("backup manifest is invalid") from exc
@@ -643,7 +645,24 @@ def _rename_directory_no_replace(source: Path, destination: Path) -> None:
         raise OSError(error, os.strerror(error), str(destination))
 
 
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _validate_backup_member(relative: str, data: bytes) -> None:
+    json_type = _STORE_JSON_FILES.get(relative.casefold())
+    if json_type is not None:
+        try:
+            parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+        except (ValueError, RecursionError) as exc:
+            raise RuntimeBackupError("store JSON is invalid") from exc
+        if not isinstance(parsed, json_type):
+            raise RuntimeBackupError("store JSON is invalid")
     _validate_sqlite_bytes(
         data,
         required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
@@ -759,16 +778,23 @@ def restore_backup(
 
 
 def _prompt_passphrase(confirm: bool) -> str:
-    first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
-    encoded = _passphrase_bytes(first)
-    if confirm:
-        second = getpass("Повторите парольную фразу резервной копии: ")
-        if not secrets.compare_digest(encoded, second.encode("utf-8")):
-            raise RuntimeBackupError("backup passphrases do not match")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            first = getpass("Парольная фраза резервной копии (не менее 32 случайных символов): ")
+            encoded = _passphrase_bytes(first)
+            if confirm:
+                second = getpass("Повторите парольную фразу резервной копии: ")
+                if not secrets.compare_digest(encoded, second.encode("utf-8")):
+                    raise RuntimeBackupError("backup passphrases do not match")
+    except (GetPassWarning, EOFError) as exc:
+        raise RuntimeBackupError("secure passphrase input is unavailable") from exc
     return first
 
 
 _CLI_BACKUP_ERRORS = {
+    "secure passphrase input is unavailable": "Скрытый ввод парольной фразы недоступен. Откройте интерактивный терминал.",
+    "store JSON is invalid": "Один из JSON-файлов магазина повреждён или имеет неверный формат.",
     "backup passphrases do not match": "Парольные фразы резервной копии не совпадают.",
     "SQLite is missing required store database tables":
         "В базе SQLite отсутствуют обязательные таблицы магазина.",
