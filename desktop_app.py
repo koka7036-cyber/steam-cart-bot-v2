@@ -189,11 +189,18 @@ def main(argv: list[str] | None = None) -> int:
 
         if токен is not None:
             заполнение_токена = (
-                "(() => { const input = document.querySelector('#токен'); "
+                "(() => { "
+                f"if (window.location.origin !== {json.dumps(адрес.rstrip('/'))}) return; "
+                "const input = document.querySelector('#токен'); "
                 "const form = document.querySelector('#форма'); "
                 f"if (input && form) {{ input.value = {json.dumps(токен)}; form.requestSubmit(); }} }})()"
             )
-            окно.events.loaded += lambda: окно.evaluate_js(заполнение_токена)
+            def авторизовать_локальное_окно() -> None:
+                текущий_адрес = окно.get_current_url()
+                if текущий_адрес and текущий_адрес.partition("#")[0] == адрес:
+                    окно.evaluate_js(заполнение_токена)
+
+            окно.events.loaded += авторизовать_локальное_окно
 
         остановка = threading.Event()
         сервер.timeout = _ТАЙМАУТ_СЕРВЕРА
