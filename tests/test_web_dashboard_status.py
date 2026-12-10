@@ -1384,6 +1384,23 @@ def test_dashboard_rejects_mutating_http_methods(web_server):
     assert error.value.headers["Allow"] == "GET"
 
 
+def test_enabled_dashboard_passes_order_summary_and_history_providers(monkeypatch):
+    kwargs = {}
+    monkeypatch.setattr("web_dashboard.создать_сервер", lambda *args, **options: kwargs.update(options))
+    summary = lambda: {"в_работе": 1}
+    history = lambda platform, order, limit: ()
+
+    запустить_если_включена(
+        lambda: собрать_снимок([]),
+        поставщик_сводки_заказов=summary,
+        поставщик_истории_заказа=history,
+        окружение={"DASHBOARD_ENABLED": "1", "DASHBOARD_TOKEN": ТОКЕН},
+    )
+
+    assert kwargs["поставщик_сводки_заказов"] is summary
+    assert kwargs["поставщик_истории_заказа"] is history
+
+
 def test_dashboard_configuration_is_disabled_by_default(monkeypatch):
     monkeypatch.delenv("DASHBOARD_ENABLED", raising=False)
     monkeypatch.delenv("DASHBOARD_TOKEN", raising=False)
