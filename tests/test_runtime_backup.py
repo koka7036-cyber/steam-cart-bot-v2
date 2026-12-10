@@ -470,6 +470,19 @@ def test_online_sqlite_snapshot_includes_wal_state_and_restores_trading_data(tmp
         anchor.close()
 
 
+def test_online_sqlite_snapshot_deadline_publishes_no_archive(tmp_path, monkeypatch):
+    database = tmp_path / "source.sqlite3"
+    SQLiteТорговоеХранилище(database)
+    archive = tmp_path / "snapshot.scbkp"
+    ticks = iter((0.0, 31.0))
+    monkeypatch.setattr(backup, "_monotonic", lambda: next(ticks), raising=False)
+
+    with pytest.raises(backup.RuntimeBackupError, match="истекло время"):
+        backup.create_sqlite_backup(database, archive, PASSPHRASE)
+
+    assert not archive.exists()
+
+
 def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
     runtime = tmp_path / "active-runtime"
     runtime.mkdir()
