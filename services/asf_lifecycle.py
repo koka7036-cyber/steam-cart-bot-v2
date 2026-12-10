@@ -12,7 +12,7 @@ from threading import Lock
 from typing import Literal, Protocol
 
 
-_LOG = logging.getLogger(__name__)
+_LOG = logging.getLogger("steam_cart_manager.desktop.asf")
 _CONFIRMATION_SECONDS = 60
 AsfAction = Literal["start", "stop", "restart"]
 _ACTION_LABELS = {"start": "запуск", "stop": "остановка", "restart": "перезапуск"}

@@ -45,6 +45,7 @@ def создать_локальный_сервер(
     *,
     порт: int = 8765,
     токен: str | None = None,
+    управление_процессом_asf=None,
 ):
     """Use only documented read-only data files; never import or start bot runtime."""
     root = Path(каталог_данных).expanduser().resolve(strict=True)
@@ -323,6 +324,7 @@ def создать_локальный_сервер(
             plugin_manager_db
         ),
         режим_панели="local_read_only",
+        управление_процессом_asf=управление_процессом_asf,
         порт=порт,
     )
     return server, access_token
