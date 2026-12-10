@@ -525,10 +525,11 @@ def test_directory_backup_rejects_live_sqlite_wal_sidecars(tmp_path):
         reader.close()
 
 
-def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path):
+@pytest.mark.parametrize("data", [b"SQLite format 3\x00broken-page-data", b"", b"invalid header"])
+def test_restore_rejects_corrupt_sqlite_before_publishing_destination(tmp_path, data):
     runtime = tmp_path / "runtime-with-corrupt-database"
     runtime.mkdir()
-    (runtime / "trading.sqlite3").write_bytes(b"SQLite format 3\x00" + b"broken-page-data")
+    (runtime / "trading.sqlite3").write_bytes(data)
     backup_file = tmp_path / "corrupt-sqlite.scbkp"
     destination = tmp_path / "restored-runtime"
     backup.create_backup(runtime, backup_file, PASSPHRASE)
