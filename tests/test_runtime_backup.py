@@ -30,6 +30,25 @@ def _make_runtime(tmp_path: Path) -> Path:
     return runtime
 
 
+@pytest.mark.parametrize("change", ["replace", "add"])
+def test_directory_backup_rejects_changes_between_files(tmp_path, monkeypatch, change):
+    runtime = _make_runtime(tmp_path)
+    archive = tmp_path / "unstable.scbkp"
+    original_read = backup._read_stable_file
+
+    def read_then_change(path):
+        data = original_read(path)
+        if path.name == "funpay_config.json":
+            target = runtime / ("funpay_config.json" if change == "replace" else "new.json")
+            target.write_bytes(b'{"changed": true}')
+        return data
+
+    monkeypatch.setattr(backup, "_read_stable_file", read_then_change)
+    with pytest.raises(backup.RuntimeBackupError, match="changed during backup"):
+        backup.create_backup(runtime, archive, PASSPHRASE)
+    assert not archive.exists()
+
+
 def test_encrypted_backup_round_trip_hides_names_and_contents(tmp_path):
     runtime = _make_runtime(tmp_path)
     backup_file = tmp_path / "portable.scbkp"
