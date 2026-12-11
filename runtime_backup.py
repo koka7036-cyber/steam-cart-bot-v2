@@ -449,6 +449,23 @@ def create_coordinated_store_backup(
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
         optional_names = (*_OPTIONAL_STORE_DATA_FILES, spool.name)
+        covered = {name.casefold() for name in (*_STORE_DATA_FILES, *optional_names, STORE_DATA_LOCK_NAME)}
+        for database in _STORE_DATABASE_TABLES:
+            covered.update(f"{database}-{suffix}" for suffix in ("wal", "shm", "journal"))
+        state_suffixes = (".json", ".jsonl", ".sqlite", ".sqlite3", ".db")
+        try:
+            root_entries = tuple(source.iterdir())
+        except OSError as exc:
+            raise RuntimeBackupError("каталог данных магазина недоступен") from exc
+        for entry in root_entries:
+            name = entry.name.casefold()
+            if name in covered:
+                continue
+            if (name.endswith(state_suffixes)
+                    or any(name.endswith(suffix + ".tmp") for suffix in state_suffixes)
+                    or any(name.endswith(suffix + "-" + sidecar)
+                           for suffix in state_suffixes for sidecar in ("wal", "shm", "journal"))):
+                raise RuntimeBackupError("неизвестный файл состояния магазина")
         for name in (*_STORE_DATA_FILES, *optional_names):
             path = source / name
             if name in optional_names:

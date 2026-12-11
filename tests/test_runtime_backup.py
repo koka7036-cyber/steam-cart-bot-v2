@@ -735,6 +735,30 @@ def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path):
     assert read_order_event(restored / "funpay_cardinal_inbox", "ABC123") == event
 
 
+@pytest.mark.parametrize("unknown_name", [
+    "new_component.json", "new_component.sqlite3", "new_component.sqlite3-wal",
+    "new_component.jsonl", "vouchers.json.tmp",
+])
+def test_coordinated_store_backup_rejects_uncovered_state_files(tmp_path, unknown_name):
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    (source / unknown_name).write_text("{}", encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="неизвестный файл состояния"):
+        backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    assert not archive.exists()
+
+
 def test_coordinated_store_backup_restores_supplier_health_directory(tmp_path):
     from plugin_manager import МенеджерМодулей
     from supplier_health import записать_результат_каталога, _прочитать
