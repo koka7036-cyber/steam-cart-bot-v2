@@ -49,6 +49,97 @@ def test_demo_asf_command_center_preview_execute_and_history():
         worker.join(timeout=2)
 
 
+def test_steam_account_selection_hands_exact_profiles_to_asf_preview(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    preview_requests = []
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "steam-profile-multiselect"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: preview_requests.append(request.post_data_json)
+                    if urlsplit(request.url).path == "/api/steam/asf-command-preview" else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            checks = page.locator("#строки-профилей-steam input[type=checkbox]")
+            expect(checks).to_have_count(2)
+            checks.nth(0).check()
+            checks.nth(1).check()
+            expect(page.locator("#статус-выбора-профилей-steam")).to_have_text("Выбрано профилей: 2 из 16.")
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(path=str(screenshot_dir / "selected-profiles.png"), full_page=True)
+            page.get_by_role("button", name="Команды для выбранных").click()
+            expect(page.locator('[data-page="раздел-steam-команды-asf"]')).to_be_visible()
+            page.get_by_role("button", name="Загрузить команды и профили").click()
+            page.locator("#команды-asf-команда").select_option("status")
+            expect(page.locator("#команды-asf-профиль")).to_have_value("selected")
+            page.get_by_role("button", name="Предпросмотр").click()
+            expect(page.locator("#команды-asf-план")).to_contain_text("demo-primary")
+            expect(page.locator("#команды-asf-план")).to_contain_text("demo-secondary")
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(path=str(screenshot_dir / "command-preview.png"), full_page=True)
+            assert preview_requests == [{"command": "status", "profiles": [
+                "demo-primary", "demo-secondary"]}]
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Снять выбор").click()
+            page.get_by_role("link", name="Команды ASF").click()
+            expect(page.locator("#команды-asf-профиль option[value=selected]")).to_have_count(0)
+            expect(page.get_by_role("button", name="Выполнить проверку")).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
+def test_steam_account_selection_limits_and_resets_on_reload():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+            def many_accounts(route):
+                response = route.fetch()
+                payload = response.json()
+                template = payload["аккаунты"][0]
+                payload["аккаунты"] = [
+                    {**template, "имя": f"profile-{index}",
+                     "отображаемое_имя": f"Профиль {index}"}
+                    for index in range(17)
+                ]
+                route.fulfill(response=response, json=payload)
+
+            page.route("**/api/steam/accounts", many_accounts)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            checks = page.locator("#строки-профилей-steam input[type=checkbox]")
+            expect(checks).to_have_count(17)
+            for index in range(16):
+                checks.nth(index).check()
+            checks.nth(16).click()
+            expect(checks.nth(16)).not_to_be_checked()
+            expect(page.locator("#статус-выбора-профилей-steam")).to_contain_text(
+                "не более 16 профилей")
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#статус-выбора-профилей-steam")).to_have_text(
+                "Выбрано профилей: 0 из 16.")
+            expect(page.get_by_role("button", name="Команды для выбранных")).to_be_disabled()
+            expect(page.locator("#строки-профилей-steam input[type=checkbox]:checked")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 @pytest.mark.parametrize("old_status", [200, 503])
 def test_orders_keep_latest_filter_result(old_status):
     server = создать_демо_сервер(порт=0)

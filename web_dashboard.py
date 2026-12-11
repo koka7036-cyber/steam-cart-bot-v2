@@ -681,6 +681,9 @@ _HTML = """<!doctype html>
     .профили-фильтры { display:grid; grid-template-columns:minmax(220px,1fr) repeat(3,minmax(150px,.45fr)); align-items:end; gap:12px; margin:14px 0; }
     .профили-фильтры label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-фильтры input,.профили-фильтры select { display:block; width:100%; margin-top:6px; }
+    .профили-выбор { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:4px 0 14px; }
+    .профили-выбор p { margin:0 auto 0 0; color:var(--текст-вторичный); }
+    .профили-ячейка input[type="checkbox"] { flex:none; width:18px; height:18px; margin:0; accent-color:var(--акцент); }
     .профили-таблица table { min-width:1240px; }
     .профили-идентификатор { min-width:0; }
     .профили-идентификатор summary { color:var(--акцент); cursor:pointer; font-weight:650; }
@@ -1303,6 +1306,11 @@ _HTML = """<!doctype html>
           </select></label>
           <label for="фильтр-группы-профилей-steam">Группа профилей<select id="фильтр-группы-профилей-steam"><option value="all">Все группы</option><option value="empty">Без группы</option></select></label>
           <label for="сортировка-профилей-steam">Сортировка профилей<select id="сортировка-профилей-steam"><option value="original">Порядок конфигурации</option><option value="name">По имени: А–Я</option><option value="name-desc">По имени: Я–А</option><option value="group">По группе</option></select></label>
+        </div>
+        <div class="профили-выбор">
+          <p id="статус-выбора-профилей-steam" role="status" aria-live="polite">Выбрано профилей: 0 из 16.</p>
+          <button id="снять-выбор-профилей-steam" type="button" disabled>Снять выбор</button>
+          <button id="команды-выбранных-профилей-steam" type="button" disabled>Команды для выбранных</button>
         </div>
         <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
         <div class="таблица-прокрутка профили-таблица">
@@ -2280,6 +2288,36 @@ const steamAccountMetadataSubmit = document.querySelector('#сохранить-�
 const steamAccountMetadataStatus = document.querySelector('#статус-меток-профиля-steam');
 const steamAccountMetadataCells = new Map();
 const steamAccountMetadataRecords = new Map();
+const selectedSteamProfiles = new Set();
+let selectedSteamCommandProfiles = [];
+const steamSelectionStatus = document.querySelector('#статус-выбора-профилей-steam');
+const steamSelectionClear = document.querySelector('#снять-выбор-профилей-steam');
+const steamSelectionCommands = document.querySelector('#команды-выбранных-профилей-steam');
+function invalidateSelectedSteamCommandTarget() {
+  selectedSteamCommandProfiles = [];
+  const option = document.querySelector('#команды-asf-профиль option[value="selected"]');
+  if (option) {
+    option.remove();
+    resetCommandPreview();
+  }
+}
+function renderSteamSelection(message) {
+  steamSelectionStatus.textContent = message || `Выбрано профилей: ${selectedSteamProfiles.size} из 16.`;
+  steamSelectionClear.disabled = selectedSteamProfiles.size === 0;
+  steamSelectionCommands.disabled = selectedSteamProfiles.size === 0;
+}
+steamSelectionClear.addEventListener('click', () => {
+  selectedSteamProfiles.clear();
+  invalidateSelectedSteamCommandTarget();
+  for (const checkbox of steamAccountsBody.querySelectorAll('input[type="checkbox"]')) checkbox.checked = false;
+  renderSteamSelection();
+});
+steamSelectionCommands.addEventListener('click', () => {
+  selectedSteamCommandProfiles = [...steamAccountsBody.querySelectorAll('tr')]
+    .sort((a, b) => Number(a.dataset.originalIndex) - Number(b.dataset.originalIndex))
+    .map(row => row.dataset.profileKey).filter(profile => selectedSteamProfiles.has(profile));
+  window.location.hash = '#раздел-steam-команды-asf';
+});
 let steamAccountMetadataEditable = false;
 const renderSteamAccountMetadata = (accountName) => {
   const metadata = steamAccountMetadataRecords.get(accountName) || {группа: '', роль: ''};
@@ -4378,6 +4416,9 @@ const loadSteamAccounts = async () => {
   clearSteamProfileSnapshots();
   const token = tokenInput.value.trim();
   setSteamAccountsStatus('Загружаю локальные профили…');
+  selectedSteamProfiles.clear();
+  invalidateSelectedSteamCommandTarget();
+  renderSteamSelection();
   steamAccountsBody.replaceChildren();
   asfPluginsProfile.replaceChildren();
   asfPluginsProfile.disabled = true;
@@ -4450,12 +4491,27 @@ const loadSteamAccounts = async () => {
       const row = document.createElement('tr');
       const profileName = account.отображаемое_имя || account.имя;
       row.dataset.profileName = profileName;
+      row.dataset.profileKey = account.имя;
       row.dataset.groupName = metadata.группа;
       row.dataset.originalIndex = String(steamAccountsBody.children.length);
       const profileCell = document.createElement('td');
       profileCell.dataset.label = 'Профиль и ASF';
       const profileContent = document.createElement('span');
       profileContent.className = 'профили-ячейка';
+      const selection = document.createElement('input');
+      selection.type = 'checkbox';
+      selection.setAttribute('aria-label', `Выбрать профиль ${profileName}`);
+      selection.addEventListener('change', () => {
+        invalidateSelectedSteamCommandTarget();
+        if (selection.checked && selectedSteamProfiles.size >= 16) {
+          selection.checked = false;
+          renderSteamSelection('Можно выбрать не более 16 профилей.');
+          return;
+        }
+        if (selection.checked) selectedSteamProfiles.add(account.имя);
+        else selectedSteamProfiles.delete(account.имя);
+        renderSteamSelection();
+      });
       const avatar = document.createElement('span');
       avatar.className = 'инициал-профиля';
       avatar.setAttribute('aria-hidden', 'true');
@@ -4475,7 +4531,7 @@ const loadSteamAccounts = async () => {
       };
       ipcScope.textContent = `IPC: ${ipcScopeLabels[account.asf_ipc_scope] || ipcScopeLabels['not-configured']}`;
       profileText.append(profileTitle, asfName, ipcScope);
-      profileContent.append(avatar, profileText);
+      profileContent.append(selection, avatar, profileText);
       profileCell.append(profileContent);
       row.append(profileCell);
       const profileValues = [
@@ -5166,6 +5222,7 @@ function resetCommandPreview() {
   commandDescription.textContent = commandCatalog.find(item => item.id === commandSelect.value)?.description || '';
 }
 function commandTarget() {
+  if (commandProfile.value === 'selected') return {profiles: [...selectedSteamCommandProfiles]};
   return commandProfile.value.startsWith('group:')
     ? {group: commandProfile.value.slice(6)} : {profiles: [commandProfile.value.slice(8)]};
 }
@@ -5227,6 +5284,14 @@ commandLoad.addEventListener('click', async () => {
       option.value = `group:${group}`;
       option.textContent = `Группа: ${group}`;
       commandProfile.append(option);
+    }
+    if (selectedSteamCommandProfiles.length && selectedSteamCommandProfiles.every(
+      profile => profiles.аккаунты.some(account => account.имя === profile))) {
+      const selectedOption = document.createElement('option');
+      selectedOption.value = 'selected';
+      selectedOption.textContent = `Выбрано в таблице: ${selectedSteamCommandProfiles.length}`;
+      commandProfile.prepend(selectedOption);
+      commandProfile.value = 'selected';
     }
     filterCommandCatalog();
     renderCommandRows(commandHistory, history);
