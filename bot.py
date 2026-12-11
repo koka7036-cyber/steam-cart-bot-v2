@@ -2717,13 +2717,14 @@ def _check_low_stock_and_notify():
     if not isinstance(admin_id, int) or isinstance(admin_id, bool) or admin_id <= 0:
         return
 
-    products = load_catalog(PRODUCTS_FILE)
-    thresholds = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
-    state = load_low_stock_alert_state(STOCK_ALERT_STATE_FILE)
-    plan = plan_low_stock_alerts(products, thresholds, state)
-    if plan.state != state:
-        # Persist before sending: a timeout must not trigger duplicate alerts.
-        save_json(STOCK_ALERT_STATE_FILE, plan.state)
+    with _store_operation_gate.operation():
+        products = load_catalog(PRODUCTS_FILE)
+        thresholds = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
+        state = load_low_stock_alert_state(STOCK_ALERT_STATE_FILE)
+        plan = plan_low_stock_alerts(products, thresholds, state)
+        if plan.state != state:
+            # Persist before sending: a timeout must not trigger duplicate alerts.
+            save_json(STOCK_ALERT_STATE_FILE, plan.state)
     if plan.message:
         try:
             bot.send_message(admin_id, plan.message, parse_mode="HTML")
@@ -5072,23 +5073,24 @@ def _persist_supplier_health_observation(
 ):
     duration_ms = max(0, min(120_000, round((time.monotonic() - started_at) * 1000)))
     try:
-        if settings is not None and (
-            os.getenv("SUPPLIER_PROVIDERS_JSON", "").strip()
-            or getattr(settings, "monitor_interval_seconds", None) is not None
-        ):
-            записать_результат_поставщика(
-                SUPPLIER_HEALTH_DIR,
-                settings,
-                успех=success,
-                длительность_мс=duration_ms,
-            )
-        else:
-            записать_результат_каталога(
-                SUPPLIER_HEALTH_FILE,
-                успех=success,
-                длительность_мс=duration_ms,
-                provider_fingerprint=provider_fingerprint,
-            )
+        with _store_operation_gate.operation():
+            if settings is not None and (
+                os.getenv("SUPPLIER_PROVIDERS_JSON", "").strip()
+                or getattr(settings, "monitor_interval_seconds", None) is not None
+            ):
+                записать_результат_поставщика(
+                    SUPPLIER_HEALTH_DIR,
+                    settings,
+                    успех=success,
+                    длительность_мс=duration_ms,
+                )
+            else:
+                записать_результат_каталога(
+                    SUPPLIER_HEALTH_FILE,
+                    успех=success,
+                    длительность_мс=duration_ms,
+                    provider_fingerprint=provider_fingerprint,
+                )
     except Exception as exc:
         logging.warning("Не удалось сохранить статус API поставщика (%s)", type(exc).__name__)
 
@@ -5348,7 +5350,7 @@ def stock_threshold_set_cmd(message):
     try:
         product_id = parts[0].strip()
         minimum, target, maximum = (int(value.strip()) for value in parts[1:])
-        with stock_thresholds_lock:
+        with _store_operation_gate.operation(), stock_thresholds_lock:
             config = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
             save_stock_threshold_config(STOCK_THRESHOLDS_FILE, set_stock_thresholds(config, product_id, minimum, target, maximum))
         safe_product_id = html.escape(redact_text(product_id))
@@ -5368,7 +5370,7 @@ def stock_threshold_remove_cmd(message):
         bot.send_message(message.chat.id, "Формат: /stock_threshold_remove product_id", reply_markup=build_admin_keyboard())
         return
     try:
-        with stock_thresholds_lock:
+        with _store_operation_gate.operation(), stock_thresholds_lock:
             config = load_stock_threshold_config(STOCK_THRESHOLDS_FILE)
             save_stock_threshold_config(STOCK_THRESHOLDS_FILE, remove_stock_thresholds(config, product_id))
         safe_product_id = html.escape(redact_text(product_id))
