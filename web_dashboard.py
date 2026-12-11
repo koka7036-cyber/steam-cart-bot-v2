@@ -5320,7 +5320,7 @@ commandExecute.addEventListener('click', async () => {
   commandPreview.disabled = true;
   commandPlan.textContent = 'Выполняю выбранные проверки…';
   try {
-    const rows = await commandApi('/api/steam/asf-command-execute', {command: plan.command, profiles: plan.profiles, ...(plan.group ? {group: plan.group} : {})});
+    const rows = await commandApi('/api/steam/asf-command-execute', {command: plan.command, profiles: plan.profiles, revision: plan.revision, ...(plan.group ? {group: plan.group} : {})});
     if (generation !== commandGeneration) return;
     renderCommandRows(commandResult, rows);
     renderCommandRows(commandHistory, await commandApi('/api/steam/asf-command-history'));
@@ -6736,9 +6736,9 @@ def создать_сервер(
                             raise ValueError("Некорректные параметры")
                         result = центр_команд_asf.preview(data["command"], data.get("profiles"), group=data.get("group"))
                     else:
-                        if set(data) not in ({"command", "profiles"}, {"command", "profiles", "group"}):
+                        if set(data) not in ({"command", "profiles", "revision"}, {"command", "profiles", "group", "revision"}):
                             raise ValueError("Некорректные параметры")
-                        result = центр_команд_asf.execute(data["command"], data["profiles"], group=data.get("group"))
+                        result = центр_команд_asf.execute(data["command"], data["profiles"], group=data.get("group"), revision=data["revision"])
                 except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
                     self._ответ(400, "Некорректный запрос команды ASF".encode("utf-8"), "text/plain; charset=utf-8")
                     return

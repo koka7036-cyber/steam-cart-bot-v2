@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import hashlib
+import json
 import sqlite3
 import threading
 import time
@@ -32,6 +34,20 @@ def _count(value):
     if type(value) is not int or not 0 <= value <= 100_000_000:
         raise ValueError("Некорректное количество")
     return value
+
+
+def _profile_revision(accounts, selected):
+    bindings = []
+    for profile in selected:
+        account = accounts[profile]
+        if not isinstance(account, dict):
+            raise ValueError("Некорректная привязка профиля ASF")
+        fields = [account.get(key) for key in ("asf_bot", "steam_id", "группа")]
+        if any(value is not None and not isinstance(value, str) for value in fields):
+            raise ValueError("Некорректная привязка профиля ASF")
+        bindings.append([profile, *fields])
+    encoded = json.dumps(bindings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _summary(command, value):
@@ -116,7 +132,8 @@ class AsfCommandCenter:
                 or any(not _name(profile) or profile not in accounts for profile in profiles)
                 or len(set(profiles)) != len(profiles)):
             raise ValueError("Выберите от одного до шестнадцати известных профилей без повторений")
-        return {"command": command, "name": COMMANDS[command][0], "profiles": list(profiles), "read_only": True}
+        return {"command": command, "name": COMMANDS[command][0], "profiles": list(profiles),
+                "read_only": True, "revision": _profile_revision(accounts, profiles)}
 
     def _invoke(self, reader, profile, queue):
         try:
@@ -128,10 +145,13 @@ class AsfCommandCenter:
         finally:
             self._slots.release()
 
-    def execute(self, command, profiles, *, group=None):
-        selected = self.preview(command, profiles)["profiles"]
+    def execute(self, command, profiles, *, group=None, revision=None):
+        plan = self.preview(command, profiles)
+        selected = plan["profiles"]
         if group is not None and self.preview(command, group=group)["profiles"] != selected:
             raise ValueError("Состав группы изменился после предпросмотра")
+        if revision is not None and (not isinstance(revision, str) or revision != plan["revision"]):
+            raise ValueError("Привязка профиля ASF изменилась после предпросмотра")
         deadline = time.monotonic() + self._timeout
         rows = []
         for profile in selected:

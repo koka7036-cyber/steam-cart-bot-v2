@@ -134,3 +134,16 @@ def test_group_change_after_preview_is_rejected_before_ipc(tmp_path):
         center.execute(plan["command"], plan["profiles"], group="Фарм")
     assert calls == []
     assert center.history() == []
+
+
+def test_changed_asf_profile_binding_rejects_preview_before_ipc(tmp_path):
+    state = {"accounts": {"one": {"asf_bot": "first", "steam_id": "76561198000000001"}}}
+    calls = []
+    center = AsfCommandCenter(lambda: state, {"status": calls.append}, tmp_path / "h.db")
+    plan = center.preview("status", ["one"])
+    assert isinstance(plan["revision"], str) and len(plan["revision"]) == 64
+    state["accounts"]["one"]["asf_bot"] = "second"
+    with pytest.raises(ValueError, match="изменилась"):
+        center.execute("status", plan["profiles"], revision=plan["revision"])
+    assert calls == []
+    assert center.history() == []
