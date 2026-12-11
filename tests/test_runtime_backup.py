@@ -128,6 +128,47 @@ def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path
     ]
 
 
+def test_backup_rejects_unreadable_playerok_pending_event_spool(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    name = "playerok_orders.pending-events.json"
+    invalid = b'{"orders":{},"pending_events":{"broken":{"queued_at_ns":1,"event":{}}}}'
+    (source / name).write_bytes(invalid)
+    archive = tmp_path / "store.scbkp"
+    restored = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok event spool"):
+        backup.create_backup(source, archive, PASSPHRASE)
+    assert not archive.exists()
+
+    backup._publish_archive(archive, PASSPHRASE, backup._archive_contents([(name, invalid)]))
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok event spool"):
+        backup.verify_backup(archive, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok event spool"):
+        backup.restore_backup(archive, restored, PASSPHRASE)
+    assert not restored.exists()
+
+
+def test_backup_rejects_playerok_spool_that_would_drop_private_fields(tmp_path):
+    from playerok_orders import queue_pending_event
+
+    source = tmp_path / "source"
+    source.mkdir()
+    spool = source / "playerok_orders.pending-events.json"
+    event_id = queue_pending_event({
+        "event_type": "ITEM_PAID", "deal_id": "synthetic-deal", "status": "paid",
+        "has_trade_url": False, "seen_at": 123,
+    }, spool)
+    payload = json.loads(spool.read_text(encoding="utf-8"))
+    payload["pending_events"][event_id]["event"]["message_text"] = "private-message-marker"
+    spool.write_text(json.dumps(payload), encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok event spool"):
+        backup.create_backup(source, archive, PASSPHRASE)
+    assert not archive.exists()
+
+
 def test_offline_archive_restores_both_marketplaces_vouchers_core_and_plugins(tmp_path):
     from hashlib import sha256
 

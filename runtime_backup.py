@@ -741,10 +741,18 @@ def _validate_backup_member(relative: str, data: bytes) -> None:
     if json_type is not None:
         try:
             parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
-        except (ValueError, RecursionError) as exc:
+        except (UnicodeError, ValueError, RecursionError) as exc:
             raise RuntimeBackupError("store JSON is invalid") from exc
         if not isinstance(parsed, json_type):
             raise RuntimeBackupError("store JSON is invalid")
+        if name == "playerok_orders.pending-events.json":
+            from playerok_orders import normalize_orders_for_reading
+
+            try:
+                if normalize_orders_for_reading(parsed) != parsed:
+                    raise ValueError("Playerok event spool would change when loaded")
+            except (ValueError, TypeError, RecursionError) as exc:
+                raise RuntimeBackupError("Playerok event spool is invalid") from exc
     _validate_sqlite_bytes(
         data,
         required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
