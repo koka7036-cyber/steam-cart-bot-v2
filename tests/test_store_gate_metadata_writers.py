@@ -76,3 +76,36 @@ def test_low_stock_marker_waits_for_store_snapshot(monkeypatch):
         bot._check_low_stock_and_notify()
 
     _waits_for_resume(gate, write)
+
+
+def test_inventory_cooldown_write_waits_for_store_snapshot(monkeypatch):
+    gate = StoreOperationGate()
+    monkeypatch.setattr(bot, "_store_operation_gate", gate)
+
+    def write(written):
+        monkeypatch.setattr(bot, "save_json", lambda *_args: written.set())
+        bot._set_inventory_cooldown(30)
+
+    _waits_for_resume(gate, write)
+
+
+def test_asf_profile_selection_waits_for_store_snapshot(monkeypatch):
+    gate = StoreOperationGate()
+    monkeypatch.setattr(bot, "_store_operation_gate", gate)
+    monkeypatch.setattr(bot, "load_json", lambda *_args: {"admin_id": 42})
+    monkeypatch.setattr(bot, "загрузить_аккаунты", lambda *_args: {"accounts": {"main": {"steam_id": "76561198000000001"}}})
+    monkeypatch.setattr(bot, "выбрать_аккаунт", lambda *_args: {"steam_id": "76561198000000001", "display_name": "Основной"})
+    monkeypatch.setattr(bot.bot, "answer_callback_query", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bot.bot, "send_message", lambda *_args, **_kwargs: None)
+    callback = SimpleNamespace(
+        id="test-callback",
+        data="steamaccount:main",
+        message=SimpleNamespace(chat=SimpleNamespace(id=42, type="private")),
+        from_user=SimpleNamespace(id=42),
+    )
+
+    def write(written):
+        monkeypatch.setattr(bot, "save_json", lambda *_args: written.set())
+        bot.steam_account_callback(callback)
+
+    _waits_for_resume(gate, write)

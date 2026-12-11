@@ -2972,7 +2972,8 @@ def _inventory_cooldown_remaining():
 
 
 def _set_inventory_cooldown(seconds):
-    save_json(INVENTORY_COOLDOWN_FILE, {"until": time.time() + int(seconds)})
+    with _store_operation_gate.operation():
+        save_json(INVENTORY_COOLDOWN_FILE, {"until": time.time() + int(seconds)})
 
 
 def _persist_inventory_snapshot(cache_data):
@@ -3902,9 +3903,10 @@ def steam_account_callback(call):
         return
     name = call.data.split(":", 1)[1]
     try:
-        config = загрузить_аккаунты(STEAM_ACCOUNTS_FILE)
-        account = выбрать_аккаунт(config, name)
-        save_json(STEAM_SELECTION_FILE, {"name": name, "steam_id": account["steam_id"], "selected_at": time.time()})
+        with _store_operation_gate.operation():
+            config = загрузить_аккаунты(STEAM_ACCOUNTS_FILE)
+            account = выбрать_аккаунт(config, name)
+            save_json(STEAM_SELECTION_FILE, {"name": name, "steam_id": account["steam_id"], "selected_at": time.time()})
         bot.answer_callback_query(call.id, "Профиль выбран")
         bot.send_message(call.message.chat.id, f"✅ Выбран профиль ASF: <b>{html.escape(account['display_name'])}</b>.\nТорговая web-сессия не изменена; выдача при несовпадении Steam ID остаётся заблокированной.", reply_markup=build_admin_keyboard(), parse_mode="HTML")
     except (ValueError, OSError, TypeError):
