@@ -453,19 +453,35 @@ def create_coordinated_store_backup(
         for database in _STORE_DATABASE_TABLES:
             covered.update(f"{database}-{suffix}" for suffix in ("wal", "shm", "journal"))
         state_suffixes = (".json", ".jsonl", ".sqlite", ".sqlite3", ".db")
-        try:
-            root_entries = tuple(source.iterdir())
-        except OSError as exc:
+        def walk_error(exc: OSError) -> None:
             raise RuntimeBackupError("каталог данных магазина недоступен") from exc
-        for entry in root_entries:
-            name = entry.name.casefold()
-            if name in covered:
-                continue
-            if (name.endswith(state_suffixes)
-                    or any(name.endswith(suffix + ".tmp") for suffix in state_suffixes)
-                    or any(name.endswith(suffix + "-" + sidecar)
-                           for suffix in state_suffixes for sidecar in ("wal", "shm", "journal"))):
-                raise RuntimeBackupError("неизвестный файл состояния магазина")
+
+        inspected = 0
+        for current, directory_names, file_names in os.walk(source, followlinks=False, onerror=walk_error):
+            directory = Path(current)
+            if directory == source:
+                directory_names[:] = [name for name in directory_names
+                                      if name not in {"funpay_cardinal_inbox", "supplier_health"}]
+            inspected += len(directory_names) + len(file_names)
+            if inspected > _MAX_FILES:
+                raise RuntimeBackupError("слишком много файлов в каталоге магазина")
+            for name in directory_names:
+                try:
+                    info = (directory / name).lstat()
+                except OSError as exc:
+                    raise RuntimeBackupError("каталог данных магазина недоступен") from exc
+                if (stat.S_ISLNK(info.st_mode)
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise RuntimeBackupError("каталог данных магазина содержит ссылку")
+            for file_name in file_names:
+                name = file_name.casefold()
+                if directory == source and name in covered:
+                    continue
+                if (name.endswith(state_suffixes)
+                        or any(name.endswith(suffix + ".tmp") for suffix in state_suffixes)
+                        or any(name.endswith(suffix + "-" + sidecar)
+                               for suffix in state_suffixes for sidecar in ("wal", "shm", "journal"))):
+                    raise RuntimeBackupError("неизвестный файл состояния магазина")
         for name in (*_STORE_DATA_FILES, *optional_names):
             path = source / name
             if name in optional_names:
