@@ -180,12 +180,26 @@ class AsfCommandCenter:
                         outcome, summary = "ошибка", "Ответ ASF не прошёл проверку."
                 else:
                     outcome, summary = "занят", "Предыдущие запросы ещё ожидают ответа."
+            stale = False
+            if revision is not None:
+                try:
+                    current = self.preview(command, selected)
+                    stale = current["revision"] != revision
+                    if group is not None and self.preview(command, group=group)["profiles"] != selected:
+                        stale = True
+                except Exception:
+                    stale = True
+            if stale:
+                outcome = "изменён"
+                summary = "Привязка или список профилей изменились либо недоступны. Откройте новый предпросмотр."
             row = {"timestamp": datetime.now(timezone.utc).isoformat(), "command": command,
                    "profile": profile, "outcome": outcome, "summary": summary}
             with self._lock, sqlite3.connect(self._path) as connection:
                 connection.execute("INSERT INTO asf_command_history (timestamp, command, profile, outcome, summary) VALUES (?, ?, ?, ?, ?)", tuple(row.values()))
                 connection.execute("DELETE FROM asf_command_history WHERE id NOT IN (SELECT id FROM asf_command_history ORDER BY id DESC LIMIT 1000)")
             rows.append(row)
+            if stale:
+                break
         return rows
 
     def history(self):

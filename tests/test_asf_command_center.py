@@ -147,3 +147,42 @@ def test_changed_asf_profile_binding_rejects_preview_before_ipc(tmp_path):
         center.execute("status", plan["profiles"], revision=plan["revision"])
     assert calls == []
     assert center.history() == []
+
+
+def test_binding_changed_during_read_is_not_reported_as_success(tmp_path):
+    state = {"accounts": {
+        "one": {"asf_bot": "first", "steam_id": "76561198000000001"},
+        "two": {"asf_bot": "other", "steam_id": "76561198000000002"},
+    }}
+    calls = []
+
+    def reader(profile):
+        calls.append(profile)
+        state["accounts"]["one"]["asf_bot"] = "changed"
+        return True, ""
+
+    center = AsfCommandCenter(lambda: state, {"status": reader}, tmp_path / "h.db")
+    plan = center.preview("status", ["one", "two"])
+    rows = center.execute(plan["command"], plan["profiles"], revision=plan["revision"])
+    assert calls == ["one"]
+    assert len(rows) == 1
+    assert rows[0]["outcome"] == "изменён"
+    assert "предпросмотр" in rows[0]["summary"]
+    assert center.history() == rows
+
+
+def test_group_changed_during_read_stops_remaining_profiles(tmp_path):
+    state = profiles()
+    calls = []
+
+    def reader(profile):
+        calls.append(profile)
+        state["accounts"]["two"]["группа"] = "Резерв"
+        return True, ""
+
+    center = AsfCommandCenter(lambda: state, {"status": reader}, tmp_path / "h.db")
+    plan = center.preview("status", group="Фарм")
+    rows = center.execute(plan["command"], plan["profiles"], group="Фарм", revision=plan["revision"])
+    assert calls == ["one"]
+    assert len(rows) == 1 and rows[0]["outcome"] == "изменён"
+    assert center.history() == rows
