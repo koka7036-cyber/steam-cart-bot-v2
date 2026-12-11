@@ -34,7 +34,15 @@ def test_demo_command_preview_execute_and_history():
         code, preview = request("/api/steam/asf-command-preview", {"command": "status", "group": "ДЕМО: Основные"})
         assert code == 200 and preview["profiles"] == ["demo-primary"]
         assert request("/api/steam/asf-command-history")[1] == []
-        code, result = request("/api/steam/asf-command-execute", {"command": "status", "profiles": preview["profiles"]})
+        assert isinstance(preview["revision"], str) and len(preview["revision"]) == 64
+        assert request("/api/steam/asf-command-execute", {"command": "status", "profiles": preview["profiles"]})[0] == 400
+        assert request("/api/steam/asf-command-execute", {
+            "command": "status", "profiles": preview["profiles"], "revision": "0" * 64,
+        })[0] == 400
+        assert request("/api/steam/asf-command-history")[1] == []
+        code, result = request("/api/steam/asf-command-execute", {
+            "command": "status", "profiles": preview["profiles"], "revision": preview["revision"],
+        })
         assert code == 200 and result[0]["outcome"] == "успех"
         assert len(request("/api/steam/asf-command-history")[1]) == 1
         assert request("/api/steam/asf-command-execute", {"command": "transfer", "profiles": ["demo-primary"]})[0] == 400
