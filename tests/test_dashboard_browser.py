@@ -1413,7 +1413,7 @@ def test_global_navigation_search_supports_arrow_and_enter_keys():
             search = dialog.get_by_role("searchbox", name="Найти раздел")
             search.fill("steam")
             results = dialog.locator("[data-search-result]")
-            expect(results).to_have_count(6)
+            expect(results).to_have_count(7)
             expect(results.filter(has_text="Команды ASF")).to_have_count(1)
             expect(results.filter(has_text="Плагины ASF")).to_have_count(1)
             expect(results.filter(has_text="Фарм ASF")).to_have_count(1)
@@ -1702,7 +1702,7 @@ def test_asf_process_demo_requires_confirmation_for_each_operation():
         with sync_playwright() as driver:
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
-            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь")
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-asf-система")
             action = page.locator("#действие-процесса-asf")
             prepare = page.locator("#подготовить-операцию-asf")
             confirm = page.locator("#подтвердить-операцию-asf")
@@ -1732,7 +1732,7 @@ def test_asf_installations_demo_checks_only_after_click():
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             requests = []
             page.on("request", lambda request: requests.append(request.url))
-            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь")
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-asf-система")
             expect(page.locator("#сводка-установок-asf")).to_contain_text("ещё не выполнялась")
             assert not any("/api/system/asf-installations" in url for url in requests)
             page.locator("#каталог-установки-asf").fill(r"C:\synthetic-asf-directory")
@@ -1979,6 +1979,36 @@ def test_steam_inventory_page_has_explicit_read_only_inventory_action():
     assert "ответ ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
+def test_asf_system_diagnostics_have_a_separate_navigation_page():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Система ASF", exact=True).click()
+            system_page = page.locator('[data-page="раздел-steam-asf-система"]')
+            expect(system_page).to_be_visible()
+            for control in (
+                "#проверить-установки-asf", "#предпросмотр-обновления-asf",
+                "#подготовить-операцию-asf", "#проверить-dotnet-asf", "#проверить-журнал-asf",
+            ):
+                expect(system_page.locator(control)).to_be_attached()
+            inventory_page = page.locator('[data-page="раздел-steam-инвентарь"]')
+            for control in (
+                "#проверить-установки-asf", "#проверить-dotnet-asf", "#проверить-журнал-asf",
+            ):
+                assert inventory_page.locator(control).count() == 0
+            expect(page.locator("#сводка-установок-asf")).to_have_text("Проверка ещё не выполнялась.")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -2075,7 +2105,12 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
             page.on("request", lambda request: requests.append((request.method, request.url)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.get_by_role("link", name="Система ASF", exact=True).click()
+            system_page = page.locator('[data-page="раздел-steam-asf-система"]')
+            expect(system_page).to_be_visible()
+            assert system_page.evaluate(
+                "element => getComputedStyle(element.querySelector('.сетка-системы-asf')).gridTemplateColumns.split(' ').length"
+            ) == 2
             expect(page.locator("#состояние-dotnet-asf")).to_have_text(
                 "Среда .NET ещё не проверялась."
             )
@@ -2125,7 +2160,12 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
                 f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded",
             )
             mobile_page.locator("#сводка").wait_for(state="visible")
-            mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            mobile_page.get_by_role("link", name="Система ASF", exact=True).click()
+            mobile_system = mobile_page.locator('[data-page="раздел-steam-asf-система"]')
+            expect(mobile_system).to_be_visible()
+            assert mobile_system.evaluate(
+                "element => getComputedStyle(element.querySelector('.сетка-системы-asf')).gridTemplateColumns.split(' ').length"
+            ) == 1
             mobile_page.get_by_role("button", name="Проверить .NET 11.0").click()
             expect(mobile_page.locator("#состояние-dotnet-asf")).to_contain_text(
                 "Система пользователя не сканировалась"
@@ -2185,7 +2225,7 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state):
             page.locator("#сводка").wait_for(state="visible")
             assert not any("/api/system/asf-log-diagnostics" in url for _method, url in requests)
 
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.get_by_role("link", name="Система ASF", exact=True).click()
             page.get_by_role("button", name="Проверить последний журнал ASF").click()
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(
                 "недоступный интерфейс IBotCommand2" if state == "интерфейс_ibotcommand2_недоступен"
