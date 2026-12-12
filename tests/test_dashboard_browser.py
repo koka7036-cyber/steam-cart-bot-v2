@@ -266,6 +266,10 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
+            expect(page.locator("#обзор-статус-автовыдачи")).to_have_text("Выключена")
+            expect(page.locator("#обзор-статус-автовыдачи")).to_have_attribute("data-state", "off")
+            expect(page.locator("#обзор-статус-публикации")).to_have_text("Выключено")
+            expect(page.locator("#обзор-статус-публикации")).to_have_attribute("data-state", "off")
             expect(page.locator("#режим-режима")).to_have_text("Демо режим")
             page.get_by_role("link", name="Склад", exact=True).click()
             page.get_by_role("button", name="Загрузить историю").click()
@@ -3555,6 +3559,8 @@ def test_automation_dashboard_fails_closed_for_incomplete_settings(tmp_path):
             expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text(
                 "Не подтверждено"
             )
+            expect(page.locator("#обзор-статус-автовыдачи")).to_have_text("Не подтверждено")
+            expect(page.locator("#обзор-статус-публикации")).to_have_text("Не подтверждено")
             expect(automation.locator("#пояснение-состояния-автоматизации")).to_contain_text(
                 "Настройки режима не подтверждены"
             )
