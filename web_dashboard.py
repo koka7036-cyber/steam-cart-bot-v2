@@ -567,6 +567,27 @@ _HTML = """<!doctype html>
       background:color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки));
       color:var(--текст-вторичный); font-size:.82rem; line-height:1.4; overflow-wrap:anywhere;
     }
+    .рабочая-область > #сообщение[data-state="neutral"],
+    .рабочая-область > #сообщение[data-state="loading"],
+    .рабочая-область > #сообщение[data-state="success"] {
+      align-items:center; margin:2px 0 0; padding:0; border:0; border-radius:0;
+      background:transparent; font-size:.78rem;
+    }
+    .рабочая-область > #сообщение[data-state="neutral"],
+    .рабочая-область > #сообщение[data-state="loading"] { color:var(--текст-вторичный); }
+    .рабочая-область > #сообщение[data-state="success"] { color:var(--цвет-статус-успех); }
+    .рабочая-область > #сообщение[data-state="warning"] {
+      border-color:color-mix(in srgb,var(--цвет-статус-предупреждение) 30%,var(--граница));
+      border-left-color:var(--цвет-статус-предупреждение);
+      background:color-mix(in srgb,var(--цвет-статус-предупреждение) 8%,var(--фон-карточки));
+      color:var(--цвет-статус-предупреждение);
+    }
+    .рабочая-область > #сообщение[data-state="error"] {
+      border-color:color-mix(in srgb,var(--цвет-статус-ошибка) 30%,var(--граница));
+      border-left-color:var(--цвет-статус-ошибка);
+      background:color-mix(in srgb,var(--цвет-статус-ошибка) 8%,var(--фон-карточки));
+      color:var(--цвет-статус-ошибка);
+    }
     .рабочая-область > .режим-просмотра {
       display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%;
       margin:0 0 9px; padding:8px 11px; border:1px solid color-mix(in srgb,var(--акцент) 25%,var(--граница));
@@ -1140,7 +1161,7 @@ _HTML = """<!doctype html>
   <h1 id="заголовок-страницы">Обзор магазина</h1>
   <p class="режим-просмотра">Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц" hidden>Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
-  <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
+  <p id="сообщение" data-state="neutral" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
       <h2>Обзор магазина</h2>
@@ -2178,6 +2199,7 @@ refreshButton.addEventListener('click', () => {
     accessDetails.open = true;
     tokenInput.focus();
     message.textContent = 'Укажите локальный токен доступа, чтобы получить снимок.';
+    message.dataset.state = 'warning';
     return;
   }
   form.requestSubmit();
@@ -4169,6 +4191,7 @@ form.addEventListener('submit', async (event) => {
   const token = tokenInput.value.trim();
   sessionStorage.setItem('dashboard-token', token);
   message.textContent = 'Получаю состояние…';
+  message.dataset.state = 'loading';
   snapshotStatus.textContent = 'Обновляю снимок';
   snapshotStatus.dataset.state = 'loading';
   servicesStatus.textContent = 'Снимок сервисов: обновление…';
@@ -4185,6 +4208,7 @@ form.addEventListener('submit', async (event) => {
       message.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Состояние временно недоступно.';
+      message.dataset.state = 'error';
       summary.hidden = true;
       tableScrollHint.hidden = true;
       if (response.status === 401) accessDetails.open = true;
@@ -4357,6 +4381,7 @@ form.addEventListener('submit', async (event) => {
     lastOverviewSnapshot = data;
     await loadHomeOverview(token, data);
     message.textContent = 'Снимок состояния обновлён.';
+    message.dataset.state = 'success';
     snapshotStatus.textContent = 'Снимок получен';
     snapshotStatus.dataset.state = 'ok';
     accessDetails.open = false;
@@ -4375,6 +4400,7 @@ form.addEventListener('submit', async (event) => {
     tableScrollHint.hidden = true;
     navigation.hidden = true;
     message.textContent = 'Не удалось подключиться к локальной панели.';
+    message.dataset.state = 'error';
     snapshotStatus.textContent = 'Снимок недоступен';
     snapshotStatus.dataset.state = 'error';
     servicesStatus.textContent = 'Снимок сервисов: недоступен';

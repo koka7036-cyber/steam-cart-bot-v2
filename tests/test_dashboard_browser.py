@@ -29,6 +29,14 @@ def test_demo_asf_command_center_preview_execute_and_history():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
+            expect(page.locator("#сообщение")).to_have_attribute("data-state", "success")
+            message_style = page.locator("#сообщение").evaluate("""element => {
+              const style = getComputedStyle(element);
+              return {borderLeftWidth: style.borderLeftWidth,
+                      backgroundColor: style.backgroundColor};
+            }""")
+            assert message_style["borderLeftWidth"] == "0px"
+            assert message_style["backgroundColor"] == "rgba(0, 0, 0, 0)"
             page.get_by_role("link", name="Команды ASF").click()
             page.get_by_role("button", name="Загрузить команды и профили").click()
             expect(page.locator("#команды-asf-команда option")).to_have_count(7)
@@ -55,6 +63,14 @@ def test_demo_asf_command_center_preview_execute_and_history():
                 "Пакетов FreePackages в очереди: 2; активаций использовано 1 из 25."
             )
             assert "Активируйте" not in page.locator("#команды-asf-результат").inner_text()
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill("")
+            page.locator("#обновить-снимок").click()
+            expect(page.locator("#сообщение")).to_have_attribute("data-state", "warning")
+            warning_style = page.locator("#сообщение").evaluate(
+                "element => getComputedStyle(element).borderLeftWidth"
+            )
+            assert warning_style == "3px"
             browser.close()
     finally:
         server.shutdown()
@@ -1058,6 +1074,7 @@ def test_table_hint_hides_when_status_refresh_fails(tmp_path, failure_mode, erro
             expect(page.locator("#сводка")).to_be_hidden()
             expect(hint).to_be_hidden()
             expect(page.locator("#сообщение")).to_have_text(error_message)
+            expect(page.locator("#сообщение")).to_have_attribute("data-state", "error")
             browser.close()
     finally:
         server.shutdown()

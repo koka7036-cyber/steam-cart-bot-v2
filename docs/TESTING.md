@@ -1,3 +1,7 @@
+## Визуальная иерархия статусов Dashboard — 2026-12-13
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_asf_command_center_preview_execute_and_history tests/test_dashboard_browser.py::test_table_hint_hides_when_status_refresh_fails` — целевой профиль **3 passed**; полный `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **99 passed за 114,80 с**. Chromium проверил спокойный стиль успешного обновления, отдельный стиль предупреждения при пустом токене, сохранение статуса ошибки при HTTP 503 и потере соединения. Снимок `artifacts/dashboard-preview/dashboard-status-message/home-1920x1080.png` сделан на синтетических демо-данных и просмотрен визуально. Реальные API, бот, ASF, рабочая база и торговые операции не запускались.
+
 ## Runtime backup без созданной базы модулей — 2026-12-13
 
 `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **87 passed**. Координированная синтетическая копия четырёх обязательных store-файлов успешно восстанавливается без `plugin_manager.sqlite3`; существующая база по-прежнему покрыта round-trip тестами. Три случая осиротевших `-wal`, `-shm`, `-journal` завершаются fail-closed без публикации архива. `py_compile` и `git diff --check` выполнены после изменения. Использовались только временные тестовые каталоги; рабочие данные, бот, ASF и внешние сервисы не запускались.
