@@ -2,7 +2,7 @@
 
 В шапке Dashboard добавлен индикатор состояния FunPay, Playerok, Steam/ASF и API поставщиков из уже загруженного локального снимка. Частичный и неподтверждённый статус не выглядит как подтверждение сетевой доступности; при ошибке доступа старое состояние не сохраняется. Рядом добавлена кнопка быстрого перехода к существующим настройкам, без новой бизнес-логики.
 
-Проверены демо-снимок, сброс индикатора после отказа авторизации и быстрый переход к настройкам. Тест компоновки на 1024–1920 px и 390 px прошёл; полный `tests/test_dashboard_browser.py` — **98 passed**. `py_compile` и `git diff --check` прошли. Снимки desktop/mobile: `artifacts/dashboard-preview/dashboard-service-health-indicator/`. PR #638 остаётся Draft; CI для текущего расширения шапки и установленная пользователю Windows-панель ещё не обновлялись. ASF, бот и реальные торговые операции не запускались. Откат — revert коммита этой UI-правки.
+Проверены демо-снимок, сброс индикатора после отказа авторизации и быстрый переход к настройкам. Тест компоновки на 1024–1920 px и 390 px прошёл; полный `tests/test_dashboard_browser.py` — **98 passed**. `py_compile` и `git diff --check` прошли. GitHub Actions для `178ff40f` прошли: Python 3.11/3.12, Dashboard browser, Windows demo build, PowerShell, Playerok SDK, CodeQL и Dependency Review. Снимки desktop/mobile: `artifacts/dashboard-preview/dashboard-service-health-indicator/`. PR #638 остаётся Draft; установленная пользователю Windows-панель ещё не обновлялась. ASF, бот и реальные торговые операции не запускались. Откат — revert коммита этой UI-правки.
 
 ## 2026-12-12 — отдельная страница системы ASF
 
