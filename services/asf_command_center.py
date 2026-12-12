@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import Empty, Queue
@@ -24,14 +25,39 @@ COMMANDS = {
     "instance": ("Версия ASF", "Проверить доступность IPC и версию экземпляра."),
     "plugins": ("Список плагинов", "Прочитать названия и версии загруженных плагинов."),
     "freepackages": ("Версия FreePackages", "Проверить версию загруженного FreePackages без активации пакетов."),
+    "freepackages_queue": ("Очередь FreePackages", "Прочитать состояние очереди без изменения или активации пакетов."),
 }
 _FREEPACKAGES_VERSION = re.compile(r"FreePackages ([0-9]{1,6}(?:\.[0-9]{1,6}){1,3})\Z")
+_FREEPACKAGES_QUEUE_STATUS = (
+    re.compile(r"(?P<queued>[0-9]{1,9}) free packages queued\. (?P<used>[0-9]{1,9})/(?P<limit>[0-9]{1,9}) activations used\."),
+    re.compile(r"Бесплатных пакетов в очереди: (?P<queued>[0-9]{1,9})\. Активаций использовано: (?P<used>[0-9]{1,9})/(?P<limit>[0-9]{1,9})\."),
+)
+_FREEPACKAGES_QUEUE_DETAILS = (
+    (re.compile(r"Activations are now paused as the account is being used to play a game\."), "paused"),
+    (re.compile(r"Activations are now paused as the bot is farming cards\."), "paused"),
+    (re.compile(r"Activations will resume at [^\.\r\n]{1,32}\."), "limited"),
+    (re.compile(r"(?P<apps>[0-9]{1,9}) apps and (?P<packages>[0-9]{1,9}) packages discovered but not processed yet\."), "discovered"),
+    (re.compile(r"Removing (?P<removing>[0-9]{1,9}) packages\."), "removing"),
+    (re.compile(r"Активации приостановлены - на аккаунте запущена игра\."), "paused"),
+    (re.compile(r"Активации приостановлены - бот фармит карточки\."), "paused"),
+    (re.compile(r"Активации продолжатся в [^\.\r\n]{1,32}\."), "limited"),
+    (re.compile(r'Обнаружены, но ещё не обработаны приложения в количестве: "(?P<apps>[0-9]{1,9})" и пакеты числом: "(?P<packages>[0-9]{1,9})"\.'), "discovered"),
+    (re.compile(r"Удалено пакетов: (?P<removing>[0-9]{1,9})\."), "removing"),
+)
 
 
 def _name(value):
     return (isinstance(value, str) and 0 < len(value) <= 80
             and value == value.strip()
             and not any(unicodedata.category(char).startswith("C") for char in value))
+
+
+def _asf_bot_target(value):
+    return (
+        isinstance(value, str) and 0 < len(value) <= 128 and value == value.strip()
+        and value not in {".", ".."}
+        and not any(char.isspace() or char in "\r\n;|&<>/\\" for char in value)
+    )
 
 
 def _count(value):
@@ -70,7 +96,64 @@ def _profile_bindings(accounts, selected):
     return bindings
 
 
-def _summary(command, value):
+def _freepackages_queue_summary(value, expected_bot_name):
+    if not isinstance(value, str) or not 0 < len(value) <= 4096:
+        raise ValueError("Некорректный ответ очереди FreePackages")
+    if not _asf_bot_target(expected_bot_name):
+        raise ValueError("Некорректная привязка очереди FreePackages")
+    response = value.strip()
+    prefix = f"<{expected_bot_name}> "
+    if not response.startswith(prefix) or "\r" in response or "\n" in response:
+        raise ValueError("Ответ очереди FreePackages не соответствует выбранному профилю")
+    body = response[len(prefix):]
+    primary = [pattern.search(body) for pattern in _FREEPACKAGES_QUEUE_STATUS]
+    primary = [match for match in primary if match is not None]
+    if len(primary) != 1:
+        raise ValueError("Не распознано состояние очереди FreePackages")
+    match = primary[0]
+    queued, used, limit = (int(match.group(key)) for key in ("queued", "used", "limit"))
+    for count in (queued, used, limit):
+        _count(count)
+    if limit == 0 or used > limit:
+        raise ValueError("Некорректные счётчики очереди FreePackages")
+
+    remainder = body[:match.start()] + " " + body[match.end():]
+    details = set()
+    detail_counts = {"discovered": None, "removing": None}
+    for pattern, kind in _FREEPACKAGES_QUEUE_DETAILS:
+        matches = list(pattern.finditer(remainder))
+        if len(matches) > 1:
+            raise ValueError("Повторные сведения очереди FreePackages")
+        if not matches:
+            continue
+        details.add(kind)
+        if kind == "discovered":
+            detail_counts[kind] = tuple(int(item) for item in matches[0].groups() if item is not None)
+        elif kind == "removing":
+            detail_counts[kind] = int(matches[0].group("removing")) if "removing" in pattern.groupindex else None
+        remainder = pattern.sub(" ", remainder, count=1)
+    if remainder.strip():
+        raise ValueError("Ответ очереди FreePackages содержит неизвестные сведения")
+    if detail_counts["discovered"] is not None:
+        for count in detail_counts["discovered"]:
+            _count(count)
+    if detail_counts["removing"] is not None:
+        _count(detail_counts["removing"])
+
+    summary = f"Пакетов FreePackages в очереди: {queued}; активаций использовано {used} из {limit}."
+    if "paused" in details:
+        summary += " Активации приостановлены."
+    if "limited" in details:
+        summary += " Действует временной лимит активаций."
+    if detail_counts["discovered"] is not None:
+        apps, packages = detail_counts["discovered"]
+        summary += f" Ожидают обработки: приложений — {apps}, пакетов — {packages}."
+    if detail_counts["removing"] is not None:
+        summary += f" На обработке удаления: пакетов — {detail_counts['removing']}."
+    return summary
+
+
+def _summary(command, value, binding=None):
     """В журнал попадают только собственные тексты, числа и проверенная версия."""
     if command == "status":
         if not isinstance(value, (tuple, list)) or len(value) != 2 or type(value[0]) is not bool:
@@ -95,6 +178,14 @@ def _summary(command, value):
         if match is None or not valid_asf_instance_version(match.group(1)):
             raise ValueError("Некорректный ответ FreePackages")
         return "успех", f"Версия FreePackages: {match.group(1)}."
+    if command == "freepackages_queue":
+        if not isinstance(value, (tuple, list)) or len(value) != 2 or type(value[0]) is not bool:
+            raise ValueError("Некорректный ответ очереди FreePackages")
+        if not value[0]:
+            return "недоступен", "FreePackages не подтвердил очередь. Проверьте подключение профиля и загрузку плагина."
+        return "успех", _freepackages_queue_summary(
+            value[1], binding.get("asf_bot") if isinstance(binding, Mapping) else None,
+        )
     if not isinstance(value, dict):
         raise ValueError("Некорректный ответ")
     if command == "instance":
@@ -162,6 +253,12 @@ class AsfCommandCenter:
                 or any(not _name(profile) or profile not in accounts for profile in profiles)
                 or len(set(profiles)) != len(profiles)):
             raise ValueError("Выберите от одного до шестнадцати известных профилей без повторений")
+        if command == "freepackages_queue" and any(
+            not isinstance(accounts[profile], dict)
+            or not _asf_bot_target(accounts[profile].get("asf_bot"))
+            for profile in profiles
+        ):
+            raise ValueError("Для чтения очереди FreePackages не подтверждена привязка ASF-бота")
         return {"command": command, "name": COMMANDS[command][0], "profiles": list(profiles),
                 "read_only": True, "revision": _profile_revision(accounts, profiles)}
 
@@ -211,7 +308,7 @@ class AsfCommandCenter:
                     try:
                         success, value = queue.get(timeout=remaining)
                         if success:
-                            outcome, summary = _summary(command, value)
+                            outcome, summary = _summary(command, value, bindings[profile])
                         elif value == "timeout":
                             outcome, summary = "таймаут", "Время ожидания ответа истекло."
                         else:

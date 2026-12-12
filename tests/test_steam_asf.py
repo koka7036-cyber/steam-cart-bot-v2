@@ -58,6 +58,42 @@ def test_freepackages_version_uses_only_fixed_read_only_command(monkeypatch):
     )]
 
 
+def test_freepackages_queue_uses_one_bound_read_only_command(monkeypatch):
+    запросы = []
+    monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "http://127.0.0.1:1242/Api/Command")
+    monkeypatch.setattr(steam_asf, "ПАРОЛЬ_IPC_ASF", "synthetic-ipc-password")
+
+    def post(url, **kwargs):
+        запросы.append((url, kwargs))
+        return SimpleNamespace(
+            status_code=200,
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "Success": True,
+                "Result": "<SteamBot> Бесплатных пакетов в очереди: 2. Активаций использовано: 1/25.",
+            },
+        )
+
+    monkeypatch.setattr(steam_asf.requests, "post", post)
+    assert steam_asf.get_freepackages_queue_status_for_dashboard("SteamBot") == (
+        True, "<SteamBot> Бесплатных пакетов в очереди: 2. Активаций использовано: 1/25.",
+    )
+    assert запросы == [(
+        "http://127.0.0.1:1242/Api/Command",
+        {
+            "json": {"Command": "queuestatus SteamBot"},
+            "headers": {"Authentication": "synthetic-ipc-password"},
+            "timeout": 15,
+            "allow_redirects": False,
+        },
+    )]
+    запросы.clear()
+    assert steam_asf.get_freepackages_queue_status_for_dashboard("SteamBot;clearqueue") == (
+        False, "Некорректное имя профиля ASF для чтения очереди FreePackages.",
+    )
+    assert запросы == []
+
+
 def test_команда_asf_использует_пароль_через_заголовок_без_вывода(monkeypatch):
     запросы = []
     monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "http://127.0.0.1:1242/Api/Command")

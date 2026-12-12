@@ -31,7 +31,7 @@ def test_demo_asf_command_center_preview_execute_and_history():
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Команды ASF").click()
             page.get_by_role("button", name="Загрузить команды и профили").click()
-            expect(page.locator("#команды-asf-команда option")).to_have_count(6)
+            expect(page.locator("#команды-asf-команда option")).to_have_count(7)
             page.locator("#команды-asf-поиск").fill("фарм")
             expect(page.locator("#команды-asf-команда option")).to_have_count(1)
             page.locator("#команды-asf-поиск").fill("")
@@ -48,6 +48,13 @@ def test_demo_asf_command_center_preview_execute_and_history():
             expect(page.locator("#команды-asf-результат")).to_contain_text(
                 "Версия FreePackages: 1.7.2.4."
             )
+            page.locator("#команды-asf-команда").select_option("freepackages_queue")
+            page.get_by_role("button", name="Предпросмотр").click()
+            page.get_by_role("button", name="Выполнить проверку").click()
+            expect(page.locator("#команды-asf-результат")).to_contain_text(
+                "Пакетов FreePackages в очереди: 2; активаций использовано 1 из 25."
+            )
+            assert "Активируйте" not in page.locator("#команды-asf-результат").inner_text()
             browser.close()
     finally:
         server.shutdown()

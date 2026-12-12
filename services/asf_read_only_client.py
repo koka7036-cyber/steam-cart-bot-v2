@@ -199,6 +199,13 @@ class AsfReadOnlyClient:
         """Выполнить только документированную read-only команду версии FreePackages."""
         return self._execute_read_only_status("freepackages")
 
+    def get_freepackages_queue_status(self, bot_name: str) -> tuple[bool, str]:
+        """Прочитать очередь FreePackages для одного уже выбранного ASF-бота."""
+        name = _normalize_bot_name(bot_name)
+        if name is None:
+            return False, "Некорректное имя профиля ASF для чтения очереди FreePackages."
+        return self._execute_read_only_status(f"queuestatus {name}")
+
     def _get_url(self, suffix: str, error_type: Type[Exception], error_message: str) -> str:
         if not _safe_address(self._command_url):
             raise error_type(error_message)

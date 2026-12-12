@@ -182,6 +182,13 @@ def создать_локальный_сервер(
 
         return get_freepackages_version_for_dashboard(str(binding["asf_bot"]))
 
+    def read_freepackages_queue(profile_name: str, binding=None):
+        # Очередь читается только для выбранного ASF-бота; IPC-команды изменения не разрешены.
+        binding = binding if binding is not None else read_profile_binding(profile_name)
+        from steam_asf import get_freepackages_queue_status_for_dashboard
+
+        return get_freepackages_queue_status_for_dashboard(str(binding["asf_bot"]))
+
     def read_playerok_inbox(view: str, chat_id: str | None = None):
         # Импорт SDK и сетевой GET происходят только после явного запроса панели.
         from services.playerok_chat_reader import поставщик_чата_playerok
@@ -274,7 +281,8 @@ def создать_локальный_сервер(
         load_steam_accounts,
         {"status": read_asf_status, "farming": read_asf_farming_status,
          "inventory": read_steam_inventory, "instance": read_asf_instance_status,
-         "plugins": read_asf_plugins, "freepackages": read_freepackages_version},
+         "plugins": read_asf_plugins, "freepackages": read_freepackages_version,
+         "freepackages_queue": read_freepackages_queue},
         Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
         / "SteamCartManager" / "asf-command-history.sqlite3",
     )
