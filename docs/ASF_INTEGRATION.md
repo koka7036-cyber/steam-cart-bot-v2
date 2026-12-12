@@ -2,7 +2,7 @@
 
 ## ASFFreeGames 1.9.0 на стабильной ASF 7.0.0.12 — 2026-12-12
 
-Повторный изолированный smoke на официальной стабильной ASF 7.0.0.12 под .NET 11.0.1 подтвердил, что ASFFreeGames 1.9.0 также не загружается: `InitPlugins()` завершился `ReflectionTypeLoadException`/`TypeLoadException`, ASF завершилась с кодом 1 до `RegisterBots()`. Таким образом, плагин не совместим с проверенными ASF V7 stable и prerelease. На этой версии журнал не сообщает точный вложенный тип, поэтому не приписывать ошибку `IBotCommand2` без дополнительного probe. Подробный протокол и SHA-256: [`docs/EVIDENCE/2026-12-12-asffreegames-19-asf7012-smoke.md`](EVIDENCE/2026-12-12-asffreegames-19-asf7012-smoke.md). Production и рабочие профили не менялись.
+Повторный изолированный smoke на официальной стабильной ASF 7.0.0.12 под .NET 11.0.1 подтвердил, что ASFFreeGames 1.9.0 также не загружается: `InitPlugins()` завершился `ReflectionTypeLoadException`/`TypeLoadException`, ASF завершилась с кодом 1 до `RegisterBots()`. Таким образом, плагин не совместим с проверенными ASF V7 stable и prerelease. Сам журнал не сообщает вложенный тип, но reflection-probe против официальной ASF 7.0.0.12 подтвердил отсутствие `ArchiSteamFarm.Plugins.Interfaces.IBotCommand2` в `LoaderExceptions`; это совпадает с probe на 7.0.1.0. Подробный протокол и SHA-256: [`docs/EVIDENCE/2026-12-12-asffreegames-19-asf7012-smoke.md`](EVIDENCE/2026-12-12-asffreegames-19-asf7012-smoke.md). Production и рабочие профили не менялись.
 
 
 ## Снимок привязки профиля при read-only запросе — 2026-12-12
