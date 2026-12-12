@@ -600,6 +600,14 @@ _HTML = """<!doctype html>
     .страница { min-width:0; }
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
+    .сетка-модулей { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); align-items:stretch; gap:16px; }
+    .сетка-модулей > .card { min-width:0; margin:0; padding:20px; }
+    .сетка-модулей > .card > h3 { margin:0 0 14px; font-size:1.06rem; }
+    .состояние-модулей { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:12px; min-height:116px; margin:0 0 14px; padding:16px; border:1px dashed color-mix(in srgb,var(--акцент) 42%,var(--граница)); border-radius:12px; background:linear-gradient(140deg,color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)),var(--фон-карточки) 76%); }
+    .состояние-модулей > span { display:grid; place-items:center; width:40px; height:40px; border:1px solid color-mix(in srgb,var(--акцент) 44%,var(--граница)); border-radius:12px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:750; }
+    #статус-установленных-модулей { margin:0; color:var(--текст-основной); font-weight:700; line-height:1.4; }
+    #описание-установленных-модулей { margin:5px 0 0; color:var(--текст-вторичный); font-size:.82rem; line-height:1.5; }
+    @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } }
     .обзор-управление { display:flex; align-items:center; justify-content:space-between; gap:14px 28px; margin:2px 0 16px; padding:2px 0 14px; border-bottom:1px solid color-mix(in srgb,var(--граница) 72%,transparent); }
     .обзор-примечания { flex:0 1 auto; margin:0; color:var(--текст-вторичный); }
     .обзор-примечания summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.84rem; }
@@ -1797,15 +1805,23 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-модули" hidden>
     <h2 id="раздел-модули">Установленные модули</h2>
-    <div class="card">
-      <p>Только чтение; включённое состояние не запускает код.</p>
-      <p id="статус-установленных-модулей">Список не загружен.</p>
+    <div class="сетка-модулей">
+    <section class="card">
+      <h3>Установленные модули</h3>
+      <div class="состояние-модулей" role="status" aria-live="polite">
+        <span aria-hidden="true">М</span>
+        <div>
+          <p id="статус-установленных-модулей">Список не загружен.</p>
+          <p id="описание-установленных-модулей">Загрузка состояния модулей.</p>
+        </div>
+      </div>
       <ul id="установленные-модули"></ul>
-    </div>
-    <h3>Каталог подключаемых модулей</h3>
-    <div class="card">
+    </section>
+    <section class="card">
+      <h3>Каталог подключаемых модулей</h3>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
+    </section>
     </div>
     </section>
     <section class="страница" data-page="раздел-поставщики" hidden>
@@ -4351,16 +4367,21 @@ form.addEventListener('submit', async (event) => {
     }
     const installedList = document.querySelector('#установленные-модули');
     const installedStatus = document.querySelector('#статус-установленных-модулей');
+    const installedDescription = document.querySelector('#описание-установленных-модулей');
     installedList.replaceChildren();
     const installed = data.установленные_модули;
     if (!installed || installed.доступность === 'неизвестна') {
-      installedStatus.textContent = 'Состояние установленных модулей недоступно.';
+      installedStatus.textContent = 'Состояние списка пока недоступно.';
+      installedDescription.textContent = 'Панель не смогла подтвердить список модулей. Проверьте раздел журналов.';
     } else if (installed.доступность === 'не настроена') {
-      installedStatus.textContent = 'Локальная база менеджера ещё не создана.';
+      installedStatus.textContent = 'Пока нет подключённых модулей.';
+      installedDescription.textContent = 'Локальный список ещё не настроен. Каталог справа доступен для ознакомления; установка и запуск пока недоступны.';
     } else if (installed.модули.length === 0) {
-      installedStatus.textContent = 'Установленных пакетов нет.';
+      installedStatus.textContent = 'Пока нет подключённых модулей.';
+      installedDescription.textContent = 'В локальном списке нет пакетов. Каталог справа доступен для просмотра; установка и запуск отключены.';
     } else {
-      installedStatus.textContent = 'Код расширений не исполняется.';
+      installedStatus.textContent = 'Список подключённых модулей.';
+      installedDescription.textContent = 'Только просмотр: код расширений не исполняется.';
       for (const plugin of installed.модули) {
         const item = document.createElement('li');
         item.textContent = `${plugin.название} ${plugin.версия} — ${plugin.включён ? 'включён' : 'отключён'}; целостность: ${plugin.целостность}; код не запускается`;
