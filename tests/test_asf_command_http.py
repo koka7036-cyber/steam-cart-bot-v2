@@ -29,7 +29,7 @@ def test_demo_command_preview_execute_and_history():
     try:
         assert request("/api/steam/asf-commands", token="bad")[0] == 401
         code, catalog = request("/api/steam/asf-commands")
-        assert code == 200 and len(catalog) == 5
+        assert code == 200 and len(catalog) == 6
         assert all(item["read_only"] for item in catalog)
         code, preview = request("/api/steam/asf-command-preview", {"command": "status", "group": "ДЕМО: Основные"})
         assert code == 200 and preview["profiles"] == ["demo-primary"]

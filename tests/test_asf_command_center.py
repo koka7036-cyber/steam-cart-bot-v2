@@ -124,6 +124,35 @@ def test_adapter_timeout_has_distinct_outcome(tmp_path):
     assert center.execute("status", ["one"])[0]["outcome"] == "таймаут"
 
 
+def test_freepackages_version_is_strictly_parsed_and_raw_output_is_not_stored(tmp_path):
+    center = AsfCommandCenter(
+        profiles,
+        {"freepackages": lambda _profile, _binding: (True, "FreePackages 1.7.2.4")},
+        tmp_path / "h.db",
+    )
+    row = center.execute("freepackages", ["one"])[0]
+    assert row["outcome"] == "успех"
+    assert row["summary"] == "Версия FreePackages: 1.7.2.4."
+    assert "FreePackages 1.7.2.4" not in str(center.history())
+
+
+@pytest.mark.parametrize("result", [
+    "FreePackages 1.7.2.4 password=SECRET",
+    "unknown response SECRET",
+    "FreePackages unknown",
+    1724,
+])
+def test_freepackages_version_rejects_unexpected_or_secret_like_output(tmp_path, result):
+    center = AsfCommandCenter(
+        profiles,
+        {"freepackages": lambda _profile, _binding: (True, result)},
+        tmp_path / "h.db",
+    )
+    row = center.execute("freepackages", ["one"])[0]
+    assert row["outcome"] == "ошибка"
+    assert "SECRET" not in str(center.history())
+
+
 def test_group_change_after_preview_is_rejected_before_ipc(tmp_path):
     state = profiles()
     calls = []

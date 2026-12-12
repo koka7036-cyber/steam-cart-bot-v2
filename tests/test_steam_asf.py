@@ -30,6 +30,34 @@ def test_команда_asf_отправляется_через_ipc(monkeypatch)
     assert запросы[0][1]["timeout"] == 15
 
 
+def test_freepackages_version_uses_only_fixed_read_only_command(monkeypatch):
+    запросы = []
+    monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "http://127.0.0.1:1242/Api/Command")
+    monkeypatch.setattr(steam_asf, "ПАРОЛЬ_IPC_ASF", "synthetic-ipc-password")
+
+    def post(url, **kwargs):
+        запросы.append((url, kwargs))
+        return SimpleNamespace(
+            status_code=200,
+            raise_for_status=lambda: None,
+            json=lambda: {"Success": True, "Result": "FreePackages 1.7.2.4"},
+        )
+
+    monkeypatch.setattr(steam_asf.requests, "post", post)
+    assert steam_asf.get_freepackages_version_for_dashboard("SteamBot") == (
+        True, "FreePackages 1.7.2.4",
+    )
+    assert запросы == [(
+        "http://127.0.0.1:1242/Api/Command",
+        {
+            "json": {"Command": "freepackages"},
+            "headers": {"Authentication": "synthetic-ipc-password"},
+            "timeout": 15,
+            "allow_redirects": False,
+        },
+    )]
+
+
 def test_команда_asf_использует_пароль_через_заголовок_без_вывода(monkeypatch):
     запросы = []
     monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "http://127.0.0.1:1242/Api/Command")

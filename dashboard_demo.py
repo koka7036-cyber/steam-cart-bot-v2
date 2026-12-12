@@ -74,6 +74,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "inventory": lambda _profile, _binding: {"количество_карточек": 2, "список_обрезан": False},
             "instance": lambda _profile, _binding: {"состояние": "демо", "версия": "7.0.1.0"},
             "plugins": lambda _profile, _binding: [{"название": "DemoPlugin", "версия": "1.0"}],
+            "freepackages": lambda _profile, _binding: (True, "FreePackages 1.7.2.4"),
         },
         command_storage / f"history-{secrets.token_hex(12)}.sqlite3",
     )

@@ -1612,3 +1612,17 @@ py -3.12 -m pytest -q
 ## Центр команд ASF: HTTP и браузер — 2026-12-10
 
 `py -3.12 -m pytest tests/test_asf_command_center.py tests/test_asf_command_http.py tests/test_dashboard_browser.py::test_demo_asf_command_center_preview_execute_and_history -q` — **21 passed**. Chromium прошёл выбор, поиск, предпросмотр, выполнение и историю. HTTP тест проверяет авторизацию и запрет неизвестных команды и профиля. Реальный ASF не запускался. Откат — отмена коммитов ветки центра команд.
+
+## Read-only команда FreePackages — 2026-12-12
+
+Целевые автоматические проверки:
+
+```powershell
+py -3.12 -m pytest -q tests/test_asf_command_center.py tests/test_steam_asf.py tests/test_asf_command_http.py tests/test_dashboard_browser.py
+py -3.12 -m py_compile dashboard_demo.py dashboard_local.py services/asf_command_center.py services/asf_read_only_client.py steam_asf.py web_dashboard.py
+git diff --check
+```
+
+Связанный набор `py -3.12 -m pytest -q tests/test_asf_command_center.py tests/test_steam_asf.py tests/test_asf_command_http.py tests/test_dashboard_browser.py` — **154 passed за 115,75 с**. `py_compile` для изменённых Python-модулей и `git diff --check` прошли. Изолированный runtime smoke на официальном ASF generic 7.0.0.12 под .NET 11.0.0 подтвердил загрузку FreePackages 1.7.2.4 и точный ответ `FreePackages 1.7.2.4` на фиксированную команду через loopback IPC. Единственный конфигурационный профиль был синтетическим, отключённым (`Enabled=false`, `SteamLogin=null`); пользовательские аккаунты, активный ASF, Steam API и активация пакетов не использовались. После smoke тестовый IPC отключён, временный пароль удалён, профиль и процесс проверены. Этот ручной smoke не заменяет автоматические тесты; `queuestatus` не вызывался.
+
+CI Draft PR #652: Python 3.11 и 3.12 — по **3180 passed, 5 skipped**; Dashboard browser — **99 passed**; Windows desktop build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — успешно.

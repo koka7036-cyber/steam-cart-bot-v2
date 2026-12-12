@@ -31,7 +31,7 @@ def test_demo_asf_command_center_preview_execute_and_history():
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Команды ASF").click()
             page.get_by_role("button", name="Загрузить команды и профили").click()
-            expect(page.locator("#команды-asf-команда option")).to_have_count(5)
+            expect(page.locator("#команды-asf-команда option")).to_have_count(6)
             page.locator("#команды-asf-поиск").fill("фарм")
             expect(page.locator("#команды-asf-команда option")).to_have_count(1)
             page.locator("#команды-asf-поиск").fill("")
@@ -42,6 +42,12 @@ def test_demo_asf_command_center_preview_execute_and_history():
             page.get_by_role("button", name="Выполнить проверку").click()
             expect(page.locator("#команды-asf-результат")).to_contain_text("успех")
             expect(page.locator("#команды-asf-история")).to_contain_text("demo-primary")
+            page.locator("#команды-asf-команда").select_option("freepackages")
+            page.get_by_role("button", name="Предпросмотр").click()
+            page.get_by_role("button", name="Выполнить проверку").click()
+            expect(page.locator("#команды-asf-результат")).to_contain_text(
+                "Версия FreePackages: 1.7.2.4."
+            )
             browser.close()
     finally:
         server.shutdown()
@@ -2400,7 +2406,7 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
             )
             expect(guide.locator("#кандидат-freepackages")).to_contain_text("queuestatus")
             expect(guide.locator("#кандидат-freepackages")).to_contain_text(
-                "пока не подключены"
+                "явной read-only проверки версии"
             )
             expect(guide.locator("#кандидат-asffreegames")).to_contain_text(
                 "несовместим с ASF V7"
