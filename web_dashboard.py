@@ -47,7 +47,7 @@ _ASF_LOG_EXCEPTIONS = {
     "FileLoadException", "BadImageFormatException",
 }
 _ASF_LOG_PLUGINS = {
-    "ASFEnhance", "ASFFreeGames", "ASFAchievementManager",
+    "ASFEnhance", "ASFFreeGames", "FreePackages", "ASFAchievementManager",
     "FreeGamesClaimer", "AchievementUnlocker",
 }
 _ASF_LOG_SUMMARIES = {
@@ -5160,7 +5160,7 @@ steamAsfLogButton.addEventListener('click', async () => {
       'FileLoadException', 'BadImageFormatException'
     ];
     const allowedPlugins = [
-      'ASFEnhance', 'ASFFreeGames', 'ASFAchievementManager',
+      'ASFEnhance', 'ASFFreeGames', 'FreePackages', 'ASFAchievementManager',
       'FreeGamesClaimer', 'AchievementUnlocker'
     ];
     if (!data || typeof data !== 'object'
