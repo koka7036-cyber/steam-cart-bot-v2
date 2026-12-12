@@ -1400,6 +1400,23 @@ def test_create_store_refuses_data_lock_before_prompting(monkeypatch, tmp_path, 
     assert not archive.exists()
 
 
+def test_create_refuses_data_lock_before_prompting(monkeypatch, tmp_path, capsys):
+    from runtime.process_guards import acquire_store_data_lock
+
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: pytest.fail("Запрос пароля при занятом каталоге"))
+    held = acquire_store_data_lock(source)
+    assert held is not None
+    with held:
+        assert backup.main([
+            "create", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed",
+        ]) == 1
+    assert "Каталог магазина занят другим процессом" in capsys.readouterr().out
+    assert not archive.exists()
+
+
 def test_create_store_refuses_dashboard_snapshot_guard_before_prompting(
     monkeypatch, tmp_path, capsys,
 ):
