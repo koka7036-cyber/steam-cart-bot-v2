@@ -7,7 +7,10 @@ from services.asf_command_center import AsfCommandCenter
 
 
 def profiles():
-    return {"accounts": {"one": {"группа": "Фарм"}, "two": {"группа": "Фарм"}}}
+    return {"accounts": {
+        "one": {"группа": "Фарм", "asf_bot": "SteamBotOne"},
+        "two": {"группа": "Фарм", "asf_bot": "SteamBotTwo"},
+    }}
 
 
 def test_preview_validates_all_targets_without_calling_adapter(tmp_path):
@@ -151,6 +154,83 @@ def test_freepackages_version_rejects_unexpected_or_secret_like_output(tmp_path,
     row = center.execute("freepackages", ["one"])[0]
     assert row["outcome"] == "ошибка"
     assert "SECRET" not in str(center.history())
+
+
+@pytest.mark.parametrize(("result", "expected"), [
+    (
+        "<SteamBotOne> Бесплатных пакетов в очереди: 12. Активаций использовано: 4/25.",
+        "Пакетов FreePackages в очереди: 12; активаций использовано 4 из 25.",
+    ),
+    (
+        "<SteamBotOne> 12 free packages queued. 4/25 activations used.",
+        "Пакетов FreePackages в очереди: 12; активаций использовано 4 из 25.",
+    ),
+    (
+        "<SteamBotOne> Бесплатных пакетов в очереди: 12. Активаций использовано: 4/25. "
+        "Активации приостановлены - бот фармит карточки.",
+        "Пакетов FreePackages в очереди: 12; активаций использовано 4 из 25. Активации приостановлены.",
+    ),
+    (
+        "<SteamBotOne> 12 free packages queued. 4/25 activations used. "
+        "Activations will resume at 13:15:00. 2 apps and 3 packages discovered but not processed yet. "
+        "Removing 1 packages.",
+        "Пакетов FreePackages в очереди: 12; активаций использовано 4 из 25. "
+        "Действует временной лимит активаций. Ожидают обработки: приложений — 2, пакетов — 3. "
+        "На обработке удаления: пакетов — 1.",
+    ),
+    (
+        '<SteamBotOne> Бесплатных пакетов в очереди: 12. Активаций использовано: 4/25. '
+        'Активации продолжатся в 13:15:00. '
+        'Обнаружены, но ещё не обработаны приложения в количестве: "2" и пакеты числом: "3". '
+        'Удалено пакетов: 1.',
+        "Пакетов FreePackages в очереди: 12; активаций использовано 4 из 25. "
+        "Действует временной лимит активаций. Ожидают обработки: приложений — 2, пакетов — 3. "
+        "На обработке удаления: пакетов — 1.",
+    ),
+])
+def test_freepackages_queue_status_is_summarized_without_raw_response(tmp_path, result, expected):
+    center = AsfCommandCenter(
+        profiles,
+        {"freepackages_queue": lambda _profile, _binding: (True, result)},
+        tmp_path / "h.db",
+    )
+    row = center.execute("freepackages_queue", ["one"])[0]
+    assert row["outcome"] == "успех"
+    assert row["summary"] == expected
+    assert "SteamBotOne" not in str(center.history())
+    assert result not in str(center.history())
+
+
+@pytest.mark.parametrize("result", [
+    "<SteamBotTwo> Бесплатных пакетов в очереди: 12. Активаций использовано: 4/25.",
+    "<SteamBotOne> Бесплатных пакетов в очереди: 12. Активаций использовано: 26/25.",
+    "<SteamBotOne> Бесплатных пакетов в очереди: 12. Активаций использовано: 4/25. token=SECRET",
+    "<SteamBotOne> Queue status changed format: SECRET",
+    "<SteamBotOne> Бесплатных пакетов в очереди: 12. Активаций использовано: 4/25.\n<OtherBot> SECRET",
+])
+def test_freepackages_queue_status_rejects_unbound_or_unexpected_output(tmp_path, result):
+    center = AsfCommandCenter(
+        profiles,
+        {"freepackages_queue": lambda _profile, _binding: (True, result)},
+        tmp_path / "h.db",
+    )
+    row = center.execute("freepackages_queue", ["one"])[0]
+    assert row["outcome"] == "ошибка"
+    assert "SECRET" not in str(center.history())
+
+
+def test_freepackages_queue_requires_bound_bot_before_preview_or_ipc(tmp_path):
+    state = {"accounts": {"one": {"asf_bot": None}}}
+    calls = []
+    center = AsfCommandCenter(
+        lambda: state,
+        {"freepackages_queue": lambda *_args: calls.append(True)},
+        tmp_path / "h.db",
+    )
+    with pytest.raises(ValueError, match="привязка ASF-бота"):
+        center.preview("freepackages_queue", ["one"])
+    assert calls == []
+    assert center.history() == []
 
 
 def test_group_change_after_preview_is_rejected_before_ipc(tmp_path):

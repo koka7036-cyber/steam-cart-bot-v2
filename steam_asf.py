@@ -219,6 +219,16 @@ def get_freepackages_version_for_dashboard(bot_name: str) -> tuple[bool, str]:
     return _создать_read_only_клиент_asf_для_бота(normalized_name).get_freepackages_version()
 
 
+def get_freepackages_queue_status_for_dashboard(bot_name: str) -> tuple[bool, str]:
+    """Прочитать очередь FreePackages только для выбранного бота ASF."""
+    normalized_name = _нормализовать_имя_бота_asf(bot_name)
+    if normalized_name is None:
+        return False, "Некорректное имя профиля ASF для чтения очереди FreePackages."
+    return _создать_read_only_клиент_asf_для_бота(normalized_name).get_freepackages_queue_status(
+        normalized_name,
+    )
+
+
 def проверить_привязку_steamid_asf(имя_бота: str, ожидаемый_steam_id: str) -> dict[str, Any]:
     """Check Steam identity through the legacy shared IPC settings."""
     return _создать_read_only_клиент_asf().check_steam_id_binding(

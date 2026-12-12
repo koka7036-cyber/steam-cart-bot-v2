@@ -29,7 +29,7 @@ def test_demo_command_preview_execute_and_history():
     try:
         assert request("/api/steam/asf-commands", token="bad")[0] == 401
         code, catalog = request("/api/steam/asf-commands")
-        assert code == 200 and len(catalog) == 6
+        assert code == 200 and len(catalog) == 7
         assert all(item["read_only"] for item in catalog)
         code, preview = request("/api/steam/asf-command-preview", {"command": "status", "group": "ДЕМО: Основные"})
         assert code == 200 and preview["profiles"] == ["demo-primary"]
@@ -45,9 +45,19 @@ def test_demo_command_preview_execute_and_history():
         })
         assert code == 200 and result[0]["outcome"] == "успех"
         assert len(request("/api/steam/asf-command-history")[1]) == 1
+        code, queue_preview = request("/api/steam/asf-command-preview", {
+            "command": "freepackages_queue", "profiles": ["demo-primary"],
+        })
+        assert code == 200
+        code, queue_result = request("/api/steam/asf-command-execute", {
+            "command": "freepackages_queue", "profiles": queue_preview["profiles"],
+            "revision": queue_preview["revision"],
+        })
+        assert code == 200 and "Пакетов FreePackages в очереди: 2" in queue_result[0]["summary"]
+        assert len(request("/api/steam/asf-command-history")[1]) == 2
         assert request("/api/steam/asf-command-execute", {"command": "transfer", "profiles": ["demo-primary"]})[0] == 400
         assert request("/api/steam/asf-command-execute", {"command": "status", "profiles": ["missing"]})[0] == 400
-        assert len(request("/api/steam/asf-command-history")[1]) == 1
+        assert len(request("/api/steam/asf-command-history")[1]) == 2
     finally:
         server.shutdown()
         server.server_close()

@@ -62,8 +62,8 @@ def _demo_maintenance():
 def создать_демо_сервер(*, порт: int = 0):
     """Создать loopback сервер с фиктивными записями без чтения runtime-файлов."""
     demo_accounts = {"accounts": {
-        "demo-primary": {"группа": "ДЕМО: Основные"},
-        "demo-secondary": {"группа": "ДЕМО: Резервные"},
+        "demo-primary": {"группа": "ДЕМО: Основные", "asf_bot": "DemoPrimary"},
+        "demo-secondary": {"группа": "ДЕМО: Резервные", "asf_bot": "DemoSecondary"},
     }}
     command_storage = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "SteamCartManager" / "demo-commands"
     command_center = AsfCommandCenter(
@@ -75,6 +75,10 @@ def создать_демо_сервер(*, порт: int = 0):
             "instance": lambda _profile, _binding: {"состояние": "демо", "версия": "7.0.1.0"},
             "plugins": lambda _profile, _binding: [{"название": "DemoPlugin", "версия": "1.0"}],
             "freepackages": lambda _profile, _binding: (True, "FreePackages 1.7.2.4"),
+            "freepackages_queue": lambda _profile, binding: (
+                True,
+                f"<{binding['asf_bot']}> Бесплатных пакетов в очереди: 2. Активаций использовано: 1/25.",
+            ),
         },
         command_storage / f"history-{secrets.token_hex(12)}.sqlite3",
     )
