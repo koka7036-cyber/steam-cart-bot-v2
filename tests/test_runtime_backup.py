@@ -1392,6 +1392,25 @@ def test_create_store_refuses_data_lock_before_prompting(monkeypatch, tmp_path, 
     assert not archive.exists()
 
 
+def test_create_store_refuses_dashboard_snapshot_guard_before_prompting(
+    monkeypatch, tmp_path, capsys,
+):
+    from runtime.process_guards import acquire_store_snapshot_guard
+
+    source = tmp_path / "source"
+    source.mkdir()
+    archive = tmp_path / "store.scbkp"
+    monkeypatch.setattr(backup, "getpass", lambda *_args: pytest.fail("Запрос пароля при активной записи панели"))
+    held = acquire_store_snapshot_guard(source)
+    assert held is not None
+    with held:
+        assert backup.main([
+            "create-store", "--data-dir", str(source), "--output", str(archive), "--offline-confirmed",
+        ]) == 1
+    assert "локальная панель сохраняет метки профиля Steam" in capsys.readouterr().out
+    assert not archive.exists()
+
+
 def test_bot_refuses_to_start_while_store_data_is_locked(tmp_path):
     import os
     import subprocess
@@ -1511,7 +1530,8 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         "--restore-confirmed", "--require-store-data",
     ]) == 0
     assert {path.name for path in restored.iterdir()} == {
-        path.name for path in source.iterdir() if path.name != backup.STORE_DATA_LOCK_NAME
+        path.name for path in source.iterdir()
+        if path.name not in {backup.STORE_DATA_LOCK_NAME, backup.STORE_SNAPSHOT_LOCK_NAME}
     }
 
 

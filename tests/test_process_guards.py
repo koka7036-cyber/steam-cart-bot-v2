@@ -6,7 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from runtime.process_guards import acquire_posix_file_lock, acquire_store_data_lock
+from runtime.process_guards import (
+    acquire_posix_file_lock,
+    acquire_store_data_lock,
+    acquire_store_snapshot_guard,
+)
 
 
 def test_store_data_lock_is_shared_between_processes(tmp_path):
@@ -17,6 +21,20 @@ def test_store_data_lock_is_shared_between_processes(tmp_path):
     )
     args = [sys.executable, "-c", child_probe, str(tmp_path / ".")]
     first = acquire_store_data_lock(tmp_path)
+    assert first is not None
+    with first:
+        assert subprocess.run(args, timeout=10).returncode == 1
+    assert subprocess.run(args, timeout=10).returncode == 0
+
+
+def test_store_snapshot_guard_is_shared_between_processes(tmp_path):
+    child_probe = (
+        "import sys; from runtime.process_guards import acquire_store_snapshot_guard; "
+        "lock = acquire_store_snapshot_guard(sys.argv[1]); "
+        "sys.exit(1 if lock is None else 0)"
+    )
+    args = [sys.executable, "-c", child_probe, str(tmp_path / ".")]
+    first = acquire_store_snapshot_guard(tmp_path)
     assert first is not None
     with first:
         assert subprocess.run(args, timeout=10).returncode == 1

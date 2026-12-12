@@ -40,6 +40,7 @@ from services.sqlite_trading_read_model import (
 )
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
+from runtime.process_guards import acquire_store_snapshot_guard
 
 
 def создать_локальный_сервер(
@@ -109,9 +110,13 @@ def создать_локальный_сервер(
         accounts = config.get("accounts") if isinstance(config, dict) else None
         if not isinstance(accounts, dict):
             raise ValueError("Профили Steam недоступны.")
-        return steam_account_metadata.save(
-            profile_name, group, role, accounts.keys(),
-        )
+        snapshot_guard = acquire_store_snapshot_guard(root)
+        if snapshot_guard is None:
+            raise RuntimeError("Во время создания резервной копии метки профилей временно недоступны.")
+        with snapshot_guard:
+            return steam_account_metadata.save(
+                profile_name, group, role, accounts.keys(),
+            )
 
     def read_steam_inventory(profile_name: str, binding=None):
         # Импорт и сетевой GET происходят только после явного нажатия кнопки.

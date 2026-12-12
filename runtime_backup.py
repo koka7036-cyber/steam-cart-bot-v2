@@ -31,7 +31,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from backup_verification import archive_signature, write_verification_record
-from runtime.process_guards import STORE_DATA_LOCK_NAME
+from runtime.process_guards import STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME
 
 
 _MAGIC = b"SCBKP\x00\x01"
@@ -160,7 +160,9 @@ def _source_files(root: Path) -> dict[str, tuple[int, ...]]:
             if (directory / name).is_symlink():
                 raise RuntimeBackupError("runtime data contains a symbolic link")
         for name in file_names:
-            if directory == root and name.casefold() == STORE_DATA_LOCK_NAME:
+            if directory == root and name.casefold() in {
+                STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME,
+            }:
                 continue
             if name.casefold().endswith(("-wal", "-shm", "-journal")):
                 raise RuntimeBackupError(
@@ -450,7 +452,13 @@ def create_coordinated_store_backup(
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
         optional_names = (*_OPTIONAL_STORE_DATA_FILES, spool.name)
-        covered = {name.casefold() for name in (*_STORE_DATA_FILES, *optional_names, STORE_DATA_LOCK_NAME)}
+        covered = {
+            name.casefold()
+            for name in (
+                *_STORE_DATA_FILES, *optional_names,
+                STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME,
+            )
+        }
         for database in _STORE_DATABASE_TABLES:
             covered.update(f"{database}-{suffix}" for suffix in ("wal", "shm", "journal"))
         state_suffixes = (".json", ".jsonl", ".sqlite", ".sqlite3", ".db")
@@ -958,6 +966,8 @@ _CLI_BACKUP_ERRORS = {
     "Windows backup credential is unavailable":
         "Парольная фраза резервной копии недоступна в Windows Credential Manager.",
     "store data lock is busy": "Каталог магазина занят другим процессом.",
+    "store snapshot lock is busy":
+        "Нельзя создать копию: локальная панель сохраняет метки профиля Steam.",
     "secure passphrase input is unavailable": "Скрытый ввод парольной фразы недоступен. Откройте интерактивный терминал.",
     "store JSON is invalid": "Один из JSON-файлов магазина повреждён или имеет неверный формат.",
     "backup passphrases do not match": "Парольные фразы резервной копии не совпадают.",
@@ -1047,7 +1057,11 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.command in {"create", "create-store"}:
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
-            from runtime.process_guards import acquire_polling_guard, acquire_store_data_lock
+            from runtime.process_guards import (
+                acquire_polling_guard,
+                acquire_store_data_lock,
+                acquire_store_snapshot_guard,
+            )
 
             with acquire_polling_guard(Path(__file__).resolve().parent) as acquired:
                 if not acquired:
@@ -1057,21 +1071,30 @@ def main(argv: Iterable[str] | None = None) -> int:
                     if store_lock is None:
                         raise RuntimeBackupError("store data lock is busy")
                     with store_lock:
+                        snapshot_lock = acquire_store_snapshot_guard(args.data_dir)
+                        if snapshot_lock is None:
+                            raise RuntimeBackupError("store snapshot lock is busy")
                         passphrase = _backup_passphrase(args, confirm=True)
                         output = args.output
                         if args.output_dir is not None:
                             timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                             output = args.output_dir / f"store-{timestamp}-{secrets.token_hex(4)}.scbkp"
-                        result = create_coordinated_store_backup(
-                            args.data_dir, output, passphrase, nullcontext,
-                        )
+                        with snapshot_lock:
+                            result = create_coordinated_store_backup(
+                                args.data_dir, output, passphrase, nullcontext,
+                            )
                         if args.output_dir is not None:
                             print(f"Имя архива: {output.name}")
                 else:
-                    result = create_backup(
-                        args.data_dir, args.output, _prompt_passphrase(confirm=True),
-                        required_files=args.require_file,
-                    )
+                    snapshot_lock = acquire_store_snapshot_guard(args.data_dir)
+                    if snapshot_lock is None:
+                        raise RuntimeBackupError("store snapshot lock is busy")
+                    passphrase = _prompt_passphrase(confirm=True)
+                    with snapshot_lock:
+                        result = create_backup(
+                            args.data_dir, args.output, passphrase,
+                            required_files=args.require_file,
+                        )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":
             if not args.online_confirmed:
