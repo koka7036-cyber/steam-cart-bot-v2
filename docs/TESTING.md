@@ -1,3 +1,7 @@
+## Snapshot-lock для истории watchdog — 2026-12-12
+
+`py -3.12 -m pytest -q tests/test_watchdog_history.py tests/test_watchdog_runner.py tests/test_process_guards.py` — **44 passed, 2 skipped за 0,65 с**. Отдельно проверены отказ записи при занятой блокировке, неизменность старой истории и отсутствие запуска watchdog-процесса при отказе записи. `py -3.12 -m py_compile watchdog_model.py watchdog_runner.py` и `git diff --check` прошли. Только синтетические временные файлы и поддельный launcher; установленный watchdog и бот не запускались.
+
 ## Пауза общих JSON-записей — 2026-12-12
 
 `py -3.12 -m pytest -q tests/test_store_gate_metadata_writers.py tests/test_json_state_saving.py` — **12 passed за 1,60 с**. Регрессия подтверждает, что обычный вызов `save_json()` ждёт снятия `StoreOperationGate`; существующие тесты атомарного сохранения JSON также прошли. `py -3.12 -m py_compile bot.py` и `git diff --check` прошли. Проверялись только синтетические временные файлы; архив, рабочие данные, бот, ASF и внешние сервисы не запускались. Это не является полным тестом согласованного снимка всех runtime-файлов.

@@ -172,7 +172,11 @@ def run_once(args: argparse.Namespace) -> int:
         return 0 if decision.действие != ДействиеСторожа.ПАУЗА else 2
 
     updated_history = (*recent, now)
-    записать_историю_перезапусков(args.history, updated_history)
+    try:
+        записать_историю_перезапусков(args.history, updated_history)
+    except OSError as exc:
+        print(f"action=пауза reason=не_удалось_сохранить_историю тип={type(exc).__name__}")
+        return 2
     try:
         subprocess.Popen(
             [

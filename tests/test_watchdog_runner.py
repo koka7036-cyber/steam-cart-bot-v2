@@ -193,6 +193,34 @@ def test_failed_restart_spawn_does_not_consume_restart_budget(tmp_path: Path, mo
     assert "FileNotFoundError" in output
 
 
+def test_snapshot_guard_failure_pauses_watchdog_before_process_spawn(tmp_path: Path, monkeypatch, capsys):
+    heartbeat = tmp_path / "heartbeat.json"
+    history = tmp_path / "history.json"
+    run_script = tmp_path / "run_bot.ps1"
+    run_script.write_text("# isolated test stub", encoding="utf-8")
+    записать_heartbeat(heartbeat, revision="abc", timestamp=100)
+    history.write_text("[90]", encoding="utf-8")
+    spawn = []
+    _pretend_windows(monkeypatch)
+    monkeypatch.setattr(watchdog_runner, "_python_bot_mutex_state", lambda: False)
+
+    def reject_history_write(*_args):
+        raise OSError("snapshot busy")
+
+    monkeypatch.setattr(watchdog_runner, "записать_историю_перезапусков", reject_history_write)
+    monkeypatch.setattr(watchdog_runner.subprocess, "Popen", lambda *a, **k: spawn.append((a, k)))
+    args = watchdog_runner.parser().parse_args([
+        "--heartbeat", str(heartbeat), "--history", str(history),
+        "--run-script", str(run_script), "--now", "300", "--restart",
+    ])
+
+    assert watchdog_runner.run_once(args) == 2
+    assert history.read_text(encoding="utf-8") == "[90]"
+    assert spawn == []
+    output = capsys.readouterr().out
+    assert "action=пауза reason=не_удалось_сохранить_историю" in output
+
+
 def test_stale_heartbeat_with_free_bot_mutex_launches_mocked_runner(tmp_path: Path, monkeypatch, capsys):
     heartbeat = tmp_path / "heartbeat.json"
     history = tmp_path / "history.json"
