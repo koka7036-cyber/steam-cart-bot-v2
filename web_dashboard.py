@@ -764,6 +764,8 @@ _HTML = """<!doctype html>
     .профили-диагностика { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
     .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
     .профили-dotnet { display:grid; gap:8px; margin-top:14px; padding:12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); }
+    .сетка-системы-asf { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; margin-top:14px; }
+    .сетка-системы-asf .профили-dotnet { min-width:0; margin-top:0; }
     .профили-dotnet h4,.профили-dotnet p { margin:0; }
     .профили-dotnet p { color:var(--текст-вторичный); font-size:.84rem; }
     .профили-dotnet button { justify-self:start; }
@@ -794,6 +796,7 @@ _HTML = """<!doctype html>
       .профили-фильтры,.профили-метки,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
       .плагины-asf-кнопки { display:grid; grid-template-columns:1fr; }
       .плагины-asf-кнопки button { width:100%; min-width:0; }
+      .сетка-системы-asf { grid-template-columns:minmax(0,1fr); }
       .профили-заголовок .кнопка-загрузки { width:100%; }
       .профили-метки button { width:100%; white-space:normal; }
       .профили-таблица { overflow:visible; border:0; border-radius:0; }
@@ -1064,6 +1067,7 @@ _HTML = """<!doctype html>
       <a href="#раздел-steam" aria-label="Steam" title="Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15.5" cy="8.5" r="2.5"/><circle cx="8" cy="15.5" r="2.5"/><path d="m10 14 3.7-3.7"/></svg><span class="название-ссылки">Steam</span></a>
       <a href="#раздел-steam-аккаунты" aria-label="Профили Steam" title="Профили Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M16 5.5a3 3 0 0 1 0 5.8M18 14a4 4 0 0 1 2.5 3.7V20"/></svg><span class="название-ссылки">Профили Steam</span></a>
       <a href="#раздел-steam-инвентарь" aria-label="Инвентарь Steam" title="Инвентарь Steam"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 5v4h8V5M8 13h3M8 16h8"/></svg><span class="название-ссылки">Инвентарь Steam</span></a>
+      <a href="#раздел-steam-asf-система" aria-label="Система ASF" title="Система ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 8h8v8H8zM2 9h2m-2 6h2m16-6h2m-2 6h2m-9-13v2m-4-2v2m8-2v2m-4 18v-2m-4 2v-2m8 2v-2"/></svg><span class="название-ссылки">Система ASF</span></a>
       <a href="#раздел-steam-фарм" aria-label="Фарм ASF" title="Фарм ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13h4l3-7 3 12 3-5h3"/></svg><span class="название-ссылки">Фарм ASF</span></a>
       <a href="#раздел-steam-плагины-asf" aria-label="Плагины ASF" title="Плагины ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 10h4v4h-4z"/></svg><span class="название-ссылки">Плагины ASF</span></a>
       <a href="#раздел-steam-команды-asf" aria-label="Команды ASF" title="Команды ASF"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 10l3 2-3 2m5 1h4"/></svg><span class="название-ссылки">Команды ASF</span></a>
@@ -1352,7 +1356,21 @@ _HTML = """<!doctype html>
               <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
             </div>
           </div>
-          <div class="профили-dotnet">
+        </section>
+        <section class="card профили-инвентарь">
+          <h3>Снимок карточек</h3>
+          <p>Полные наборы и возможность передачи не вычисляются без подтверждённых данных.</p>
+          <div class="таблица-прокрутка">
+            <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section class="страница" data-page="раздел-steam-asf-система" hidden>
+      <h2 id="раздел-steam-asf-система">Система ASF</h2>
+      <p class="подсказка-режима">Локальная диагностика и действия по явному запросу. Автозапуск выключен; проверки состояния не запускают ASF.</p>
+      <div class="сетка-системы-asf">
+        <section class="card профили-dotnet">
             <h4>Установки ASF на этом ПК</h4>
             <label for="каталог-установки-asf">Локальный каталог ASF (необязательно)</label>
             <input id="каталог-установки-asf" type="text" maxlength="512">
@@ -1372,8 +1390,8 @@ _HTML = """<!doctype html>
                 <li>При ошибке остановите новый экземпляр и восстановите программу и профиль из одной совместной резервной копии.</li>
               </ol>
             </details>
-          </div>
-          <div class="профили-dotnet" id="панель-процесса-asf" hidden>
+        </section>
+        <section class="card профили-dotnet" id="панель-процесса-asf" hidden>
             <h4>Управление процессом ASF</h4>
             <label for="действие-процесса-asf">Действие</label>
             <select id="действие-процесса-asf">
@@ -1384,26 +1402,18 @@ _HTML = """<!doctype html>
             <button id="подготовить-операцию-asf" type="button">Предпросмотр действия</button>
             <button id="подтвердить-операцию-asf" type="button" disabled>Подтвердить действие</button>
             <p id="итог-операции-asf" role="status" aria-live="polite">Для выбранного действия нужен предпросмотр.</p>
-          </div>
-          <div class="профили-dotnet">
+        </section>
+        <section class="card профили-dotnet">
             <h4>Среда .NET для ASF</h4>
             <p>Проверяются только стандартные каталоги общего .NET runtime 11.0. ASF не запускается; автономная сборка может включать runtime отдельно.</p>
             <button id="проверить-dotnet-asf" type="button">Проверить .NET 11.0</button>
             <p id="состояние-dotnet-asf" role="status" aria-live="polite">Среда .NET ещё не проверялась.</p>
-          </div>
-          <div class="профили-dotnet">
+        </section>
+        <section class="card профили-dotnet">
             <h4>Последний журнал ASF</h4>
             <p>Читается только asf.log из стандартной папки BotForge и только после нажатия. Содержимое строк и пути не показываются; давность файла не подтверждает, что ASF работает сейчас.</p>
             <button id="проверить-журнал-asf" type="button">Проверить последний журнал ASF</button>
             <p id="сводка-журнала-asf" role="status" aria-live="polite">Журнал ASF ещё не проверялся.</p>
-          </div>
-        </section>
-        <section class="card профили-инвентарь">
-          <h3>Снимок карточек</h3>
-          <p>Полные наборы и возможность передачи не вычисляются без подтверждённых данных.</p>
-          <div class="таблица-прокрутка">
-            <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
-          </div>
         </section>
       </div>
     </section>
