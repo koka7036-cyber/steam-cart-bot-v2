@@ -1,3 +1,16 @@
+## Пустое состояние экрана модулей Dashboard — 2026-12-13
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/dashboard-modules-empty-state'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_local_dashboard_displays_manifest_from_explicit_data_directory tests/test_dashboard_browser.py::test_demo_automation_dashboard_reports_only_confirmed_read_only_states tests/test_dashboard_browser.py::test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m py_compile web_dashboard.py
+py -3.12 -m pyflakes web_dashboard.py
+git diff --check
+```
+
+Целевые Chromium-тесты — **3 passed**, полный browser-профиль — **99 passed**. Проверены пустой/неинициализированный список модулей, доступный только для чтения каталог, две колонки на 1920 px, одна колонка на 390 px и отсутствие горизонтальной прокрутки. Скриншоты `dashboard-modules-empty-desktop.png` и `dashboard-modules-empty-mobile.png` просмотрены визуально. Использован только локальный demo-сервер и синтетические данные; реальные плагины, бот, ASF, API и торговые действия не запускались.
+
 ## Визуальная иерархия статусов Dashboard — 2026-12-13
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_asf_command_center_preview_execute_and_history tests/test_dashboard_browser.py::test_table_hint_hides_when_status_refresh_fails` — целевой профиль **3 passed**; полный `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **99 passed за 114,80 с**. Chromium проверил спокойный стиль успешного обновления, отдельный стиль предупреждения при пустом токене, сохранение статуса ошибки при HTTP 503 и потере соединения. Снимок `artifacts/dashboard-preview/dashboard-status-message/home-1920x1080.png` сделан на синтетических демо-данных и просмотрен визуально. Реальные API, бот, ASF, рабочая база и торговые операции не запускались.

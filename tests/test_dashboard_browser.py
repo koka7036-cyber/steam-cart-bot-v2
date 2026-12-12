@@ -473,7 +473,7 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
                 ["Требует проверки", "Catalog.read", "Нет"]
             )
             expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
-                "Локальная база менеджера ещё не создана."
+                "Пока нет подключённых модулей."
             )
             assert "synthetic-local-source" not in page.locator("#модули").inner_text()
             page.get_by_role("link", name="Заказы", exact=True).click()
@@ -3446,9 +3446,28 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
                 "Только манифест"
             )
             expect(modules_page.locator("#статус-установленных-модулей")).to_have_text(
-                "Локальная база менеджера ещё не создана."
+                "Пока нет подключённых модулей."
             )
+            expect(modules_page.locator("#описание-установленных-модулей")).to_have_text(
+                "Локальный список ещё не настроен. Каталог справа доступен для ознакомления; установка и запуск пока недоступны."
+            )
+            module_grid = modules_page.locator(".сетка-модулей")
+            assert module_grid.evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 2
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog.png"), full_page=True)
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-modules-empty-desktop.png"), full_page=True
+            )
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert module_grid.evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 1
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-modules-empty-mobile.png"), full_page=True
+            )
 
             page.get_by_role("button", name="Светлая тема").click()
             assert page.locator("html").get_attribute("data-theme") == "light"
