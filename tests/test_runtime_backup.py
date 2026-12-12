@@ -655,6 +655,11 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
         "steam_account_metadata.json": '{"version":1,"accounts":{"test-profile":{"группа":"Фарминг","роль":"Основной"}}}',
         "steam_session.json": '{"steamLoginSecure":"synthetic-session-secret"}',
     }
+    if fail:
+        # Exercise writer resumption after archive validation fails. The
+        # plugin manager DB is intentionally absent in this branch because
+        # this synthetic runtime has not initialized the manager.
+        optional_files["financial_records.json"] = '{"broken":'
     gate = StoreOperationGate()
     publish = backup._publish_archive
 
@@ -710,6 +715,43 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             assert copied.execute("SELECT unit_id FROM inventory_units").fetchall() == [
                 ("committed-before-pause",),
             ]
+
+
+def test_coordinated_store_backup_allows_uninitialized_plugin_manager_db(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    archive = tmp_path / "store.scbkp"
+
+    result = backup.create_coordinated_store_backup(
+        source, archive, PASSPHRASE, nullcontext,
+    )
+
+    assert result["files"] == 4
+    restored = tmp_path / "restored"
+    assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 4
+    assert not (restored / "plugin_manager.sqlite3").exists()
+
+
+@pytest.mark.parametrize("sidecar", ["wal", "shm", "journal"])
+def test_coordinated_store_backup_rejects_plugin_database_sidecar_without_database(
+    tmp_path, sidecar,
+):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    (source / f"plugin_manager.sqlite3-{sidecar}").write_bytes(b"orphaned journal")
+    archive = tmp_path / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="журнал без основной базы"):
+        backup.create_coordinated_store_backup(
+            source, archive, PASSPHRASE, nullcontext,
+        )
+    assert not archive.exists()
 
 
 def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path, monkeypatch):
