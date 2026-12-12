@@ -12,7 +12,7 @@ def profiles():
 
 def test_preview_validates_all_targets_without_calling_adapter(tmp_path):
     calls = []
-    center = AsfCommandCenter(profiles, {"status": calls.append}, tmp_path / "history.db")
+    center = AsfCommandCenter(profiles, {"status": lambda profile, _binding: calls.append(profile)}, tmp_path / "history.db")
     assert center.preview("status", group="Фарм")["profiles"] == ["one", "two"]
     assert calls == []
     for command, selected in [("transfer", ["one"]), ("status", ["missing"]), ("status", ["one", "one"])]:
@@ -24,7 +24,7 @@ def test_preview_validates_all_targets_without_calling_adapter(tmp_path):
 
 def test_partial_failure_is_persisted_without_raw_secrets(tmp_path):
     path = tmp_path / "history.db"
-    def adapter(profile):
+    def adapter(profile, _binding):
         if profile == "two":
             raise RuntimeError("password=SECRET")
         return True, "cookie=SECRET"
@@ -40,7 +40,7 @@ def test_partial_failure_is_persisted_without_raw_secrets(tmp_path):
 def test_timeout_is_final_and_does_not_start_remaining_profiles(tmp_path):
     release = threading.Event()
     calls = []
-    def adapter(profile):
+    def adapter(profile, _binding):
         calls.append(profile)
         release.wait(2)
         return True, ""
@@ -60,13 +60,13 @@ def test_timeout_is_final_and_does_not_start_remaining_profiles(tmp_path):
     ("farming", {"подключено": False, "состояние_фарма": "не подтверждено", "игр_сейчас": None, "игр_в_очереди": None}),
 ])
 def test_adapter_failure_is_not_reported_as_success(tmp_path, command, payload):
-    center = AsfCommandCenter(profiles, {command: lambda _: payload}, tmp_path / "h.db")
+    center = AsfCommandCenter(profiles, {command: lambda _profile, _binding: payload}, tmp_path / "h.db")
     assert center.execute(command, ["one"])[0]["outcome"] == "недоступен"
 
 
 def test_unknown_adapter_and_invalid_parameters_fail_closed(tmp_path):
     with pytest.raises(ValueError):
-        AsfCommandCenter(profiles, {"transfer": lambda _: True}, tmp_path / "h.db")
+        AsfCommandCenter(profiles, {"transfer": lambda _profile, _binding: True}, tmp_path / "h.db")
     center = AsfCommandCenter(profiles, {}, tmp_path / "h.db")
     with pytest.raises(ValueError):
         center.preview("status", ["one"])
@@ -81,7 +81,7 @@ def test_unknown_adapter_and_invalid_parameters_fail_closed(tmp_path):
     ("farming", {"подключено": True, "состояние_фарма": "активен", "игр_сейчас": 1, "игр_в_очереди": 2}, "Фарм: активен. Игр сейчас: 1, в очереди: 2."),
 ])
 def test_readers_produce_useful_safe_summary(tmp_path, command, payload, expected):
-    center = AsfCommandCenter(profiles, {command: lambda _: payload}, tmp_path / "h.db")
+    center = AsfCommandCenter(profiles, {command: lambda _profile, _binding: payload}, tmp_path / "h.db")
     row = center.execute(command, ["one"])[0]
     assert row["outcome"] == "успех"
     assert row["summary"] == expected
@@ -95,7 +95,7 @@ def test_readers_produce_useful_safe_summary(tmp_path, command, payload, expecte
     ("farming", {"подключено": True, "состояние_фарма": "демо", "игр_сейчас": 1, "игр_в_очереди": 2}),
 ])
 def test_malformed_adapter_result_is_rejected(tmp_path, command, payload):
-    center = AsfCommandCenter(profiles, {command: lambda _: payload}, tmp_path / "h.db")
+    center = AsfCommandCenter(profiles, {command: lambda _profile, _binding: payload}, tmp_path / "h.db")
     assert center.execute(command, ["one"])[0]["outcome"] == "ошибка"
     assert "SECRET" not in str(center.history())
 
@@ -103,7 +103,7 @@ def test_malformed_adapter_result_is_rejected(tmp_path, command, payload):
 def test_timed_out_workers_are_bounded(tmp_path):
     release = threading.Event()
     calls = []
-    def adapter(profile):
+    def adapter(profile, _binding):
         calls.append(profile)
         release.wait(5)
         return True, ""
@@ -118,7 +118,7 @@ def test_timed_out_workers_are_bounded(tmp_path):
 
 
 def test_adapter_timeout_has_distinct_outcome(tmp_path):
-    def adapter(_):
+    def adapter(_, _binding):
         raise TimeoutError("secret")
     center = AsfCommandCenter(profiles, {"status": adapter}, tmp_path / "h.db")
     assert center.execute("status", ["one"])[0]["outcome"] == "таймаут"
@@ -127,7 +127,7 @@ def test_adapter_timeout_has_distinct_outcome(tmp_path):
 def test_group_change_after_preview_is_rejected_before_ipc(tmp_path):
     state = profiles()
     calls = []
-    center = AsfCommandCenter(lambda: state, {"status": calls.append}, tmp_path / "h.db")
+    center = AsfCommandCenter(lambda: state, {"status": lambda profile, _binding: calls.append(profile)}, tmp_path / "h.db")
     plan = center.preview("status", group="Фарм")
     state["accounts"]["two"]["группа"] = "Резерв"
     with pytest.raises(ValueError, match="Состав группы"):
@@ -156,7 +156,7 @@ def test_binding_changed_during_read_is_not_reported_as_success(tmp_path):
     }}
     calls = []
 
-    def reader(profile):
+    def reader(profile, _binding):
         calls.append(profile)
         state["accounts"]["one"]["asf_bot"] = "changed"
         return True, ""
@@ -171,11 +171,33 @@ def test_binding_changed_during_read_is_not_reported_as_success(tmp_path):
     assert center.history() == rows
 
 
+def test_reader_receives_immutable_profile_binding_snapshot(tmp_path):
+    state = {"accounts": {
+        "one": {"asf_bot": "first", "steam_id": "76561198000000001", "группа": "Фарм"},
+    }}
+    received = []
+
+    def reader(profile, binding):
+        received.append((profile, binding["asf_bot"], binding["steam_id"], binding["группа"]))
+        state["accounts"]["one"]["asf_bot"] = "temporary"
+        state["accounts"]["one"]["asf_bot"] = "first"
+        with pytest.raises(TypeError):
+            binding["asf_bot"] = "other"
+        return True, ""
+
+    center = AsfCommandCenter(lambda: state, {"status": reader}, tmp_path / "h.db")
+    plan = center.preview("status", ["one"])
+    rows = center.execute(plan["command"], plan["profiles"], revision=plan["revision"])
+
+    assert received == [("one", "first", "76561198000000001", "Фарм")]
+    assert rows[0]["outcome"] == "успех"
+
+
 def test_group_changed_during_read_stops_remaining_profiles(tmp_path):
     state = profiles()
     calls = []
 
-    def reader(profile):
+    def reader(profile, _binding):
         calls.append(profile)
         state["accounts"]["two"]["группа"] = "Резерв"
         return True, ""
