@@ -5,8 +5,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 import json
 import math
+import os
 from pathlib import Path
 import tempfile
+
+from runtime.process_guards import acquire_store_snapshot_guard
 
 MAX_WATCHDOG_STATE_BYTES = 64 * 1024
 _MISSING_STATE = object()
@@ -92,20 +95,22 @@ def записать_историю_перезапусков(путь: str | Pat
         raise ValueError("timestamp перезапуска должен быть конечным и неотрицательным")
     target = Path(путь)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
-    try:
-        with open(fd, "w", encoding="utf-8", newline="\n", closefd=True) as stream:
-            json.dump(list(values), stream, separators=(",", ":"))
-            stream.flush()
-            import os
-            os.fsync(stream.fileno())
-        import os
-        os.replace(temporary, target)
-    finally:
+    snapshot_guard = acquire_store_snapshot_guard(target.parent)
+    if snapshot_guard is None:
+        raise OSError("выполняется снимок магазина")
+    with snapshot_guard:
+        fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
         try:
-            Path(temporary).unlink()
-        except FileNotFoundError:
-            pass
+            with open(fd, "w", encoding="utf-8", newline="\n", closefd=True) as stream:
+                json.dump(list(values), stream, separators=(",", ":"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+        finally:
+            try:
+                Path(temporary).unlink()
+            except FileNotFoundError:
+                pass
 
 
 def актуальные_перезапуски(
