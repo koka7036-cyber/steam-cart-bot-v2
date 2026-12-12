@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from pathlib import Path
 import uuid
 from types import SimpleNamespace
 
@@ -50,6 +51,38 @@ def test_cardinal_handler_requires_shared_data_directory(tmp_path, monkeypatch):
     cardinal = SimpleNamespace(profile=SimpleNamespace(get_sorted_lots=lambda _depth: {}))
     with pytest.raises(ValueError, match="CARDBOT_DATA_DIR"):
         on_new_order(cardinal, event)
+    assert not (tmp_path / "funpay_cardinal_inbox").exists()
+
+
+def test_cardinal_handler_does_not_write_during_store_snapshot(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    from runtime.process_guards import acquire_store_snapshot_guard
+
+    project = Path(__file__).resolve().parents[1]
+    probe = (
+        "from types import SimpleNamespace\n"
+        "from integrations.funpay_cardinal.steam_cart_bridge import on_new_order\n"
+        "event = SimpleNamespace(order=SimpleNamespace("
+        "id='ABC123', description='', subcategory=SimpleNamespace(id=12)))\n"
+        "cardinal = SimpleNamespace(profile=SimpleNamespace(get_sorted_lots=lambda _depth: {}))\n"
+        "try:\n"
+        "    on_new_order(cardinal, event)\n"
+        "except RuntimeError as exc:\n"
+        "    raise SystemExit(0 if 'резервного копирования' in str(exc) else 2)\n"
+        "raise SystemExit(1)\n"
+    )
+    held = acquire_store_snapshot_guard(tmp_path)
+    assert held is not None
+    with held:
+        result = subprocess.run(
+            [sys.executable, "-c", probe], cwd=project,
+            env={**os.environ, "CARDBOT_DATA_DIR": str(tmp_path)},
+            capture_output=True, timeout=10, check=False,
+        )
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     assert not (tmp_path / "funpay_cardinal_inbox").exists()
 
 

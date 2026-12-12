@@ -6,15 +6,17 @@ order/lot candidate event to the shared CARDBOT_DATA_DIR; it never performs deli
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from pathlib import Path
 
 NAME = "Steam Cart order metadata bridge"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 DESCRIPTION = "Spools unverified FunPay order and lot candidates for local preview."
 CREDITS = "Steam Cart Bot v2"
 UUID = "26fd9029-d82e-451a-8ee1-402d4cb52313"
@@ -30,6 +32,55 @@ _EVENT_FIELDS = frozenset({
     "candidate_count", "created_at",
 })
 _EVENT_INTEGER_FIELDS = ("schema_version", "subcategory_id", "candidate_count", "created_at")
+_STORE_SNAPSHOT_LOCK_NAME = ".cardbot-store-snapshot.lock"
+
+
+def _acquire_store_snapshot_lock(data_dir):
+    """Use the shared runtime lock without depending on the bot's import path.
+
+    This plugin is copied as one standalone file into Cardinal's plugins folder.
+    Keep the lock filename and OS locking semantics aligned with
+    ``runtime.process_guards.acquire_store_snapshot_guard``.
+    """
+    root = Path(data_dir).resolve(strict=True)
+    path = root / _STORE_SNAPSHOT_LOCK_NAME
+    try:
+        previous = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(previous.st_mode) or (
+            getattr(previous, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise OSError("store snapshot lock is not a regular file")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    stream = os.fdopen(os.open(path, flags, 0o600), "r+b", buffering=0)
+    try:
+        opened = os.fstat(stream.fileno())
+        current = path.lstat()
+        if not (
+            stat.S_ISREG(current.st_mode)
+            and not getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and os.path.samestat(opened, current)
+        ):
+            raise OSError("store snapshot lock changed during open")
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        stream.close()
+        if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            return None
+        raise
+    except BaseException:
+        stream.close()
+        raise
+    return stream
 
 
 def _valid_id(value, pattern, label):
@@ -188,7 +239,11 @@ def on_new_order(cardinal, event):
         raise ValueError("CARDBOT_DATA_DIR must be configured for the shared spool")
     root = Path(data_dir).expanduser().resolve()
     inbox = root / "funpay_cardinal_inbox"
-    return write_order_event(inbox, build_order_event(order_id, subcategory_id, lot_id, count))
+    snapshot_lock = _acquire_store_snapshot_lock(root)
+    if snapshot_lock is None:
+        raise RuntimeError("Во время резервного копирования очередь событий FunPay временно недоступна.")
+    with snapshot_lock:
+        return write_order_event(inbox, build_order_event(order_id, subcategory_id, lot_id, count))
 
 
 def _atomic_json(path, payload):
