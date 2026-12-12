@@ -1,3 +1,9 @@
+## 2026-12-13 — backup магазина до инициализации Plugin SDK
+
+- [x] Не блокировать `create-store`, если у runtime ещё нет базы `plugin_manager.sqlite3`; если база есть — включать и проверять её.
+- [x] Отказывать при наличии осиротевших SQLite `-wal`, `-shm` и `-journal`; `tests/test_runtime_backup.py` — **87 passed**.
+- [ ] Завершить инвентаризацию внешних writers и определить независимое хранение recovery key в Issue #555. Не включать горячую копию или расписание.
+
 ## 2026-12-13 — архивы прежнего журнала FunPay
 
 - [x] Согласованный runtime backup распознаёт только sidecar `funpay_orders.json.backup_YYYYMMDD_HHMMSS_ffffff[_1..999].json` с корректной датой/временем; содержимое проверяется как JSON-объект без дублирующихся ключей.

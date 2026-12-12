@@ -81,6 +81,7 @@ _OPTIONAL_STORE_DATA_FILES = (
     "supplier_health.json",
     "watchdog_restarts.json",
 )
+_OPTIONAL_STORE_DATABASE_FILES = ("plugin_manager.sqlite3",)
 _STORE_JSON_FILES = {
     "funpay_orders.json": dict,
     "playerok_orders.json": dict,
@@ -477,11 +478,19 @@ def create_coordinated_store_backup(
                             raise RuntimeBackupError("слишком много файлов журнала FunPay")
         except OSError as exc:
             raise RuntimeBackupError("каталог данных магазина недоступен") from exc
-        optional_names = (*_OPTIONAL_STORE_DATA_FILES, spool.name, *funpay_ledger_archives)
+        required_store_files = tuple(
+            name for name in _STORE_DATA_FILES if name not in _OPTIONAL_STORE_DATABASE_FILES
+        )
+        optional_names = (
+            *_OPTIONAL_STORE_DATA_FILES,
+            *_OPTIONAL_STORE_DATABASE_FILES,
+            spool.name,
+            *funpay_ledger_archives,
+        )
         covered = {
             name.casefold()
             for name in (
-                *_STORE_DATA_FILES, *optional_names,
+                *required_store_files, *optional_names,
                 STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME,
             )
         }
@@ -517,12 +526,21 @@ def create_coordinated_store_backup(
                         or any(name.endswith(suffix + "-" + sidecar)
                                for suffix in state_suffixes for sidecar in ("wal", "shm", "journal"))):
                     raise RuntimeBackupError("неизвестный файл состояния магазина")
-        for name in (*_STORE_DATA_FILES, *optional_names):
+        for name in (*required_store_files, *optional_names):
             path = source / name
             if name in optional_names:
                 try:
                     path.lstat()
                 except FileNotFoundError:
+                    if name in _OPTIONAL_STORE_DATABASE_FILES:
+                        for suffix in ("wal", "shm", "journal"):
+                            try:
+                                (source / f"{name}-{suffix}").lstat()
+                            except FileNotFoundError:
+                                continue
+                            raise RuntimeBackupError(
+                                "обнаружен SQLite-журнал без основной базы данных"
+                            )
                     continue
             if name in _STORE_DATABASE_TABLES:
                 data, _version = _copy_sqlite_bytes(path, deadline)
