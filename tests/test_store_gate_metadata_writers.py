@@ -89,6 +89,19 @@ def test_inventory_cooldown_write_waits_for_store_snapshot(monkeypatch):
     _waits_for_resume(gate, write)
 
 
+def test_generic_json_write_waits_for_store_snapshot(monkeypatch, tmp_path):
+    gate = StoreOperationGate()
+    monkeypatch.setattr(bot, "_store_operation_gate", gate)
+    path = tmp_path / "runtime-state.json"
+
+    def write(written):
+        bot.save_json(path, {"state": "synthetic"})
+        written.set()
+
+    _waits_for_resume(gate, write)
+    assert '"state": "synthetic"' in path.read_text(encoding="utf-8")
+
+
 def test_asf_profile_selection_waits_for_store_snapshot(monkeypatch):
     gate = StoreOperationGate()
     monkeypatch.setattr(bot, "_store_operation_gate", gate)

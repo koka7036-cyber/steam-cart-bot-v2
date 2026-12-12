@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from runtime.store_operation_gate import StoreOperationGate
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,6 +27,7 @@ def _load_save_json(namespace_overrides=None):
     namespace = {
         "os": os,
         "json": json,
+        "_store_operation_gate": StoreOperationGate(),
         "register_secret": lambda *_args: None,
         "FP_CONFIG_FILE": "unused-funpay-config.json",
         "SESSION_FILE": "unused-steam-session.json",
