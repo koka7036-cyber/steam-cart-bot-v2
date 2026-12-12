@@ -712,9 +712,11 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             ]
 
 
-def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path):
+def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     from integrations.funpay_cardinal.steam_cart_bridge import (
-        build_order_event, read_order_event, write_order_event,
+        on_new_order, read_order_event,
     )
     from plugin_manager import МенеджерМодулей
 
@@ -727,8 +729,14 @@ def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path):
         source / "plugin_manager.sqlite3",
         authorize=lambda *_args: False, verify_source=lambda *_args: False,
     )
-    event = build_order_event("ABC123", 12, None, 0, created_at=1)
-    write_order_event(source / "funpay_cardinal_inbox", event)
+    monkeypatch.setenv("CARDBOT_DATA_DIR", str(source))
+    cardinal = SimpleNamespace(profile=SimpleNamespace(get_sorted_lots=lambda _depth: {}))
+    cardinal_event = SimpleNamespace(
+        order=SimpleNamespace(id="ABC123", description="", subcategory=SimpleNamespace(id=12)),
+    )
+    on_new_order(cardinal, cardinal_event)
+    assert (source / backup.STORE_SNAPSHOT_LOCK_NAME).is_file()
+    event = read_order_event(source / "funpay_cardinal_inbox", "ABC123")
     archive = tmp_path / "store.scbkp"
 
     backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
