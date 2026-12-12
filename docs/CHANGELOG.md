@@ -4,7 +4,8 @@
 - В demo-режиме команда возвращает синтетическую версию; локальный режим запрашивает ASF только после явного запуска проверки.
 - ASF generic 7.0.0.12/.NET 11 из изолированной папки вернул `FreePackages 1.7.2.4` через loopback IPC без Steam-логина. Тестовый профиль отключён, IPC выключен после проверки, процесс остановлен.
 - `queuestatus`, команды изменения очереди и автоматическая активация пакетов не подключены.
-- Связанные автоматические проверки: **154 passed**; `py_compile` и `git diff --check` прошли. CI для этой ревизии ещё не запускался.
+- Связанные локальные проверки: **154 passed**; `py_compile` и `git diff --check` прошли.
+- Draft PR #652 прошёл CI: Python 3.11/3.12 — **3180 passed, 5 skipped** каждая; Dashboard browser — **99 passed**; Windows build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — успешно.
 - Протокол проверки: [`docs/EVIDENCE/2026-12-12-freepackages-command-smoke.md`](EVIDENCE/2026-12-12-freepackages-command-smoke.md).
 
 ## 2026-12-12 — справка по безопасной интеграции ASF-плагинов
