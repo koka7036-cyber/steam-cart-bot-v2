@@ -11,6 +11,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import Empty, Queue
+from types import MappingProxyType
 
 from services.asf_read_only_client import safe_asf_plugin_field, valid_asf_instance_version
 
@@ -42,12 +43,28 @@ def _profile_revision(accounts, selected):
         account = accounts[profile]
         if not isinstance(account, dict):
             raise ValueError("Некорректная привязка профиля ASF")
-        fields = [account.get(key) for key in ("asf_bot", "steam_id", "группа")]
+        fields = [account.get(key) for key in ("asf_bot", "steam_id", "группа", "display_name")]
         if any(value is not None and not isinstance(value, str) for value in fields):
             raise ValueError("Некорректная привязка профиля ASF")
         bindings.append([profile, *fields])
     encoded = json.dumps(bindings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _profile_bindings(accounts, selected):
+    """Зафиксировать минимальные данные профиля для одного IPC-запроса."""
+    bindings = {}
+    for profile in selected:
+        account = accounts.get(profile)
+        if not isinstance(account, dict):
+            raise ValueError("Некорректная привязка профиля ASF")
+        bindings[profile] = MappingProxyType({
+            "asf_bot": account.get("asf_bot"),
+            "steam_id": account.get("steam_id"),
+            "группа": account.get("группа"),
+            "display_name": account.get("display_name"),
+        })
+    return bindings
 
 
 def _summary(command, value):
@@ -135,9 +152,9 @@ class AsfCommandCenter:
         return {"command": command, "name": COMMANDS[command][0], "profiles": list(profiles),
                 "read_only": True, "revision": _profile_revision(accounts, profiles)}
 
-    def _invoke(self, reader, profile, queue):
+    def _invoke(self, reader, profile, binding, queue):
         try:
-            queue.put((True, reader(profile)))
+            queue.put((True, reader(profile, binding)))
         except TimeoutError:
             queue.put((False, "timeout"))
         except Exception:
@@ -152,6 +169,18 @@ class AsfCommandCenter:
             raise ValueError("Состав группы изменился после предпросмотра")
         if revision is not None and (not isinstance(revision, str) or revision != plan["revision"]):
             raise ValueError("Привязка профиля ASF изменилась после предпросмотра")
+        config = self._profiles()
+        accounts = config.get("accounts") if isinstance(config, dict) else None
+        if not isinstance(accounts, dict):
+            raise ValueError("Список профилей недоступен")
+        if group is not None:
+            current_group = sorted(key for key, account in accounts.items()
+                                  if isinstance(account, dict) and account.get("группа") == group)
+            if current_group != selected:
+                raise ValueError("Состав группы изменился после предпросмотра")
+        bindings = _profile_bindings(accounts, selected)
+        if revision is not None and _profile_revision(accounts, selected) != revision:
+            raise ValueError("Привязка профиля ASF изменилась после предпросмотра")
         deadline = time.monotonic() + self._timeout
         rows = []
         for profile in selected:
@@ -160,7 +189,7 @@ class AsfCommandCenter:
             if remaining > 0:
                 if self._slots.acquire(blocking=False):
                     queue = Queue(maxsize=1)
-                    thread = threading.Thread(target=self._invoke, args=(self._readers[command], profile, queue), daemon=True)
+                    thread = threading.Thread(target=self._invoke, args=(self._readers[command], profile, bindings[profile], queue), daemon=True)
                     try:
                         thread.start()
                     except Exception:

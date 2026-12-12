@@ -69,11 +69,11 @@ def создать_демо_сервер(*, порт: int = 0):
     command_center = AsfCommandCenter(
         lambda: demo_accounts,
         {
-            "status": lambda profile: (True, f"ДЕМО: {profile}"),
-            "farming": lambda _profile: {"подключено": False, "состояние_фарма": "демо", "игр_сейчас": 1, "игр_в_очереди": 2},
-            "inventory": lambda _profile: {"количество_карточек": 2, "список_обрезан": False},
-            "instance": lambda _profile: {"состояние": "демо", "версия": "7.0.1.0"},
-            "plugins": lambda _profile: [{"название": "DemoPlugin", "версия": "1.0"}],
+            "status": lambda profile, _binding: (True, f"ДЕМО: {profile}"),
+            "farming": lambda _profile, _binding: {"подключено": False, "состояние_фарма": "демо", "игр_сейчас": 1, "игр_в_очереди": 2},
+            "inventory": lambda _profile, _binding: {"количество_карточек": 2, "список_обрезан": False},
+            "instance": lambda _profile, _binding: {"состояние": "демо", "версия": "7.0.1.0"},
+            "plugins": lambda _profile, _binding: [{"название": "DemoPlugin", "версия": "1.0"}],
         },
         command_storage / f"history-{secrets.token_hex(12)}.sqlite3",
     )

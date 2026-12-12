@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 from pathlib import Path
+from types import MappingProxyType
 
 from financial_preview import load_financial_records
 from dashboard_logs import read_local_logs
@@ -92,6 +93,17 @@ def создать_локальный_сервер(
                     account["роль"] = labels.get("роль", "")
         return config
 
+    def read_profile_binding(profile_name: str):
+        config = load_steam_accounts()
+        accounts = config.get("accounts") if isinstance(config, dict) else None
+        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
+        if not isinstance(account, dict):
+            raise ValueError("Профиль Steam не найден")
+        return MappingProxyType({
+            key: account.get(key)
+            for key in ("asf_bot", "steam_id", "группа", "display_name")
+        })
+
     def save_steam_account_metadata(profile_name: str, group: str, role: str):
         config = load_steam_accounts()
         accounts = config.get("accounts") if isinstance(config, dict) else None
@@ -101,39 +113,27 @@ def создать_локальный_сервер(
             profile_name, group, role, accounts.keys(),
         )
 
-    def read_steam_inventory(profile_name: str):
+    def read_steam_inventory(profile_name: str, binding=None):
         # Импорт и сетевой GET происходят только после явного нажатия кнопки.
-        config = load_steam_accounts()
-        if not isinstance(config, dict):
-            raise ValueError("Профили Steam недоступны")
-        accounts = config.get("accounts")
-        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
-        if not isinstance(account, dict):
-            raise ValueError("Профиль Steam не найден")
+        binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_inventory_for_dashboard
 
-        bot_name = str(account["asf_bot"])
+        bot_name = str(binding["asf_bot"])
         page = get_inventory_for_dashboard(bot_name)
         return summarize_asf_inventory(
             page,
             profile_name=profile_name,
-            display_name=str(account["display_name"]),
-            configured_steam_id=str(account["steam_id"]),
+            display_name=str(binding["display_name"]),
+            configured_steam_id=str(binding["steam_id"]),
             bot_name=bot_name,
         )
 
-    def read_asf_status(profile_name: str):
+    def read_asf_status(profile_name: str, binding=None):
         # Команда ASF status выполняется только по отдельному явному запросу панели.
-        config = load_steam_accounts()
-        if not isinstance(config, dict):
-            return False, "Профили Steam недоступны."
-        accounts = config.get("accounts")
-        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
-        if not isinstance(account, dict):
-            return False, "Профиль Steam не найден."
+        binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_bot_status_for_dashboard
 
-        return get_bot_status_for_dashboard(str(account["asf_bot"]))
+        return get_bot_status_for_dashboard(str(binding["asf_bot"]))
 
     def check_asf_steam_identity(profile_name: str):
         # Реальный GET выполняется только по отдельному явному запросу панели.
@@ -150,41 +150,25 @@ def создать_локальный_сервер(
             str(account["asf_bot"]), str(account["steam_id"]),
         )
 
-    def read_asf_farming_status(profile_name: str):
+    def read_asf_farming_status(profile_name: str, binding=None):
         # Структурированное read-only GET выполняется только по явному запросу панели.
-        config = load_steam_accounts()
-        if not isinstance(config, dict):
-            raise ValueError("Профили Steam недоступны")
-        accounts = config.get("accounts")
-        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
-        if not isinstance(account, dict):
-            raise ValueError("Профиль Steam не найден")
+        binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_farming_status_for_dashboard
 
-        return get_farming_status_for_dashboard(str(account["asf_bot"]))
+        return get_farming_status_for_dashboard(str(binding["asf_bot"]))
 
-    def read_asf_instance_status(profile_name: str):
-        config = load_steam_accounts()
-        accounts = config.get("accounts") if isinstance(config, dict) else None
-        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
-        if not isinstance(account, dict):
-            raise ValueError("Профиль Steam не найден")
+    def read_asf_instance_status(profile_name: str, binding=None):
+        binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_instance_status_for_dashboard
 
-        return get_instance_status_for_dashboard(str(account["asf_bot"]))
+        return get_instance_status_for_dashboard(str(binding["asf_bot"]))
 
-    def read_asf_plugins(profile_name: str):
+    def read_asf_plugins(profile_name: str, binding=None):
         # Список загруженных плагинов читается через IPC только по явному запросу панели.
-        config = load_steam_accounts()
-        if not isinstance(config, dict):
-            raise ValueError("Профили Steam недоступны")
-        accounts = config.get("accounts")
-        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
-        if not isinstance(account, dict):
-            raise ValueError("Профиль Steam не найден")
+        binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_plugins_for_dashboard
 
-        return get_plugins_for_dashboard(str(account["asf_bot"]))
+        return get_plugins_for_dashboard(str(binding["asf_bot"]))
 
     def read_playerok_inbox(view: str, chat_id: str | None = None):
         # Импорт SDK и сетевой GET происходят только после явного запроса панели.
