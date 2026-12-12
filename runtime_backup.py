@@ -1086,15 +1086,19 @@ def main(argv: Iterable[str] | None = None) -> int:
                         if args.output_dir is not None:
                             print(f"Имя архива: {output.name}")
                 else:
-                    snapshot_lock = acquire_store_snapshot_guard(args.data_dir)
-                    if snapshot_lock is None:
-                        raise RuntimeBackupError("store snapshot lock is busy")
-                    passphrase = _prompt_passphrase(confirm=True)
-                    with snapshot_lock:
-                        result = create_backup(
-                            args.data_dir, args.output, passphrase,
-                            required_files=args.require_file,
-                        )
+                    store_lock = acquire_store_data_lock(args.data_dir)
+                    if store_lock is None:
+                        raise RuntimeBackupError("store data lock is busy")
+                    with store_lock:
+                        snapshot_lock = acquire_store_snapshot_guard(args.data_dir)
+                        if snapshot_lock is None:
+                            raise RuntimeBackupError("store snapshot lock is busy")
+                        passphrase = _prompt_passphrase(confirm=True)
+                        with snapshot_lock:
+                            result = create_backup(
+                                args.data_dir, args.output, passphrase,
+                                required_files=args.require_file,
+                            )
             print(f"Создана зашифрованная копия: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "create-sqlite":
             if not args.online_confirmed:
