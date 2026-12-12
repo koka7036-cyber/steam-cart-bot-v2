@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -22,7 +23,9 @@ COMMANDS = {
     "inventory": ("Снимок инвентаря", "Прочитать количество карточек без передачи товаров."),
     "instance": ("Версия ASF", "Проверить доступность IPC и версию экземпляра."),
     "plugins": ("Список плагинов", "Прочитать названия и версии загруженных плагинов."),
+    "freepackages": ("Версия FreePackages", "Проверить версию загруженного FreePackages без активации пакетов."),
 }
+_FREEPACKAGES_VERSION = re.compile(r"FreePackages ([0-9]{1,6}(?:\.[0-9]{1,6}){1,3})\Z")
 
 
 def _name(value):
@@ -82,6 +85,16 @@ def _summary(command, value):
                     or safe_asf_plugin_field(plugin["версия"], version=True) is None):
                 raise ValueError("Некорректный плагин")
         return "успех", f"Загружено плагинов: {len(value)}."
+    if command == "freepackages":
+        if not isinstance(value, (tuple, list)) or len(value) != 2 or type(value[0]) is not bool:
+            raise ValueError("Некорректный ответ FreePackages")
+        if not value[0]:
+            return "недоступен", "FreePackages не подтвердил версию. Проверьте, загружен ли плагин ASF."
+        result = value[1]
+        match = _FREEPACKAGES_VERSION.fullmatch(result.strip()) if isinstance(result, str) and len(result) <= 128 else None
+        if match is None or not valid_asf_instance_version(match.group(1)):
+            raise ValueError("Некорректный ответ FreePackages")
+        return "успех", f"Версия FreePackages: {match.group(1)}."
     if not isinstance(value, dict):
         raise ValueError("Некорректный ответ")
     if command == "instance":

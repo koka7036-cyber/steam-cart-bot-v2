@@ -211,6 +211,14 @@ def get_plugins_for_dashboard(bot_name: str) -> list[dict[str, str]]:
     return _создать_read_only_клиент_asf_для_бота(normalized_name).get_plugins()
 
 
+def get_freepackages_version_for_dashboard(bot_name: str) -> tuple[bool, str]:
+    """Запросить только версию FreePackages в выбранном read-only ASF-профиле."""
+    normalized_name = _нормализовать_имя_бота_asf(bot_name)
+    if normalized_name is None:
+        raise ValueError("Некорректное имя профиля ASF для проверки FreePackages.")
+    return _создать_read_only_клиент_asf_для_бота(normalized_name).get_freepackages_version()
+
+
 def проверить_привязку_steamid_asf(имя_бота: str, ожидаемый_steam_id: str) -> dict[str, Any]:
     """Check Steam identity through the legacy shared IPC settings."""
     return _создать_read_only_клиент_asf().check_steam_id_binding(

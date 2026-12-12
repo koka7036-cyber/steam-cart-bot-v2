@@ -195,6 +195,10 @@ class AsfReadOnlyClient:
             return False, "Некорректное имя бота ASF."
         return self._execute_read_only_status(f"status {name}")
 
+    def get_freepackages_version(self) -> tuple[bool, str]:
+        """Выполнить только документированную read-only команду версии FreePackages."""
+        return self._execute_read_only_status("freepackages")
+
     def _get_url(self, suffix: str, error_type: Type[Exception], error_message: str) -> str:
         if not _safe_address(self._command_url):
             raise error_type(error_message)

@@ -1462,7 +1462,7 @@ _HTML = """<!doctype html>
             <h4>FreePackages 1.7.2.4</h4>
             <p><strong>Проверка загрузки:</strong> успешно в ASF 7.0.0.12 generic под .NET 11.0.0. Функции плагина и работа с аккаунтом не проверялись.</p>
             <p><strong>Поведение:</strong> обнаруживает бесплатные пакеты по изменениям PICS и ASFinfo. При включённом для бота <code>EnableFreePackages</code> способен автоматически активировать пакеты.</p>
-            <p><strong>Безопасное направление интеграции:</strong> документированные <code>freepackages</code> (версия) и <code>queuestatus</code> (очередь) только читают сведения. В Steam Cart Manager эти команды пока не подключены.</p>
+            <p><strong>Безопасная интеграция:</strong> в центре команд ASF подключена только <code>freepackages</code> для явной read-only проверки версии. <code>queuestatus</code> пока не подключён: upstream возвращает состояние очереди только для вошедшего ASF-бота; без аккаунтов это поведение нельзя подтвердить изолированно.</p>
             <p><strong>Источники:</strong> GitHub, README и релиз FreePackages 1.7.2.4.</p>
           </article>
           <article class="карточка-кандидата-asf" id="кандидат-asffreegames">
