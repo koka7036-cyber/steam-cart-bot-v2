@@ -2,7 +2,7 @@
 
 ## Справка по кандидатам плагинов и read-only границы — 2026-12-12
 
-Страница «Плагины ASF» теперь отдельно показывает справку о `FreePackages 1.7.2.4` и `ASFFreeGames 1.9.0.0`; она не изображает эти версии установленными. FreePackages прошёл только loader smoke в ASF 7.0.0.12 generic/.NET 11.0.0. Upstream документирует `freepackages` (версия) и `queuestatus` (очередь) как читающие команды, но Dashboard пока их не вызывает. Включение `EnableFreePackages` для ASF-бота приводит к автоматической активации пакетов и не разрешено этим изменением. Полный `tests/test_dashboard_browser.py`: **99 passed**.
+Страница «Плагины ASF» теперь отдельно показывает справку о `FreePackages 1.7.2.4` и `ASFFreeGames 1.9.0.0`; она не изображает эти версии установленными. FreePackages прошёл только loader smoke в ASF 7.0.0.12 generic/.NET 11.0.0. Upstream документирует `freepackages` (версия) и `queuestatus` (очередь) как читающие команды, но Dashboard пока их не вызывает. Включение `EnableFreePackages` для ASF-бота приводит к автоматической активации пакетов и не разрешено этим изменением. Полный `tests/test_dashboard_browser.py`: **99 passed**. Для исправленного кода `c9e7881e` GitHub Actions PR #651: оба Python набора **3174 passed, 5 skipped**, Dashboard browser **99 passed**, Windows build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **pass**.
 
 ASFFreeGames 1.9.0.0 не прошёл загрузку ASF 7.0.0.12 и 7.0.1.0; его команда сбора рассылает `addlicense` ботам. Не включать этот релиз в проверенную ASF V7 связку. Справочный блок статический, не обращается к IPC и не содержит элементов выполнения. Подробное сравнение и источники: [`доказательство`](EVIDENCE/2026-12-12-asf-plugin-read-only-comparison.md).
 

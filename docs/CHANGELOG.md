@@ -4,6 +4,7 @@
 - Зафиксировано, что FreePackages прошёл только loader smoke; его безопасные команды пока не подключены, активация пакетов исключена.
 - Указана несовместимость ASFFreeGames 1.9.0.0 с проверенной ASF V7.
 - Полная ASF/Dashboard browser регрессия: **99 passed**; отдельная проверка справки входит в этот набор.
+- После исправления контрактного теста PR #651 прошёл CI для коммита `c9e7881e`: Python 3.11/3.12 — **3174 passed, 5 skipped** каждый; Dashboard browser, Windows build, PowerShell, Playerok SDK, CodeQL и Dependency Review — успешно.
 
 ## 2026-12-12 — FunPay Cardinal учитывает блокировку резервной копии
 

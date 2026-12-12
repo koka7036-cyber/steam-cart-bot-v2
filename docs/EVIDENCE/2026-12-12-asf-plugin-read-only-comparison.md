@@ -18,6 +18,7 @@
 - `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **99 passed in 113.65s**. Набор включает desktop/mobile компоновку, отсутствие горизонтального переполнения, кнопок действий и сетевых запросов ASF при открытии справки.
 - Первый GitHub Actions запуск выявил, что внешние ссылки в HTML нарушали существующий контракт «без внешних URL в Dashboard». Ссылки удалены из интерфейса; проверяемые источники приведены в этом документе. Python CI после исправления перезапускается.
 - После исправления `py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_browser.py` — **200 passed in 156.99s**.
+- GitHub Actions PR #651 на кодовом коммите `c9e7881e`: Python 3.11 — **3174 passed, 5 skipped**; Python 3.12 — **3174 passed, 5 skipped**; Dashboard browser — **99 passed**; Windows desktop build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — **pass**. Первый неудачный run относился к предыдущему коду со ссылками и не является результатом исправленного коммита.
 - Реальные ASF, Steam, учётные записи, активации пакетов и торговые операции не запускались.
 
 ## Источники
