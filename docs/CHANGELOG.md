@@ -1,7 +1,7 @@
 ## 2026-12-12 — ASFFreeGames 1.9.0 не загрузился на стабильной ASF 7.0.0.12
 
 - Изолированная проверка ASF 7.0.0.12/.NET 11.0.1 завершилась `ReflectionTypeLoadException`/`TypeLoadException` в `InitPlugins()`; код выхода ASF — 1. Профиль был пустым, торговые команды и аккаунты не запускались.
-- Результат подтверждает, что ASFFreeGames 1.9.0 нельзя считать совместимым с ASF V7; точная вложенная ошибка на stable остаётся неустановленной. Production не изменён.
+- Reflection-probe официальной ASF generic DLL установил точный отсутствующий интерфейс `ArchiSteamFarm.Plugins.Interfaces.IBotCommand2`. Это совпадает с ранее найденной несовместимостью на ASF 7.0.1.0; production не изменён.
 - SHA-256, логи и ограничения: `docs/EVIDENCE/2026-12-12-asffreegames-19-asf7012-smoke.md`.
 ## 2026-12-12 — изолированно проверена загрузка ASFEnhance 3.0.0.6
 
