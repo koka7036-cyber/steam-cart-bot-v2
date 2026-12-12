@@ -2378,6 +2378,48 @@ def test_demo_asf_plugins_page_shows_synthetic_list_after_explicit_click():
         thread.join(timeout=2)
 
 
+def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    requests = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append((request.method, request.url)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+
+            guide = page.locator("#сравнение-плагинов-asf")
+            expect(guide).to_be_visible()
+            expect(guide).to_contain_text("справка, не список установки")
+            expect(guide.locator("#кандидат-freepackages")).to_contain_text(
+                "freepackages", ignore_case=True
+            )
+            expect(guide.locator("#кандидат-freepackages")).to_contain_text("queuestatus")
+            expect(guide.locator("#кандидат-freepackages")).to_contain_text(
+                "пока не подключены"
+            )
+            expect(guide.locator("#кандидат-asffreegames")).to_contain_text(
+                "несовместим с ASF V7"
+            )
+            assert guide.get_by_role("button").count() == 0
+            assert guide.locator("a[target='_blank'][rel='noopener noreferrer']").count() == 4
+            assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.locator("body").evaluate(
+                "element => element.scrollWidth <= document.documentElement.clientWidth"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_asf_plugins_profile_change_clears_and_discards_late_responses():
     from system_status import собрать_снимок
 

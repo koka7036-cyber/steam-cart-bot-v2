@@ -745,6 +745,12 @@ _HTML = """<!doctype html>
     .плагины-asf-кнопки { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
     .плагины-asf-кнопки button { min-width:190px; margin:0; }
     .плагины-asf-примечание { margin:14px 0 0; color:var(--текст-вторичный); font-size:.82rem; }
+    .сетка-кандидатов-asf { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
+    .карточка-кандидата-asf { min-width:0; padding:14px; border:1px solid var(--граница); border-radius:var(--радиус-элемента); background:var(--фон-поля); overflow-wrap:anywhere; }
+    .карточка-кандидата-asf h4 { margin:0 0 8px; color:var(--текст-основной); }
+    .карточка-кандидата-asf p { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; }
+    .карточка-кандидата-asf p:last-child { margin-bottom:0; }
+    .карточка-кандидата-asf a { color:var(--акцент); text-underline-offset:3px; }
     .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
     .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
     .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
@@ -800,6 +806,7 @@ _HTML = """<!doctype html>
       .профили-фильтры,.профили-метки,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
       .плагины-asf-кнопки { display:grid; grid-template-columns:1fr; }
       .плагины-asf-кнопки button { width:100%; min-width:0; }
+      .сетка-кандидатов-asf { grid-template-columns:minmax(0,1fr); }
       .сетка-системы-asf { grid-template-columns:minmax(0,1fr); }
       .профили-заголовок .кнопка-загрузки { width:100%; }
       .профили-метки button { width:100%; white-space:normal; }
@@ -1447,6 +1454,27 @@ _HTML = """<!doctype html>
         </div>
         <p class="плагины-asf-примечание">ASF проверяется только после нажатия кнопки. В панели отображаются только название и версия; пути, настройки и данные IPC не передаются.</p>
       </div>
+      <section class="card" id="сравнение-плагинов-asf" aria-labelledby="заголовок-сравнения-плагинов-asf">
+        <h3 id="заголовок-сравнения-плагинов-asf">Проверенные кандидаты: справка, не список установки</h3>
+        <p>Карточки основаны на проверках проекта и документации авторов. Они не читают выбранный ASF-профиль, не устанавливают плагины и не выполняют команды.</p>
+        <div class="сетка-кандидатов-asf">
+          <article class="карточка-кандидата-asf" id="кандидат-freepackages">
+            <h4>FreePackages 1.7.2.4</h4>
+            <p><strong>Проверка загрузки:</strong> успешно в ASF 7.0.0.12 generic под .NET 11.0.0. Функции плагина и работа с аккаунтом не проверялись.</p>
+            <p><strong>Поведение:</strong> обнаруживает бесплатные пакеты по изменениям PICS и ASFinfo. При включённом для бота <code>EnableFreePackages</code> способен автоматически активировать пакеты.</p>
+            <p><strong>Безопасное направление интеграции:</strong> документированные <code>freepackages</code> (версия) и <code>queuestatus</code> (очередь) только читают сведения. В Steam Cart Manager эти команды пока не подключены.</p>
+            <p><a href="https://github.com/Citrinate/FreePackages/tree/1.7.2.4" target="_blank" rel="noopener noreferrer">README проверенной версии</a> · <a href="https://github.com/Citrinate/FreePackages/releases/tag/1.7.2.4" target="_blank" rel="noopener noreferrer">Релиз и файлы</a></p>
+          </article>
+          <article class="карточка-кандидата-asf" id="кандидат-asffreegames">
+            <h4>ASFFreeGames 1.9.0.0</h4>
+            <p><strong>Проверка загрузки:</strong> несовместим с ASF V7 в изолированных проверках 7.0.0.12 и 7.0.1.0; найден отсутствующий интерфейс <code>IBotCommand2</code>.</p>
+            <p><strong>Поведение:</strong> проверяет Reddit и рассылает команды <code>addlicense</code> вошедшим в ASF ботам. Команда сбора также запускает это поведение вручную.</p>
+            <p><strong>Решение проекта:</strong> не включать в рабочую связку ASF V7 и не использовать как замену FreePackages. Новые безопасные проверки выполнять только в изоляции.</p>
+            <p><a href="https://github.com/maxisoft/ASFFreeGames/releases/tag/v1.9.0" target="_blank" rel="noopener noreferrer">Проверенный релиз и журнал</a> · <a href="https://github.com/maxisoft/ASFFreeGames" target="_blank" rel="noopener noreferrer">README автора</a></p>
+          </article>
+        </div>
+        <p class="плагины-asf-примечание">Карточки не подтверждают наличие этих версий в выбранной ASF. Фактический список установки остаётся отдельной проверкой по кнопке выше.</p>
+      </section>
     </section>
     <section class="страница" data-page="раздел-steam-команды-asf" hidden>
       <h2 id="раздел-steam-команды-asf">Команды ASF</h2>
