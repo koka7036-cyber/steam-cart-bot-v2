@@ -1,3 +1,7 @@
+## Некорректный cursor Playerok — 2026-12-12
+
+`py -3.12 -m pytest -q tests/test_playerok_monitor.py::test_sync_rejects_malformed_or_oversized_page_cursor` — **5 passed**; `py -3.12 -m pytest -q tests/test_playerok_monitor.py` — **96 passed**. Проверены числовой курсор, список, объект, пустое значение и строка длиной 4097 символов; каждый случай отклоняется до второго обращения к фальшивому SDK. Сеть и аккаунт Playerok не использовались.
+
 ## Snapshot-lock для истории watchdog — 2026-12-12
 
 `py -3.12 -m pytest -q tests/test_watchdog_history.py tests/test_watchdog_runner.py tests/test_process_guards.py` — **44 passed, 2 skipped за 0,65 с**. Отдельно проверены отказ записи при занятой блокировке, неизменность старой истории и отсутствие запуска watchdog-процесса при отказе записи. `py -3.12 -m py_compile watchdog_model.py watchdog_runner.py` и `git diff --check` прошли. Только синтетические временные файлы и поддельный launcher; установленный watchdog и бот не запускались.

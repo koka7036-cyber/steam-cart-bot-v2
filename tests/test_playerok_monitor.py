@@ -340,6 +340,31 @@ def test_partial_sync_is_reported_as_incomplete(monkeypatch, page, expected):
     assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(Account())) == (0, expected)
 
 
+@pytest.mark.parametrize("cursor", [123, [], {}, "", "x" * 4097])
+def test_sync_rejects_malformed_or_oversized_page_cursor(monkeypatch, cursor):
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+
+    class Account:
+        calls = 0
+
+        async def get_deals(self, **kwargs):
+            self.calls += 1
+            return types.SimpleNamespace(
+                deals=[],
+                total_count=0,
+                page_info=types.SimpleNamespace(has_next_page=True, end_cursor=cursor),
+            )
+
+    account = Account()
+    assert asyncio.run(PlayerokMonitor(token="test")._sync_open_deals(account)) == (
+        0, "IncompletePagination",
+    )
+    assert account.calls == 1
+
+
 @pytest.mark.parametrize("deal_id", [
     pytest.param("deal\x00spoof", id="nul"),
     pytest.param("deal\x85spoof", id="c1-control"),
