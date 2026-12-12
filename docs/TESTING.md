@@ -1,3 +1,7 @@
+## Атрибуция Steam-ссылки в событиях Playerok — 2026-12-13
+
+`py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_sdk_chat_contract.py tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_playerok_event_spool.py tests/test_playerok_event_adapter.py tests/test_playerok_chat_reader.py tests/test_web_dashboard_playerok_inbox.py` — **206 passed, 1 skipped**. Регрессия сначала воспроизвела ложный `has_trade_url=true` для сообщения без автора; после исправления она проверяет неизвестный ID автора, отсутствующий ID профиля, сообщение продавца и URL в событии оплаты. Только fake SDK и временный ledger; реальный Playerok API, бот, Steam и выдача не запускались.
+
 ## Runtime backup без созданной базы модулей — 2026-12-13
 
 `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **87 passed**. Координированная синтетическая копия четырёх обязательных store-файлов успешно восстанавливается без `plugin_manager.sqlite3`; существующая база по-прежнему покрыта round-trip тестами. Три случая осиротевших `-wal`, `-shm`, `-journal` завершаются fail-closed без публикации архива. `py_compile` и `git diff --check` выполнены после изменения. Использовались только временные тестовые каталоги; рабочие данные, бот, ASF и внешние сервисы не запускались.

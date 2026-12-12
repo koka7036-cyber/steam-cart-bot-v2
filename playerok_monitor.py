@@ -608,7 +608,7 @@ class PlayerokMonitor:
             timeout=_PLAYEROK_READ_TIMEOUT_SECONDS,
         )
         username = _get(profile, "username")
-        account_id = _get(profile, "id")
+        account_id = _safe_sync_id(_get(profile, "id"))
         if not username:
             raise RuntimeError("Playerok account profile unavailable")
 
@@ -646,14 +646,21 @@ class PlayerokMonitor:
                 deal = _get(message, "deal")
 
             sender = _get(message, "user")
-            sender_id = _get(sender, "id")
-            if event_type == "NEW_MESSAGE" and account_id and sender_id and str(sender_id) == str(account_id):
+            sender_id = _safe_sync_id(_get(sender, "id"))
+            if event_type == "NEW_MESSAGE" and account_id is not None and sender_id == account_id:
                 return
 
             # Only a boolean leaves this adapter; raw message text and the URL/token
             # are never passed to callbacks or written to logs.
             message_text = _get(message, "text") or ""
-            has_trade_url = _has_trade_url(str(message_text))
+            has_trade_url = (
+                event_type == "NEW_MESSAGE"
+                and _has_trade_url(str(message_text))
+            )
+            if event_type == "NEW_MESSAGE" and (account_id is None or sender_id is None):
+                # Без обеих идентичностей сообщение нельзя считать вводом
+                # покупателя: этот маркер меняет состояние заказа.
+                has_trade_url = False
             deal_id = _get(deal, "id")
             if not deal_id and event_type != "NEW_MESSAGE":
                 return
