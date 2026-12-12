@@ -48,6 +48,11 @@ _SQLITE_COPY_TIMEOUT_SECONDS = 30
 _MAX_FILES = 10_000
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MANIFEST_NAME = "__steam_cart_bot_backup_manifest__.json"
+_FUNPAY_LEDGER_ARCHIVE_NAME = re.compile(
+    r"funpay_orders\.json\.backup_(?P<stamp>[0-9]{8}_[0-9]{6}_[0-9]{6})"
+    r"(?:_(?:[1-9][0-9]{0,2}))?\.json\Z",
+    re.IGNORECASE,
+)
 _STORE_DATA_FILES = (
     "funpay_orders.json",
     "playerok_orders.json",
@@ -141,6 +146,17 @@ def _validated_relative_path(value: object) -> str:
     if value == _MANIFEST_NAME:
         raise RuntimeBackupError("runtime data collides with the reserved backup manifest")
     return value
+
+
+def _is_funpay_ledger_archive_name(name: str) -> bool:
+    match = _FUNPAY_LEDGER_ARCHIVE_NAME.fullmatch(name)
+    if match is None:
+        return False
+    try:
+        datetime.strptime(match.group("stamp"), "%Y%m%d_%H%M%S_%f")
+    except ValueError:
+        return False
+    return True
 
 
 def _source_files(root: Path) -> dict[str, tuple[int, ...]]:
@@ -451,7 +467,17 @@ def create_coordinated_store_backup(
     with pause_writers():
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
-        optional_names = (*_OPTIONAL_STORE_DATA_FILES, spool.name)
+        funpay_ledger_archives = []
+        try:
+            with os.scandir(source) as entries:
+                for entry in entries:
+                    if _is_funpay_ledger_archive_name(entry.name):
+                        funpay_ledger_archives.append(entry.name)
+                        if len(funpay_ledger_archives) > _MAX_FILES:
+                            raise RuntimeBackupError("слишком много файлов журнала FunPay")
+        except OSError as exc:
+            raise RuntimeBackupError("каталог данных магазина недоступен") from exc
+        optional_names = (*_OPTIONAL_STORE_DATA_FILES, spool.name, *funpay_ledger_archives)
         covered = {
             name.casefold()
             for name in (
@@ -778,6 +804,8 @@ def _validate_backup_member(relative: str, data: bytes) -> None:
     json_type = _STORE_JSON_FILES.get(name)
     if json_type is None and name in _OPTIONAL_STORE_DATA_FILES and name.endswith(".json"):
         json_type = object
+    if json_type is None and _is_funpay_ledger_archive_name(relative):
+        json_type = dict
     if json_type is None and name.startswith("supplier_health/") and name.endswith(".json"):
         json_type = dict
     if json_type is not None:

@@ -746,10 +746,50 @@ def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path, monke
     assert read_order_event(restored / "funpay_cardinal_inbox", "ABC123") == event
 
 
+def test_coordinated_store_backup_restores_funpay_ledger_archive(tmp_path):
+    from plugin_manager import МенеджерМодулей
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    МенеджерМодулей(
+        source / "plugin_manager.sqlite3",
+        authorize=lambda *_args: False, verify_source=lambda *_args: False,
+    )
+    archive_name = "funpay_orders.json.backup_20261212_151200_123456.json"
+    ledger_snapshot = {
+        "orders": {"synthetic-order": {"buyer": "Synthetic Buyer", "status": "completed"}},
+    }
+    (source / archive_name).write_text(json.dumps(ledger_snapshot), encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+
+    result = backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    assert result["files"] == 6
+    assert b"Synthetic Buyer" not in archive.read_bytes()
+    assert archive_name.encode("utf-8") not in archive.read_bytes()
+    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 6
+
+    restored = tmp_path / "restored"
+    backup.restore_backup(archive, restored, PASSPHRASE)
+    assert json.loads((restored / archive_name).read_text(encoding="utf-8")) == ledger_snapshot
+
+
+@pytest.mark.parametrize("payload", [b"[]", b'{"orders":{},"orders":{}}'])
+def test_funpay_ledger_archive_member_rejects_invalid_json(payload):
+    archive_name = "funpay_orders.json.backup_20261212_151200_123456.json"
+
+    with pytest.raises(backup.RuntimeBackupError, match="store JSON is invalid"):
+        backup._validate_backup_member(archive_name, payload)
+
+
 @pytest.mark.parametrize("unknown_name", [
     "new_component.json", "new_component.sqlite3", "new_component.sqlite3-wal",
     "new_component.jsonl", "vouchers.json.tmp", "extra/new_component.json",
     "extra/deep/new_component.sqlite3", "extra/deep/new_component.json.tmp",
+    "funpay_orders.json.backup_invalid.json",
+    "funpay_orders.json.backup_20261312_151200_123456.json",
 ])
 def test_coordinated_store_backup_rejects_uncovered_state_files(tmp_path, unknown_name):
     from plugin_manager import МенеджерМодулей
