@@ -27,6 +27,30 @@ def test_type_load_failure_summary_is_allowlisted_and_does_not_return_log_text(t
     assert raw_log not in json.dumps(result, ensure_ascii=False)
 
 
+def test_stable_asf_freegames_type_load_failure_is_summarized_safely(tmp_path):
+    raw_log = (
+        "2026-12-12 14:57:11|ArchiSteamFarm-17440|INFO|ASF|InitCore() "
+        "ArchiSteamFarm V7.0.0.12 (win-x64; .NET 11.0.1) in [private-local-path]\\n"
+        "2026-12-12 14:57:11|ArchiSteamFarm-17440|INFO|ASF|InitPlugins()\\n"
+        "2026-12-12 14:57:11|ArchiSteamFarm-17440|ERROR|ASF|InitPlugins() "
+        "Unable to load ASFFreeGames, Version=1.9.0.0, private-assembly-name\\n"
+        "System.Reflection.ReflectionTypeLoadException: Unable to load one or more types.\\n"
+        "System.TypeLoadException\\n"
+        "2026-12-12 14:57:21|ArchiSteamFarm-17440|ERROR|ASF|Exit() code 1\\n"
+    )
+    (tmp_path / "asf.log").write_text(raw_log, encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["версия_asf"] == "7.0.0.12"
+    assert result["состояние"] == "ошибка_загрузки_типов"
+    assert result["этап"] == "Инициализация плагинов"
+    assert result["ошибки"] == ["ReflectionTypeLoadException", "TypeLoadException"]
+    assert result["плагины"] == ["ASFFreeGames"]
+    assert "не подтверждает" in result["сводка"]
+    assert "private-local-path" not in json.dumps(result, ensure_ascii=False)
+    assert "private-assembly-name" not in json.dumps(result, ensure_ascii=False)
+
 def test_missing_asf_plugin_interface_is_described_without_log_details(tmp_path):
     (tmp_path / "asf.log").write_text(
         "InitPlugins()\n"
