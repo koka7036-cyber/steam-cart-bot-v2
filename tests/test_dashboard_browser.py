@@ -1172,11 +1172,13 @@ def test_desktop_header_brand_and_mode_badges_do_not_overlap(tmp_path):
                 page.set_viewport_size({"width": width, "height": 900})
                 version_box = page.locator("#версия-приложения").bounding_box()
                 mode_box = page.locator("#режим-режима").bounding_box()
+                services_box = page.locator("#состояние-сервисов").bounding_box()
                 header_box = page.locator(".верхняя-панель").bounding_box()
                 controls_box = page.locator(".кнопки-панели").bounding_box()
 
                 assert version_box is not None
                 assert mode_box is not None
+                assert services_box is not None
                 assert header_box is not None
                 assert controls_box is not None
                 version_right = version_box["x"] + version_box["width"]
@@ -1190,11 +1192,13 @@ def test_desktop_header_brand_and_mode_badges_do_not_overlap(tmp_path):
                     or mode_bottom <= version_box["y"]
                 )
                 assert controls_box["x"] + controls_box["width"] <= header_box["x"] + header_box["width"]
+                assert services_box["x"] + services_box["width"] <= header_box["x"] + header_box["width"]
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 if width == 1440:
                     page.screenshot(path=str(screenshot_dir / "dashboard-header-spacing-desktop.png"), full_page=True)
 
             page.set_viewport_size({"width": 390, "height": 844})
+            expect(page.locator("#состояние-сервисов")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-header-spacing-mobile.png"), full_page=True)
             browser.close()
@@ -4483,6 +4487,11 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
             expect(page.locator("#название-приложения")).to_have_text("Steam Cart Manager")
             expect(page.locator("#версия-приложения")).to_have_text("3.0")
             expect(page.locator("#состояние-снимка")).to_have_text("Снимок получен")
+            expect(page.locator("#состояние-сервисов")).to_have_text("Снимок сервисов: частичный")
+            expect(page.locator("#состояние-сервисов")).to_have_attribute("data-state", "partial")
+            expect(page.locator("#состояние-сервисов")).to_have_attribute(
+                "title", "Сводка последнего локального снимка; внешнее подключение отдельно не проверяется."
+            )
             expect(page.locator("#режим-режима")).to_have_text("Демо режим")
             expect(page.locator("#форма")).to_be_hidden()
 
@@ -4516,6 +4525,8 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
             page.locator("#токен").fill("invalid-demo-token")
             page.get_by_role("button", name="Обновить состояние").click()
             expect(page.locator("#состояние-снимка")).to_have_text("Доступ не подтверждён")
+            expect(page.locator("#состояние-сервисов")).to_have_text("Снимок сервисов: нет данных")
+            expect(page.locator("#состояние-сервисов")).to_have_attribute("data-state", "unknown")
             expect(page.locator("#форма-доступа")).to_have_attribute("open", "")
             page.locator("#форма-доступа").evaluate("element => element.open = false")
             page.locator("#токен").evaluate("element => element.value = ''")

@@ -533,11 +533,15 @@ _HTML = """<!doctype html>
     .кнопки-панели button, #форма-доступа > summary { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; margin:0; padding:7px 11px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-карточки); color:inherit; font:inherit; font-size:.82rem; cursor:pointer; }
     .кнопки-панели button:hover, #форма-доступа > summary:hover { border-color:color-mix(in srgb,var(--акцент) 60%,var(--граница)); }
     .кнопки-панели .кнопка-обновления { border-color:transparent; background:var(--акцент); color:#17191c; font-weight:700; }
-    #режим-режима, #состояние-снимка { display:inline-flex; align-items:center; gap:7px; min-height:30px; padding:5px 9px; border:1px solid var(--граница); border-radius:999px; color:var(--текст-вторичный); font-size:.76rem; white-space:nowrap; }
+    #режим-режима, #состояние-снимка, #состояние-сервисов { display:inline-flex; align-items:center; gap:7px; min-height:30px; padding:5px 9px; border:1px solid var(--граница); border-radius:999px; color:var(--текст-вторичный); font-size:.76rem; white-space:nowrap; }
     #состояние-снимка::before { content:""; width:7px; height:7px; border-radius:50%; background:#818891; }
     #состояние-снимка[data-state="ok"]::before { background:#49c98b; }
     #состояние-снимка[data-state="error"]::before { background:#f27878; }
     #состояние-снимка[data-state="loading"]::before { background:#f0a94a; }
+    #состояние-сервисов::before { content:""; width:7px; height:7px; flex:0 0 7px; border-radius:50%; background:#818891; }
+    #состояние-сервисов[data-state="ok"]::before { background:#49c98b; }
+    #состояние-сервисов[data-state="warning"]::before, #состояние-сервисов[data-state="partial"]::before, #состояние-сервисов[data-state="loading"]::before { background:#f0a94a; }
+    #состояние-сервисов[data-state="error"]::before { background:#f27878; }
     #форма-доступа, .контейнер-уведомлений { position:relative; }
     #форма-доступа { list-style:none; }
     #форма-доступа > summary { list-style:none; }
@@ -888,7 +892,7 @@ _HTML = """<!doctype html>
       .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
       .кнопки-панели button, #форма-доступа > summary { min-width:36px; padding:7px 8px; }
       .название-приложения { font-size:.9rem; }
-      #режим-режима, #состояние-снимка { min-height:28px; padding:4px 7px; font-size:.68rem; }
+      #режим-режима, #состояние-снимка, #состояние-сервисов { min-height:28px; padding:4px 7px; font-size:.68rem; }
       #центр-уведомлений, #форма-доступа > form { right:0; }
       .рабочая-область { padding:18px 14px 32px; }
       .обзор-управление { align-items:flex-start; flex-direction:column; gap:12px; }
@@ -1104,6 +1108,7 @@ _HTML = """<!doctype html>
     <div class="кнопки-панели">
       <span id="режим-режима">Локально · только чтение</span>
       <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
+      <span id="состояние-сервисов" data-state="unknown" title="Сводка последнего локального снимка; внешнее подключение отдельно не проверяется." aria-label="Состояние сервисов по снимку: нет данных">Снимок сервисов: нет данных</span>
       <button id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
       <button id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
       <details id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
@@ -1916,6 +1921,7 @@ const sidebarButton = document.querySelector('#переключить-меню')
 const accessDetails = document.querySelector('#форма-доступа');
 const refreshButton = document.querySelector('#обновить-снимок');
 const snapshotStatus = document.querySelector('#состояние-снимка');
+const servicesStatus = document.querySelector('#состояние-сервисов');
 const notificationButton = document.querySelector('#кнопка-уведомлений');
 const notificationCenter = document.querySelector('#центр-уведомлений');
 const notificationList = document.querySelector('#список-уведомлений');
@@ -2492,6 +2498,32 @@ const обзорСтатусов = {
   ошибка: ['ошибка', 'Ошибка'],
   неизвестно: ['неизвестно', 'Не проверено'],
 };
+function renderServicesStatus(snapshot) {
+  const components = Array.isArray(snapshot?.компоненты) ? snapshot.компоненты : [];
+  const services = components.filter(component =>
+    component && typeof component.имя === 'string' &&
+    /^(FunPay|Playerok|Steam( |$)|API поставщика)/.test(component.имя)
+  );
+  const states = services.map(component => component.состояние);
+  let state = 'unknown';
+  let label = 'Снимок сервисов: нет данных';
+  if (states.some(value => value === 'ошибка')) {
+    state = 'error';
+    label = 'Снимок сервисов: ошибка';
+  } else if (states.some(value => value === 'предупреждение')) {
+    state = 'warning';
+    label = 'Снимок сервисов: предупреждение';
+  } else if (states.length > 0 && states.every(value => value === 'ок')) {
+    state = 'ok';
+    label = 'Снимок сервисов: без ошибок';
+  } else if (states.some(value => value === 'ок')) {
+    state = 'partial';
+    label = 'Снимок сервисов: частичный';
+  }
+  servicesStatus.dataset.state = state;
+  servicesStatus.textContent = label;
+  servicesStatus.setAttribute('aria-label', `Состояние сервисов по снимку: ${label.slice('Снимок сервисов: '.length).toLocaleLowerCase('ru-RU')}`);
+}
 const получитьJsonТолькоЧтение = async (path, token) => {
   try {
     const response = await fetch(path, {
@@ -4106,6 +4138,8 @@ form.addEventListener('submit', async (event) => {
   message.textContent = 'Получаю состояние…';
   snapshotStatus.textContent = 'Обновляю снимок';
   snapshotStatus.dataset.state = 'loading';
+  servicesStatus.textContent = 'Снимок сервисов: обновление…';
+  servicesStatus.dataset.state = 'loading';
   try {
     const response = await fetch('/api/status', {
       headers: { Authorization: `Bearer ${token}` },
@@ -4114,6 +4148,7 @@ form.addEventListener('submit', async (event) => {
     if (!response.ok) {
       snapshotStatus.textContent = response.status === 401 ? 'Доступ не подтверждён' : 'Снимок недоступен';
       snapshotStatus.dataset.state = 'error';
+      renderServicesStatus(null);
       message.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Состояние временно недоступно.';
@@ -4123,6 +4158,7 @@ form.addEventListener('submit', async (event) => {
       return;
     }
     const data = await response.json();
+    renderServicesStatus(data);
     document.querySelector('#общий-статус').textContent = data.состояние;
     document.querySelector('#очередь').textContent = renderCount(data.очередь);
     document.querySelector('#ошибки').textContent = renderCount(data.ошибки);
@@ -4308,6 +4344,8 @@ form.addEventListener('submit', async (event) => {
     message.textContent = 'Не удалось подключиться к локальной панели.';
     snapshotStatus.textContent = 'Снимок недоступен';
     snapshotStatus.dataset.state = 'error';
+    servicesStatus.textContent = 'Снимок сервисов: недоступен';
+    servicesStatus.dataset.state = 'error';
   }
 });
 
