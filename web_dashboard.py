@@ -1114,6 +1114,7 @@ _HTML = """<!doctype html>
       <details id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
       <div class="контейнер-уведомлений"><button id="кнопка-уведомлений" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="центр-уведомлений"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Уведомления</span><span id="счётчик-уведомлений" aria-live="polite" hidden>0</span></button><section id="центр-уведомлений" role="region" aria-label="Уведомления" hidden><h2>Требуют внимания</h2><ul id="список-уведомлений"></ul></section></div>
       <button id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button>
+      <button id="быстрые-настройки" type="button" aria-label="Открыть настройки"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Настройки</span></button>
       <button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button>
     </div>
   </header>
@@ -2028,6 +2029,10 @@ navigation.addEventListener('click', (event) => {
     ? 'главная'
     : document.getElementById(decodeURIComponent(link.hash.slice(1)))?.closest('.страница')?.dataset.page;
   activateDashboardPage(pageName || 'главная', true);
+});
+document.querySelector('#быстрые-настройки').addEventListener('click', () => {
+  activateDashboardPage('раздел-настройки', true);
+  document.querySelector('#основное-содержимое').focus({preventScroll: true});
 });
 document.querySelectorAll('a[data-dashboard-page]').forEach((link) => {
   link.addEventListener('click', (event) => {
