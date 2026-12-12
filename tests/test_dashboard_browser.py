@@ -2406,7 +2406,7 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
                 "несовместим с ASF V7"
             )
             assert guide.get_by_role("button").count() == 0
-            assert guide.locator("a[target='_blank'][rel='noopener noreferrer']").count() == 4
+            assert guide.locator("a[href^='http']").count() == 0
             assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
 
             page.set_viewport_size({"width": 390, "height": 844})

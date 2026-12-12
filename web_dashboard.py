@@ -1463,14 +1463,14 @@ _HTML = """<!doctype html>
             <p><strong>Проверка загрузки:</strong> успешно в ASF 7.0.0.12 generic под .NET 11.0.0. Функции плагина и работа с аккаунтом не проверялись.</p>
             <p><strong>Поведение:</strong> обнаруживает бесплатные пакеты по изменениям PICS и ASFinfo. При включённом для бота <code>EnableFreePackages</code> способен автоматически активировать пакеты.</p>
             <p><strong>Безопасное направление интеграции:</strong> документированные <code>freepackages</code> (версия) и <code>queuestatus</code> (очередь) только читают сведения. В Steam Cart Manager эти команды пока не подключены.</p>
-            <p><a href="https://github.com/Citrinate/FreePackages/tree/1.7.2.4" target="_blank" rel="noopener noreferrer">README проверенной версии</a> · <a href="https://github.com/Citrinate/FreePackages/releases/tag/1.7.2.4" target="_blank" rel="noopener noreferrer">Релиз и файлы</a></p>
+            <p><strong>Источники:</strong> GitHub, README и релиз FreePackages 1.7.2.4.</p>
           </article>
           <article class="карточка-кандидата-asf" id="кандидат-asffreegames">
             <h4>ASFFreeGames 1.9.0.0</h4>
             <p><strong>Проверка загрузки:</strong> несовместим с ASF V7 в изолированных проверках 7.0.0.12 и 7.0.1.0; найден отсутствующий интерфейс <code>IBotCommand2</code>.</p>
             <p><strong>Поведение:</strong> проверяет Reddit и рассылает команды <code>addlicense</code> вошедшим в ASF ботам. Команда сбора также запускает это поведение вручную.</p>
             <p><strong>Решение проекта:</strong> не включать в рабочую связку ASF V7 и не использовать как замену FreePackages. Новые безопасные проверки выполнять только в изоляции.</p>
-            <p><a href="https://github.com/maxisoft/ASFFreeGames/releases/tag/v1.9.0" target="_blank" rel="noopener noreferrer">Проверенный релиз и журнал</a> · <a href="https://github.com/maxisoft/ASFFreeGames" target="_blank" rel="noopener noreferrer">README автора</a></p>
+            <p><strong>Источники:</strong> GitHub, README и релиз ASFFreeGames 1.9.0.0.</p>
           </article>
         </div>
         <p class="плагины-asf-примечание">Карточки не подтверждают наличие этих версий в выбранной ASF. Фактический список установки остаётся отдельной проверкой по кнопке выше.</p>
