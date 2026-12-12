@@ -636,6 +636,40 @@ def test_local_dashboard_saves_profile_metadata_without_changing_account_config(
         thread.join(timeout=2)
 
 
+def test_local_dashboard_rejects_profile_metadata_save_during_store_snapshot(tmp_path):
+    from runtime.process_guards import acquire_store_snapshot_guard
+
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "accounts": {"main": {
+            "display_name": "Основной",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="steam-account-metadata-snapshot-lock-001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/steam/account-metadata",
+        data=json.dumps({"профиль": "main", "группа": "Основные", "роль": "Фарм"}).encode("utf-8"),
+        method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    try:
+        held = acquire_store_snapshot_guard(tmp_path)
+        assert held is not None
+        with held, pytest.raises(urllib.error.HTTPError) as failure:
+            urllib.request.urlopen(request, timeout=2)
+        assert failure.value.code == 503
+        assert not (tmp_path / "steam_account_metadata.json").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_normalizes_whitespace_profile_key_for_metadata(tmp_path):
     token = "steam-account-metadata-whitespace-test-001"
     config_path = tmp_path / "steam_accounts.json"

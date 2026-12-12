@@ -14,11 +14,11 @@ from typing import BinaryIO
 
 
 STORE_DATA_LOCK_NAME = ".cardbot-store-data.lock"
+STORE_SNAPSHOT_LOCK_NAME = ".cardbot-store-snapshot.lock"
 
 
-def acquire_store_data_lock(data_dir: str | os.PathLike[str]) -> BinaryIO | None:
-    """Lock a store directory across cooperating processes on the same host."""
-    path = Path(data_dir).resolve(strict=True) / STORE_DATA_LOCK_NAME
+def _acquire_store_lock(data_dir: str | os.PathLike[str], name: str) -> BinaryIO | None:
+    path = Path(data_dir).resolve(strict=True) / name
     try:
         previous = path.lstat()
     except FileNotFoundError:
@@ -56,6 +56,16 @@ def acquire_store_data_lock(data_dir: str | os.PathLike[str]) -> BinaryIO | None
         stream.close()
         raise
     return stream
+
+
+def acquire_store_data_lock(data_dir: str | os.PathLike[str]) -> BinaryIO | None:
+    """Prevent a second bot or offline store backup on the same host."""
+    return _acquire_store_lock(data_dir, STORE_DATA_LOCK_NAME)
+
+
+def acquire_store_snapshot_guard(data_dir: str | os.PathLike[str]) -> BinaryIO | None:
+    """Exclude cooperating metadata writers while a store snapshot is read."""
+    return _acquire_store_lock(data_dir, STORE_SNAPSHOT_LOCK_NAME)
 
 
 def acquire_polling_instance(project_dir: str | os.PathLike[str]):
