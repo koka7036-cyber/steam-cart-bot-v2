@@ -30,6 +30,7 @@ _MISSING_COMMAND_INTERFACE = re.compile(
 _KNOWN_PLUGINS = (
     "ASFEnhance",
     "ASFFreeGames",
+    "FreePackages",
     "ASFAchievementManager",
     "FreeGamesClaimer",
     "AchievementUnlocker",

@@ -51,6 +51,30 @@ def test_stable_asf_freegames_type_load_failure_is_summarized_safely(tmp_path):
     assert "private-local-path" not in json.dumps(result, ensure_ascii=False)
     assert "private-assembly-name" not in json.dumps(result, ensure_ascii=False)
 
+
+def test_freepackages_type_load_failure_is_allowlisted_without_exposing_log(tmp_path):
+    raw_log = (
+        "2026-12-12 15:38:08|ArchiSteamFarm-26704|INFO|ASF|InitCore() "
+        "ArchiSteamFarm V7.0.0.12 (.NET 11.0.0) in [private-local-path]\n"
+        "2026-12-12 15:38:23|ArchiSteamFarm-26704|INFO|ASF|InitPlugins()\n"
+        "2026-12-12 15:38:23|ArchiSteamFarm-26704|ERROR|ASF|InitPlugins() "
+        "Unable to load FreePackages, Version=1.7.2.4, private-assembly-name\n"
+        "System.Reflection.ReflectionTypeLoadException: Unable to load types.\n"
+        "2026-12-12 15:38:23|ArchiSteamFarm-26704|ERROR|ASF|Exit() private-token\n"
+    )
+    (tmp_path / "asf.log").write_text(raw_log, encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["версия_asf"] == "7.0.0.12"
+    assert result["состояние"] == "ошибка_загрузки_типов"
+    assert result["плагины"] == ["FreePackages"]
+    serialized = json.dumps(result, ensure_ascii=False)
+    assert "private-local-path" not in serialized
+    assert "private-assembly-name" not in serialized
+    assert "private-token" not in serialized
+    assert raw_log not in serialized
+
 def test_missing_asf_plugin_interface_is_described_without_log_details(tmp_path):
     (tmp_path / "asf.log").write_text(
         "InitPlugins()\n"

@@ -2198,8 +2198,14 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
         thread.join(timeout=2)
 
 
-@pytest.mark.parametrize("state", ["ошибка_загрузки_типов", "интерфейс_ibotcommand2_недоступен"])
-def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state):
+@pytest.mark.parametrize(
+    ("state", "plugin"),
+    [
+        ("ошибка_загрузки_типов", "FreePackages"),
+        ("интерфейс_ibotcommand2_недоступен", "ASFEnhance"),
+    ],
+)
+def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state, plugin):
     from system_status import собрать_снимок
 
     token = "asf-log-local-browser-test-token-00001"
@@ -2209,7 +2215,7 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state):
         "версия_asf": "7.0.1.0",
         "этап": "Инициализация плагинов",
         "ошибки": ["TypeLoadException"],
-        "плагины": ["ASFEnhance"],
+        "плагины": [plugin],
         "сводка": "private-token SteamID64 76561198000000000 raw-log-line",
     }
     server = создать_сервер(
@@ -2240,7 +2246,7 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state):
                 else "ошибка загрузки типов при инициализации плагинов"
             )
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
-            expect(page.locator("#сводка-журнала-asf")).to_contain_text("ASFEnhance")
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text(plugin)
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("Версия ASF в журнале: 7.0.1.0")
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(
                 "Время изменения файла:"
