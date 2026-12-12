@@ -212,24 +212,27 @@ def load_json_for_update(filename, default):
     return data
 
 def save_json(filename, data):
-    target = os.path.abspath(filename)
-    if target == os.path.abspath(FP_CONFIG_FILE) and os.path.lexists(target):
-        load_json_for_update(target, {})
-    directory = os.path.dirname(target)
-    fd, temp_path = tempfile.mkstemp(prefix=".cardbot-", suffix=".tmp", dir=directory)
-    try:
-        _register_persisted_secrets(target, data)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp_path, target)
-    except Exception:
+    # Keep every bot-owned JSON replacement inside the snapshot operation gate,
+    # including helpers whose caller does not already hold the gate.
+    with _store_operation_gate.operation():
+        target = os.path.abspath(filename)
+        if target == os.path.abspath(FP_CONFIG_FILE) and os.path.lexists(target):
+            load_json_for_update(target, {})
+        directory = os.path.dirname(target)
+        fd, temp_path = tempfile.mkstemp(prefix=".cardbot-", suffix=".tmp", dir=directory)
         try:
-            os.unlink(temp_path)
-        except OSError:
-            pass
-        raise
+            _register_persisted_secrets(target, data)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, target)
+        except Exception:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            raise
 
 
 def update_funpay_config(mutator):
