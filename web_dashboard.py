@@ -518,6 +518,7 @@ _HTML = """<!doctype html>
     nav .группа-переключатель[aria-expanded="true"] .стрелка-группы { transform:rotate(90deg); }
     nav .группа-ссылки { display:grid; }
     nav .группа-ссылки[hidden] { display:none; }
+    nav .выбор-мобильной-группы { display:none; }
     nav a { min-height:38px; padding:8px 11px; gap:9px; color:var(--текст-вторичный); font-size:.9rem; }
     .иконка-навигации { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
     nav a::before { content:none; }
@@ -902,29 +903,18 @@ _HTML = """<!doctype html>
       .обзор-тренд .обзор-график text { font-size:20px; }
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
       nav[aria-label="Основная навигация"], body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] {
-        position:relative; top:auto; z-index:3; display:flex; flex-direction:row; width:100%; height:auto; max-height:none;
-        gap:5px; padding:8px 12px; overflow-x:auto; border-right:0; border-bottom:1px solid var(--граница);
+        position:relative; top:auto; z-index:3; display:flex; flex-direction:column; align-items:stretch; width:100%; height:auto; max-height:none;
+        gap:6px; padding:8px 12px; overflow:visible; border-right:0; border-bottom:1px solid var(--граница);
       }
       nav .бренд { display:none; }
-      nav .группа { display:contents; }
-      nav .группа-переключатель { display:inline-flex; flex:0 0 auto; width:auto; min-height:38px; gap:6px; padding:7px 9px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:var(--текст-вторичный); }
-      nav .группа-заголовок { display:inline; padding:0; font-size:.72rem; }
-      nav .группа-ссылки { display:contents; }
+      nav .выбор-мобильной-группы { display:block; width:100%; min-height:38px; padding:7px 10px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font:inherit; }
+      nav .группа { display:none; margin:0; }
+      nav .группа[data-mobile-active="true"] { display:block; }
+      nav .группа-переключатель { display:none; }
+      nav .группа-ссылки { display:flex; flex-wrap:wrap; align-items:stretch; gap:5px; }
       nav .группа-ссылки[hidden] { display:none; }
-      body[data-sidebar="collapsed"] nav .группа-переключатель { justify-content:space-between; min-height:38px; padding:7px 9px; }
-      body[data-sidebar="collapsed"] nav .группа-заголовок,
-      body[data-sidebar="collapsed"] nav a .название-ссылки {
-        position:static; width:auto; height:auto; padding:0; margin:0; overflow:visible;
-        clip:auto; white-space:normal; border:0;
-      }
-      nav a { flex:0 0 auto; min-height:38px; font-size:.86rem !important; }
-      nav .подсказка-прокрутки-навигации {
-        position:sticky; right:0; z-index:4; flex:0 0 32px; align-self:stretch;
-        display:grid; place-items:center; margin-left:-32px; color:var(--акцент);
-        background:linear-gradient(90deg, transparent, var(--фон-боковой-панели) 42%);
-        font-size:1.55rem; font-weight:800; pointer-events:none;
-      }
-      nav .подсказка-прокрутки-навигации[hidden] { display:none; }
+      nav .группа-ссылки a { flex:0 1 auto; max-width:100%; min-height:38px; font-size:.86rem !important; }
+      nav .подсказка-прокрутки-навигации { display:none !important; }
       nav a .название-ссылки {
         display:inline !important; position:static; width:auto; height:auto; margin:0; padding:0;
         overflow:visible; clip:auto; white-space:normal; border:0;
@@ -1088,6 +1078,7 @@ _HTML = """<!doctype html>
   <a class="пропустить-к-содержимому" href="#основное-содержимое">К содержимому</a>
   <nav aria-label="Основная навигация" hidden>
     <div class="бренд"><span class="значок-бренда">SC</span><span class="бренд-текст">Steam Cart<br>Manager</span></div>
+    <select class="выбор-мобильной-группы" id="выбор-группы-навигации" aria-label="Группа разделов"></select>
     <section class="группа" data-nav-group="основное" data-group-label="Главное" aria-label="Главное">
       <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-основное" aria-label="Свернуть группу Главное"><span class="группа-заголовок">Главное</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
       <div class="группа-ссылки" id="содержимое-группы-основное">
@@ -1904,6 +1895,7 @@ const updateTableScrollHint = () => {
 };
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
 const navigationGroups = Array.from(navigation.querySelectorAll('.группа[data-nav-group]'));
+const mobileNavigationGroupSelect = document.querySelector('#выбор-группы-навигации');
 const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
 const updateTableScrollPosition = (scroller) => {
   const maxScroll = scroller.scrollWidth - scroller.clientWidth;
@@ -2031,6 +2023,10 @@ const setNavigationGroupExpanded = (group, expanded, persist = true) => {
   updateNavigationScrollCue();
 };
 for (const group of navigationGroups) {
+  const option = document.createElement('option');
+  option.value = group.dataset.navGroup;
+  option.textContent = group.dataset.groupLabel;
+  mobileNavigationGroupSelect.append(option);
   const collapsed = readPreference(`steam-cart-navigation-${group.dataset.navGroup}`) === 'collapsed';
   setNavigationGroupExpanded(group, !collapsed, false);
   group.querySelector('.группа-переключатель')?.addEventListener('click', () => {
@@ -2038,6 +2034,22 @@ for (const group of navigationGroups) {
     setNavigationGroupExpanded(group, !expanded);
   });
 }
+const setMobileNavigationGroup = (selectedGroup) => {
+  if (!selectedGroup) return;
+  for (const group of navigationGroups) {
+    group.dataset.mobileActive = group === selectedGroup ? 'true' : 'false';
+  }
+  mobileNavigationGroupSelect.value = selectedGroup.dataset.navGroup;
+  setNavigationGroupExpanded(selectedGroup, true, false);
+  updateNavigationScrollCue();
+};
+mobileNavigationGroupSelect.addEventListener('change', () => {
+  const selectedGroup = navigationGroups.find(
+    (group) => group.dataset.navGroup === mobileNavigationGroupSelect.value,
+  );
+  setMobileNavigationGroup(selectedGroup);
+});
+setMobileNavigationGroup(navigationGroups[0]);
 const savedTheme = readPreference('steam-cart-theme');
 document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
 const setTheme = (theme) => {
@@ -2077,7 +2089,10 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
     return candidate.getAttribute('href') === `#${page.dataset.page}`;
   });
   const activeGroup = link?.closest('.группа[data-nav-group]');
-  if (activeGroup) setNavigationGroupExpanded(activeGroup, true);
+  if (activeGroup) {
+    setNavigationGroupExpanded(activeGroup, true);
+    setMobileNavigationGroup(activeGroup);
+  }
   for (const candidate of navigationLinks) {
     if (candidate === link) candidate.setAttribute('aria-current', 'page');
     else candidate.removeAttribute('aria-current');
