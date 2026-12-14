@@ -1436,6 +1436,10 @@ _HTML = """<!doctype html>
         </section>
         <section class="card профили-dotnet" id="панель-процесса-asf" hidden>
             <h4>Управление процессом ASF</h4>
+            <label for="экземпляр-процесса-asf">Экземпляр</label>
+            <select id="экземпляр-процесса-asf">
+              <option value="default">Выберите зарегистрированный экземпляр</option>
+            </select>
             <label for="действие-процесса-asf">Действие</label>
             <select id="действие-процесса-asf">
               <option value="start">Запустить</option>
@@ -5073,6 +5077,7 @@ const asfInstallationsStatus = document.querySelector('#сводка-устан�
 const asfInstallationsList = document.querySelector('#список-установок-asf');
 const asfProcessPanel = document.querySelector('#панель-процесса-asf');
 asfProcessPanel.hidden = !demoAutoLoad && asfProcessPanel.dataset.enabled !== 'true';
+const asfProcessInstance = document.querySelector('#экземпляр-процесса-asf');
 const asfProcessAction = document.querySelector('#действие-процесса-asf');
 const asfProcessPrepare = document.querySelector('#подготовить-операцию-asf');
 const asfProcessConfirm = document.querySelector('#подтвердить-операцию-asf');
@@ -5083,8 +5088,14 @@ asfProcessAction.addEventListener('change', () => {
   asfProcessConfirm.disabled = true;
   asfProcessResult.textContent = 'Для выбранного действия нужен предпросмотр.';
 });
+asfProcessInstance.addEventListener('change', () => {
+  asfProcessToken = '';
+  asfProcessConfirm.disabled = true;
+  asfProcessResult.textContent = 'Для выбранного действия нужен предпросмотр.';
+});
 const sendAsfProcessRequest = async (payload) => {
   asfProcessToken = '';
+  asfProcessInstance.disabled = true;
   asfProcessAction.disabled = true;
   asfProcessPrepare.disabled = true;
   asfProcessConfirm.disabled = true;
@@ -5092,7 +5103,7 @@ const sendAsfProcessRequest = async (payload) => {
     const response = await fetch(demoAutoLoad ? '/api/system/asf-process-demo' : '/api/system/asf-process', {
       method: 'POST',
       headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, 'Content-Type': 'application/json'},
-      body: JSON.stringify(payload),
+      body: JSON.stringify({...payload, экземпляр: asfProcessInstance.value}),
     });
     if (!response.ok) {
       asfProcessResult.textContent = response.status === 409
@@ -5110,6 +5121,7 @@ const sendAsfProcessRequest = async (payload) => {
   } catch {
     asfProcessResult.textContent = 'Не удалось выполнить действие ASF.';
   } finally {
+    asfProcessInstance.disabled = false;
     asfProcessAction.disabled = false;
     asfProcessPrepare.disabled = false;
     asfProcessConfirm.disabled = !asfProcessToken;
@@ -5750,11 +5762,46 @@ def создать_сервер(
                 return
             if path == "/":
                 page = _HTML
-                if управление_процессом_asf is not None and режим_панели == "local_read_only":
-                    page = page.replace(
-                        'id="панель-процесса-asf" hidden',
-                        'id="панель-процесса-asf" data-enabled="true" hidden', 1,
-                    )
+                if управление_процессом_asf is not None and режим_панели in {"local_read_only", "demo"}:
+                    registry_listing = getattr(управление_процессом_asf, "список_экземпляров", None)
+                    try:
+                        instances = registry_listing() if callable(registry_listing) else (
+                            {"ид": "default", "название": "Текущий экземпляр"},
+                        )
+                        valid_instances = (
+                            isinstance(instances, (tuple, list))
+                            and 1 <= len(instances) <= 16
+                            and all(
+                                isinstance(item, dict)
+                                and set(item) == {"ид", "название"}
+                                and isinstance(item["ид"], str)
+                                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", item["ид"], re.ASCII)
+                                and isinstance(item["название"], str)
+                                and item["название"].strip()
+                                and len(item["название"]) <= 80
+                                and not any(ord(char) < 32 or ord(char) == 127 for char in item["название"])
+                                for item in instances
+                            )
+                            and len({item["ид"] for item in instances}) == len(instances)
+                        )
+                    except (TypeError, ValueError, RuntimeError):
+                        valid_instances = False
+                        instances = ()
+                    if valid_instances:
+                        options = "".join(
+                            f'<option value="{html.escape(item["ид"], quote=True)}">'
+                            f'{html.escape(item["название"])}</option>'
+                            for item in instances
+                        )
+                        page = page.replace(
+                            '<option value="default">Выберите зарегистрированный экземпляр</option>',
+                            options,
+                            1,
+                        )
+                        page = page.replace(
+                            'id="панель-процесса-asf" hidden',
+                            'id="панель-процесса-asf" data-enabled="true" hidden', 1,
+                        )
                 if автозагрузка_демо:
                     page = page.replace(
                         '<input id="токен" type="password" autocomplete="current-password" required>',
@@ -6964,19 +7011,43 @@ def создать_сервер(
                     ):
                         raise ValueError("Некорректный запрос")
                     payload = json.loads(self.rfile.read(int(raw_length)).decode("utf-8"))
-                    if not isinstance(payload, dict) or len(payload) != 1:
+                    if not isinstance(payload, dict) or set(payload) not in (
+                        {"экземпляр", "действие"}, {"экземпляр", "подтверждение"},
+                    ):
                         raise ValueError("Некорректный запрос")
-                    key, value = next(iter(payload.items()))
-                    if not isinstance(value, str) or not (
-                        (key == "действие" and value in {"start", "stop", "restart"})
-                        or (key == "подтверждение" and re.fullmatch(r"[A-Za-z0-9_-]{32}", value))
+                    instance_id = payload.get("экземпляр")
+                    action = payload.get("действие")
+                    confirmation = payload.get("подтверждение")
+                    if (
+                        not isinstance(instance_id, str)
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", instance_id, re.ASCII)
+                        or not (
+                            isinstance(action, str) and action in {"start", "stop", "restart"}
+                            if "действие" in payload
+                            else isinstance(confirmation, str)
+                            and re.fullmatch(r"[A-Za-z0-9_-]{32}", confirmation, re.ASCII)
+                        )
                     ):
                         raise ValueError("Некорректный запрос")
                 except ValueError:
                     self._ответ(400, "Некорректный запрос ASF".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
-                    result = управление_процессом_asf(payload)
+                    registry_listing = getattr(управление_процессом_asf, "список_экземпляров", None)
+                    if callable(registry_listing):
+                        registered_ids = {
+                            item["ид"] for item in registry_listing()
+                            if isinstance(item, dict) and set(item) == {"ид", "название"}
+                        }
+                        if instance_id not in registered_ids:
+                            raise ValueError("Экземпляр ASF не зарегистрирован.")
+                        result = управление_процессом_asf(payload)
+                    else:
+                        if instance_id != "default":
+                            raise ValueError("Экземпляр ASF не зарегистрирован.")
+                        result = управление_процессом_asf({
+                            key: value for key, value in payload.items() if key != "экземпляр"
+                        })
                 except (ValueError, RuntimeError, OSError):
                     self._ответ(409, "Действие ASF недоступно".encode("utf-8"), "text/plain; charset=utf-8")
                     return

@@ -1,0 +1,130 @@
+import hashlib
+import json
+
+import pytest
+
+from services.asf_instance_config import загрузить_реестр_экземпляров_asf
+
+
+class FakeHost:
+    def __init__(self, executable, work_dir, digest):
+        self.executable = executable
+        self.work_dir = work_dir
+        self.digest = digest
+        self.started = False
+
+    def inspect(self):
+        raise AssertionError("Загрузка конфигурации не должна опрашивать или запускать ASF")
+
+    def start(self, _binary_id):
+        self.started = True
+
+    def stop(self, _expected):
+        raise AssertionError("Загрузка конфигурации не должна останавливать ASF")
+
+
+def _entry(root, instance_id, name):
+    binary_dir = root / instance_id / "install"
+    work_dir = root / instance_id / "profile"
+    binary_dir.mkdir(parents=True)
+    work_dir.mkdir(parents=True)
+    binary = binary_dir / "ArchiSteamFarm.exe"
+    binary.write_bytes(f"synthetic ASF {instance_id}".encode())
+    return {
+        "id": instance_id,
+        "название": name,
+        "исполняемый_файл": str(binary),
+        "рабочий_каталог": str(work_dir),
+        "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+    }
+
+
+def _write_config(path, entries):
+    path.write_text(json.dumps({"экземпляры": entries}, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_loads_multiple_pinned_instances_without_starting_or_inspecting_them(tmp_path):
+    first = _entry(tmp_path, "primary", "Основной ASF")
+    second = _entry(tmp_path, "reserve", "Резервный ASF")
+    config = _write_config(tmp_path / "asf.json", [first, second])
+    created = []
+
+    def host_factory(executable, work_dir, digest):
+        host = FakeHost(executable, work_dir, digest)
+        created.append(host)
+        return host
+
+    registry = загрузить_реестр_экземпляров_asf(
+        config,
+        project_dir=tmp_path,
+        data_dir=tmp_path,
+        host_factory=host_factory,
+        maintenance_factory=lambda *_args: None,
+    )
+
+    assert registry.список_экземпляров() == (
+        {"ид": "primary", "название": "Основной ASF"},
+        {"ид": "reserve", "название": "Резервный ASF"},
+    )
+    assert len(created) == 2
+    assert all(not host.started for host in created)
+
+
+@pytest.mark.parametrize("mutation, message", [
+    (lambda entries: entries[1].update(id=entries[0]["id"]), "(?i)идентификатор.*повторяется"),
+    (lambda entries: entries[1].update(рабочий_каталог=entries[0]["рабочий_каталог"]), "каталог.*повторяется"),
+    (lambda entries: entries[1].update(исполняемый_файл=entries[0]["исполняемый_файл"]), "(?i)путь.*повторяется"),
+    (lambda entries: entries[0].update(password="secret-sentinel"), "неизвестные.*поля"),
+])
+def test_rejects_ambiguous_or_secret_bearing_instance_config(tmp_path, mutation, message):
+    entries = [
+        _entry(tmp_path, "primary", "Основной ASF"),
+        _entry(tmp_path, "reserve", "Резервный ASF"),
+    ]
+    mutation(entries)
+    config = _write_config(tmp_path / "asf.json", entries)
+    created = []
+
+    with pytest.raises(ValueError, match=message):
+        загрузить_реестр_экземпляров_asf(
+            config,
+            project_dir=tmp_path,
+            data_dir=tmp_path,
+            host_factory=lambda *args: created.append(args),
+            maintenance_factory=lambda *_args: None,
+        )
+
+    assert created == []
+
+
+def test_rejects_duplicate_json_fields_and_unknown_top_level_fields(tmp_path):
+    config = tmp_path / "asf.json"
+    config.write_text('{"экземпляры": [], "экземпляры": []}', encoding="utf-8")
+    with pytest.raises(ValueError, match="повторяющиеся поля"):
+        загрузить_реестр_экземпляров_asf(
+            config, project_dir=tmp_path, data_dir=tmp_path,
+            host_factory=lambda *args: None, maintenance_factory=lambda *_args: None,
+        )
+
+    config.write_text('{"экземпляры": [], "пароль": "secret-sentinel"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="неизвестные.*разделы"):
+        загрузить_реестр_экземпляров_asf(
+            config, project_dir=tmp_path, data_dir=tmp_path,
+            host_factory=lambda *args: None, maintenance_factory=lambda *_args: None,
+        )
+
+
+def test_rejects_config_symlink(tmp_path):
+    actual = _write_config(tmp_path / "actual.json", [])
+    alias = tmp_path / "alias.json"
+    try:
+        alias.symlink_to(actual)
+    except (OSError, NotImplementedError):
+        pytest.skip("Создание символических ссылок недоступно в среде теста")
+
+    with pytest.raises(ValueError, match="обычным файлом"):
+        загрузить_реестр_экземпляров_asf(
+            alias, project_dir=tmp_path, data_dir=tmp_path,
+            host_factory=lambda *args: None, maintenance_factory=lambda *_args: None,
+        )

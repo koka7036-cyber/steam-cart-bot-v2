@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from services.asf_lifecycle import AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
+from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 
 
 _PROCESS = ProcessIdentity(pid=101, created_at=1000)
@@ -166,3 +166,41 @@ def test_control_session_invalidates_previous_token_and_consumes_current_token()
     with pytest.raises(ValueError, match="новое подтверждение"):
         session({"подтверждение": second["подтверждение"]})
     assert host.calls == [("start", "binary-v1")]
+
+
+def test_control_registry_keeps_confirmations_and_process_state_per_instance():
+    primary_host = FakeHost(process=None)
+    secondary_host = FakeHost(process=None)
+    registry = AsfControlRegistry((
+        ("primary", "Основной экземпляр", AsfControlSession(AsfLifecycle(primary_host, _idle), "Основной экземпляр")),
+        ("secondary", "Резервный экземпляр", AsfControlSession(AsfLifecycle(secondary_host, _idle), "Резервный экземпляр")),
+    ))
+
+    first = registry({"экземпляр": "primary", "действие": "start"})
+    second = registry({"экземпляр": "secondary", "действие": "start"})
+    assert first["экземпляр"] == "Основной экземпляр"
+    assert second["экземпляр"] == "Резервный экземпляр"
+
+    with pytest.raises(ValueError, match="новое подтверждение"):
+        registry({"экземпляр": "secondary", "подтверждение": first["подтверждение"]})
+
+    result = registry({"экземпляр": "primary", "подтверждение": first["подтверждение"]})
+    assert result["состояние"] == "запущен"
+    assert primary_host.calls == [("start", "binary-v1")]
+    assert secondary_host.calls == []
+
+    result = registry({"экземпляр": "secondary", "подтверждение": second["подтверждение"]})
+    assert result["состояние"] == "запущен"
+    assert secondary_host.calls == [("start", "binary-v1")]
+    assert registry.список_экземпляров() == (
+        {"ид": "primary", "название": "Основной экземпляр"},
+        {"ид": "secondary", "название": "Резервный экземпляр"},
+    )
+
+
+def test_control_registry_rejects_duplicate_or_malformed_instance_ids():
+    session = AsfControlSession(AsfLifecycle(FakeHost(process=None), _idle), "Экземпляр")
+    with pytest.raises(ValueError, match="повторяется"):
+        AsfControlRegistry((("primary", "Первый", session), ("primary", "Второй", session)))
+    with pytest.raises(ValueError, match="идентификатор"):
+        AsfControlRegistry((("../primary", "Первый", session),))

@@ -11,7 +11,7 @@ import secrets
 
 from dashboard_logs import synthetic_demo_logs
 from product_model import Product
-from services.asf_lifecycle import AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
+from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.asf_command_center import AsfCommandCenter
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
@@ -181,6 +181,18 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return filtered[:limit]
 
+    asf_process_controls = AsfControlRegistry((
+        (
+            "demo-primary",
+            "ДЕМО: Основной экземпляр",
+            AsfControlSession(AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "ДЕМО: Основной экземпляр"),
+        ),
+        (
+            "demo-reserve",
+            "ДЕМО: Резервный экземпляр",
+            AsfControlSession(AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "ДЕМО: Резервный экземпляр"),
+        ),
+    ))
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -294,9 +306,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_чата_playerok=demo_playerok_inbox,
         автозагрузка_демо=True,
         режим_панели="demo",
-        управление_процессом_asf=AsfControlSession(
-            AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "Демонстрационный экземпляр",
-        ),
+        управление_процессом_asf=asf_process_controls,
         адрес="127.0.0.1",
         порт=порт,
     )
