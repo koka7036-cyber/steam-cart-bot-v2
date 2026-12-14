@@ -322,11 +322,25 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
 
             page.get_by_role("link", name="Заказы", exact=True).click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
-            expect(page.locator("[data-page='раздел-заказы'] > .card > p").first).to_contain_text(
-                "ссылка на сделку"
+            sources = page.locator("#подробности-источников-заказов")
+            expect(sources).to_be_visible()
+            expect(sources).not_to_have_attribute("open", "")
+            summary = page.locator("[data-page='раздел-заказы'] > .card > p").first
+            expect(summary).to_have_text(
+                "Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние."
             )
+            expect(summary).not_to_contain_text("SQLite")
+            expect(summary).not_to_contain_text("журнал")
+            sources.locator("summary").click()
+            expect(sources).to_contain_text("точные ID SQLite")
+            expect(sources).to_contain_text("локальных журналов FunPay/Playerok")
+            expect(sources).to_contain_text(
+                "Покупатель, чат, резерв и ссылка на сделку в этой сводной таблице не отображаются"
+            )
+            sources.locator("summary").click()
             page.locator("#строки-заказов tr").first.wait_for()
-            expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
+            expect(page.locator("#строки-заказов tr").first).to_contain_text("Локальный реестр")
+            expect(page.locator("#строки-заказов tr").first).not_to_contain_text("ядро")
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
                 "Состояние"
             )
@@ -336,6 +350,20 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#строки-заказов tr").first.locator("td").nth(3)).to_contain_text(
                 "Получатель Steam не подтверждён"
             )
+            for label, viewport in (
+                ("1920", {"width": 1920, "height": 1080}),
+                ("2560", {"width": 2560, "height": 1440}),
+                ("mobile-390", {"width": 390, "height": 844}),
+            ):
+                page.set_viewport_size(viewport)
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
+                    f"Страница заказов выходит за ширину окна {viewport['width']}px"
+                )
+                page.screenshot(
+                    path=str(screenshot_dir / f"orders-copy-{label}.png"),
+                    full_page=True,
+                )
+            page.set_viewport_size({"width": 1440, "height": 1000})
             page.locator("#поиск-заказов").fill("Получатель Steam")
             expect(page.locator("#строки-заказов tr")).to_have_count(1)
             page.locator("#поиск-заказов").fill("")
@@ -3663,6 +3691,11 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    screenshot_dir = (
+        Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+        / "overview-language-simplification"
+    )
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
@@ -3679,6 +3712,9 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
             expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
             expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
+            expect(page.locator("#обзор-заказы-в-работе").locator("xpath=../span")).to_have_text(
+                "Заказы в работе"
+            )
             expect(page.locator("#обзор-очередь")).to_have_text("1")
             expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
@@ -3686,8 +3722,10 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "Счётчики выше учитывают только заказы SQLite ядра"
+                "заказы из площадок пока не включены"
             )
+            expect(page.locator(".обзор-метрики")).not_to_contain_text("SQLite")
+            expect(page.locator(".обзор-метрики")).not_to_contain_text("legacy-журналы")
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
             expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#метка-синтетических-данных")).to_contain_text("синтетические")
@@ -3698,11 +3736,15 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
             assert any("/api/finance?period=7d" in url for url in requests)
-            page.screenshot(path=str(tmp_path / "dashboard-home-overview.png"), full_page=True)
             for width in (1920, 2560, 390):
                 page.set_viewport_size({"width": width, "height": 1000})
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            page.screenshot(path=str(tmp_path / "dashboard-home-overview-mobile.png"), full_page=True)
+                if width in (1920, 2560):
+                    page.screenshot(
+                        path=str(screenshot_dir / f"dashboard-home-{width}.png"),
+                        full_page=True,
+                    )
+            page.screenshot(path=str(screenshot_dir / "dashboard-home-mobile.png"), full_page=True)
             page.route("**/api/finance*", lambda route: route.abort())
             page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
@@ -3719,7 +3761,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             ):
                 expect(page.locator(metric)).to_have_text("Неизвестно")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "это не ноль"
+                "ноль не подтверждён"
             )
             browser.close()
     finally:
@@ -4968,8 +5010,10 @@ def test_overview_explains_snapshot_scope_on_demand():
 
             details.locator("summary").click()
             expect(details).to_contain_text("подтверждённых локальных снимках")
-            expect(details).to_contain_text("заказы SQLite ядра")
+            expect(details).to_contain_text("записи SQLite торгового ядра")
             expect(details).to_contain_text("Доступность площадок в сети отдельно не проверялась")
+            expect(page.locator("#обзор-сводка-заказов-ядра")).not_to_contain_text("SQLite")
+            expect(page.locator("#обзор-сводка-заказов-ядра")).not_to_contain_text("legacy-журналы")
             browser.close()
     finally:
         server.shutdown()

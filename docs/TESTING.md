@@ -1,3 +1,29 @@
+## Русские подписи источников заказов — 2026-12-14
+
+Проверка добавлена в `test_demo_dashboard_renders_and_adapts_to_mobile`: видимая подпись страницы не раскрывает техническую схему хранения; источник и ограничения списка доступны в свёрнутой справке; строка заказа показывает «Локальный реестр»; страница без горизонтального переполнения при 1920, 2560 и 390 px.
+
+После последней правки: целевой тест — **1 passed**, полный `tests/test_dashboard_browser.py` — **100 passed**; `py_compile` и `git diff --check` прошли. Снимки 1920×1080, 2560×1440 и 390×844 просмотрены визуально и сохранены в `artifacts/dashboard-preview/orders-copy-simplification/`. Использован локальный Chromium и синтетический demo-сервер.
+
+## Пересборка и визуальная проверка native WebView — 2026-12-14
+
+`scripts/build_windows_app.ps1` пересобрал `dist/windows/SteamCartManager/SteamCartManager.exe` и выполнил встроенный `--smoke-check` с кодом **0**. Собранный EXE был открыт в демо-режиме с одноразовым `LOCALAPPDATA` внутри `var/`; нативное окно WebView показало русские подписи, демонстрационные показатели и предупреждение о режиме только для чтения. Окно закрылось, процесс завершился. Профиль приложения с демонстрационной SQLite-базой, логами и WebView-кэшем удалён после проверки.
+
+Фактическое окно — **1429×895** при экране **1440×900**. Это не доказывает нативное масштабирование на 1920×1080/2560×1440. Для них отдельно проверены браузерные области просмотра без горизонтального переполнения и сохранены скриншоты изолированного демо.
+
+## Понятные подписи обзора магазина — 2026-12-14
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend tests/test_dashboard_browser.py::test_overview_explains_snapshot_scope_on_demand tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q tests/test_dashboard_demo.py
+py -3.12 -m py_compile web_dashboard.py tests/test_dashboard_browser.py
+py -3.12 -m pyflakes web_dashboard.py
+git diff --check
+```
+
+Результаты: **3 passed**, **100 passed**, **7 passed** соответственно. Снимки созданы на ширинах 1920, 2560 и 390 px и просмотрены визуально. Проверены понятные подписи, скрытие технического источника в основном обзоре, точное объяснение в раскрываемой справке, корректный неизвестный статус при недоступности агрегата и отсутствие горизонтального переполнения. `pyflakes web_dashboard.py` завершился без замечаний; полный `pyflakes tests/test_dashboard_browser.py` сообщает о старом неиспользуемом `profit_cell` (git blame — 07.12.2026, вне diff). Только локальные synthetic-данные; сетевые интеграции и операции магазина не использовались.
+
 ## Проверка установленного окна Dashboard — 2026-12-14
 
 - Установленный `%LOCALAPPDATA%\Programs\SteamCartManager\SteamCartManager.exe --smoke-check`: код 0.
