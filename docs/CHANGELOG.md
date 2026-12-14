@@ -6,6 +6,7 @@
 - Полный Chromium-набор `tests/test_dashboard_browser.py` на Python 3.12: **100 passed**; `py_compile` и `git diff --check` прошли. Снимок изолированного демо: [профили Steam 1920×1080](../artifacts/dashboard-preview/steam-profile-inventory-summary/steam-inventory-profile-summary.png).
 - Проверка использовала только синтетический демо-профиль; ASF, Steam API, реальные аккаунты и торговые действия не запускались. Риск: время запроса формируется на ПК и не является временем ASF.
 - PR #671 объединён в `main` коммитом `8e0ac720`; все восемь обязательных CI-проверок и post-merge Python checks/CodeQL прошли.
+- PR #673 устранил противоречивый статус синхронизации; объединён в `main` коммитом `abef9c96`. Обязательные CI и post-merge Python checks/CodeQL прошли.
 
 ## 2026-12-14 — мобильная навигация по группам разделов
 
