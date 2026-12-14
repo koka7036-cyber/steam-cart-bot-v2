@@ -5,6 +5,7 @@
 - Проверки: Dashboard browser — **100 passed**, demo — **7 passed**, целевые сценарии — **3 passed**; `py_compile` и `git diff --check` прошли. Снимки 1920×1080, 2560×1440 и мобильного демо сохранены в `artifacts/dashboard-preview/overview-language-simplification/`.
 - `pyflakes web_dashboard.py` прошёл. В тестовом файле остаётся прежнее предупреждение о неиспользуемом `profit_cell` (строка добавлена 07.12.2026); этот участок не менялся.
 - Проверка использовала только локальные синтетические данные; бот, ASF, внешние API и торговые операции не запускались. Откат — revert кода и теста из этого изменения.
+- Изменения отправлены в Draft PR [#677](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/677); дальнейшая P0-полировка и точная сверка с референсами отслеживаются в [Issue #678](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/678).
 
 ## 2026-12-14 — статус канонической рабочей копии D
 

@@ -4,7 +4,7 @@
 
 `tests/test_dashboard_browser.py` — **100 passed**, `tests/test_dashboard_demo.py` — **7 passed**, три целевых сценария — **3 passed**. `py_compile`, `pyflakes web_dashboard.py` и `git diff --check` прошли. `pyflakes tests/test_dashboard_browser.py` сообщил прежнюю неиспользуемую переменную `profit_cell` в строке 4107; `git blame` подтверждает, что эта строка существует с 07.12.2026 и текущей правкой не затронута. Визуальные синтетические снимки 1920×1080, 2560×1440 и мобильного экрана: [обзор 1920](../artifacts/dashboard-preview/overview-language-simplification/dashboard-home-1920.png), [обзор 2560](../artifacts/dashboard-preview/overview-language-simplification/dashboard-home-2560.png), [мобильный обзор](../artifacts/dashboard-preview/overview-language-simplification/dashboard-home-mobile.png).
 
-Риск не изменился: агрегированные карточки заказов пока не включают журналы площадок. Внешние подключения, бот, ASF и торговые действия не запускались. Откат — revert кода и регрессии из PR.
+Риск не изменился: агрегированные карточки заказов пока не включают журналы площадок. Внешние подключения, бот, ASF и торговые действия не запускались. Изменение находится в Draft [PR #677](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/677); дальнейшая P0-полировка отслеживается в [Issue #678](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/678). Откат — `git revert cb36818d`.
 
 ## 2026-12-14 — проверка установленного окна Dashboard
 

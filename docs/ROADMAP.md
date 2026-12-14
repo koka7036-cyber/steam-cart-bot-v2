@@ -5,6 +5,7 @@
 - [x] Проверить Browser **100 passed**, Demo **7 passed**, целевые сценарии **3 passed**, `py_compile`, `pyflakes web_dashboard.py` и `git diff --check`.
 - [x] Просмотреть и сохранить демо-снимки 1920×1080, 2560×1440 и мобильной ширины в `artifacts/dashboard-preview/overview-language-simplification/`.
 - [ ] Продолжать P0-полировку интерфейса по самостоятельным разделам; точное сравнение с референсами BotForge зависит от доступности исходных скриншотов.
+- [ ] Draft [PR #677](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/677); дальнейшие проверки native WebView и референсов записаны в [Issue #678](https://github.com/koka7036-cyber/steam-cart-bot-v2/issues/678).
 
 ## 2026-12-14 — визуальная проверка установленного Dashboard
 
