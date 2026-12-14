@@ -65,6 +65,16 @@ git diff --check
 
 Результаты: **3 passed**, **100 passed**, **7 passed** соответственно. Снимки созданы на ширинах 1920, 2560 и 390 px и просмотрены визуально. Проверены понятные подписи, скрытие технического источника в основном обзоре, точное объяснение в раскрываемой справке, корректный неизвестный статус при недоступности агрегата и отсутствие горизонтального переполнения. `pyflakes web_dashboard.py` завершился без замечаний; полный `pyflakes tests/test_dashboard_browser.py` сообщает о старом неиспользуемом `profit_cell` (git blame — 07.12.2026, вне diff). Только локальные synthetic-данные; сетевые интеграции и операции магазина не использовались.
 
+## Долговечные уведомления Playerok — 2026-12-15
+
+- Команда: `py -3.12 -m pytest tests/test_playerok_chat_reader.py tests/test_playerok_event_adapter.py tests/test_playerok_event_spool.py tests/test_playerok_inbox_consumer.py tests/test_playerok_inbox_worker.py tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_sdk_chat_contract.py tests/test_web_dashboard_playerok_inbox.py tests/test_playerok_notifications.py -q`.
+- Результат после обновления AST-тестов: **211 passed, 1 skipped**. Новый интеграционный тест воспроизводит отказ Telegram, проверяет сохранённый статус ручной проверки и отсутствие повторной отправки при replay.
+- Дополнительные тесты проверяют redaction URL/секретоподобного текста, стабильную очередь, сверку текущего admin ID, сохранение `sending` до внешнего вызова, безопасную реакцию на timeout, сбой записи перед отправкой и сбой подтверждения после отправки.
+- Все операции используют временные файлы и fake sender. Реальные Telegram/Playerok API, торговые события, выдача и production-данные не затрагиваются.
+- Полный проектный `py -3.12 -m pytest -q`: **3327 passed, 13 skipped, 1 failed**. Единственный сбой потребовал добавить новый локальный модуль в манифест updater. После исправления и финального изменения обработки worker команда `py -3.12 -m pytest tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_updater_deployment_manifest.py -q` завершилась с **168 passed**. Полный suite после этих правок не повторялся.
+- `py_compile` прошёл. Pyflakes новых модулей и тестов завершился без замечаний; у `bot.py` остались те же **2 предупреждения**, что и на `origin/main` (`heartbeat._heartbeat` и существующий `expected_assets`). `git diff --check` проверяется после последней правки.
+- Оставшийся риск: Telegram не предоставляет транзакцию с локальной записью. Если результат запроса или локальный ACK неопределён, запись остаётся `sending`/`manual_review` и требует ручной сверки. Старый код может потерять новое поле при записи журнала; откат возможен только после проверки/обработки очереди.
+
 ## Проверка установленного окна Dashboard — 2026-12-14
 
 - Установленный `%LOCALAPPDATA%\Programs\SteamCartManager\SteamCartManager.exe --smoke-check`: код 0.

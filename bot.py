@@ -1003,12 +1003,16 @@ from services.funpay_service import (compact_funpay_text, collect_consumed_asset
 from sales_analytics import format_sales_summary, summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
+    enqueue_pending_notification,
+    list_pending_notifications,
     load_orders as load_playerok_orders,
     mark_trade_url_received,
+    playerok_notification_id,
     save_orders as save_playerok_orders,
     summarize_orders,
     upsert_deal,
 )
+from playerok_notifications import drain_pending_notifications
 from playerok_monitor import PlayerokMonitor
 from system_status import (
     КомпонентСостояния,
@@ -3787,12 +3791,14 @@ def _get_playerok_monitor_status():
 
 def build_playerok_dashboard_text(show_orders=False):
     state = _get_playerok_monitor_status()
+    pending_notifications = []
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
         if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
             raise ValueError("Playerok ledger shape is invalid")
         orders = ledger["orders"]
+        pending_notifications = list_pending_notifications(ledger)
     except Exception as exc:
         logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
         orders = {}
@@ -3800,6 +3806,13 @@ def build_playerok_dashboard_text(show_orders=False):
     else:
         ledger_error = False
     stats = summarize_orders(orders)
+    notifications_pending = sum(
+        item["delivery_state"] == "pending" for item in pending_notifications
+    )
+    notifications_review = sum(
+        item["delivery_state"] in {"sending", "manual_review"}
+        for item in pending_notifications
+    )
     state_labels = {
         "not_configured": "Не настроен",
         "stopped": "Остановлен",
@@ -3843,6 +3856,7 @@ def build_playerok_dashboard_text(show_orders=False):
         f"Отправлено по статусу площадки: <b>{stats['sent']}</b> | Подтверждено: <b>{stats['confirmed']}</b>",
         f"Проблемы: <b>{stats['problem']}</b> | Возвраты: <b>{stats['rolled_back']}</b>",
         f"Ручная проверка: <b>{stats['needs_review']}</b>",
+        f"Уведомления: в очереди <b>{notifications_pending}</b> | требуют проверки <b>{notifications_review}</b>",
         "",
         "🚦 Автовыдача и изменение статусов Playerok: <b>ВЫКЛЮЧЕНЫ</b>",
         "ℹ️ Журнал не сохраняет сами трейд-ссылки или текст сообщений.",
@@ -3916,8 +3930,27 @@ def steam_account_callback(call):
         bot.answer_callback_query(call.id, "Выбор заблокирован", show_alert=True)
 
 
+def drain_playerok_admin_notifications(limit=10):
+    """Deliver persisted Playerok notifications without retrying uncertain sends."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    admin_id = db.get("admin_id")
+
+    def send(chat_id, text):
+        bot.send_message(chat_id, text, parse_mode="HTML")
+        return True
+
+    return drain_pending_notifications(
+        PLAYEROK_ORDERS_FILE,
+        order_lock=playerok_orders_lock,
+        current_chat_id=str(admin_id) if admin_id else None,
+        send=send,
+        limit=limit,
+        logger=logging.getLogger(__name__),
+    )
+
+
 def handle_playerok_event(event):
-    """Persist a redacted Playerok event and notify only the configured admin."""
+    """Persist a redacted Playerok event and its administrator notifications."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
 
@@ -3944,6 +3977,7 @@ def handle_playerok_event(event):
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
             orders = ledger["orders"]
+            notification_added = False
             if deal_id:
                 previous_conflicts = {
                     key for key, value in orders.items()
@@ -3978,7 +4012,54 @@ def handle_playerok_event(event):
                             "fulfillment_status", "mapping_conflict", "updated_at",
                         )
                     }
-            if created or changed:
+
+            notifications = []
+            if admin_id:
+                if conflict_deal_id:
+                    notifications.append((
+                        "mapping_conflict",
+                        f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
+                    ))
+                if created and not event.get("is_initial_sync"):
+                    sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
+                    item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
+                    review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
+                    if record and record.get("platform_status") == "problem_resolved":
+                        review += " Спор на площадке закрыт; сделка требует ручной проверки, автовыдача не выполнялась."
+                    notifications.append((
+                        "deal_created",
+                        f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
+                    ))
+                elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+                    notifications.append((
+                        "status_changed",
+                        f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной."
+                        + (" Сделка требует ручной проверки." if record.get("platform_status") == "problem_resolved" else ""),
+                    ))
+                if event.get("has_trade_url") and trade_link_result:
+                    if trade_link_result == "recorded":
+                        notifications.append((
+                            "trade_url_recorded",
+                            f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
+                        ))
+                    elif trade_link_result == "ambiguous":
+                        notifications.append((
+                            "trade_url_ambiguous",
+                            "⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.",
+                        ))
+                    elif trade_link_result == "unmatched":
+                        notifications.append((
+                            "trade_url_unmatched",
+                            "⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.",
+                        ))
+            for kind, text in notifications:
+                notification_added = enqueue_pending_notification(
+                    ledger,
+                    notification_id=playerok_notification_id(event, kind),
+                    chat_id=str(admin_id),
+                    text=text,
+                ) or notification_added
+            if created or changed or notification_added:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
@@ -4031,49 +4112,26 @@ def handle_playerok_event(event):
     try:
         reconciliation = _process_playerok_core_inbox(1)
         if reconciliation.ручная_проверка and admin_id:
-            notify_admin(
-                "⚠️ Событие Playerok не прошло сверку с локальным журналом и каталогом; "
-                "оно переведено в ручную проверку. Используй /playerok_core_preview для диагностики.",
-            )
+            with playerok_orders_lock:
+                ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+                added = enqueue_pending_notification(
+                    ledger,
+                    notification_id=playerok_notification_id(event, "core_manual_review"),
+                    chat_id=str(admin_id),
+                    text=(
+                        "⚠️ Событие Playerok не прошло сверку с локальным журналом и каталогом; "
+                        "оно переведено в ручную проверку. Используй /playerok_core_preview для диагностики."
+                    ),
+                )
+                if added:
+                    save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
         if reconciliation.отложено:
             logging.warning("Событие Playerok отложено: локальный ledger или каталог временно недоступен")
     except Exception as exc:
         # The inbox remains durable in processing and is recovered after restart.
         logging.error("Не удалось выполнить read-only сверку Playerok inbox (%s)", type(exc).__name__)
 
-    if not admin_id:
-        return
-    if conflict_deal_id:
-        notify_admin(
-            f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
-            parse_mode="HTML",
-        )
-    if created and not event.get("is_initial_sync"):
-        sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
-        item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
-        review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
-        if record and record.get("platform_status") == "problem_resolved":
-            review += " Спор на площадке закрыт; сделка требует ручной проверки, автовыдача не выполнялась."
-        notify_admin(
-            f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
-            parse_mode="HTML",
-        )
-    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
-        notify_admin(
-            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной."
-            + (" Сделка требует ручной проверки." if record.get("platform_status") == "problem_resolved" else ""),
-            parse_mode="HTML",
-        )
-    if event.get("has_trade_url") and trade_link_result:
-        if trade_link_result == "recorded":
-            notify_admin(
-                f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
-                parse_mode="HTML",
-            )
-        elif trade_link_result == "ambiguous":
-            notify_admin("⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
-        elif trade_link_result == "unmatched":
-            notify_admin("⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
+    drain_playerok_admin_notifications()
 
 
 def _get_playerok_core_store():
@@ -4138,6 +4196,14 @@ def _process_playerok_core_inbox(limit=1):
     return consumer.обработать(limit)
 
 
+def _process_playerok_core_batch(limit):
+    """Drain the read-only core inbox and recover pending admin notifications."""
+    try:
+        return _process_playerok_core_inbox(limit)
+    finally:
+        drain_playerok_admin_notifications()
+
+
 def start_playerok_core_inbox_worker():
     """Запустить локальную read-only сверку, если Playerok уже используется."""
     global _playerok_core_worker_thread
@@ -4157,7 +4223,7 @@ def start_playerok_core_inbox_worker():
     _playerok_core_worker_stop.clear()
     try:
         worker = PlayerokInboxWorker(
-            _store_operation_gate.operation()(_process_playerok_core_inbox),
+            _store_operation_gate.operation()(_process_playerok_core_batch),
             batch_size=10,
             interval_seconds=15,
             logger=logging.getLogger(__name__),
