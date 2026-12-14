@@ -2585,7 +2585,7 @@ function renderServicesStatus(snapshot) {
   const components = Array.isArray(snapshot?.компоненты) ? snapshot.компоненты : [];
   const services = components.filter(component =>
     component && typeof component.имя === 'string' &&
-    /^(FunPay|Playerok|Steam( |$)|API поставщика)/.test(component.имя)
+    /^(FunPay|Playerok|Steam( |$)|API поставщик)/.test(component.имя)
   );
   const states = services.map(component => component.состояние);
   let state = 'unknown';
@@ -2623,7 +2623,7 @@ function renderOverviewServices(snapshot) {
   const components = Array.isArray(snapshot.компоненты) ? snapshot.компоненты : [];
   const selected = components.filter(component =>
     component && typeof component.имя === 'string' &&
-    /^(FunPay|Playerok|Steam|API поставщика)/.test(component.имя)
+    /^(FunPay|Playerok|Steam|API поставщик)/.test(component.имя)
   );
   if (selected.length === 0) {
     const empty = document.createElement('p');

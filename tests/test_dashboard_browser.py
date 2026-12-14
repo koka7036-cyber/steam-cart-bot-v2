@@ -3673,6 +3673,44 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
         thread.join(timeout=2)
 
 
+def test_overview_includes_aggregate_supplier_status():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def добавить_сводный_статус_поставщиков(route):
+        response = route.fetch()
+        payload = response.json()
+        payload["компоненты"].append({
+            "имя": "API поставщиков",
+            "состояние": "ошибка",
+            "подробности": "Проверка API завершилась ошибкой.",
+        })
+        route.fulfill(
+            response=response,
+            body=json.dumps(payload, ensure_ascii=False),
+        )
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.route("**/api/status", добавить_сводный_статус_поставщиков)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            expect(page.locator("#обзор-площадки")).to_contain_text("API поставщиков")
+            expect(page.locator("#обзор-площадки")).to_contain_text("Ошибка")
+            expect(page.locator("#состояние-сервисов")).to_have_text(
+                "Снимок сервисов: ошибка"
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
