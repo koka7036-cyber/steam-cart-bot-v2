@@ -2387,6 +2387,27 @@ const marketBody = document.querySelector('#строки-рынка');
 const pricingButton = document.querySelector('#рассчитать-цену');
 const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
+const formatPricingDecimal = value => {
+  if (value === null || value === undefined) return '—';
+  const match = /^(-?)([0-9]+)(?:[.]([0-9]*))?$/.exec(String(value).trim());
+  if (!match) return '—';
+  const fraction = match[3] || '';
+  let minorUnits = BigInt(match[2]) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2) || '0');
+  if (fraction.length > 2 && fraction[2] >= '5') minorUnits += 1n;
+  const whole = (minorUnits / 100n).toString().replace(/([0-9])(?=(?:[0-9]{3})+$)/g, '\u202f');
+  const cents = (minorUnits % 100n).toString().padStart(2, '0');
+  const sign = match[1] === '-' && minorUnits > 0n ? '-' : '';
+  return `${sign}${whole},${cents}`;
+};
+const formatPricingAmount = (value, currency) => {
+  const amount = formatPricingDecimal(value);
+  return amount === '—' ? amount : `${amount}${currency ? ` ${currency}` : ''}`;
+};
+const formatPricingPercent = value => {
+  const percentage = formatPricingDecimal(value);
+  if (percentage === '—') return percentage;
+  return `${percentage.replace(/,00$/, '').replace(/,([0-9])0$/, ',$1')}%`;
+};
 const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
 const steamInventoryLoadProfilesButton = document.querySelector('#загрузить-профили-инвентаря-steam');
 const asfPluginsLoadProfilesButton = document.querySelector('#загрузить-профили-asf');
@@ -3864,14 +3885,14 @@ pricingButton.addEventListener('click', async () => {
       const row = document.createElement('tr');
       const values = [
         `${product.название} (${product.товар_id})`,
-        `${product.цена_сейчас} ${product.валюта}`,
-        `${product.себестоимость_сценария} ${product.валюта}`,
-        product.минимальная_цена === null ? '—' : `${product.минимальная_цена} ${product.валюта}`,
-        product.минимум_рынка === null ? '—' : `${product.минимум_рынка} ${product.валюта_рынка || ''}`.trim(),
+        formatPricingAmount(product.цена_сейчас, product.валюта),
+        formatPricingAmount(product.себестоимость_сценария, product.валюта),
+        formatPricingAmount(product.минимальная_цена, product.валюта),
+        formatPricingAmount(product.минимум_рынка, product.валюта_рынка),
         product.снимок_utc || '—',
-        product.предложенная_цена === null ? '—' : `${product.предложенная_цена} ${product.валюта}`,
-        product.прибыль_после_комиссии === null ? '—' : `${product.прибыль_после_комиссии} ${product.валюта}`,
-        product.изменение_процентов === null ? '—' : `${product.изменение_процентов}%`,
+        formatPricingAmount(product.предложенная_цена, product.валюта),
+        formatPricingAmount(product.прибыль_после_комиссии, product.валюта),
+        formatPricingPercent(product.изменение_процентов),
         product.статус === 'dry_run' ? 'Пробный расчёт — требуется ручное решение' : `Остановлено: ${product.причина}`
       ];
       for (const value of values) {
