@@ -6,6 +6,7 @@
 - [x] Обновлять колонку снимка и ошибок вместе с количеством; не оставлять противоречивое состояние «Нет снимка» после ответа.
 - [x] Полный Chromium-набор — **100 passed**; `py_compile` и `git diff --check` прошли; демо-снимок 1920×1080 сохранён в `artifacts/dashboard-preview/steam-profile-inventory-summary`.
 - [x] Объединить PR #671 в `main` (`8e0ac720`); восемь обязательных PR checks и post-merge Python checks/CodeQL прошли.
+- [x] Объединить исправление статуса снимка PR #673 в `main` (`abef9c96`); обязательные PR checks и post-merge Python checks/CodeQL прошли.
 
 ## 2026-12-14 — мобильная навигация по группам
 
