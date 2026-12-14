@@ -4398,11 +4398,34 @@ def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_p
             expect(analytics).to_be_visible()
             expect(analytics.locator(".карточка-источника-аналитики")).to_have_count(5)
             expect(analytics).to_contain_text("Новые расчёты здесь не выполняются")
+            source_grid = analytics.locator(".аналитика-источники")
+
+            def assert_last_card_centered():
+                grid_box = source_grid.bounding_box()
+                card_box = analytics.locator(
+                    ".карточка-источника-аналитики"
+                ).last.bounding_box()
+                assert grid_box is not None and card_box is not None
+                assert abs(
+                    card_box["x"] + card_box["width"] / 2
+                    - grid_box["x"] - grid_box["width"] / 2
+                ) <= 1
+
+            assert_last_card_centered()
             screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_dir / "dashboard-analytics-hub-desktop.png"), full_page=True)
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                assert_last_card_centered()
+                page.screenshot(
+                    path=str(screenshot_dir / f"dashboard-analytics-hub-{width}.png"),
+                    full_page=True,
+                )
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert_last_card_centered()
             page.screenshot(path=str(screenshot_dir / "dashboard-analytics-hub-mobile.png"), full_page=True)
 
             destinations = (
