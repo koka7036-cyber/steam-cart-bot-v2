@@ -2395,6 +2395,7 @@ const steamAccountsBody = document.querySelector('#строки-профилей
 const steamAccountStatusCells = new Map();
 const steamAccountFarmingCells = new Map();
 const steamAccountInventoryCells = new Map();
+const steamAccountSnapshotStatusCells = new Map();
 const steamAccountMetadataForm = document.querySelector('#форма-меток-профиля-steam');
 const steamAccountMetadataProfile = document.querySelector('#профиль-меток-steam');
 const steamAccountMetadataGroup = document.querySelector('#группа-профиля-steam');
@@ -4593,6 +4594,7 @@ const loadSteamAccounts = async () => {
   steamAccountStatusCells.clear();
   steamAccountFarmingCells.clear();
   steamAccountInventoryCells.clear();
+  steamAccountSnapshotStatusCells.clear();
   steamInventoryProfile.replaceChildren();
   steamInventoryProfile.disabled = true;
   steamInventoryButton.disabled = true;
@@ -4729,6 +4731,7 @@ const loadSteamAccounts = async () => {
         if (label === 'Фарм и уровень') steamAccountFarmingCells.set(account.имя, cell);
         if (label === 'Группа и роль') steamAccountMetadataCells.set(account.имя, cell);
         if (label === 'Инвентарь') steamAccountInventoryCells.set(account.имя, cell);
+        if (label === 'Синхронизация и ошибки') steamAccountSnapshotStatusCells.set(account.имя, cell);
       }
       const statusCell = document.createElement('td');
       statusCell.dataset.label = 'Связь SteamID64 / ASF';
@@ -5364,8 +5367,12 @@ steamInventoryButton.addEventListener('click', async () => {
     steamInventoryOverview.textContent = `Карточек в последнем снимке: ${data.количество_карточек}`;
     const accountInventoryCell = steamAccountInventoryCells.get(profile);
     if (accountInventoryCell) {
+      accountInventoryCell.textContent = `Карточек в снимке: ${data.количество_карточек} · SteamID64 не подтверждён · наборы и резервы не определены.`;
+    }
+    const accountSnapshotStatusCell = steamAccountSnapshotStatusCells.get(profile);
+    if (accountSnapshotStatusCell) {
       const requestedAt = new Date().toLocaleString('ru-RU');
-      accountInventoryCell.textContent = `Карточек в снимке: ${data.количество_карточек} · SteamID64 не подтверждён · наборы и резервы не определены. Запрос: ${requestedAt}`;
+      accountSnapshotStatusCell.textContent = `Снимок получен: ${requestedAt} · ошибки отдельно не проверялись.`;
     }
   } catch {
     if (requestIsCurrent()) steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
