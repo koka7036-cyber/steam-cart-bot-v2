@@ -1,3 +1,15 @@
+## Установленное Windows-приложение после PR #680 — 2026-12-14
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_app.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_windows_app.ps1
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\SteamCartManager\SteamCartManager.exe'
+$run = Start-Process -FilePath $exe -ArgumentList @('--smoke-check') -Wait -PassThru -WindowStyle Hidden
+$run.ExitCode
+```
+
+Сборка прошла встроенный smoke-check. Установленный EXE вернул **0**, SHA-256 совпадает: `50CA57EC5113DC950B916F735FDD99BA4465D0DB73022371104DBDCF182C6C1E`. После этого нативное демо-окно визуально проверено и закрыто; использован изолированный профиль `var/installed-ui-check-20261214/`. Резервная предыдущая сборка: `var/desktop-app-backups/SteamCartManager.backup-20261214-231628-d6f2b090`. `C:\CardBot`, бот, ASF и торговые операции не запускались.
+
 ## Карточки главного экрана на мобильной ширине — 2026-12-14
 
 `test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile` проверяет, что при ширинах 320, 360, 390 и 430 px последняя одиночная карточка метрик заполняет всю сетку по ширине, остаётся по центру и не вызывает горизонтального переполнения. Команда: `py -3.12 -m pytest tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile -q`. Результат: **1 passed**. Снимок: `artifacts/dashboard-preview/dashboard-mobile-kpi-fix/dashboard-home-kpi-mobile.png`.
