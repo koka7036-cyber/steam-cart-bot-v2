@@ -1,3 +1,12 @@
+## Очередь Playerok на мобильной ширине — 2026-12-15
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/playerok-queue-latest'
+py -3.12 -m pytest tests/test_dashboard_browser.py::test_playerok_queue_metrics_are_readable_without_live_polling -q
+```
+
+Результат: **1 passed**. Сценарий использует только синтетический demo, проверяет страницу Playerok, счётчики очереди уведомлений `2/0/1`, отсутствие дополнительных API-запросов при переходе и адаптивную сетку на desktop/390/350 px. Снимок полной страницы сохранён в `artifacts/dashboard-preview/playerok-queue-latest/dashboard-playerok-queue-mobile.png` (350×844 CSS px). Live API и торговые действия не запускались.
+
 ## Обновление установленной Windows-панели — 2026-12-15
 
 Команды сборки и установленной проверки:
