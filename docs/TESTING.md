@@ -1,3 +1,17 @@
+## Понятные подписи обзора магазина — 2026-12-14
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend tests/test_dashboard_browser.py::test_overview_explains_snapshot_scope_on_demand tests/test_dashboard_browser.py::test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m pytest -q tests/test_dashboard_demo.py
+py -3.12 -m py_compile web_dashboard.py tests/test_dashboard_browser.py
+py -3.12 -m pyflakes web_dashboard.py
+git diff --check
+```
+
+Результаты: **3 passed**, **100 passed**, **7 passed** соответственно. Снимки созданы на ширинах 1920, 2560 и 390 px и просмотрены визуально. Проверены понятные подписи, скрытие технического источника в основном обзоре, точное объяснение в раскрываемой справке, корректный неизвестный статус при недоступности агрегата и отсутствие горизонтального переполнения. `pyflakes web_dashboard.py` завершился без замечаний; полный `pyflakes tests/test_dashboard_browser.py` сообщает о старом неиспользуемом `profit_cell` (git blame — 07.12.2026, вне diff). Только локальные synthetic-данные; сетевые интеграции и операции магазина не использовались.
+
 ## Проверка установленного окна Dashboard — 2026-12-14
 
 - Установленный `%LOCALAPPDATA%\Programs\SteamCartManager\SteamCartManager.exe --smoke-check`: код 0.

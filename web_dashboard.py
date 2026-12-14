@@ -1176,7 +1176,7 @@ _HTML = """<!doctype html>
         <summary>Как читать сводку</summary>
         <div class="обзор-примечания-содержимое">
           <p>Показатели основаны на подтверждённых локальных снимках; сеть и торговые действия не запускаются.</p>
-          <p>Счётчики заказов учитывают только заказы SQLite ядра, без legacy-журналов площадок.</p>
+          <p>Счётчики заказов используют записи SQLite торгового ядра. Журналы FunPay и Playerok в них пока не включены.</p>
           <p>Доступность площадок в сети отдельно не проверялась.</p>
         </div>
       </details>
@@ -1198,11 +1198,11 @@ _HTML = """<!doctype html>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
         <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
         <article class="обзор-метрика"><span>Чистая прибыль</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
-        <article class="обзор-метрика"><span>Заказы ядра · в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только SQLite-ядро</small></article>
-        <article class="обзор-метрика"><span>Заказы ядра · ручная проверка</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только SQLite-ядро</small></article>
-        <article class="обзор-метрика"><span>Заказы ядра · выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только SQLite-ядро</small></article>
-        <article class="обзор-метрика"><span>Очередь Playerok · ручная проверка</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
-        <article class="обзор-метрика"><span>Свободно на складе ядра</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
+        <article class="обзор-метрика"><span>Заказы в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Заказы требуют проверки</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Playerok: требуют проверки</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
+        <article class="обзор-метрика"><span>Доступно на складе</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
       </div>
       <div class="обзор-сетка">
         <section class="card обзор-блок">
@@ -1221,7 +1221,7 @@ _HTML = """<!doctype html>
         </section>
         <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
           <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
-          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Учитываются только заказы SQLite ядра; legacy-журналы площадок не входят.</p>
+          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">В сводке — заказы локального торгового реестра; заказы из площадок пока не включены.</p>
           <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
           <div class="таблица-прокрутка"><table>
             <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
@@ -2966,7 +2966,7 @@ async function loadHomeOverview(token, snapshot) {
   overviewWarehouse.textContent = warehouse ? renderCount(warehouse.доступно) : '—';
   overviewWarehouseDetails.textContent = warehouse
     ? `Зарезервировано: ${renderCount(warehouse.зарезервировано)} · ручная проверка: ${renderCount(warehouse.ручная_проверка)}.`
-    : 'Свободный остаток склада ядра не подтверждён.';
+    : 'Остаток склада не подтверждён.';
   renderOverviewServices(snapshot);
   overviewSnapshot.textContent = typeof snapshot.обновлено === 'string'
     ? `Снимок: ${snapshot.обновлено}`
@@ -2983,16 +2983,16 @@ async function loadHomeOverview(token, snapshot) {
   if (coreOrderSummaryAvailable) {
     for (const [index, key] of summaryKeys.entries()) {
       overviewCoreOrderMetrics[index].textContent = renderCount(coreOrderSummary[key]);
-      overviewCoreOrderMetricDetails[index].textContent = 'Только SQLite-ядро · без журналов площадок.';
+      overviewCoreOrderMetricDetails[index].textContent = 'Только локальные заказы.';
     }
-    overviewCoreOrders.textContent = 'Счётчики выше учитывают только заказы SQLite ядра; legacy-журналы площадок не входят.';
+    overviewCoreOrders.textContent = 'В сводке — заказы локального торгового реестра; заказы из площадок пока не включены.';
   } else {
     for (let index = 0; index < overviewCoreOrderMetrics.length; index += 1) {
       overviewCoreOrderMetrics[index].textContent = 'Неизвестно';
-      overviewCoreOrderMetricDetails[index].textContent = 'Источник временно недоступен; ноль не подтверждён.';
+      overviewCoreOrderMetricDetails[index].textContent = 'Данные временно недоступны; ноль не подтверждён.';
     }
-    overviewCoreOrders.textContent = 'Сводка заказов ядра не подтверждена; это не ноль. '
-      + 'Legacy-журналы площадок в сводку не входят.';
+    overviewCoreOrders.textContent = 'Сводка заказов временно недоступна; ноль не подтверждён. '
+      + 'Заказы из площадок пока не включены.';
   }
   if (finance === null) {
     overviewFinance.textContent = 'Недоступно';
