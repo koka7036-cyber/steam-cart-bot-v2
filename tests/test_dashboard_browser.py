@@ -2742,7 +2742,12 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click(tmp_path)
             expect(account_inventory).to_contain_text("Карточек в снимке: 2")
             expect(account_inventory).to_contain_text("SteamID64 не подтверждён")
             expect(account_inventory).to_contain_text("наборы и резервы не определены")
-            expect(account_inventory).to_contain_text("Запрос:")
+            account_sync = page.locator(
+                "tr[data-profile-key='demo-primary'] td[data-label='Синхронизация и ошибки']"
+            )
+            expect(account_sync).to_contain_text("Снимок получен:")
+            expect(account_sync).to_contain_text("ошибки отдельно не проверялись")
+            expect(account_sync).not_to_contain_text("Нет снимка")
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             expect(page.locator("#состояние-инвентаря-профилей-steam")).to_have_text(
                 "Карточек в последнем снимке: 2"
@@ -2754,6 +2759,7 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click(tmp_path)
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("ещё не запрашивался")
             expect(account_inventory).to_contain_text("Карточек в снимке: 2")
+            expect(account_sync).to_contain_text("Снимок получен:")
             expect(page.locator(
                 "tr[data-profile-key='demo-secondary'] td[data-label='Инвентарь']"
             )).to_contain_text("Не загружен")
