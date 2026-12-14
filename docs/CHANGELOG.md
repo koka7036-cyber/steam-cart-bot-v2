@@ -1,3 +1,9 @@
+## 2026-12-15 — переносимый ключ runtime backup
+
+- Добавлены `export-key` и `import-key`: portable `.scbkey` шифрует runtime backup key отдельной парольной фразой восстановления; файл создаётся вне папки проекта без перезаписи.
+- Импорт в Windows Credential Manager проверяет bundle до сохранения, сериализуется межпроцессной блокировкой и отказывается перезаписывать конфликт; `restore` и `verify` принимают `--windows-credential` и `--systemd-credential`.
+- Проверка: `tests/test_runtime_backup.py` — **93 passed**, `py_compile`, `pyflakes`, secret/runtime scans и `git diff --check` прошли. Использовались только синтетические ключи и fake backend. Проверка другого Windows-профиля остаётся открытой; планировщик не включён.
+
 ## 2026-12-14 — мобильная правка установлена в Windows-приложение
 
 - PR #680 объединён в `main` коммитом `cbaab53d`; все проверки CI прошли: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke и CodeQL.
