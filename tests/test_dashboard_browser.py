@@ -406,15 +406,19 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             })""")
             assert mobile["overflow"] is False
             assert mobile["navigationDisplay"] == "flex"
-            assert mobile["navigationOverflow"] in {"auto", "scroll"}
+            assert mobile["navigationOverflow"] == "visible"
             navigation = page.locator('nav[aria-label="Основная навигация"]')
             scroll_cue = navigation.locator(".подсказка-прокрутки-навигации")
-            expect(scroll_cue).to_be_visible()
-            navigation.evaluate("element => { element.scrollLeft = element.scrollWidth; }")
             expect(scroll_cue).to_be_hidden()
+            group_selector = page.get_by_label("Группа разделов")
+            expect(group_selector).to_be_visible()
+            expect(group_selector).to_have_value("основное")
+            expect(page.get_by_role("link", name="Сообщения покупателей", exact=True)).to_be_visible()
+            group_selector.select_option("настройки")
+            expect(group_selector).to_have_value("настройки")
             expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
-            navigation.evaluate("element => { element.scrollLeft = 0; }")
-            expect(scroll_cue).to_be_visible()
+            expect(page.get_by_role("link", name="Главная", exact=True)).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile-viewport.png"))
             expect(page.locator(".подсказка-таблиц")).to_be_visible()
             page.screenshot(path=str(screenshot_dir / "dashboard-mobile.png"), full_page=True)
@@ -1261,6 +1265,7 @@ def test_mobile_navigation_restores_selected_section_into_view():
             navigation = page.locator('nav[aria-label="Основная навигация"]')
             active_link = page.get_by_role("link", name="Журналы", exact=True)
             expect(active_link).to_have_attribute("aria-current", "page")
+            expect(page.get_by_label("Группа разделов")).to_have_value("настройки")
             expect(navigation.locator(".подсказка-прокрутки-навигации")).to_be_hidden()
             menu_geometry = navigation.evaluate("""element => {
               const link = element.querySelector('[aria-current="page"]');
@@ -1281,7 +1286,7 @@ def test_mobile_navigation_restores_selected_section_into_view():
                 menu_geometry["item"]["left"] >= menu_geometry["menu"]["left"]
                 and menu_geometry["item"]["right"] <= menu_geometry["menu"]["right"]
             ), menu_geometry
-            assert navigation.evaluate("element => element.scrollLeft > 0") is True
+            assert navigation.evaluate("element => element.scrollLeft == 0") is True
             assert page.evaluate("window.scrollY") == 0
             browser.close()
     finally:
@@ -1338,21 +1343,19 @@ def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
             )).to_be_visible()
             page.screenshot(path=str(tmp_path / "dashboard-navigation-groups.png"))
             page.set_viewport_size({"width": 390, "height": 844})
+            expect(page.get_by_label("Группа разделов")).to_have_value("площадки")
             funpay_link = page.get_by_role("link", name="FunPay", exact=True)
             expect(funpay_link).to_be_visible()
-            expect(funpay_link.locator(".название-ссылки")).to_have_css("position", "static")
-            expect(page.locator(
-                ".группа-переключатель[aria-label='Свернуть группу Площадки'] .группа-заголовок"
-            )).to_have_css("position", "static")
             active_link_is_in_view = funpay_link.evaluate("""link => {
               const linkBounds = link.getBoundingClientRect();
               const menu = link.closest('nav');
               const menuBounds = menu.getBoundingClientRect();
-              const cue = menu.querySelector('.подсказка-прокрутки-навигации');
-              const cueWidth = !cue.hidden ? cue.getBoundingClientRect().width : 0;
-              return linkBounds.left >= menuBounds.left && linkBounds.right <= menuBounds.right - cueWidth;
+              return linkBounds.left >= menuBounds.left && linkBounds.right <= menuBounds.right;
             }""")
             assert active_link_is_in_view
+            page.get_by_label("Группа разделов").select_option("основное")
+            expect(page.get_by_role("link", name="Главная", exact=True)).to_be_visible()
+            expect(funpay_link).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(tmp_path / "dashboard-navigation-groups-mobile.png"))
             browser.close()
@@ -2112,6 +2115,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
             mobile_page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
             mobile_page.locator("#сводка").wait_for(state="visible")
+            mobile_page.get_by_label("Группа разделов").select_option("steam-asf")
             mobile_page.get_by_role("link", name="Профили Steam", exact=True).click()
             mobile_page.get_by_role("button", name="Загрузить профили").click()
             mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
@@ -2202,6 +2206,7 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
                 f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded",
             )
             mobile_page.locator("#сводка").wait_for(state="visible")
+            mobile_page.get_by_label("Группа разделов").select_option("steam-asf")
             mobile_page.get_by_role("link", name="Система ASF", exact=True).click()
             mobile_system = mobile_page.locator('[data-page="раздел-steam-asf-система"]')
             expect(mobile_system).to_be_visible()
@@ -4280,6 +4285,7 @@ def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_p
                 expect(page.locator("#заголовок-страницы")).to_have_text(heading)
                 expect(page.locator(f'nav a[href="#{page_id}"]')).to_have_attribute("aria-current", "page")
                 expect(page.locator("#основное-содержимое")).to_be_focused()
+                page.get_by_label("Группа разделов").select_option("финансы-модули")
                 page.get_by_role("link", name="Аналитика", exact=True).click()
                 expect(analytics).to_be_visible()
 
@@ -5133,6 +5139,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             page.route("**/api/finance*", вернуть_финансовый_срез)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
+            page.get_by_label("Группа разделов").select_option("финансы-модули")
             page.get_by_role("link", name="Финансы", exact=True).click()
             button = page.locator("#загрузить-финансы")
             chart = page.locator("#финансовая-диаграмма svg")
