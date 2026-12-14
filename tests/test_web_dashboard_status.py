@@ -1501,6 +1501,76 @@ def test_status_endpoint_serializes_measured_playerok_queue_breakdown():
     }
 
 
+def test_status_endpoint_returns_only_allowlisted_playerok_notification_counts():
+    snapshot = собрать_снимок([КомпонентСостояния("Playerok", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        поставщик_уведомлений_playerok=lambda: {
+            "ожидают_отправки": 2,
+            "отправляются": 1,
+            "ручная_проверка": 3,
+            "текст": "private-notification-marker",
+            "chat_id": "private-chat-marker",
+        },
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["уведомления_playerok"] == {
+        "ожидают_отправки": 2,
+        "отправляются": 1,
+        "ручная_проверка": 3,
+    }
+    assert "private-notification-marker" not in json.dumps(payload)
+    assert "private-chat-marker" not in json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {"ожидают_отправки": True, "отправляются": 0, "ручная_проверка": 0},
+        {"ожидают_отправки": -1, "отправляются": 0, "ручная_проверка": 0},
+        {"ожидают_отправки": 1001, "отправляются": 0, "ручная_проверка": 0},
+    ],
+)
+def test_status_endpoint_marks_invalid_playerok_notification_counts_unavailable(summary):
+    snapshot = собрать_снимок([])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        поставщик_уведомлений_playerok=lambda: summary,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["уведомления_playerok"] is None
+
+
 def test_settings_endpoint_requires_bearer_and_returns_allowlisted_snapshot(web_server):
     with pytest.raises(urllib.error.HTTPError) as error:
         urllib.request.urlopen(f"{web_server}/api/settings", timeout=2)

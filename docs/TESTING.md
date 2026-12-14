@@ -1,3 +1,17 @@
+## 2026-12-15 — агрегаты outbox Playerok в Dashboard
+
+```powershell
+py -3.12 -m pytest tests/test_web_dashboard_status.py -k "allowlisted_playerok_notification_counts or invalid_playerok_notification_counts" -q
+py -3.12 -m pytest tests/test_dashboard_local.py -k "playerok_notification_counts" -q
+py -3.12 -m pytest tests/test_dashboard_browser.py -k "playerok_queue_metrics_are_readable_without_live_polling" -q
+```
+
+Результат: **4 passed**, **1 passed**, **1 passed**. API-проверки подтверждают allowlist, отказ от bool/отрицательных/слишком больших чисел и отсутствие содержимого уведомлений; local read-only сценарий сравнивает байты ledger до и после чтения; browser acceptance проверяет синтетические счётчики, отсутствие запроса при навигации и сетку на desktop/mobile.
+
+Полный связанный запуск трёх файлов дал **244 passed, 1 failed**: ASF-control тест завершился `ConnectionAbortedError` на Windows во время долгого параллельного запуска. Изолированный повтор того же теста прошёл (**1 passed**). `py_compile` и `git diff --check` прошли. Тесты не подключались к внешнему Playerok, Telegram, ASF или рабочим файлам.
+
+Обязательные GitHub Actions для PR #690 завершились успешно: Python checks 3.11/3.12, Dashboard browser, Windows desktop build, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review.
+
 ## Нативное окно Dashboard — 2026-12-15
 
 Установленный `SteamCartManager.exe` открыт без аргументов в изолированном деморежиме; `LOCALAPPDATA` направлен в `var/installed-ui-check-20261215/`. Фактически показанное окно — **1429×895**. Главная загрузилась, показывает синтетические данные и предупреждение «только для просмотра»; устаревшие подписи «Заказы ядра» и «SQLite-ядро» отсутствуют. Локальный снимок: `artifacts/dashboard-preview/native-dashboard-home-1429x895-20261215.png` (CI-сканер секретов отклоняет бинарный PNG, поэтому файл не включён в Git). Окно закрыто, процесс завершён. Бот, ASF, `C:\CardBot` и торговые операции не запускались. Нативные 1920×1080 и 2560×1440 не проверены из-за физического размера экрана; для браузерных снимков этих размеров см. проверку PR #677 ниже.

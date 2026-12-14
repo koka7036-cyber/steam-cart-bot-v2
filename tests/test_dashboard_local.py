@@ -19,6 +19,7 @@ from plugin_manager import МенеджерМодулей, прочитать_с
 from plugin_registry import МанифестМодуля
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
+from playerok_orders import enqueue_pending_notification, save_orders, set_pending_notification_state
 
 
 @pytest.mark.parametrize("endpoint", ["asf-process-demo", "asf-process"])
@@ -513,9 +514,58 @@ def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
         "ручная_проверка": 0,
         "завершено": 0,
     }
+    assert payload["уведомления_playerok"] is None
     assert "private-event-id" not in json.dumps(payload)
     assert "private-order-id" not in json.dumps(payload)
     assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
+
+
+def test_local_dashboard_reports_read_only_playerok_notification_counts(tmp_path):
+    ledger_path = tmp_path / "playerok_orders.json"
+    ledger = {"orders": {}}
+    notifications = (
+        ("a" * 64, "chat-a"),
+        ("b" * 64, "chat-b"),
+        ("c" * 64, "chat-c"),
+    )
+    for notification_id, chat_id in notifications:
+        enqueue_pending_notification(
+            ledger,
+            notification_id=notification_id,
+            chat_id=chat_id,
+            text=f"private notification {chat_id}",
+        )
+    set_pending_notification_state(ledger, "b" * 64, "sending")
+    set_pending_notification_state(ledger, "c" * 64, "manual_review")
+    save_orders(ledger, ledger_path)
+    original_bytes = ledger_path.read_bytes()
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="playerok-notification-summary-read-only-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["уведомления_playerok"] == {
+        "ожидают_отправки": 1,
+        "отправляются": 1,
+        "ручная_проверка": 1,
+    }
+    assert "private notification" not in json.dumps(payload)
+    assert "chat-a" not in json.dumps(payload)
+    assert "a" * 64 not in json.dumps(payload)
+    assert ledger_path.read_bytes() == original_bytes
 
 
 def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):

@@ -11,6 +11,7 @@ from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from plugin_manager import прочитать_состояние_модулей
 from plugin_preview import load_plugin_manifests
+from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
@@ -208,6 +209,25 @@ def создать_локальный_сервер(
             заказ_id=order_id,
         )
 
+    def read_playerok_notification_summary():
+        """Read notification states without migration, mutation, or exposing payloads."""
+        if not playerok_orders_path.is_file() or playerok_orders_path.is_symlink():
+            return None
+        try:
+            ledger = load_orders(playerok_orders_path, migrate=False)
+            notifications = list_pending_notifications(ledger)
+        except (OSError, ValueError, TypeError):
+            return None
+        counts = {"ожидают_отправки": 0, "отправляются": 0, "ручная_проверка": 0}
+        state_fields = {
+            "pending": "ожидают_отправки",
+            "sending": "отправляются",
+            "manual_review": "ручная_проверка",
+        }
+        for item in notifications:
+            counts[state_fields[item["delivery_state"]]] += 1
+        return counts
+
     def snapshot():
         backup_component, update_component = компоненты_локальной_инфраструктуры(
             backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
@@ -333,6 +353,7 @@ def создать_локальный_сервер(
         поставщик_плагинов_asf=read_asf_plugins,
         центр_команд_asf=command_center,
         поставщик_чата_playerok=read_playerok_inbox,
+        поставщик_уведомлений_playerok=read_playerok_notification_summary,
         поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
