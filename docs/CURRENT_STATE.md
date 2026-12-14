@@ -4,7 +4,7 @@ PR #688 объединён в `main` коммитом `a742ed19`. Если Teleg
 
 Для PR #688 полный CI и post-merge CI дали **3237 passed, 5 skipped** на Python 3.11 и 3.12; Dashboard browser, Windows build, PowerShell, Playerok SDK, CodeQL и Dependency Review прошли. Обнаруженный CI пробел AST-тестовой фикстуры исправлен коммитом `e2992ace`.
 
-Отдельная ветка `codex/playerok-outbox-backup-validation` дополняет backup-проверку: когда ledger содержит `pending_notifications`, `verify`, `create` и `restore` проверяют, что нормализация не отбросит очередь или её поля. Связанный локальный набор backup/Playerok — **152 passed** (Python 3.12); ветка ещё не отправлена в PR, её CI не запускался.
+PR #689 (`codex/playerok-outbox-backup-validation`) дополняет backup-проверку: когда ledger содержит `pending_notifications`, `verify`, `create` и `restore` проверяют, что нормализация не отбросит очередь или её поля. Локальный набор backup/Playerok — **152 passed** (Python 3.12), первый полный PR CI — **3241 passed, 5 skipped** на Python 3.11/3.12 и остальные проверки прошли. После перевода в Ready защита `main` запустила повторный обязательный набор; он ещё выполняется.
 
 Использовались только временные каталоги и fake Telegram; внешний Playerok, бот, ASF, `C:\CardBot`, рабочие архивы, заказы и выдача не использовались. Остаются ручная сверка неоднозначных отправок и явная процедура ручной очистки/повторной отправки. Перед откатом на версию без нового поля журнала сначала нужно проверить очередь.
 
