@@ -1,3 +1,15 @@
+## Сводка снимка Steam в таблице профилей — 2026-12-14
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/steam-profile-inventory-summary'
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_steam_inventory_is_synthetic_and_requested_only_on_click
+py -3.12 -m pytest -q tests/test_dashboard_browser.py
+py -3.12 -m py_compile web_dashboard.py
+git diff --check
+```
+
+Целевой Chromium-сценарий — **1 passed**, полный браузерный набор — **100 passed за 116,45 с**. В изолированном demo проверено, что число карточек появляется в строке выбранного профиля только после явного запроса; подробный снимок очищается при выборе другого профиля, а уже полученная сводка остаётся привязана к прежней строке. Проверены ограничения на формат количества, пометка о неподтверждённой связи SteamID64 и отсутствие расчёта наборов/резервов. Снимок [1920×1080](../artifacts/dashboard-preview/steam-profile-inventory-summary/steam-inventory-profile-summary.png) просмотрен визуально. ASF, реальные аккаунты, Steam API и торговые операции не запускались. Время в строке — локальное время запроса на ПК, не timestamp ASF.
+
 ## Локальная сборка и установка Windows Dashboard — 2026-12-13
 
 ```powershell

@@ -2394,6 +2394,7 @@ const setSteamAccountsStatus = (message) => {
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const steamAccountStatusCells = new Map();
 const steamAccountFarmingCells = new Map();
+const steamAccountInventoryCells = new Map();
 const steamAccountMetadataForm = document.querySelector('#форма-меток-профиля-steam');
 const steamAccountMetadataProfile = document.querySelector('#профиль-меток-steam');
 const steamAccountMetadataGroup = document.querySelector('#группа-профиля-steam');
@@ -4591,6 +4592,7 @@ const loadSteamAccounts = async () => {
   asfPluginsStatus.textContent = 'Загружаю локальные профили для ASF…';
   steamAccountStatusCells.clear();
   steamAccountFarmingCells.clear();
+  steamAccountInventoryCells.clear();
   steamInventoryProfile.replaceChildren();
   steamInventoryProfile.disabled = true;
   steamInventoryButton.disabled = true;
@@ -4726,6 +4728,7 @@ const loadSteamAccounts = async () => {
         row.append(cell);
         if (label === 'Фарм и уровень') steamAccountFarmingCells.set(account.имя, cell);
         if (label === 'Группа и роль') steamAccountMetadataCells.set(account.имя, cell);
+        if (label === 'Инвентарь') steamAccountInventoryCells.set(account.имя, cell);
       }
       const statusCell = document.createElement('td');
       statusCell.dataset.label = 'Связь SteamID64 / ASF';
@@ -5341,7 +5344,8 @@ steamInventoryButton.addEventListener('click', async () => {
     }
     const data = await response.json();
     if (!requestIsCurrent()) return;
-    if (data.связь_steamid64 !== 'не подтверждена' || !Array.isArray(data.карточки)) {
+    if (data.связь_steamid64 !== 'не подтверждена' || !Array.isArray(data.карточки)
+      || !Number.isSafeInteger(data.количество_карточек) || data.количество_карточек < 0) {
       steamInventoryStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
       return;
     }
@@ -5357,7 +5361,12 @@ steamInventoryButton.addEventListener('click', async () => {
       steamInventoryBody.append(row);
     }
     steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Полные наборы и доступность передачи не подтверждены.`;
-    steamInventoryOverview.textContent = `${data.количество_карточек} карточек в снимке`;
+    steamInventoryOverview.textContent = `Карточек в последнем снимке: ${data.количество_карточек}`;
+    const accountInventoryCell = steamAccountInventoryCells.get(profile);
+    if (accountInventoryCell) {
+      const requestedAt = new Date().toLocaleString('ru-RU');
+      accountInventoryCell.textContent = `Карточек в снимке: ${data.количество_карточек} · SteamID64 не подтверждён · наборы и резервы не определены. Запрос: ${requestedAt}`;
+    }
   } catch {
     if (requestIsCurrent()) steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }

@@ -2710,14 +2710,14 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
         thread.join(timeout=2)
 
 
-def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
+def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
             inventory_requests = []
             page.on("request", lambda request: inventory_requests.append(request.url)
                     if request.url.endswith("/api/steam/inventory") else None)
@@ -2728,13 +2728,57 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click():
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             page.get_by_role("button", name="Загрузить профили").click()
             page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
             expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
+            account_inventory = page.locator(
+                "tr[data-profile-key='demo-primary'] td[data-label='Инвентарь']"
+            )
+            expect(account_inventory).to_contain_text("Не загружен")
             assert inventory_requests == []
             page.get_by_role("button", name="Снимок инвентаря (только чтение)").click()
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("Связь со SteamID64 не подтверждена")
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
+            expect(account_inventory).to_contain_text("Карточек в снимке: 2")
+            expect(account_inventory).to_contain_text("SteamID64 не подтверждён")
+            expect(account_inventory).to_contain_text("наборы и резервы не определены")
+            expect(account_inventory).to_contain_text("Запрос:")
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            expect(page.locator("#состояние-инвентаря-профилей-steam")).to_have_text(
+                "Карточек в последнем снимке: 2"
+            )
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "steam-inventory-profile-summary.png"), full_page=True)
+            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+            expect(page.locator("#статус-инвентаря-steam")).to_contain_text("ещё не запрашивался")
+            expect(account_inventory).to_contain_text("Карточек в снимке: 2")
+            expect(page.locator(
+                "tr[data-profile-key='demo-secondary'] td[data-label='Инвентарь']"
+            )).to_contain_text("Не загружен")
             assert len(inventory_requests) == 1
+            page.route("**/api/steam/inventory", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "профиль_asf": "DemoSecondary",
+                    "связь_steamid64": "не подтверждена",
+                    "карточки": [],
+                    "количество_карточек": -1,
+                }, ensure_ascii=False),
+            ))
+            page.get_by_role("button", name="Снимок инвентаря (только чтение)").click()
+            expect(page.locator("#статус-инвентаря-steam")).to_have_text(
+                "Ответ ASF не прошёл проверку формата."
+            )
+            expect(page.locator(
+                "tr[data-profile-key='demo-secondary'] td[data-label='Инвентарь']"
+            )).to_contain_text("Не загружен")
+            expect(page.locator("#состояние-инвентаря-профилей-steam")).to_have_text(
+                "Не загружен"
+            )
+            assert len(inventory_requests) == 2
             browser.close()
     finally:
         server.shutdown()
