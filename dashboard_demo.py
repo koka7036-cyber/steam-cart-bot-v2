@@ -10,6 +10,7 @@ import os
 import secrets
 
 from dashboard_logs import synthetic_demo_logs
+from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.asf_command_center import AsfCommandCenter
@@ -181,6 +182,22 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return filtered[:limit]
 
+    def предпросмотр_цен_демо(limit, mode, margin, sale_fee, supplier_fee, max_change):
+        history_path = (
+            Path(__file__).parent / "var" / "dashboard-demo"
+            / f"market-{secrets.token_hex(16)}.json"
+        )
+        return build_pricing_dashboard_snapshot(
+            (продукт,),
+            history_path,
+            mode=mode,
+            margin=margin,
+            sale_fee=sale_fee,
+            supplier_fee=supplier_fee,
+            max_change_percent=max_change,
+            limit=limit,
+        )
+
     asf_process_controls = AsfControlRegistry((
         (
             "demo-primary",
@@ -212,6 +229,7 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO-FP-1001" else ()
         ),
         поставщик_каталога=lambda: (продукт,),
+        поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_остатков_склада=lambda limit: (
             ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),
         )[:limit],

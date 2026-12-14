@@ -5338,3 +5338,74 @@ def test_finance_average_check_is_displayed_with_two_decimal_places():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            for width, height in ((1920, 1080), (390, 844)):
+                page = browser.new_page(viewport={"width": width, "height": height})
+                requests = []
+                page.on("request", lambda request: requests.append((request.method, urlsplit(request.url).path)))
+                page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+                page.add_style_tag(content="html { scroll-behavior: auto !important; }")
+                if width <= 700:
+                    page.locator("#выбор-группы-навигации").select_option(
+                        label="Финансы и модули"
+                    )
+                else:
+                    finance_group = page.locator(
+                        '[data-nav-group="финансы-модули"] .группа-переключатель'
+                    )
+                    if finance_group.get_attribute("aria-expanded") == "false":
+                        finance_group.click()
+                price_link = page.get_by_role("link", name="Цены", exact=True)
+                expect(price_link).to_be_visible()
+                price_link.click()
+                page.evaluate("document.activeElement?.blur(); window.scrollTo(0, 0)")
+                assert page.evaluate("window.scrollY === 0")
+                pricing = page.locator("[data-page='раздел-цены']")
+                expect(pricing).to_be_visible()
+                page.locator("#режим-цены").select_option("safe")
+                page.locator("#целевая-маржа").fill("0.2")
+                page.locator("#комиссия-продажи").fill("0.1")
+                page.locator("#комиссия-поставщика").fill("2")
+                page.locator("#предел-изменения").fill("100")
+                page.get_by_role("button", name="Рассчитать сценарий").click()
+
+                status = pricing.locator("#статус-цен")
+                expect(status).to_contain_text("Результаты не сохранены")
+                expect(pricing.locator("#строки-цен tr")).to_have_count(1)
+                cells = pricing.locator("#строки-цен tr td")
+                expect(cells.nth(1)).to_have_text("100,00 RUB")
+                expect(cells.nth(2)).to_have_text("72,00 RUB")
+                expect(cells.nth(6)).to_have_text("102,86 RUB")
+                expect(cells.nth(7)).to_have_text("20,57 RUB")
+                expect(cells.nth(8)).to_have_text("2,86%")
+                expect(cells.nth(9)).to_contain_text("Пробный расчёт")
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                assert requests
+                assert all(method == "GET" for method, _path in requests)
+                assert any(path == "/api/pricing-preview" for _method, path in requests)
+                page.screenshot(
+                    path=str(screenshot_dir / f"dashboard-pricing-{width}.png"),
+                    full_page=width > 700,
+                )
+                page.locator("#режим-цены").select_option("competitive")
+                page.get_by_role("button", name="Рассчитать сценарий").click()
+                expect(status).to_contain_text("Результаты не сохранены")
+                expect(cells.nth(6)).to_have_text("—")
+                expect(cells.nth(9)).to_contain_text("нет сохранённого рыночного предложения")
+                assert all(method == "GET" for method, _path in requests)
+                page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
