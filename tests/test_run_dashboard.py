@@ -73,6 +73,43 @@ def test_custom_port_conflict_is_not_silently_changed(monkeypatch):
     assert attempted_ports == [9123]
 
 
+def test_asf_management_config_requires_local_mode(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--asf-instances", "asf.json"])
+    with pytest.raises(SystemExit) as error:
+        run_dashboard.main()
+    assert error.value.code == 2
+
+
+def test_local_dashboard_loads_asf_registry_only_when_explicitly_configured(monkeypatch, tmp_path, capsys):
+    server = _FakeServer()
+    config = tmp_path / "asf-instances.json"
+    registry = object()
+    loaded = []
+    created = []
+
+    def load_registry(path, *, project_dir, data_dir):
+        loaded.append((path, project_dir, data_dir))
+        return registry
+
+    def create_server(data_dir, *, порт, управление_процессом_asf=None):
+        created.append((data_dir, порт, управление_процессом_asf))
+        return server, "local-token-123456789012345678901234"
+
+    monkeypatch.setattr(run_dashboard, "загрузить_реестр_экземпляров_asf", load_registry)
+    monkeypatch.setattr(run_dashboard, "создать_локальный_сервер", create_server)
+    monkeypatch.setattr(run_dashboard.webbrowser, "open", lambda _url: None)
+    monkeypatch.setattr("sys.argv", [
+        "run_dashboard.py", "--local", "--data-dir", str(tmp_path),
+        "--asf-instances", str(config), "--port", "0",
+    ])
+
+    assert run_dashboard.main() == 0
+    assert loaded == [(config, Path(run_dashboard.__file__).resolve().parent, str(tmp_path))]
+    assert created == [(Path(tmp_path), 0, registry)]
+    assert "отдельного подтверждения" in capsys.readouterr().out
+    assert server.closed
+
+
 def test_app_window_opens_edge_in_guest_mode(monkeypatch, capsys):
     server = _FakeServer()
     opened = []

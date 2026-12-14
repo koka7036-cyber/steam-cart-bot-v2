@@ -135,6 +135,7 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--asf-executable", type=Path, help="явно выбранный локальный ArchiSteamFarm.exe")
     разборщик.add_argument("--asf-work-dir", type=Path, help="рабочий каталог выбранного экземпляра ASF")
     разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
+    разборщик.add_argument("--asf-instances", type=Path, help="явная конфигурация нескольких локальных экземпляров ASF")
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
     return разборщик
 
@@ -169,8 +170,15 @@ def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
     регистрация_asf = (аргументы.asf_executable, аргументы.asf_work_dir, аргументы.asf_sha256)
-    if any(регистрация_asf) and (not all(регистрация_asf) or not аргументы.local or аргументы.smoke_check):
-        разборщик.error("Для управления ASF укажите --local и все три параметра регистрации ASF.")
+    if (
+        any(регистрация_asf) and (not all(регистрация_asf) or not аргументы.local or аргументы.smoke_check)
+    ) or (
+        аргументы.asf_instances is not None
+        and (not аргументы.local or аргументы.smoke_check or any(регистрация_asf))
+    ):
+        разборщик.error(
+            "Для управления ASF укажите --local и либо --asf-instances, либо все три параметра одиночного экземпляра."
+        )
     if аргументы.smoke_check:
         return _проверить_демо_запуск()
     сервер = None
@@ -190,7 +198,20 @@ def main(argv: list[str] | None = None) -> int:
 
         if аргументы.local:
             каталог_данных = Path(аргументы.data_dir)
-            if all(регистрация_asf):
+            if аргументы.asf_instances is not None:
+                from services.asf_instance_config import загрузить_реестр_экземпляров_asf
+
+                каталог_данных = каталог_данных.resolve(strict=True)
+                реестр_asf = загрузить_реестр_экземпляров_asf(
+                    аргументы.asf_instances,
+                    project_dir=Path(__file__).resolve().parent,
+                    data_dir=каталог_данных,
+                )
+                сервер, токен = создать_локальный_сервер(
+                    каталог_данных, порт=0, управление_процессом_asf=реестр_asf,
+                )
+                заголовок = "Steam Cart Manager — управление ASF"
+            elif all(регистрация_asf):
                 from runtime.asf_maintenance import asf_maintenance
                 from services.asf_lifecycle import AsfControlSession, AsfLifecycle
                 from services.asf_windows_host import WindowsAsfProcessHost

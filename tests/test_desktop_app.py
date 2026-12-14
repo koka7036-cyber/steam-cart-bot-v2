@@ -202,6 +202,46 @@ def test_local_read_only_mode_enters_ephemeral_token_only_into_own_page(desktop_
     assert server.закрыт
 
 
+def test_native_app_loads_multiple_asf_instances_only_with_explicit_opt_in(
+    desktop_app, monkeypatch, tmp_path,
+):
+    from services import asf_instance_config
+
+    server = _Сервер()
+    view = _Webview()
+    shop = tmp_path / "shop"
+    shop.mkdir()
+    config = tmp_path / "asf-instances.json"
+    registry = object()
+    loaded = []
+    created = []
+    errors = []
+
+    def load_registry(path, *, project_dir, data_dir):
+        loaded.append((path, project_dir, data_dir))
+        return registry
+
+    def create_local(data_dir, *, порт, управление_процессом_asf=None):
+        created.append((data_dir, порт, управление_процессом_asf))
+        return server, "synthetic-local-token-123456789012345"
+
+    monkeypatch.setattr(asf_instance_config, "загрузить_реестр_экземпляров_asf", load_registry)
+    monkeypatch.setattr(desktop_app, "создать_локальный_сервер", create_local)
+    monkeypatch.setattr(desktop_app, "_путь_данных_приложения", lambda: tmp_path / "appdata")
+    monkeypatch.setattr(desktop_app, "_показать_ошибку", errors.append)
+    monkeypatch.setitem(sys.modules, "webview", view)
+
+    assert desktop_app.main([
+        "--local", "--data-dir", str(shop), "--asf-instances", str(config),
+    ]) == 0, errors
+
+    assert loaded == [(config, Path(desktop_app.__file__).resolve().parent, shop.resolve())]
+    assert created == [(shop.resolve(), 0, registry)]
+    assert view.options[0] == "Steam Cart Manager — управление ASF"
+    assert errors == []
+    assert server.закрыт
+
+
 @pytest.mark.parametrize("foreign_url", ["https://example.invalid/", "http://127.0.0.1:12345/"])
 def test_local_read_only_mode_skips_authentication_on_other_origins(
     desktop_app, monkeypatch, tmp_path, foreign_url,

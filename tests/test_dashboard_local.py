@@ -61,7 +61,7 @@ def test_local_dashboard_registered_asf_control_requires_bearer_token(tmp_path):
             assert 'id="панель-процесса-asf" data-enabled="true"' in response.read().decode("utf-8")
         request = urllib.request.Request(
             base + "/api/system/asf-process", method="POST",
-            data=json.dumps({"действие": "start"}).encode("utf-8"),
+            data=json.dumps({"экземпляр": "default", "действие": "start"}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
         with pytest.raises(urllib.error.HTTPError) as error:
@@ -71,6 +71,16 @@ def test_local_dashboard_registered_asf_control_requires_bearer_token(tmp_path):
         request.add_header("Authorization", f"Bearer {token}")
         with urllib.request.urlopen(request, timeout=2) as response:
             assert json.loads(response.read()) == preview
+        assert calls == [{"действие": "start"}]
+
+        unknown = urllib.request.Request(
+            base + "/api/system/asf-process", method="POST",
+            data=json.dumps({"экземпляр": "other", "действие": "start"}).encode("utf-8"),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(unknown, timeout=2)
+        assert error.value.code == 409
         assert calls == [{"действие": "start"}]
     finally:
         server.shutdown()
