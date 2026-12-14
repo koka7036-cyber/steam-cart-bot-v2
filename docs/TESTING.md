@@ -1,3 +1,16 @@
+## Обновление установленной Windows-панели — 2026-12-15
+
+Команды сборки и установленной проверки:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_app.ps1
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\SteamCartManager\SteamCartManager.exe'
+$run = Start-Process -FilePath $exe -ArgumentList '--smoke-check' -Wait -PassThru -WindowStyle Hidden
+$run.ExitCode
+```
+
+Сборка прошла встроенный smoke-check; установленный EXE вернул **0**. SHA-256 установленного файла: `79606201915E848D614E86CA1F96161B59EAD81FA27588DC8D63506A268C22E7`. В demo-режиме визуально проверена загрузка русской главной панели; отдельное автоматическое браузерное тестирование в рамках обновления не запускалось. Проверка не подключалась к рабочим данным, внешним площадкам или Steam и не запускала бота/ASF. Предыдущий EXE сохранён в `var/desktop-app-backups/SteamCartManager.backup-20261215-044330-5448aab8`.
+
 ## 2026-12-15 — агрегаты outbox Playerok в Dashboard
 
 ```powershell
