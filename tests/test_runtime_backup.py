@@ -131,6 +131,82 @@ def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path
     ]
 
 
+@pytest.mark.parametrize("delivery_state", ["pending", "sending", "manual_review"])
+def test_playerok_notification_outbox_survives_encrypted_backup_restore(
+    tmp_path, delivery_state,
+):
+    from playerok_orders import (
+        enqueue_pending_notification,
+        list_pending_notifications,
+        load_orders,
+        save_orders,
+        set_pending_notification_state,
+    )
+
+    runtime = tmp_path / "playerok-runtime"
+    runtime.mkdir()
+    ledger_path = runtime / "playerok_orders.json"
+    notification_id = "a" * 64
+    ledger = {"orders": {}}
+    assert enqueue_pending_notification(
+        ledger,
+        notification_id=notification_id,
+        chat_id="synthetic-admin",
+        text="Тестовое уведомление для проверки восстановления.",
+    )
+    if delivery_state in {"sending", "manual_review"}:
+        assert set_pending_notification_state(ledger, notification_id, "sending")
+    if delivery_state == "manual_review":
+        assert set_pending_notification_state(ledger, notification_id, "manual_review")
+    save_orders(ledger, ledger_path)
+
+    archive = tmp_path / "playerok-runtime.scbkp"
+    restored_path = tmp_path / "playerok-runtime-restored"
+    backup.create_backup(runtime, archive, PASSPHRASE)
+    assert backup.verify_backup(archive, PASSPHRASE)["files"] == 1
+    assert backup.restore_backup(archive, restored_path, PASSPHRASE)["files"] == 1
+
+    assert list_pending_notifications(load_orders(restored_path / ledger_path.name)) == [
+        {
+            "notification_id": notification_id,
+            "chat_id": "synthetic-admin",
+            "text": "Тестовое уведомление для проверки восстановления.",
+            "delivery_state": delivery_state,
+        },
+    ]
+
+
+def test_backup_rejects_playerok_ledger_that_would_drop_notification_fields(tmp_path):
+    invalid = {
+        "orders": {},
+        "pending_notifications": [{
+            "notification_id": "b" * 64,
+            "chat_id": "synthetic-admin",
+            "text": "Тестовое уведомление.",
+            "delivery_state": "pending",
+            "private_field": "must-not-be-dropped",
+        }],
+    }
+    encoded = json.dumps(invalid, ensure_ascii=False).encode("utf-8")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "playerok_orders.json").write_bytes(encoded)
+    backup_file = tmp_path / "invalid-playerok.scbkp"
+    restored = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok order ledger"):
+        backup.create_backup(source, backup_file, PASSPHRASE)
+    assert not backup_file.exists()
+
+    snapshot = backup._archive_contents([("playerok_orders.json", encoded)])
+    backup._publish_archive(backup_file, PASSPHRASE, snapshot)
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok order ledger"):
+        backup.verify_backup(backup_file, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok order ledger"):
+        backup.restore_backup(backup_file, restored, PASSPHRASE)
+    assert not restored.exists()
+
+
 def test_backup_rejects_unreadable_playerok_pending_event_spool(tmp_path):
     source = tmp_path / "source"
     source.mkdir()

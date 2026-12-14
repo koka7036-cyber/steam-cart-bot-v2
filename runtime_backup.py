@@ -882,6 +882,14 @@ def _validate_backup_member(relative: str, data: bytes) -> None:
             raise RuntimeBackupError("store JSON is invalid") from exc
         if not isinstance(parsed, json_type):
             raise RuntimeBackupError("store JSON is invalid")
+        if name == "playerok_orders.json" and "pending_notifications" in parsed:
+            from playerok_orders import normalize_orders_for_reading
+
+            try:
+                if normalize_orders_for_reading(parsed) != parsed:
+                    raise ValueError("Playerok order ledger would change when loaded")
+            except (ValueError, TypeError, RecursionError) as exc:
+                raise RuntimeBackupError("Playerok order ledger is invalid") from exc
         if name == "playerok_orders.pending-events.json":
             from playerok_orders import normalize_orders_for_reading
 
