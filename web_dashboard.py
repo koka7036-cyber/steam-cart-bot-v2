@@ -666,6 +666,13 @@ _HTML = """<!doctype html>
     .обзор-сервис { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); }
     .обзор-сервис span { overflow-wrap:anywhere; }
     .обзор-сервис strong { flex:0 0 auto; }
+    .обзор-безопасность { display:grid; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--граница); }
+    .обзор-безопасность-заголовок { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .обзор-безопасность-заголовок strong { font-size:.86rem; }
+    .обзор-безопасность-заголовок a { color:var(--текст-вторичный); font-size:.78rem; }
+    .обзор-безопасность-строка { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--текст-вторичный); font-size:.82rem; }
+    .обзор-безопасность-строка strong { color:var(--текст-основной); font-size:.78rem; }
+    .обзор-безопасность-строка strong[data-state="off"] { color:#49c98b; }
     .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
     .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
@@ -1211,6 +1218,11 @@ _HTML = """<!doctype html>
           <div class="обзор-заголовок обзор-заголовок-сервисов"><h3>Состояние сервисов</h3><span id="обзор-снимок">Ожидает загрузки</span></div>
           <p class="обзор-не-live">Последний локальный снимок; доступность площадок в сети отдельно не проверялась.</p>
           <div id="обзор-площадки" class="обзор-сервисы"></div>
+          <div class="обзор-безопасность" aria-label="Состояние автоматизации">
+            <div class="обзор-безопасность-заголовок"><strong>Автоматизация</strong><a href="#раздел-автоматизация">Подробнее</a></div>
+            <div class="обзор-безопасность-строка"><span>Автовыдача</span><strong id="обзор-статус-автовыдачи" data-state="unknown">Не подтверждено</strong></div>
+            <div class="обзор-безопасность-строка"><span>Публикация цен и лотов</span><strong id="обзор-статус-публикации" data-state="unknown">Не подтверждено</strong></div>
+          </div>
         </section>
         <section class="card обзор-блок">
           <div class="обзор-заголовок"><h3>Требуют внимания</h3><a href="#раздел-система">Открыть систему</a></div>
@@ -4143,6 +4155,10 @@ function markAutomationSettingsUnknown() {
   automationDeliveryStatus.dataset.state = 'unknown';
   automationPricingStatus.textContent = 'Не подтверждено';
   automationPricingStatus.dataset.state = 'unknown';
+  document.querySelector('#обзор-статус-автовыдачи').textContent = 'Не подтверждено';
+  document.querySelector('#обзор-статус-автовыдачи').dataset.state = 'unknown';
+  document.querySelector('#обзор-статус-публикации').textContent = 'Не подтверждено';
+  document.querySelector('#обзор-статус-публикации').dataset.state = 'unknown';
   automationSettingsStatus.textContent = 'Настройки режима не подтверждены; безопасные состояния не предполагаются.';
 }
 
@@ -4155,10 +4171,15 @@ function renderAutomationSettings(settings) {
   automationDeliveryStatus.dataset.state = 'off';
   automationPricingStatus.textContent = 'Выключено';
   automationPricingStatus.dataset.state = 'off';
+  document.querySelector('#обзор-статус-автовыдачи').textContent = 'Выключена';
+  document.querySelector('#обзор-статус-автовыдачи').dataset.state = 'off';
+  document.querySelector('#обзор-статус-публикации').textContent = 'Выключено';
+  document.querySelector('#обзор-статус-публикации').dataset.state = 'off';
   automationSettingsStatus.textContent = 'Подтверждён безопасный режим панели: автовыдача и публикация изменений выключены.';
 }
 
 async function loadSettings(token) {
+  markAutomationSettingsUnknown();
   settingsList.replaceChildren();
   settingsStatus.textContent = 'Получаю безопасные настройки режима…';
   try {
