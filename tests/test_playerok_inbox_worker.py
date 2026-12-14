@@ -80,6 +80,7 @@ def _bot_worker_starter(monkeypatch, *, token, database_exists):
         "PlayerokInboxWorker": FakeWorker,
         "_store_operation_gate": StoreOperationGate(),
         "_process_playerok_core_inbox": lambda _limit: None,
+        "_process_playerok_core_batch": lambda _limit: None,
     }
     isolated = ast.Module(body=[function], type_ignores=[])
     exec(compile(isolated, "bot.py", "exec"), namespace)
