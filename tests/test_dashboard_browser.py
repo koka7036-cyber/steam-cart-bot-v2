@@ -930,6 +930,7 @@ def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
             expect(summary).to_be_visible()
             expect(page.locator("#состояние-playerok")).to_have_text("ок")
             metrics = page.locator(".сводка-playerok-метрики")
+            notification_metrics = page.locator(".сводка-playerok-уведомления")
             labels = ["Состояние из снимка", "Готово", "Отложено", "Обрабатывается", "Ручная проверка", "Завершено"]
             values = ["ок", "1", "0", "0", "1", "3"]
             expect(metrics.locator("dt")).to_have_count(len(labels))
@@ -941,6 +942,13 @@ def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
                 "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
             ) == 3
             expect(page.locator("#сводка-playerok")).to_contain_text("агрегированные числа событий")
+            expect(page.locator("#счётчик-уведомлений-playerok-pending")).to_have_text("2")
+            expect(page.locator("#счётчик-уведомлений-playerok-sending")).to_have_text("0")
+            expect(page.locator("#счётчик-уведомлений-playerok-manual-review")).to_have_text("1")
+            expect(summary).to_contain_text("Тексты, ID чатов и отправка из панели недоступны.")
+            assert notification_metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 3
             assert not requests, requests
 
             page.set_viewport_size({"width": 390, "height": 844})
@@ -948,8 +956,14 @@ def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
             assert metrics.evaluate(
                 "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
             ) == 2
+            assert notification_metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 2
             page.set_viewport_size({"width": 350, "height": 844})
             assert metrics.evaluate(
+                "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+            ) == 1
+            assert notification_metrics.evaluate(
                 "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
             ) == 1
             page.screenshot(

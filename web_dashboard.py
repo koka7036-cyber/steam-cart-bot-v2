@@ -1008,9 +1008,9 @@ _HTML = """<!doctype html>
     .сводка-funpay-заголовок, .сводка-playerok-заголовок { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
     .сводка-funpay-заголовок h3, .сводка-playerok-заголовок h3 { margin:0; font-size:1.05rem; }
     .сводка-funpay-источник, .сводка-playerok-источник { margin:8px 0 0; color:var(--текст-вторичный); font-size:.85rem; }
-    .сводка-funpay-метрики, .сводка-playerok-метрики { display:grid; gap:12px; margin:18px 0; }
+    .сводка-funpay-метрики, .сводка-playerok-метрики, .сводка-playerok-уведомления { display:grid; gap:12px; margin:18px 0; }
     .сводка-funpay-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .сводка-playerok-метрики { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .сводка-playerok-метрики, .сводка-playerok-уведомления { grid-template-columns:repeat(3,minmax(0,1fr)); }
     .сводка-funpay-метрика, .сводка-playerok-метрика { display:grid; align-content:start; gap:9px; min-width:0; padding:16px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); }
     .сводка-funpay-метрика dt, .сводка-playerok-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
     .сводка-funpay-метрика dd, .сводка-playerok-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
@@ -1021,11 +1021,11 @@ _HTML = """<!doctype html>
     .панель-лотов select { min-width: min(185px, 100%); }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
-      .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
+      .сводка-playerok-метрики, .сводка-playerok-уведомления { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
       .сводка-funpay-метрика, .сводка-playerok-метрика { padding:13px 14px; }
     }
     @media (max-width: 360px) {
-      .сводка-playerok-метрики { grid-template-columns:minmax(0,1fr); }
+      .сводка-playerok-метрики, .сводка-playerok-уведомления { grid-template-columns:minmax(0,1fr); }
     }
     .диалог-поиска-разделов {
       width:min(620px,calc(100vw - 28px)); max-height:min(78vh,680px); margin:min(13vh,128px) auto auto; padding:0;
@@ -1309,6 +1309,13 @@ _HTML = """<!doctype html>
         <div class="сводка-playerok-метрика"><dt>Завершено</dt><dd id="счётчик-playerok-завершено">не подтверждено</dd></div>
       </dl>
       <p id="сводка-playerok" class="сводка-playerok-подробности">Сводка очереди не подтверждена.</p>
+      <h3>Уведомления администратору</h3>
+      <p class="сводка-playerok-источник">Только локальные счётчики сохранённых уведомлений. Тексты, ID чатов и отправка из панели недоступны.</p>
+      <dl class="сводка-playerok-уведомления" aria-label="Счётчики уведомлений администратору Playerok">
+        <div class="сводка-playerok-метрика"><dt>Ожидают отправки</dt><dd id="счётчик-уведомлений-playerok-pending">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Отправляются</dt><dd id="счётчик-уведомлений-playerok-sending">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Ручная проверка</dt><dd id="счётчик-уведомлений-playerok-manual-review">не подтверждено</dd></div>
+      </dl>
       <p id="подробности-playerok" class="сводка-playerok-подробности"></p>
       <div class="сводка-площадки-действия">
         <button type="button" data-неподтверждённая-выдача="Playerok">Неподтверждённые выдачи</button>
@@ -4336,6 +4343,17 @@ form.addEventListener('submit', async (event) => {
         ? renderCount(playerokQueue[field])
         : 'не подтверждено';
     }
+    const playerokNotifications = data.уведомления_playerok;
+    const playerokNotificationCounters = [
+      ['ожидают_отправки', 'счётчик-уведомлений-playerok-pending'],
+      ['отправляются', 'счётчик-уведомлений-playerok-sending'],
+      ['ручная_проверка', 'счётчик-уведомлений-playerok-manual-review'],
+    ];
+    for (const [field, elementId] of playerokNotificationCounters) {
+      document.querySelector(`#${elementId}`).textContent = playerokNotifications
+        ? renderCount(playerokNotifications[field])
+        : 'не подтверждено';
+    }
     renderPlatformStatus(
       'funpay',
       componentByPrefix('FunPay'),
@@ -5597,6 +5615,20 @@ def _снимок_плагинов_asf(payload: object, mode: str) -> dict[str, 
     return {"режим": mode, "только_чтение": True, "плагины": plugins}
 
 
+def _сводка_уведомлений_playerok(payload: object) -> dict[str, int] | None:
+    """Return only bounded aggregate counts; never serialize notification contents."""
+    if not isinstance(payload, dict):
+        return None
+    fields = ("ожидают_отправки", "отправляются", "ручная_проверка")
+    result: dict[str, int] = {}
+    for field in fields:
+        value = payload.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 1000:
+            return None
+        result[field] = value
+    return result
+
+
 def создать_сервер(
     поставщик_снимка: Callable[[], СнимокСостояния],
     токен: str,
@@ -5629,6 +5661,7 @@ def создать_сервер(
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     центр_команд_asf: Any | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
+    поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -5687,6 +5720,8 @@ def создать_сервер(
         raise ValueError("Источник сводки фарма ASF должен быть вызываемым")
     if поставщик_чата_playerok is not None and not callable(поставщик_чата_playerok):
         raise ValueError("Источник чатов Playerok должен быть вызываемым")
+    if поставщик_уведомлений_playerok is not None and not callable(поставщик_уведомлений_playerok):
+        raise ValueError("Источник сводки уведомлений Playerok должен быть вызываемым")
     if поставщик_среды_dotnet is not None and not callable(поставщик_среды_dotnet):
         raise ValueError("Источник проверки среды .NET должен быть вызываемым")
     if поставщик_сводки_журнала_asf is not None and not callable(поставщик_сводки_журнала_asf):
@@ -6891,6 +6926,14 @@ def создать_сервер(
                         installed_plugins = {
                             "доступность": "неизвестна", "модули": [], "скрыто": 0,
                         }
+                playerok_notifications = None
+                if поставщик_уведомлений_playerok is not None:
+                    try:
+                        playerok_notifications = _сводка_уведомлений_playerok(
+                            поставщик_уведомлений_playerok()
+                        )
+                    except Exception:
+                        playerok_notifications = None
                 payload = {
                     "состояние": snapshot.состояние.value,
                     "очередь": snapshot.очередь,
@@ -6918,6 +6961,7 @@ def создать_сервер(
                             "завершено": snapshot.сводка_очереди.завершено,
                         }
                     ),
+                    "уведомления_playerok": playerok_notifications,
                     "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "модули": plugin_catalog,
                     "установленные_модули": installed_plugins,
