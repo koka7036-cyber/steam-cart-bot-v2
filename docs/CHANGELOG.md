@@ -3,7 +3,7 @@
 - На узких экранах меню теперь показывает выбор группы и только её ссылки; пункты переносятся по строкам и не теряются в общей длинной ленте.
 - Добавлены браузерные регрессии выбора группы, восстановления группы по текущей странице и навигации по связанным разделам.
 - Полный `tests/test_dashboard_browser.py` на Python 3.12: **100 passed**; [ключевой мобильный снимок](../artifacts/dashboard-preview/mobile-navigation-redesign/dashboard-mobile-390x844.png) сохранён в проекте.
-- Изменения находятся в `codex/dashboard-mobile-navigation-20261214`; PR ещё не создан.
+- PR #669 объединён в `main` коммитом `25f5dbb0`; post-merge Python checks, Dashboard browser, Windows build, PowerShell, Playerok SDK, CodeQL прошли. Dependency Review пропущен как неприменимый.
 
 ## 2026-12-14 — сводный статус API-поставщиков на главной
 
