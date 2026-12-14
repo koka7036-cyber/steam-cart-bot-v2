@@ -1,3 +1,10 @@
+## 2026-12-14 — выровнена последняя карточка метрик на мобильном экране
+
+- Карточка «Доступно на складе», которая оставалась одна в сетке из двух колонок, теперь занимает всю ширину строки на экранах до 760 px.
+- Проверка расположения на ширинах 320, 360, 390 и 430 px подтверждена браузерным тестом; горизонтального переполнения нет.
+- Снимок после правки: `artifacts/dashboard-preview/dashboard-mobile-kpi-fix/dashboard-home-kpi-mobile.png`.
+- Локальный целевой тест: **1 passed**. Откат — вернуть мобильное правило и прежние проверки в `web_dashboard.py` и `tests/test_dashboard_browser.py`.
+
 ## 2026-12-14 — PR #677 в main и обновлённая Windows-панель
 
 - PR #677 объединён с `main` коммитом `1494ae7f`; post-merge Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok smoke и CodeQL прошли. Dependency Review пропущен как неприменимый.

@@ -3981,16 +3981,18 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                     overflow: document.documentElement.scrollWidth > window.innerWidth,
                     centerDelta: Math.abs((last.left + last.right) / 2
                       - (bounds.left + bounds.right) / 2),
-                    widthDelta: Math.abs(last.width - cards[0].width),
+                    leftDelta: Math.abs(last.left - bounds.left),
+                    rightDelta: Math.abs(bounds.right - last.right),
                   };
                 }""")
                 assert metric_layout["overflow"] is False, metric_layout
                 assert metric_layout["centerDelta"] <= 1.5, metric_layout
-                assert metric_layout["widthDelta"] <= 1.5, metric_layout
+                assert metric_layout["leftDelta"] <= 1.5, metric_layout
+                assert metric_layout["rightDelta"] <= 1.5, metric_layout
             page.set_viewport_size({"width": 390, "height": 844})
             page.screenshot(path=str(screenshot_dir / "overview-redesign-mobile.png"), full_page=True)
             page.screenshot(
-                path=str(screenshot_dir / "dashboard-home-kpi-orphan-mobile.png"),
+                path=str(screenshot_dir / "dashboard-home-kpi-mobile.png"),
                 full_page=True,
             )
             assert browser_errors == []
