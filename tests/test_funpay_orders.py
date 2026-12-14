@@ -2207,6 +2207,58 @@ def test_offer_authorization_requires_matching_persisted_steam_owner():
     assert "владелец резерва" in reason
 
 
+def test_send_trade_offer_rejects_reservation_for_non_configured_steam_profile_before_network(monkeypatch):
+    import ast
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    authorization_function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_trade_offer_authorization_is_valid"
+    )
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    configured_steam_id = "76561197960265729"
+    alternate_steam_id = "76561197960265730"
+    voucher = {
+        "delivery_state": "sending",
+        "reserved_asset_ids": ["12345"],
+        "steamid64": alternate_steam_id,
+    }
+    calls = {"session": 0}
+    post = Mock()
+    namespace.update(
+        STEAM_ID=configured_steam_id,
+        DB_FILE="synthetic-db.json",
+        load_json_for_update=lambda _path, _default: {"vouchers": {"synthetic-code": voucher}},
+        get_steam_session=lambda: calls.__setitem__("session", calls["session"] + 1),
+    )
+    exec(
+        compile(ast.Module(body=[authorization_function], type_ignores=[]), "bot.py", "exec"),
+        namespace,
+    )
+    namespace["requests"].post = post
+
+    outcome, message, offer_id = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=ABCDEFGH",
+        ["12345"],
+        "synthetic-code",
+        authorization={
+            "source": "voucher",
+            "code": "synthetic-code",
+            "asset_ids": ["12345"],
+            "steamid64": alternate_steam_id,
+            "expected_partner_id": "123",
+        },
+    )
+
+    assert outcome == "failed"
+    assert "настроенным профилем" in message
+    assert offer_id is None
+    assert calls["session"] == 0
+    post.assert_not_called()
+
+
 def test_voucher_offer_authorization_requires_matching_persisted_steam_owner():
     import ast
     from pathlib import Path
