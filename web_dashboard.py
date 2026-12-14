@@ -1530,7 +1530,14 @@ _HTML = """<!doctype html>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
     <div class="card">
-      <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и ссылка на сделку не отображаются.</p>
+      <p>Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние.</p>
+      <details id="подробности-источников-заказов" class="обзор-примечания">
+        <summary>Как формируется список</summary>
+        <div class="обзор-примечания-содержимое">
+          <p>Общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok.</p>
+          <p>Покупатель, чат, резерв и ссылка на сделку в этой сводной таблице не отображаются.</p>
+        </div>
+      </details>
       <div id="панель-фильтров-заказов" class="панель-фильтров-заказов" role="group" aria-label="Фильтры заказов">
         <div class="поле-фильтра-заказов">
           <label for="фильтр-площадки-заказов">Площадка</label>
@@ -3053,11 +3060,11 @@ const orderStates = {
   delivery_uncertain: 'Результат выдачи не подтверждён'
 };
 const orderSources = {
-  sqlite_core: 'ядро',
-  funpay_ledger: 'журнал',
-  playerok_ledger: 'журнал',
-  'sqlite_core+funpay_ledger': 'ядро + журнал',
-  'sqlite_core+playerok_ledger': 'ядро + журнал'
+  sqlite_core: 'Локальный реестр',
+  funpay_ledger: 'Журнал FunPay',
+  playerok_ledger: 'Журнал Playerok',
+  'sqlite_core+funpay_ledger': 'Локальный реестр + журнал FunPay',
+  'sqlite_core+playerok_ledger': 'Локальный реестр + журнал Playerok'
 };
 const platformOrderStates = {
   unknown: 'Не подтверждено', paid: 'Оплачен', pending: 'Ожидает', sent: 'Отправлен',

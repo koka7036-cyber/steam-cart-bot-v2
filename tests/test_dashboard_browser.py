@@ -322,11 +322,25 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
 
             page.get_by_role("link", name="Заказы", exact=True).click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
-            expect(page.locator("[data-page='раздел-заказы'] > .card > p").first).to_contain_text(
-                "ссылка на сделку"
+            sources = page.locator("#подробности-источников-заказов")
+            expect(sources).to_be_visible()
+            expect(sources).not_to_have_attribute("open", "")
+            summary = page.locator("[data-page='раздел-заказы'] > .card > p").first
+            expect(summary).to_have_text(
+                "Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние."
             )
+            expect(summary).not_to_contain_text("SQLite")
+            expect(summary).not_to_contain_text("журнал")
+            sources.locator("summary").click()
+            expect(sources).to_contain_text("точные ID SQLite")
+            expect(sources).to_contain_text("локальных журналов FunPay/Playerok")
+            expect(sources).to_contain_text(
+                "Покупатель, чат, резерв и ссылка на сделку в этой сводной таблице не отображаются"
+            )
+            sources.locator("summary").click()
             page.locator("#строки-заказов tr").first.wait_for()
-            expect(page.locator("#строки-заказов tr").first).to_contain_text("ядро")
+            expect(page.locator("#строки-заказов tr").first).to_contain_text("Локальный реестр")
+            expect(page.locator("#строки-заказов tr").first).not_to_contain_text("ядро")
             expect(page.locator("[data-page='раздел-заказы'] table thead")).to_contain_text(
                 "Состояние"
             )
@@ -336,6 +350,20 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#строки-заказов tr").first.locator("td").nth(3)).to_contain_text(
                 "Получатель Steam не подтверждён"
             )
+            for label, viewport in (
+                ("1920", {"width": 1920, "height": 1080}),
+                ("2560", {"width": 2560, "height": 1440}),
+                ("mobile-390", {"width": 390, "height": 844}),
+            ):
+                page.set_viewport_size(viewport)
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
+                    f"Страница заказов выходит за ширину окна {viewport['width']}px"
+                )
+                page.screenshot(
+                    path=str(screenshot_dir / f"orders-copy-{label}.png"),
+                    full_page=True,
+                )
+            page.set_viewport_size({"width": 1440, "height": 1000})
             page.locator("#поиск-заказов").fill("Получатель Steam")
             expect(page.locator("#строки-заказов tr")).to_have_count(1)
             page.locator("#поиск-заказов").fill("")
