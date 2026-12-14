@@ -8,6 +8,8 @@ import hashlib
 from pathlib import Path
 import sqlite3
 import struct
+import subprocess
+import sys
 import warnings
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
@@ -19,6 +21,7 @@ from services.trading_core import Заказ, СостояниеЗаказа
 
 
 PASSPHRASE = "synthetic-test-backup-passphrase-0123456789"
+RECOVERY_PASSPHRASE = "synthetic-independent-recovery-passphrase-0123456789"
 
 
 def test_store_backup_covers_every_declared_bot_data_file():
@@ -1630,11 +1633,14 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
     if source_option:
         monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: pytest.fail("Запрошен ручной ввод"))
     assert backup.main(["verify", "--backup", str(archive), "--require-store-data", *options]) == 0
-    monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: PASSPHRASE)
+    monkeypatch.setattr(
+        backup, "_prompt_passphrase",
+        lambda confirm: pytest.fail("Запрошен ручной ввод") if source_option else PASSPHRASE,
+    )
     restored = tmp_path / "restored"
     assert backup.main([
         "restore", "--backup", str(archive), "--destination", str(restored),
-        "--restore-confirmed", "--require-store-data",
+        "--restore-confirmed", "--require-store-data", *options,
     ]) == 0
     assert {path.name for path in restored.iterdir()} == {
         path.name for path in source.iterdir()
@@ -1690,3 +1696,173 @@ def test_cli_creates_encrypted_online_sqlite_snapshot_in_russian(monkeypatch, tm
     assert result == 0
     assert "Создана зашифрованная SQLite-копия" in capsys.readouterr().out
     assert backup.verify_backup(backup_file, PASSPHRASE)["files"] == 1
+
+
+def test_backup_key_bundle_is_portable_and_authenticates_recovery_phrase():
+    bundle = backup.encrypt_backup_key_bundle(PASSPHRASE, RECOVERY_PASSPHRASE)
+
+    assert PASSPHRASE.encode("utf-8") not in bundle
+    assert backup.decrypt_backup_key_bundle(bundle, RECOVERY_PASSPHRASE) == PASSPHRASE
+    with pytest.raises(backup.RuntimeBackupError, match="authentication failed"):
+        backup.decrypt_backup_key_bundle(bundle, "wrong-recovery-passphrase-0123456789")
+    with pytest.raises(backup.RuntimeBackupError):
+        backup.decrypt_backup_key_bundle(bundle[:-1], RECOVERY_PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="must differ"):
+        backup.encrypt_backup_key_bundle(PASSPHRASE, PASSPHRASE)
+
+
+def test_backup_key_bundle_is_not_overwritten_and_stays_outside_project(tmp_path):
+    bundle_file = tmp_path / "backup-key.scbkey"
+
+    first_size = backup._write_recovery_key_bundle(
+        bundle_file, PASSPHRASE, RECOVERY_PASSPHRASE,
+    )
+    original = bundle_file.read_bytes()
+    assert first_size == len(original)
+    with pytest.raises(backup.RuntimeBackupError, match="already exists"):
+        backup._write_recovery_key_bundle(
+            bundle_file, "another-synthetic-backup-passphrase-0123456789",
+            RECOVERY_PASSPHRASE,
+        )
+    assert bundle_file.read_bytes() == original
+
+    project_bundle = Path(__file__).resolve().parents[1] / "runtime-key-test.scbkey"
+    with pytest.raises(backup.RuntimeBackupError, match="outside project directory"):
+        backup._write_recovery_key_bundle(
+            project_bundle, PASSPHRASE, RECOVERY_PASSPHRASE,
+        )
+    assert not project_bundle.exists()
+
+
+def test_backup_key_import_guard_serializes_independent_processes(tmp_path):
+    project_root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1])\n"
+        "from runtime_backup import RuntimeBackupError, _backup_key_import_guard\n"
+        "try:\n"
+        "    with _backup_key_import_guard(sys.argv[2]): pass\n"
+        "except RuntimeBackupError as error:\n"
+        "    print(str(error)); raise SystemExit(0)\n"
+        "raise SystemExit(1)\n"
+    )
+    with backup._backup_key_import_guard(tmp_path):
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(project_root), str(tmp_path)],
+            capture_output=True, text=True, timeout=10,
+        )
+
+    assert result.returncode == 0
+    assert "backup key import is busy" in result.stdout
+
+
+def test_backup_key_bundle_cli_exports_and_restores_to_an_empty_credential_store(
+    monkeypatch, tmp_path, capsys,
+):
+    from types import SimpleNamespace
+    from services import supplier_delivery_vault
+
+    class FakeCredentialBackend:
+        def __init__(self, credentials=()):
+            self.credentials = {
+                ("SteamCartManager/RuntimeBackup", username): SimpleNamespace(
+                    username=username, password=password,
+                )
+                for username, password in credentials
+            }
+            self.persist = None
+
+        def get_credential(self, service, username):
+            if username:
+                return self.credentials.get((service, username))
+            return None
+
+        def set_password(self, service, username, password):
+            self.credentials[(service, username)] = SimpleNamespace(
+                username=username, password=password,
+            )
+
+    source_backend = FakeCredentialBackend((("backup", PASSPHRASE),))
+    monkeypatch.setattr(supplier_delivery_vault, "_создать_windows_credential_backend", lambda: source_backend)
+    answers = iter((RECOVERY_PASSPHRASE, RECOVERY_PASSPHRASE))
+    monkeypatch.setattr(backup, "getpass", lambda *_args: next(answers))
+    bundle_file = tmp_path / "backup-key.scbkey"
+
+    assert backup.main(["export-key", "--output", str(bundle_file)]) == 0
+    output = capsys.readouterr().out
+    assert "Создана переносимая зашифрованная копия ключа" in output
+    assert PASSPHRASE not in output
+    assert RECOVERY_PASSPHRASE not in output
+    encrypted_bundle = bundle_file.read_bytes()
+    assert PASSPHRASE.encode("utf-8") not in encrypted_bundle
+    assert RECOVERY_PASSPHRASE.encode("utf-8") not in encrypted_bundle
+
+    destination_backend = FakeCredentialBackend()
+    monkeypatch.setattr(supplier_delivery_vault, "_создать_windows_credential_backend", lambda: destination_backend)
+    monkeypatch.setattr(backup, "getpass", lambda *_args: RECOVERY_PASSPHRASE)
+    assert backup.main(["import-key", "--bundle", str(bundle_file)]) == 0
+    assert destination_backend.credentials[("SteamCartManager/RuntimeBackup", "backup")].password == PASSPHRASE
+    assert destination_backend.persist == "local machine"
+    output = capsys.readouterr().out
+    assert "Ключ резервной копии восстановлен" in output
+    assert PASSPHRASE not in output
+    assert RECOVERY_PASSPHRASE not in output
+
+    # Import is idempotent on another run with the same credential.
+    monkeypatch.setattr(backup, "getpass", lambda *_args: RECOVERY_PASSPHRASE)
+    assert backup.main(["import-key", "--bundle", str(bundle_file)]) == 0
+
+
+def test_import_backup_key_never_overwrites_a_conflicting_credential(
+    monkeypatch, tmp_path, capsys,
+):
+    from types import SimpleNamespace
+    from services import supplier_delivery_vault
+
+    class FakeCredentialBackend:
+        persist = None
+
+        def __init__(self):
+            self.credentials = {
+                ("SteamCartManager/RuntimeBackup", "backup"): SimpleNamespace(
+                    username="backup", password="existing-different-backup-passphrase-0123456789",
+                ),
+            }
+
+        def get_credential(self, service, username):
+            if username:
+                return self.credentials.get((service, username))
+            return None
+
+        def set_password(self, *_args):
+            pytest.fail("Existing Windows credential was overwritten")
+
+    bundle_file = tmp_path / "backup-key.scbkey"
+    bundle_file.write_bytes(backup.encrypt_backup_key_bundle(PASSPHRASE, RECOVERY_PASSPHRASE))
+    backend = FakeCredentialBackend()
+    monkeypatch.setattr(supplier_delivery_vault, "_создать_windows_credential_backend", lambda: backend)
+    monkeypatch.setattr(backup, "getpass", lambda *_args: RECOVERY_PASSPHRASE)
+
+    assert backup.main(["import-key", "--bundle", str(bundle_file)]) == 1
+    output = capsys.readouterr().out
+    assert "Windows Credential Manager" in output
+    assert PASSPHRASE not in output
+    assert backend.credentials[("SteamCartManager/RuntimeBackup", "backup")].password.startswith("existing-different")
+
+
+def test_import_backup_key_with_wrong_recovery_phrase_does_not_access_credentials(
+    monkeypatch, tmp_path, capsys,
+):
+    from services import supplier_delivery_vault
+
+    bundle_file = tmp_path / "backup-key.scbkey"
+    bundle_file.write_bytes(backup.encrypt_backup_key_bundle(PASSPHRASE, RECOVERY_PASSPHRASE))
+    monkeypatch.setattr(backup, "getpass", lambda *_args: "wrong-recovery-passphrase-0123456789")
+    monkeypatch.setattr(
+        supplier_delivery_vault, "_создать_windows_credential_backend",
+        lambda: pytest.fail("Credential Manager was accessed before authentication"),
+    )
+
+    assert backup.main(["import-key", "--bundle", str(bundle_file)]) == 1
+    output = capsys.readouterr().out
+    assert "Не удалось подтвердить подлинность архива" in output
+    assert PASSPHRASE not in output

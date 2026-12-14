@@ -1,3 +1,12 @@
+## Переносимый ключ runtime backup — 2026-12-15
+
+```powershell
+py -3.12 -m pytest -q tests/test_runtime_backup.py
+py -3.12 -m py_compile runtime_backup.py
+```
+
+Результат: **93 passed**. Проверены AEAD round-trip с отдельной recovery-фразой, отсутствие обеих фраз в ciphertext и выводе CLI, неверная фраза до обращения к credential backend, повреждённый bundle, запрет перезаписи файла, запрет экспорта в каталог проекта, импорт в пустой fake Credential Manager, повторный импорт, отказ при конфликтующем ключе и сериализация параллельных импортов между отдельными процессами. `py_compile`, `pyflakes`, secret/runtime scans и `git diff --check` прошли. Конфигурация Windows credentials не менялась, `C:\CardBot`, бот, ASF и внешний профиль не использовались.
+
 ## Установленное Windows-приложение после PR #680 — 2026-12-14
 
 ```powershell
