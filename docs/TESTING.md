@@ -1,3 +1,15 @@
+## Установленное Windows-приложение после PR #677 — 2026-12-14
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_app.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_windows_app.ps1
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\SteamCartManager\SteamCartManager.exe'
+$run = Start-Process -FilePath $exe -ArgumentList @('--smoke-check') -Wait -PassThru -WindowStyle Hidden
+$run.ExitCode
+```
+
+Сборка прошла smoke-check; установленный EXE вернул **0**, SHA-256 совпал с исходной сборкой. В установленном окне demo WebView вручную просмотрена страница заказов; окно закрыто, процесс завершён. Post-merge CI PR #677 прошёл. Изолированный профиль находится в `var/installed-ui-check-20261214/`; удаление каталога командная защита отклонила. Содержимое — синтетическая demo-база, журналы и кэш WebView.
+
 ## Русские подписи источников заказов — 2026-12-14
 
 Проверка добавлена в `test_demo_dashboard_renders_and_adapts_to_mobile`: видимая подпись страницы не раскрывает техническую схему хранения; источник и ограничения списка доступны в свёрнутой справке; строка заказа показывает «Локальный реестр»; страница без горизонтального переполнения при 1920, 2560 и 390 px.
