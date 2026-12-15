@@ -6333,6 +6333,13 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             self.enabled = enabled
             return self.snapshot()
 
+        def recover(self, name, version, action):
+            self.calls.append((name, version, action))
+            return self.snapshot()
+
+        def audit(self):
+            return [{"name": "catalog", "version": "1.0.0", "action": "включение", "actor_id": 1}]
+
     staging = Staging()
     original = dashboard_demo.создать_сервер
     def create(*args, **kwargs):
@@ -6360,6 +6367,12 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             expect(page.locator("#статус-подготовленных-модулей")).to_contain_text("Состояние сохранено")
             expect(page.locator("#подготовленные-модули").get_by_role("button", name="Отключить")).to_be_visible()
             assert staging.calls == [("catalog", "1.0.0", True)]
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#подготовленные-модули").get_by_role("button", name="Откатить").click()
+            expect(page.locator("#статус-подготовленных-модулей")).to_contain_text("Состояние сохранено")
+            assert staging.calls[-1] == ("catalog", "1.0.0", "rollback")
+            page.get_by_role("button", name="Показать журнал плана").click()
+            expect(page.locator("#журнал-подготовленных-модулей")).to_contain_text("включение")
             browser.close()
     finally:
         server.shutdown()

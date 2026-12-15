@@ -5570,6 +5570,43 @@ def plugin_plan_set_cmd(message):
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
+@bot.message_handler(commands=["plugin_plan_action"])
+def plugin_plan_action_cmd(message):
+    if not _plugin_plan_admin(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 5 or parts[3] not in {"rollback", "remove"} or parts[4] != "CONFIRM":
+        text = "Формат: /plugin_plan_action имя версия rollback|remove CONFIRM. Удаление стирает все версии из плана."
+    else:
+        try:
+            _plugin_plan_storage().recover(parts[1], parts[2], parts[3], actor_id=message.from_user.id)
+            text = "✅ Проектный план обновлён. Рабочая база не изменена."
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            text = "⚠️ Действие отклонено. Проверьте версию, сохранённые пакеты и зависимости."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["plugin_plan_audit"])
+def plugin_plan_audit_cmd(message):
+    if not _plugin_plan_admin(message):
+        return
+    try:
+        rows = _plugin_plan_storage().audit()
+        lines = ["🧩 <b>Журнал проектного плана</b>"]
+        for row in rows:
+            line = f"{html.escape(row['name'])} {html.escape(row['version'])} · {html.escape(row['action'])} · оператор {row['actor_id']}"
+            if sum(map(len, lines)) + len(lines) + len(line) > 3350:
+                lines.append("Остальные записи скрыты по ограничению размера.")
+                break
+            lines.append(line)
+        if not rows:
+            lines.append("Журнал пуст.")
+        text = "\n".join(lines)
+    except (OSError, ValueError, TypeError, sqlite3.Error):
+        text = "⚠️ Журнал проектного плана недоступен."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
 @bot.message_handler(commands=["market_preview"])
 def market_preview_cmd(message):
     """Показать последний локальный снимок рынка без сетевого запроса."""

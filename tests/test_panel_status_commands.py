@@ -90,6 +90,12 @@ def test_plugin_plan_commands_require_private_admin_and_confirmation(monkeypatch
         def change_state(self, name, version, enabled, *, actor_id):
             calls.append((name, version, enabled, actor_id))
 
+        def recover(self, name, version, action, *, actor_id):
+            calls.append((name, version, action, actor_id))
+
+        def audit(self):
+            return [{"name": "catalog", "version": "1.0.0", "action": "откат", "actor_id": 42}]
+
     monkeypatch.setattr(bot, "_plugin_plan_storage", lambda: Staging())
     bot.plugin_plan_cmd(_message("/plugin_plan", admin_id=99))
     group = _message("/plugin_plan_set catalog 1.0.0 on CONFIRM")
@@ -103,6 +109,12 @@ def test_plugin_plan_commands_require_private_admin_and_confirmation(monkeypatch
     bot.plugin_plan_set_cmd(_message("/plugin_plan_set catalog 1.0.0 on CONFIRM"))
     assert calls[-1] == ("catalog", "1.0.0", True, 42)
     assert "сохранён" in outputs[-1]
+    bot.plugin_plan_action_cmd(_message("/plugin_plan_action catalog 1.0.0 remove"))
+    assert len(calls) == 2
+    bot.plugin_plan_action_cmd(_message("/plugin_plan_action catalog 1.0.0 rollback CONFIRM"))
+    assert calls[-1] == ("catalog", "1.0.0", "rollback", 42)
+    bot.plugin_plan_audit_cmd(_message("/plugin_plan_audit"))
+    assert "Журнал" in outputs[-1] and "catalog" in outputs[-1]
 
 
 def test_plugins_command_caps_large_manifest_preview_and_is_read_only(monkeypatch):

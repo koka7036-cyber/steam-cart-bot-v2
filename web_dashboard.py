@@ -2058,8 +2058,10 @@ _HTML = """<!doctype html>
       <h3>Подготовленные расширения</h3>
       <p>Проектное хранилище для подготовки. Переключение сохраняет состояние пакета. Код расширений не запускается.</p>
       <button id="загрузить-подготовленные-модули" type="button">Загрузить подготовленные расширения</button>
+      <button id="аудит-подготовленных-модулей" type="button">Показать журнал плана</button>
       <p id="статус-подготовленных-модулей" role="status" aria-live="polite">Список ещё не запрошен.</p>
       <ul id="подготовленные-модули"></ul>
+      <pre id="журнал-подготовленных-модулей" hidden></pre>
     </section>
     <section class="card">
       <h3>Каталог подключаемых модулей</h3>
@@ -6418,14 +6420,27 @@ async function loadStagedPlugins(change = null) {
     for (const plugin of data.модули) {
       const item = document.createElement('li');
       const label = document.createElement('span');
-      label.textContent = `${plugin.название} ${plugin.версия} · ${plugin.включён ? 'включён в плане' : 'отключён'} · `;
+      label.textContent = `${plugin.название} ${plugin.версия} · ${plugin.включён ? 'включён в плане' : 'отключён'} · целостность: ${plugin.целостность || 'неизвестна'} · `;
       const button = document.createElement('button');
       button.type = 'button'; button.textContent = plugin.включён ? 'Отключить' : 'Включить';
+      button.disabled = !plugin.включён && plugin.целостность === 'повреждена';
       button.addEventListener('click', () => {
         if (window.confirm(`${button.textContent} ${plugin.название} в проектном плане? Код не запускается.`))
           loadStagedPlugins({name:plugin.название, version:plugin.версия, enabled:!plugin.включён});
       });
-      item.append(label, button); stagedPluginsList.append(item);
+      item.append(label, button);
+      for (const [action, title, prompt] of [
+        ['rollback', 'Откатить', 'Вернуть предыдущую сохранённую версию'],
+        ['remove', 'Удалить', 'Удалить все сохранённые версии из проектного плана']]) {
+        const control = document.createElement('button');
+        control.type = 'button'; control.textContent = title;
+        control.addEventListener('click', () => {
+          if (window.confirm(`${prompt}: ${plugin.название}? Рабочая база не изменится.`))
+            loadStagedPlugins({name:plugin.название, version:plugin.версия, action});
+        });
+        item.append(control);
+      }
+      stagedPluginsList.append(item);
     }
     if (data.скрыто) stagedPluginsStatus.textContent += ` Скрыто записей: ${data.скрыто}.`;
   } catch (error) {
@@ -6434,6 +6449,18 @@ async function loadStagedPlugins(change = null) {
   } finally { stagedPluginsButton.disabled = false; }
 }
 stagedPluginsButton.addEventListener('click', () => loadStagedPlugins());
+document.querySelector('#аудит-подготовленных-модулей').addEventListener('click', async () => {
+  const output = document.querySelector('#журнал-подготовленных-модулей');
+  output.hidden = false; output.textContent = 'Загружаю журнал…';
+  try {
+    const response = await fetch('/api/system/plugin-staging-audit', {cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error();
+    output.textContent = data.length ? data.map(row => `${row.name} ${row.version} · ${row.action} · оператор ${row.actor_id}`).join(String.fromCharCode(10)) : 'Журнал пуст.';
+  } catch { output.textContent = 'Журнал проектного плана недоступен.'; }
+});
 
 const panelUpdateButton = document.querySelector('#проверить-обновление-панели');
 const panelUpdateStatus = document.querySelector('#статус-обновления-панели');
@@ -7652,6 +7679,20 @@ def создать_сервер(
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-staging-audit":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_модулей is None:
+                    self._ответ(503, "Журнал недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = хранилище_модулей().audit()
+                except Exception:
+                    self._ответ(503, "Журнал недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/system/plugin-staging":
                 if not self._авторизован():
@@ -8885,9 +8926,14 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if not isinstance(data, dict) or set(data) != {"name", "version", "enabled"}:
+                    if not isinstance(data, dict):
                         raise ValueError()
-                    result = хранилище_модулей().change_state(data["name"], data["version"], data["enabled"])
+                    if set(data) == {"name", "version", "enabled"}:
+                        result = хранилище_модулей().change_state(data["name"], data["version"], data["enabled"])
+                    elif set(data) == {"name", "version", "action"}:
+                        result = хранилище_модулей().recover(data["name"], data["version"], data["action"])
+                    else:
+                        raise ValueError()
                 except (ValueError, TypeError, UnicodeError, RecursionError):
                     self._ответ(409, "Изменение отклонено. Проверьте версию, целостность и зависимости".encode("utf-8"), "text/plain; charset=utf-8")
                     return
