@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Callable
 from uuid import uuid4
 
@@ -80,6 +80,14 @@ class ОтчётЦелостности:
 
 
 @dataclass(frozen=True)
+class ОтчётСверкиЕдиниц:
+    новых: int
+    свободных: int
+    заблокированных: int
+    применено: bool
+
+
+@dataclass(frozen=True)
 class МатериалПоставкиШифротекст:
     поставщик_id: str
     заказ_поставщика_id: str
@@ -122,6 +130,43 @@ def _идентификатор(value: str, label: str, *, maximum: int = 256) -
 def _хеш_единиц(unit_ids: Iterable[str]) -> str:
     payload = json.dumps(sorted(unit_ids), ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def проверить_карту_единиц(units: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    if not isinstance(units, Mapping) or not 1 <= len(units) <= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+        raise ValueError("Для сверки требуется карта от 1 до 10 000 единиц")
+    pairs, seen = [], set()
+    for unit, product in units.items():
+        unit = _идентификатор(unit, "Идентификатор единицы")
+        product = _идентификатор(product, "Идентификатор товара")
+        if unit in seen:
+            raise КонфликтРезервирования("В карте повторяется складская единица")
+        seen.add(unit)
+        pairs.append((unit, product))
+    return tuple(pairs)
+
+
+def сверить_строки_единиц(connection: sqlite3.Connection, pairs: tuple[tuple[str, str], ...]):
+    """Классифицировать единицы в текущей транзакции без изменения состояний."""
+    new, available, blocked = [], 0, 0
+    for unit, product in pairs:
+        row = connection.execute(
+            "SELECT product_id, state, reservation_id, order_platform, order_id "
+            "FROM inventory_units WHERE unit_id = ?", (unit,),
+        ).fetchone()
+        if row is None:
+            new.append((unit, product))
+        elif row["product_id"] != product:
+            raise КонфликтРезервирования("Складская единица связана с другим товаром")
+        elif row["state"] == "available":
+            if any(row[key] is not None for key in ("reservation_id", "order_platform", "order_id")):
+                raise КонфликтРезервирования("Свободная единица содержит связь с заказом")
+            available += 1
+        elif row["state"] in {"reserved", "consumed", "manual_review"}:
+            blocked += 1
+        else:
+            raise КонфликтРезервирования("Состояние складской единицы не подтверждено")
+    return new, available, blocked
 
 
 class SQLiteТорговоеХранилище:
@@ -688,6 +733,27 @@ class SQLiteТорговоеХранилище:
                 "inventory_units_added",
                 {"quantity": len(unit_ids)},
             )
+
+    def сверить_единицы_товаров(
+        self, единицы_по_товарам: Mapping[str, str], *, применить: bool = False,
+    ) -> ОтчётСверкиЕдиниц:
+        """Сверить явную карту unit ID → товар и при opt-in добавить отсутствующие единицы.
+
+        Существующие состояния не меняются. Конфликт товара отменяет всю операцию.
+        Предпросмотр не резервирует единицы и не гарантирует результат будущей записи.
+        """
+        if type(применить) is not bool:
+            raise ValueError("Нужен явный режим сверки")
+        pairs = проверить_карту_единиц(единицы_по_товарам)
+        with self._транзакция(запись=применить) as connection:
+            new, available, blocked = сверить_строки_единиц(connection, pairs)
+            if применить and new:
+                connection.executemany(
+                    "INSERT INTO inventory_units(unit_id, product_id, state) VALUES (?, ?, 'available')", new,
+                )
+                self._аудит(connection, "inventory", "stock-reconciliation", "inventory_units_reconciled",
+                            {"quantity": len(new), "products": len({product for _, product in new})})
+        return ОтчётСверкиЕдиниц(len(new), available, blocked, применить)
 
     def зачислить_поступление(
         self,

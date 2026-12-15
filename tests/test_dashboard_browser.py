@@ -2970,7 +2970,11 @@ def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
             expect(page.locator("#статус-карты-товаров-steam")).to_contain_text("Привязано: 3")
             page.locator("#проверить-наборы-steam").click()
             expect(page.locator("#товары-наборов-steam")).to_contain_text("Полных наборов: 2")
+            expect(page.locator("#сверка-наборов-steam")).to_contain_text("Единиц вне ядра: 6")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.locator("#сверка-наборов-steam").locator("xpath=..").screenshot(
+                path=str(screenshot_dir / "steam-stock-reconciliation-mobile.png"),
+            )
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-steam-inventory-mobile.png"),

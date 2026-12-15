@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -15,9 +16,10 @@ from services.steam_account_routing import SteamAccountReservationRouter
 from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
 from services.steam_session_registry import SteamSessionRegistry
 from services.steam_set_product_rules import (
-    SteamSetProductRules, SteamSetReservationService, прочитать_сводку_наборов_steam,
+    SteamSetProductRules, SteamSetReservationService, SteamStockReconciliationService, прочитать_сводку_наборов_steam,
     сформировать_карту_наборов_steam,
 )
+
 from services.trading_core import Заказ, СостояниеЗаказа
 
 OWNER = "76561198000000001"
@@ -54,6 +56,121 @@ def _reader():
     return sessions, SteamAccountInventoryReader(sessions, fetch)
 
 
+
+def test_stock_reconciliation_preview_apply_and_preserve_reservation(tmp_path):
+    sessions, reader = _reader()
+    snapshots = reader.получить_несколько((OWNER, OTHER))
+    caches = проецировать_остатки_снимков(snapshots, 1000)
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    service = SteamStockReconciliationService(
+        store, sessions, SteamSetProductRules(_document(), [PRODUCT]), clock=lambda: 1001,
+    )
+    preview = service.сверить(caches)
+    assert preview.новых == sum(len(snapshot.cards) for snapshot in snapshots)
+    assert not preview.применено and store.свободные_единицы(PRODUCT) == ()
+    applied = service.сверить(caches, применить=True)
+    assert applied.новых == preview.новых and applied.применено
+    unit = store.свободные_единицы(PRODUCT)[0]
+    store.зарезервировать_точные_единицы(_order(), "reservation", (unit,))
+    repeated = service.сверить(caches, применить=True)
+    assert repeated.новых == 0 and repeated.заблокированных == 1
+    assert repeated.свободных == applied.новых - 1
+    assert unit not in store.свободные_единицы(PRODUCT)
+    assert store.проверить_целостность().здорово
+
+
+def test_stock_reconciliation_conflict_is_atomic(tmp_path):
+    sessions, reader = _reader()
+    caches = проецировать_остатки_снимков(reader.получить_несколько((OTHER,)), 1000)
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    last = reader.получить(OTHER).cards[-1].unit_id
+    store.добавить_единицы("other-product", (last,))
+    service = SteamStockReconciliationService(
+        store, sessions, SteamSetProductRules(_document(), [PRODUCT]), clock=lambda: 1001,
+    )
+    with pytest.raises(КонфликтРезервирования):
+        service.сверить(caches, применить=True)
+    assert store.свободные_единицы(PRODUCT) == ()
+    assert store.свободные_единицы("other-product") == (last,)
+
+
+def test_stock_reconciliation_rejects_stale_foreign_and_revoked_sessions(tmp_path):
+    sessions, reader = _reader()
+    caches = проецировать_остатки_снимков(reader.получить_несколько((OTHER,)), 1000)
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    service = SteamStockReconciliationService(
+        store, sessions, SteamSetProductRules(_document(), [PRODUCT]), clock=lambda: 1201,
+    )
+    with pytest.raises(ValueError):
+        service.сверить(caches, применить=True)
+    service = SteamStockReconciliationService(
+        store, sessions, SteamSetProductRules(_document(), [PRODUCT]), clock=lambda: 1001,
+    )
+    with pytest.raises(ValueError):
+        service.сверить({OWNER: caches[OTHER]}, применить=True)
+    sessions.remove(OTHER)
+    with pytest.raises(ValueError):
+        service.сверить(caches, применить=True)
+    assert store.свободные_единицы(PRODUCT) == ()
+
+
+def test_reconciled_stock_can_reserve_full_sets_without_reactivating_units(tmp_path):
+    sessions, reader = _reader()
+    snapshots = reader.получить_несколько((OTHER,))
+    caches = проецировать_остатки_снимков(snapshots, 1000)
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    rules = SteamSetProductRules(_document(), [PRODUCT])
+    stock = SteamStockReconciliationService(store, sessions, rules, clock=lambda: 1001)
+    stock.сверить(caches, применить=True)
+    sets = SteamSetReservationService(
+        SteamAccountReservationRouter(SteamInventoryReservationAdapter(store), sessions, clock=lambda: 1001), rules,
+    )
+    route = sets.зарезервировать(_order(2), "reservation", (OTHER,), snapshots, caches)
+    assert len(route.reservation.единицы) == 12
+    result = stock.сверить(caches, применить=True)
+    assert result.новых == 0 and result.заблокированных == 12
+    assert not set(route.reservation.единицы).intersection(store.свободные_единицы(PRODUCT))
+    assert store.проверить_целостность().здорово
+
+
+def test_dashboard_reconciliation_reads_existing_database_without_writing(tmp_path):
+    sessions, reader = _reader()
+    snapshot = reader.получить(OTHER)
+    cache_path, rules_path, db = (tmp_path / name for name in ("cache.json", "rules.json", "core.sqlite3"))
+    cache_path.write_text(json.dumps(сформировать_кэш_инвентаря(snapshot, 1000)), encoding="utf-8")
+    rules_path.write_text(json.dumps(_document()), encoding="utf-8")
+    names = {PRODUCT: "Набор"}
+    def summary():
+        return прочитать_сводку_наборов_steam(cache_path, rules_path, names, путь_ядра=db)
+    assert summary()["сверка"]["состояние"] == "нет_базы"
+    assert not db.exists()
+    store = SQLiteТорговоеХранилище(db)
+    before = db.read_bytes()
+    assert summary()["сверка"] == {"состояние": "готово", "новых": len(snapshot.cards),
+                                  "свободных": 0, "заблокированных": 0}
+    assert db.read_bytes() == before
+    unit = snapshot.cards[-1].unit_id
+    store.добавить_единицы("other-product", (unit,))
+    before = db.read_bytes()
+    assert summary()["сверка"]["состояние"] == "конфликт"
+    assert db.read_bytes() == before
+
+
+def test_concurrent_reconciliation_is_idempotent_and_audited(tmp_path):
+    from services.sqlite_trading_read_model import прочитать_историю_операций_склада
+
+    sessions, reader = _reader()
+    caches = проецировать_остатки_снимков(reader.получить_несколько((OTHER,)), 1000)
+    db = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(db)
+    service = SteamStockReconciliationService(
+        store, sessions, SteamSetProductRules(_document(), [PRODUCT]), clock=lambda: 1001,
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reports = list(pool.map(lambda _: service.сверить(caches, применить=True), range(2)))
+    assert sorted(report.новых for report in reports) == [0, len(caches[OTHER]["card_classes"])]
+    history = прочитать_историю_операций_склада(db)
+    assert [row.действие for row in history] == ["Складские единицы сверены и добавлены"]
 def test_full_sets_from_classes_route_to_one_account_and_reserve_atomically(tmp_path):
     sessions, reader = _reader()
     snapshots = reader.получить_несколько((OWNER, OTHER))
