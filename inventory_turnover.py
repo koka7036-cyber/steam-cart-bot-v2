@@ -127,3 +127,22 @@ def build_inventory_turnover(records, valuations, period: str, *, now: datetime 
                 "себестоимость_продаж": format(cost, "f"), "средний_остаток": format(average, ".2f"),
                 "оборотов": format(turns, ".4f"),
                 "дней_в_запасе": None if holding_days is None else format(holding_days, ".2f")}
+
+
+def format_inventory_turnover(result: dict) -> str:
+    """Показать агрегаты расчёта без исходных записей."""
+    status = result["статус"]
+    if status == "недоступно":
+        return "Журнал оценок склада или продаж отсутствует."
+    if status == "неопределено":
+        return "Средний остаток равен нулю. Коэффициент не определён."
+    if status != "готово":
+        return "Проверьте полноту дневных оценок, продаж и валюты."
+    return "\n".join([
+        "Оборачиваемость склада",
+        f"Период UTC — {result['начало']} — {result['конец']}",
+        f"Себестоимость продаж — {result['себестоимость_продаж']} {result['валюта']}",
+        f"Средний остаток — {result['средний_остаток']} {result['валюта']}",
+        f"Оборотов за период — {result['оборотов']}",
+        f"Дней в запасе при таком темпе — {result['дней_в_запасе'] or 'не определено'}",
+    ])

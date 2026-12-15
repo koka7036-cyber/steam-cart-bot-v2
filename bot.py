@@ -1075,6 +1075,7 @@ from demand_preview import build_demand_preview
 from watchdog_status import build_watchdog_status
 from financial_preview import build_financial_preview, load_financial_records
 from financial_expenses import format_store_expense_preview, load_financial_expenses
+from inventory_turnover import build_inventory_turnover, format_inventory_turnover, load_turnover_inputs
 from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
 from market_preview import build_market_dashboard_snapshot, build_market_preview
@@ -5689,6 +5690,28 @@ def financial_preview_cmd(message):
     except (OSError, TypeError, ValueError, ArithmeticError):
         text = "⚠️ Финансовый отчёт заблокирован: журнал отсутствует или повреждён."
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+@bot.message_handler(commands=["inventory_turnover"])
+def inventory_turnover_cmd(message):
+    """Показать агрегаты оборачиваемости только администратору в личном чате."""
+    db = load_json(DB_FILE, {"admin_id": None})
+    admin_id = db.get("admin_id") if isinstance(db, dict) else None
+    if (type(admin_id) is not int or admin_id <= 0 or not message.chat or message.chat.type != "private"
+            or message.chat.id != admin_id or not message.from_user or message.from_user.id != admin_id):
+        return
+    parts = (message.text or "").split()
+    period = parts[1] if len(parts) == 2 else "7d"
+    if len(parts) > 2 or period not in {"7d", "30d", "90d"}:
+        text = "Укажите период в команде /inventory_turnover 7d, 30d или 90d."
+    else:
+        try:
+            inputs = load_turnover_inputs(Path(DATA_DIR))
+            records, valuations = inputs if inputs is not None else ((), None)
+            text = format_inventory_turnover(build_inventory_turnover(records, valuations, period))
+        except (OSError, TypeError, ValueError, ArithmeticError):
+            text = "Данные оборачиваемости требуют проверки."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard())
+
 
 @bot.message_handler(commands=["watchdog_status"])
 def watchdog_status_cmd(message):

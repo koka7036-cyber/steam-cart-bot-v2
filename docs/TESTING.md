@@ -2012,3 +2012,6 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 
 `python -m pytest -q tests/test_inventory_turnover.py` проверяет формулы, границы периода, отсутствие и некорректность данных, авторизацию и отсутствие записи в локальные файлы. Браузерный сценарий `test_demo_finance_report_is_readable_on_wide_and_mobile_viewports` проверяет выбор периода и очистку результата при смене периода. Для сохранения синтетического снимка задайте `DASHBOARD_SCREENSHOT_DIR`.
 Локальный связанный набор завершился с результатом 192 passed. Pyflakes и git diff --check завершились успешно. Снимок демо сохранён в artifacts/dashboard-preview/inventory-turnover-20261216/inventory-turnover.png.
+
+`python -m pytest -q tests/test_inventory_turnover_command.py` проверяет авторизацию, выбор периода, общую формулу и обработку отсутствующих или повреждённых файлов без подключения к Telegram.
+Связанный набор расчёта, команды, справки и манифеста установки дал 44 passed. Pyflakes для bot.py показал два прежних предупреждения, совпадающих с main.
