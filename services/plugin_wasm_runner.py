@@ -12,14 +12,15 @@ import tempfile
 from services.plugin_wasm_worker import MAX_MODULE, MAX_RESULT
 
 
-def run_plugin_preview(module: bytes, workspace: Path) -> dict:
+def run_plugin_preview(module: bytes, workspace: Path, *, event: bytes = b'{"type":"plugin.preview","payload":{}}') -> dict:
     if not isinstance(module, bytes) or not module.startswith(b"\x00asm") or len(module) > MAX_MODULE:
         raise ValueError("Для проверки требуется модуль WebAssembly размером до 1 МиБ.")
     workspace = Path(workspace)
     info = workspace.lstat()
     if not workspace.is_dir() or workspace.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
         raise ValueError("Некорректная папка проверки.")
-    event = b'{"type":"plugin.preview","payload":{}}'
+    if not isinstance(event, bytes) or len(event) > 8192:
+        raise ValueError("Некорректное событие расширения.")
     with tempfile.TemporaryDirectory(prefix=".wasm-preview-", dir=workspace) as temp:
         folder = Path(temp)
         (folder / "request.json").write_text(json.dumps({

@@ -6326,11 +6326,18 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
 
         def snapshot(self):
             return {"доступность": "доступна", "модули": [{"название": "catalog", "версия": "1.0.0",
-                     "включён": self.enabled, "целостность": "проверена"}], "скрыто": 0}
+                     "включён": self.enabled, "целостность": "проверена", "подписка_доступна": self.enabled}], "скрыто": 0}
 
         def preview(self, name, version):
             self.calls.append((name, version, "preview"))
             return {"message": "Проверено"}
+
+        def replay_events(self, name, version):
+            self.calls.append((name, version, "replay"))
+            return {"обработано": 1, "состояние": "требуется проверка", "событие": "a" * 64}
+
+        def skip_event(self, name, version, key):
+            self.calls.append((name, version, "skip"))
 
         def change_state(self, name, version, enabled):
             self.calls.append((name, version, enabled))
@@ -6375,6 +6382,19 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             expect(page.locator("#статус-подготовленных-модулей")).to_contain_text("Состояние сохранено")
             expect(page.locator("#подготовленные-модули").get_by_role("button", name="Отключить")).to_be_visible()
             assert staging.calls == [("catalog", "1.0.0", True)]
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#подготовленные-модули").get_by_role("button", name="Обработать события ядра").click()
+            expect(page.locator("#журнал-подготовленных-модулей")).to_contain_text("требуется проверка")
+            assert staging.calls[-1] == ("catalog", "1.0.0", "replay")
+            screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+            if screenshot_root:
+                directory = Path(screenshot_root)
+                directory.mkdir(parents=True, exist_ok=True)
+                page.locator("#подготовленные-модули").screenshot(path=str(directory / "plugin-events.png"))
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button", name="Пропустить событие").click()
+            expect(page.locator("#журнал-подготовленных-модулей")).to_contain_text("пропущенным")
+            assert staging.calls[-1] == ("catalog", "1.0.0", "skip")
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator("#подготовленные-модули").get_by_role("button", name="Откатить").click()
             expect(page.locator("#статус-подготовленных-модулей")).to_contain_text("Состояние сохранено")

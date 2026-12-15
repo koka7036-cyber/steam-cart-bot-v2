@@ -620,6 +620,11 @@ _HTML = """<!doctype html>
     .состояние-модулей { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:12px; min-height:116px; margin:0 0 14px; padding:16px; border:1px dashed color-mix(in srgb,var(--акцент) 42%,var(--граница)); border-radius:12px; background:linear-gradient(140deg,color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)),var(--фон-карточки) 76%); }
     .состояние-модулей > span { display:grid; place-items:center; width:40px; height:40px; border:1px solid color-mix(in srgb,var(--акцент) 44%,var(--граница)); border-radius:12px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:750; }
     #статус-установленных-модулей { margin:0; color:var(--текст-основной); font-weight:700; line-height:1.4; }
+    #подготовленные-модули { display:grid; gap:10px; padding:0; list-style:none; }
+    #подготовленные-модули li { display:grid; gap:10px; padding:14px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-карточки); }
+    .действия-подготовленного-модуля { display:flex; flex-wrap:wrap; gap:7px; }
+    .действия-подготовленного-модуля button { margin:0; min-height:34px; padding:6px 11px; font-size:.82rem; }
+    .действия-подготовленного-модуля button:not(.основное-действие) { background:var(--фон-поля); color:var(--текст-основной); border:1px solid var(--граница); }
     #описание-установленных-модулей { margin:5px 0 0; color:var(--текст-вторичный); font-size:.82rem; line-height:1.5; }
     @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } }
     .обзор-управление { display:flex; align-items:center; justify-content:space-between; gap:14px 28px; margin:2px 0 16px; padding:2px 0 14px; border-bottom:1px solid color-mix(in srgb,var(--граница) 72%,transparent); }
@@ -6428,7 +6433,9 @@ async function loadStagedPlugins(change = null) {
         if (window.confirm(`${button.textContent} ${plugin.название} в проектном плане? Код не запускается.`))
           loadStagedPlugins({name:plugin.название, version:plugin.версия, enabled:!plugin.включён});
       });
-      item.append(label, button);
+      const controls = document.createElement('div');
+      controls.className = 'действия-подготовленного-модуля';
+      item.append(label, controls); controls.append(button);
       const preview = document.createElement('button');
       preview.type = 'button'; preview.textContent = 'Проверить в изоляции';
       preview.disabled = plugin.целостность !== 'проверена';
@@ -6446,7 +6453,42 @@ async function loadStagedPlugins(change = null) {
         } catch { output.textContent = 'Модуль отклонён или проверка не завершена.'; }
         finally { preview.disabled = false; }
       });
-      item.append(preview);
+      controls.append(preview);
+      if (plugin.подписка_доступна) {
+        const replay = document.createElement('button');
+        replay.type = 'button'; replay.textContent = 'Обработать события ядра';
+        replay.addEventListener('click', async () => {
+          if (!window.confirm('Передать расширению до трёх обезличенных событий из истории ядра?')) return;
+          const output = document.querySelector('#журнал-подготовленных-модулей');
+          output.hidden = false; output.textContent = 'Обрабатываю историю…'; replay.disabled = true;
+          const send = async payload => {
+            const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+              headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+              body:JSON.stringify(payload)});
+            if (!response.ok) throw new Error();
+            return response.json();
+          };
+          try {
+            const result = await send({name:plugin.название, version:plugin.версия, action:'replay'});
+            output.textContent = `Обработано: ${result.обработано}. Состояние: ${result.состояние}.`;
+            if (result.результат) output.textContent += String.fromCharCode(10) + JSON.stringify(result.результат, null, 2);
+            if (result.событие) {
+              const skip = document.createElement('button'); skip.type = 'button'; skip.textContent = 'Пропустить событие';
+              skip.addEventListener('click', async () => {
+                if (!window.confirm('Отметить событие пропущенным после проверки?')) return;
+                try {
+                  await send({name:plugin.название, version:plugin.версия, action:'skip', key:result.событие});
+                  output.textContent = 'Событие отмечено пропущенным.';
+                } catch { output.textContent = 'Пропуск отклонён. Возможно, событие ещё выполняется.'; }
+                skip.remove();
+              });
+              output.append(document.createElement('br'), skip);
+            }
+          } catch { output.textContent = 'История недоступна или проверка отклонена.'; }
+          finally { replay.disabled = false; }
+        });
+        replay.className = 'основное-действие'; controls.append(replay);
+      }
       for (const [action, title, prompt] of [
         ['rollback', 'Откатить', 'Вернуть предыдущую сохранённую версию'],
         ['remove', 'Удалить', 'Удалить все сохранённые версии из проектного плана']]) {
@@ -6456,7 +6498,7 @@ async function loadStagedPlugins(change = null) {
           if (window.confirm(`${prompt}: ${plugin.название}? Рабочая база не изменится.`))
             loadStagedPlugins({name:plugin.название, version:plugin.версия, action});
         });
-        item.append(control);
+        controls.append(control);
       }
       stagedPluginsList.append(item);
     }
@@ -8951,8 +8993,13 @@ def создать_сервер(
                     elif set(data) == {"name", "version", "action"}:
                         if data["action"] == "preview":
                             result = {"preview": хранилище_модулей().preview(data["name"], data["version"])}
+                        elif data["action"] == "replay":
+                            result = хранилище_модулей().replay_events(data["name"], data["version"])
                         else:
                             result = хранилище_модулей().recover(data["name"], data["version"], data["action"])
+                    elif set(data) == {"name", "version", "action", "key"} and data["action"] == "skip":
+                        хранилище_модулей().skip_event(data["name"], data["version"], data["key"])
+                        result = {"состояние": "пропущено"}
                     else:
                         raise ValueError()
                 except (ValueError, TypeError, UnicodeError, RecursionError):
