@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-import stat
+from services.listing_storage import listing_storage_path
 
 from listing_snapshots import ListingSnapshot
 
@@ -15,25 +15,8 @@ _LIMIT = 10_000
 _PLATFORMS = {"FunPay", "Playerok"}
 
 
-def _plain(path: Path, directory: bool = False) -> None:
-    info = path.lstat()
-    if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
-            or not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))):
-        raise ValueError("Недопустимый путь наблюдений")
-
-
 def _database(project: Path, *, create: bool) -> Path:
-    root = project.resolve(strict=True)
-    if not (root / "listing_snapshots.py").is_file():
-        raise ValueError("Каталог проекта не подтверждён")
-    folder = root / "var"
-    if create:
-        folder.mkdir(exist_ok=True)
-    _plain(folder, directory=True)
-    path = folder / "listing-observations.sqlite3"
-    if path.exists() or path.is_symlink():
-        _plain(path)
-    return path
+    return listing_storage_path(project, "listing-observations.sqlite3", create=create)
 
 
 def _text(value, limit, *, nullable=False, empty=False):

@@ -25,6 +25,7 @@ from admin_assistant import сформировать_отчёт_админист
 from local_ai import SelectionProvider
 from listing_preview import build_listing_preview
 from listing_snapshots import ListingSnapshot, reconcile_listing_preview
+from services.listing_rules import MissingListingRules, RuleConflict, prepare_mapped_listings
 from services.sqlite_trading_read_model import (
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
@@ -836,6 +837,11 @@ _HTML = """<!doctype html>
     #метка-сохранения-наблюдений[hidden] { display:none; }
     #действия-журнала-лотов[hidden] { display:none; }
     #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+    #панель-правил-лотов[hidden], #подготовить-по-правилам[hidden] { display:none; }
+    #панель-правил-лотов { margin:14px 0; }
+    #панель-правил-лотов summary { cursor:pointer; font-weight:650; }
+    .ручные-поля-лотов { display:grid; gap:8px; }
+    .ручные-поля-лотов[hidden], #ручной-режим-лотов[hidden] { display:none; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
     .faq-preview-form textarea { min-height:7.5rem; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
     .параметр-помощника { display:flex; align-items:center; gap:9px; margin:0; }
@@ -1715,22 +1721,50 @@ _HTML = """<!doctype html>
     <section class="card" aria-labelledby="заголовок-черновиков-лотов">
       <h3 id="заголовок-черновиков-лотов">Массовый предпросмотр лотов</h3>
       <p>План по локальному каталогу и свободным единицам ядра. Категории площадок задаёт оператор. Публикация и изменение лотов отключены.</p>
+      <details id="панель-правил-лотов" hidden>
+        <summary>Сопоставления категорий и шаблоны</summary>
+        <p>Правило связывает категорию каталога с категорией площадки и содержит шаблоны на русском и английском.</p>
+        <div class="faq-preview-form">
+          <label for="список-правил-лотов">Сохранённое правило</label>
+          <select id="список-правил-лотов"><option value="">Новое правило</option></select>
+          <button type="button" id="загрузить-правила-лотов">Обновить список правил</button>
+          <label for="категория-источника-правила">Категория каталога</label>
+          <input id="категория-источника-правила" maxlength="256">
+          <label for="площадка-правила">Площадка</label>
+          <select id="площадка-правила"><option>FunPay</option><option>Playerok</option></select>
+          <label for="категория-площадки-правила">Категория площадки</label>
+          <input id="категория-площадки-правила" maxlength="256">
+          <label for="заголовок-ru-правила">Название на русском</label><input id="заголовок-ru-правила" value="{name}" maxlength="2000">
+          <label for="описание-ru-правила">Описание на русском</label><textarea id="описание-ru-правила" maxlength="2000">Категория: {category} · Способ выдачи: {delivery}</textarea>
+          <label for="заголовок-en-правила">Название на английском</label><input id="заголовок-en-правила" value="{name}" maxlength="2000">
+          <label for="описание-en-правила">Описание на английском</label><textarea id="описание-en-правила" maxlength="2000">Category: {category} · Delivery: {delivery}</textarea>
+          <button type="button" id="сохранить-правило-лотов">Сохранить правило</button>
+          <button type="button" id="удалить-правило-лотов" disabled>Удалить выбранное правило</button>
+          <p id="статус-правил-лотов" role="status" aria-live="polite"></p>
+        </div>
+      </details>
       <form id="форма-черновиков-лотов" class="faq-preview-form">
         <label for="товары-черновиков">ID товаров через запятую</label>
         <input id="товары-черновиков" maxlength="4000" required placeholder="Например: demo-1, demo-2">
         <label for="площадки-черновиков">Площадки</label>
         <select id="площадки-черновиков"><option value="FunPay">FunPay</option><option value="Playerok">Playerok</option><option value="both">FunPay и Playerok</option></select>
+        <div class="ручные-поля-лотов" id="ручные-категории-лотов">
         <label for="исходная-категория-черновика">Категория товаров в локальном каталоге</label><input id="исходная-категория-черновика" maxlength="256" required>
         <label for="категория-фп-черновика">Категория FunPay (ID для сверки)</label><input id="категория-фп-черновика" maxlength="256" required>
         <label for="категория-по-черновика">Категория Playerok (ID для сверки API)</label><input id="категория-по-черновика" maxlength="256" disabled>
+        </div>
         <label for="единиц-черновика">Единиц склада на лот</label><input id="единиц-черновика" type="number" min="1" max="100000" value="1" required>
         <label for="лотов-черновика">Количество продаж на лоте</label><input id="лотов-черновика" type="number" min="1" max="100000" value="1" required>
         <label for="язык-черновика">Язык шаблона</label><select id="язык-черновика"><option value="ru">Русский</option><option value="en">Английский</option></select>
+        <div class="ручные-поля-лотов" id="ручные-шаблоны-лотов">
         <label for="название-черновика">Шаблон названия</label><input id="название-черновика" value="{name}" maxlength="256" required>
         <label for="описание-черновика">Шаблон описания</label><textarea id="описание-черновика" maxlength="2000" required>Категория: {category}
 Способ выдачи: {delivery}</textarea>
         <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из локального каталога.</p>
+        </div>
         <button type="submit">Проверить пакет</button>
+        <button type="button" id="подготовить-по-правилам" hidden>Подготовить пакет по правилам категорий</button>
+        <button type="button" id="ручной-режим-лотов" hidden>Вернуться к ручному вводу</button>
         <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
         <button type="button" id="сверить-лоты-funpay">Сверить привязки FunPay через сайт</button>
         <p>Запрос к площадке выполняется только по отдельному нажатию. До 12 привязанных лотов, только чтение.</p>
@@ -2490,6 +2524,10 @@ const batchListingPlatform = document.querySelector('#площадки-черн�
 const listingFp = document.querySelector('#категория-фп-черновика');
 const listingPo = document.querySelector('#категория-по-черновика');
 function updateListingCategories() {
+  if (document.querySelector('#ручные-категории-лотов').hidden) {
+    listingFp.disabled = true; listingPo.disabled = true;
+    return;
+  }
   listingFp.disabled = batchListingPlatform.value === 'Playerok';
   listingPo.disabled = batchListingPlatform.value === 'FunPay';
   listingFp.required = !listingFp.disabled;
@@ -2509,17 +2547,129 @@ const draftActions = document.querySelector('#действия-журнала-л
 const saveDraft = document.querySelector('#сохранить-черновик-лотов');
 const draftStatus = document.querySelector('#статус-журнала-лотов');
 const draftHistory = document.querySelector('#журнал-черновиков');
-let listingGeneration = 0, pendingListingDraft = null;
+let listingGeneration = 0, listingPreviewRequest = 0, pendingListingDraft = null, activeMappedItems = null, mappedListingMode = false;
+function setMappedListingMode(enabled) {
+  mappedListingMode = enabled;
+  for (const id of ['ручные-категории-лотов', 'ручные-шаблоны-лотов']) {
+    const section = document.getElementById(id);
+    section.hidden = enabled;
+    for (const field of section.querySelectorAll('input, textarea')) field.disabled = enabled;
+  }
+  updateListingCategories();
+  document.querySelector('#подготовить-по-правилам').hidden = enabled;
+  document.querySelector('#ручной-режим-лотов').hidden = !enabled;
+}
 function invalidateListingDraft() {
   listingGeneration++;
   pendingListingDraft = null;
+  activeMappedItems = null;
   saveDraft.disabled = true;
+  document.querySelector('#результат-черновиков').replaceChildren();
+  document.querySelector('#статус-черновиков').textContent = 'Параметры изменены. Проверьте пакет заново.';
 }
 listingForm.addEventListener('input', invalidateListingDraft);
 listingForm.addEventListener('change', invalidateListingDraft);
-async function previewListings(readPlayerok = false, readFunpay = false) {
-  if (!listingForm.reportValidity()) return;
+const rulePanel = document.querySelector('#панель-правил-лотов');
+const ruleSelect = document.querySelector('#список-правил-лотов');
+const ruleStatus = document.querySelector('#статус-правил-лотов');
+const deleteRule = document.querySelector('#удалить-правило-лотов');
+const ruleValue = id => document.getElementById(id).value.trim();
+let listingRules = [];
+async function listingRuleRequest(path, data = null) {
+  const response = await fetch('/api/listings/' + path, {method:data === null ? 'GET' : 'POST',
+    headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, ...(data === null ? {} : {'Content-Type':'application/json'})},
+    cache:'no-store', ...(data === null ? {} : {body:JSON.stringify(data)})});
+  if (response.status === 409 && path === 'prepare') {
+    const result = await response.json();
+    const error = new Error('missing'); error.missing = result.missing; throw error;
+  }
+  if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'unavailable');
+  return response.json();
+}
+function populateRuleForm() {
+  const selected = ruleSelect.value === '' ? null : listingRules[Number(ruleSelect.value)];
+  deleteRule.disabled = !selected;
+  if (!selected) return;
+  const rule = selected.rule;
+  document.querySelector('#категория-источника-правила').value = rule.source_category;
+  document.querySelector('#площадка-правила').value = rule.platform;
+  document.querySelector('#категория-площадки-правила').value = rule.category;
+  for (const language of ['ru', 'en']) {
+    document.getElementById('заголовок-' + language + '-правила').value = rule.templates[language].title;
+    document.getElementById('описание-' + language + '-правила').value = rule.templates[language].description;
+  }
+}
+async function loadListingRules() {
+  try {
+    const data = await listingRuleRequest('rules');
+    listingRules = data.rules;
+    ruleSelect.replaceChildren(new Option('Новое правило', ''));
+    listingRules.forEach((entry, index) => ruleSelect.add(new Option(
+      entry.rule.source_category + ' · ' + entry.rule.platform + ' → ' + entry.rule.category, String(index))));
+    deleteRule.disabled = true;
+    ruleStatus.textContent = `Правил загружено: ${listingRules.length}.`;
+  } catch { ruleStatus.textContent = 'Не удалось прочитать правила.'; }
+}
+rulePanel.addEventListener('toggle', () => { if (rulePanel.open) loadListingRules(); });
+document.querySelector('#загрузить-правила-лотов').addEventListener('click', loadListingRules);
+ruleSelect.addEventListener('change', populateRuleForm);
+document.querySelector('#сохранить-правило-лотов').addEventListener('click', async () => {
+  const rule = {source_category:ruleValue('категория-источника-правила'), platform:ruleValue('площадка-правила'),
+    category:ruleValue('категория-площадки-правила'), templates:{}};
+  for (const language of ['ru', 'en']) rule.templates[language] = {
+    title:ruleValue('заголовок-' + language + '-правила'), description:ruleValue('описание-' + language + '-правила')};
+  const selected = ruleSelect.value === '' ? null : listingRules[Number(ruleSelect.value)];
+  const sameKey = selected && selected.rule.source_category === rule.source_category && selected.rule.platform === rule.platform;
+  try {
+    await listingRuleRequest('rules', {operation:'save', rule, revision:sameKey ? selected.revision : null});
+    invalidateListingDraft();
+    await loadListingRules();
+    ruleStatus.textContent = 'Правило сохранено в проекте.';
+  } catch (error) { ruleStatus.textContent = error.message === 'conflict'
+    ? 'Правило уже существует или изменилось. Обновите список и выберите его.' : 'Проверьте категории и поля шаблонов.'; }
+});
+deleteRule.addEventListener('click', async () => {
+  const selected = ruleSelect.value === '' ? null : listingRules[Number(ruleSelect.value)];
+  if (!selected || !window.confirm('Удалить выбранное локальное правило?')) return;
+  try {
+    await listingRuleRequest('rules', {operation:'delete', rule:selected.rule, revision:selected.revision});
+    invalidateListingDraft();
+    await loadListingRules();
+    ruleStatus.textContent = 'Правило удалено.';
+  } catch { ruleStatus.textContent = 'Не удалось удалить правило. Обновите список.'; }
+});
+document.querySelector('#подготовить-по-правилам').addEventListener('click', async () => {
+  const ids = ruleValue('товары-черновиков').split(',').map(x => x.trim()).filter(Boolean);
+  const platforms = batchListingPlatform.value === 'both' ? ['FunPay', 'Playerok'] : [batchListingPlatform.value];
+  const units = document.querySelector('#единиц-черновика'), lots = document.querySelector('#лотов-черновика');
+  const status = document.querySelector('#статус-черновиков');
+  if (!ids.length || !units.reportValidity() || !lots.reportValidity()) {
+    status.textContent = 'Укажите товары и допустимые количества.'; return;
+  }
+  invalidateListingDraft();
   const generation = listingGeneration;
+  status.textContent = 'Подготавливаю пакет по правилам категорий…';
+  try {
+    const data = await listingRuleRequest('prepare', {product_ids:ids, platforms,
+      units_per_lot:Number(units.value), lots:Number(lots.value), language:ruleValue('язык-черновика')});
+    if (generation !== listingGeneration) return;
+    activeMappedItems = data.items;
+    setMappedListingMode(true);
+    await previewListings(false, false, activeMappedItems);
+  } catch (error) {
+    status.textContent = Array.isArray(error.missing)
+      ? 'Нет правил для категорий · ' + error.missing.map(item => item.source_category + ' / ' + item.platform).join(', ')
+      : 'Не удалось подготовить пакет. Проверьте товары и правила категорий.';
+  }
+});
+document.querySelector('#ручной-режим-лотов').addEventListener('click', () => {
+  invalidateListingDraft();
+  setMappedListingMode(false);
+});
+async function previewListings(readPlayerok = false, readFunpay = false, mappedItems = null) {
+  if (!mappedItems && !listingForm.reportValidity()) return;
+  const generation = listingGeneration;
+  const request = ++listingPreviewRequest;
   pendingListingDraft = null;
   saveDraft.disabled = true;
   const status = document.querySelector('#статус-черновиков');
@@ -2529,7 +2679,7 @@ async function previewListings(readPlayerok = false, readFunpay = false) {
   list.replaceChildren();
   const ids = value('товары-черновиков').split(',').map(x => x.trim()).filter(Boolean);
   const platforms = batchListingPlatform.value === 'both' ? ['FunPay', 'Playerok'] : [batchListingPlatform.value];
-  const items = ids.flatMap(product_id => platforms.map(platform => ({product_id, platform,
+  const items = mappedItems || ids.flatMap(product_id => platforms.map(platform => ({product_id, platform,
     category: platform === 'FunPay' ? listingFp.value.trim() : listingPo.value.trim(),
     source_category: value('исходная-категория-черновика'),
     units_per_lot: Number(value('единиц-черновика')), lots: Number(value('лотов-черновика')),
@@ -2548,6 +2698,7 @@ async function previewListings(readPlayerok = false, readFunpay = false) {
         save_observations: (readPlayerok || readFunpay) && document.querySelector('#сохранить-наблюдения').checked})});
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
+    if (generation !== listingGeneration || request !== listingPreviewRequest) return;
     if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
     document.querySelector('#метка-сохранения-наблюдений').hidden = !data['можно_сохранить_наблюдения'];
     if (readPlayerok || readFunpay) document.querySelector('#сохранить-наблюдения').checked = false;
@@ -2585,11 +2736,14 @@ async function previewListings(readPlayerok = false, readFunpay = false) {
       list.append(item);
     }
     status.textContent = `Предпросмотр ${data.revision.slice(0, 12)}. ${data.notice}`;
-  } catch { list.replaceChildren(); status.textContent = readFunpay
+  } catch { if (generation !== listingGeneration || request !== listingPreviewRequest) return;
+    list.replaceChildren(); status.textContent = readFunpay
     ? 'Сверка FunPay недоступна. Проверьте привязки, конфигурацию и доступность площадки.' : readPlayerok
     ? 'Сверка Playerok недоступна. Проверьте привязки, настройку SDK и доступность площадки.'
     : 'Проверка недоступна. Проверьте данные, шаблоны и состояние склада.'; }
-  finally { button.disabled = false; readPlayerokListings.disabled = false; readFunpayListings.disabled = false; }
+  finally { if (request === listingPreviewRequest) {
+    button.disabled = false; readPlayerokListings.disabled = false; readFunpayListings.disabled = false;
+  } }
 }
 saveDraft.addEventListener('click', async () => {
   if (!pendingListingDraft) return;
@@ -2652,9 +2806,21 @@ document.querySelector('#показать-журнал-лотов').addEventList
     }
   } catch { draftStatus.textContent = 'Журнал недоступен.'; }
 });
-listingForm.addEventListener('submit', event => { event.preventDefault(); previewListings(); });
-readPlayerokListings.addEventListener('click', () => previewListings(true));
-readFunpayListings.addEventListener('click', () => previewListings(false, true));
+listingForm.addEventListener('submit', event => {
+  event.preventDefault();
+  invalidateListingDraft();
+  if (mappedListingMode) document.querySelector('#подготовить-по-правилам').click();
+  else previewListings();
+});
+function readListingBindings(playerok) {
+  if (mappedListingMode && !activeMappedItems) {
+    document.querySelector('#статус-черновиков').textContent = 'Сначала проверьте пакет по правилам категорий.';
+    return;
+  }
+  previewListings(playerok, !playerok, activeMappedItems);
+}
+readPlayerokListings.addEventListener('click', () => readListingBindings(true));
+readFunpayListings.addEventListener('click', () => readListingBindings(false));
 document.querySelector('#форма-подбора').addEventListener('submit', async event => {
   event.preventDefault();
   const status = document.querySelector('#статус-подбора');
@@ -6265,6 +6431,7 @@ def создать_сервер(
     сохранитель_наблюдений_лотов=None,
     поставщик_журнала_черновиков=None,
     сохранитель_черновиков=None,
+    хранилище_правил_лотов=None,
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -6427,6 +6594,20 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/listings/rules":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_правил_лотов is None:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = {"rules": хранилище_правил_лотов.list()}
+                except Exception:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             draft_route = re.fullmatch(r"/api/listings/drafts(?:/([1-9][0-9]{0,3}))?", path)
             if draft_route:
                 if not self._авторизован():
@@ -6594,6 +6775,9 @@ def создать_сервер(
                 page = _HTML
                 if поставщик_журнала_черновиков is not None and сохранитель_черновиков is not None:
                     page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
+                if хранилище_правил_лотов is not None:
+                    page = page.replace('id="панель-правил-лотов" hidden', 'id="панель-правил-лотов"', 1)
+                    page = page.replace('id="подготовить-по-правилам" hidden', 'id="подготовить-по-правилам"', 1)
                 if управление_процессом_asf is not None and режим_панели in {"local_read_only", "demo"}:
                     registry_listing = getattr(управление_процессом_asf, "список_экземпляров", None)
                     try:
@@ -7806,6 +7990,41 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path in {"/api/listings/rules", "/api/listings/prepare"}:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_правил_лотов is None:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 32768:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if path.endswith("/rules"):
+                        if not isinstance(data, dict) or set(data) != {"operation", "rule", "revision"} or data["operation"] not in ("save", "delete"):
+                            raise ValueError()
+                        result = хранилище_правил_лотов.change(data["rule"], data["revision"], delete=data["operation"] == "delete")
+                    else:
+                        if поставщик_каталога is None:
+                            raise RuntimeError()
+                        result = {"items": prepare_mapped_listings(поставщик_каталога(), хранилище_правил_лотов.list(), data)}
+                except MissingListingRules as error:
+                    body = json.dumps({"missing": error.missing}, ensure_ascii=False).encode("utf-8")
+                    self._ответ(409, body, "application/json; charset=utf-8")
+                    return
+                except RuleConflict:
+                    self._ответ(409, b"Listing rule changed", "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, b"Invalid listing rules", "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/api/system/panel-update-prepare":
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")

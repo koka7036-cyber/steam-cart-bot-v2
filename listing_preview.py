@@ -24,11 +24,16 @@ def _text(value, limit):
     return value.strip()
 
 
-def _render(template, product, units, limit):
+def validate_listing_template(template):
     template = _text(template, 2000)
     for _, field, spec, conversion in Formatter().parse(template):
         if field is not None and (field not in _FIELDS or spec or conversion):
             raise ValueError("Недопустимое поле шаблона")
+    return template
+
+
+def _render(template, product, units, limit):
+    template = validate_listing_template(template)
     values = {"name": product.name, "category": product.category, "delivery": product.delivery_method,
               "price": str(product.sale_price), "currency": product.currency, "units": str(units)}
     return _text(template.format_map(values), limit)

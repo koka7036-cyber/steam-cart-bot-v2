@@ -6049,6 +6049,73 @@ def test_listing_draft_journal_in_dashboard(monkeypatch, tmp_path):
             page.get_by_role("button", name="История пакетов").click()
             page.locator("#журнал-черновиков summary").first.click()
             expect(page.locator("#журнал-черновиков pre")).to_contain_text("новые")
+            page.evaluate("""() => {
+              const original = window.fetch;
+              window.fetch = async (...args) => {
+                const response = await original(...args);
+                if (args[0] === '/api/listings/preview') {
+                  document.documentElement.dataset.previewWaiting = 'true';
+                  await new Promise(resolve => { window.releasePreview = resolve; });
+                  document.documentElement.dataset.previewReleased = 'true';
+                }
+                return response;
+              };
+            }""")
+            page.get_by_role("button", name="Проверить пакет").click()
+            expect(page.locator("html")).to_have_attribute("data-preview-waiting", "true")
+            page.locator("#название-черновика").fill("{name} изменён")
+            page.evaluate("window.releasePreview()")
+            expect(page.locator("html")).to_have_attribute("data-preview-released", "true")
+            expect(save).to_be_disabled()
+            expect(page.locator("#результат-черновиков li")).to_have_count(0)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
+def test_listing_category_rules_prepare_and_save(monkeypatch, tmp_path):
+    import dashboard_demo
+    from services.listing_rules import ListingRuleStore
+    from services.listing_draft_journal import read_listing_drafts, save_listing_draft
+
+    (tmp_path / "listing_snapshots.py").touch()
+    original = dashboard_demo.создать_сервер
+
+    def create_server(*args, **kwargs):
+        kwargs["хранилище_правил_лотов"] = ListingRuleStore(tmp_path)
+        kwargs["поставщик_журнала_черновиков"] = lambda identity: read_listing_drafts(tmp_path, identity)
+        kwargs["сохранитель_черновиков"] = lambda value, revision: save_listing_draft(tmp_path, value, revision)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(dashboard_demo, "создать_сервер", create_server)
+    server = dashboard_demo.создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.locator("#панель-правил-лотов summary").click()
+            expect(page.locator("#статус-правил-лотов")).to_contain_text("Правил загружено: 0")
+            page.locator("#категория-источника-правила").fill("Steam")
+            page.locator("#категория-площадки-правила").fill("demo-fp")
+            page.get_by_role("button", name="Сохранить правило").click()
+            expect(page.locator("#статус-правил-лотов")).to_contain_text("Правило сохранено")
+            page.locator("#панель-правил-лотов summary").click()
+            page.locator("#товары-черновиков").fill("DEMO-CARD-001")
+            page.locator("#язык-черновика").select_option("en")
+            page.get_by_role("button", name="Подготовить пакет по правилам категорий").click()
+            expect(page.locator("#результат-черновиков li")).to_have_count(1)
+            expect(page.get_by_role("button", name="Сохранить проверенный пакет")).to_be_enabled()
+            page.get_by_role("button", name="Сохранить проверенный пакет").click()
+            expect(page.locator("#статус-журнала-лотов")).to_contain_text("запись №1")
             assert not errors, errors
             browser.close()
     finally:
