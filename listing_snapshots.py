@@ -108,13 +108,16 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
     for source in preview["rows"]:
         row = dict(source)
         snapshot = by_platform.get(row["platform"])
+        unconfirmed = False
         observed = (observations or {}).get((row["platform"], row.get("binding")))
         if observed is not None:
             if (not isinstance(observed, ListingSnapshot) or observed.platform != row["platform"]
-                    or observed.complete or len(observed.listings) != 1 or observed.listings[0]["id"] != row.get("binding")):
+                    or observed.complete or len(observed.listings) > 1
+                    or (observed.listings and observed.listings[0]["id"] != row.get("binding"))):
                 raise ValueError("Некорректное наблюдение привязки")
-            if snapshot is None or observed.captured_at > snapshot.captured_at:
+            if snapshot is None or observed.captured_at >= snapshot.captured_at:
                 snapshot = observed
+                unconfirmed = not observed.listings
         check = {"state": "нет снимка", "captured_at": None, "differences": [], "candidates": [], "unverified": []}
         row["snapshot_check"] = check
         if snapshot:
@@ -124,6 +127,8 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
                 check["state"] = "снимок устарел или время не подтверждено"
             elif not row["title"]:
                 check["state"] = "нет локального товара"
+            elif unconfirmed:
+                check["state"] = "лот не подтверждён при последней сверке"
             elif row["binding"]:
                 found = next((item for item in snapshot.listings if item["id"] == row["binding"]), None)
                 if found is None:

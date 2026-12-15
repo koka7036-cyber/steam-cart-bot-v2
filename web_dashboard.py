@@ -7844,6 +7844,8 @@ def создать_сервер(
                         result["notice"] = "Привязки FunPay прочитаны по запросу. Сверка частичная, цена, валюта и количество не подтверждены. Данные не сохранены."
                     if saved is not None:
                         result["notice"] = f"Сохранено наблюдений в проекте: {saved}. Цена, валюта и количество не подтверждены."
+                        if len(remote.listings) < len(ids):
+                            result["notice"] += f" Не подтверждено привязок в ответе: {len(ids) - len(remote.listings)}."
                 except Exception:
                     self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
                     return

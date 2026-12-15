@@ -85,6 +85,9 @@ def save_listing_observations(project: Path, snapshot: ListingSnapshot, allowed_
             or not isinstance(allowed_ids, tuple) or not 1 <= len(allowed_ids) <= 12
             or len(set(allowed_ids)) != len(allowed_ids) or len(snapshot.listings) > len(allowed_ids)):
         raise ValueError("Некорректный снимок привязок")
+    pattern = r"[1-9][0-9]{0,14}" if snapshot.platform == "FunPay" else r"[A-Za-z0-9_-]{1,128}"
+    if any(not isinstance(identity, str) or not re.fullmatch(pattern, identity) for identity in allowed_ids):
+        raise ValueError("Некорректный ID привязки")
     captured = _timestamp(snapshot.captured_at)
     if snapshot.captured_at > datetime.now(timezone.utc) + timedelta(minutes=5):
         raise ValueError("Время наблюдения находится в будущем")
@@ -92,8 +95,6 @@ def save_listing_observations(project: Path, snapshot: ListingSnapshot, allowed_
     ids = [row["id"] for row in rows]
     if len(set(ids)) != len(ids) or set(ids) - set(allowed_ids):
         raise ValueError("Снимок содержит неподтверждённые ID")
-    if not rows:
-        return 0
     path = _database(project, create=True)
     updated = 0
     with closing(sqlite3.connect(path, timeout=5)) as db, db:
@@ -106,11 +107,14 @@ def save_listing_observations(project: Path, snapshot: ListingSnapshot, allowed_
             db.execute("PRAGMA user_version=1")
         elif version != 1 or tables != [("observations",)]:
             raise ValueError("Версия хранилища наблюдений не поддерживается")
-        for row in rows:
+        # Отсутствие ответа по запрошенному ID отменяет прежнее подтверждение.
+        by_id = {row["id"]: row for row in rows}
+        for identity in allowed_ids:
+            row = by_id.get(identity)
             cursor = db.execute("INSERT INTO observations VALUES (?,?,?,?) ON CONFLICT(platform,id) DO UPDATE SET "
                                 "captured_at=excluded.captured_at,payload=excluded.payload "
                                 "WHERE excluded.captured_at > observations.captured_at",
-                                (snapshot.platform, row["id"], captured, json.dumps(row, ensure_ascii=False)))
+                                (snapshot.platform, identity, captured, json.dumps(row, ensure_ascii=False)))
             updated += cursor.rowcount
         if db.execute("SELECT count(*) FROM observations WHERE platform=?", (snapshot.platform,)).fetchone()[0] > _LIMIT:
             raise ValueError("Хранилище наблюдений заполнено")
@@ -139,7 +143,11 @@ def load_listing_observations(project: Path, keys: tuple[tuple[str, str], ...]) 
             captured = datetime.fromisoformat(entry[0])
             if captured.tzinfo is None or len(entry[1]) > 16000:
                 raise ValueError("Некорректная запись наблюдения")
-            row = _row(platform, json.loads(entry[1]))
+            payload = json.loads(entry[1])
+            if payload is None:
+                result[(platform, identity)] = ListingSnapshot(platform, captured, False, ())
+                continue
+            row = _row(platform, payload)
             if row["id"] != identity:
                 raise ValueError("ID наблюдения не совпадает")
             result[(platform, identity)] = ListingSnapshot(platform, captured, False, (row,))

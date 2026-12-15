@@ -91,6 +91,35 @@ def test_concurrent_updates_keep_newest(project):
     assert store.load_listing_observations(project, (("FunPay", "123"),))[("FunPay", "123")] == samples[0]
 
 
+def test_missing_playerok_result_invalidates_only_requested_bindings(project):
+    now = datetime.now(timezone.utc)
+    old = snapshot("Playerok", "item-1", at=now - timedelta(minutes=2))
+    other = snapshot("Playerok", "item-2", at=now - timedelta(minutes=2))
+    store.save_listing_observations(project, old, ("item-1",))
+    store.save_listing_observations(project, other, ("item-2",))
+    missing = ListingSnapshot("Playerok", now, False, ())
+    assert store.save_listing_observations(project, missing, ("item-1",)) == 1
+    assert store.save_listing_observations(project, old, ("item-1",)) == 0
+    keys = (("Playerok", "item-1"), ("Playerok", "item-2"))
+    observations = store.load_listing_observations(project, keys)
+    assert observations[keys[0]] == missing
+    assert observations[keys[1]] == other
+    row = {"platform": "Playerok", "binding": "item-1", "title": "Карты", "category": "10",
+           "description": "Описание", "price": "20", "currency": "RUB", "lots": 1}
+    result = reconcile_listing_preview({"rows": [row]}, (), now=now, observations=observations)
+    assert result["rows"][0]["snapshot_check"]["state"] == "лот не подтверждён при последней сверке"
+    restored = snapshot("Playerok", "item-1", at=now + timedelta(seconds=1))
+    assert store.save_listing_observations(project, restored, ("item-1",)) == 1
+    assert store.load_listing_observations(project, keys)[keys[0]] == restored
+
+
+def test_missing_results_require_valid_requested_ids(project):
+    missing = ListingSnapshot("Playerok", datetime.now(timezone.utc), False, ())
+    with pytest.raises(ValueError):
+        store.save_listing_observations(project, missing, ("../invalid",))
+    assert not (project / "var").exists()
+
+
 def test_corrupt_database_is_not_replaced(project):
     folder = project / "var"
     folder.mkdir()
@@ -111,8 +140,13 @@ def test_dashboard_saves_only_after_explicit_read(project, monkeypatch):
     import dashboard_demo
 
     original = dashboard_demo.создать_сервер
+    missing = False
 
     def create_server(*args, **kwargs):
+        reader = kwargs["поставщик_лотов_funpay"]
+        kwargs["поставщик_лотов_funpay"] = lambda ids: (
+            ListingSnapshot("FunPay", datetime.now(timezone.utc), False, ()) if missing else reader(ids)
+        )
         kwargs["поставщик_снимков_лотов"] = lambda: ()
         kwargs["поставщик_наблюдений_лотов"] = lambda keys: store.load_listing_observations(project, keys)
         kwargs["сохранитель_наблюдений_лотов"] = lambda value, ids: store.save_listing_observations(project, value, ids)
@@ -146,6 +180,9 @@ def test_dashboard_saves_only_after_explicit_read(project, monkeypatch):
         saved = request()["rows"][0]["snapshot_check"]
         assert saved["unverified"] == ["price", "currency", "quantity"]
         assert "снимок неполный" in saved["state"]
+        missing = True
+        request(read_funpay=True, save_observations=True)
+        assert request()["rows"][0]["snapshot_check"]["state"] == "лот не подтверждён при последней сверке"
     finally:
         server.shutdown()
         server.server_close()
