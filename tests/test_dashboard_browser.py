@@ -2972,7 +2972,8 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click(tmp_path)
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             expect(account_inventory).to_contain_text("Карточек в снимке: 2")
             expect(account_inventory).to_contain_text("SteamID64 не подтверждён")
-            expect(account_inventory).to_contain_text("наборы и резервы не определены")
+            expect(account_inventory).to_contain_text("резервы не определены")
+            expect(page.locator("#строки-наборов-asf li")).to_have_text(["ДЕМО: набор: 2"])
             account_sync = page.locator(
                 "tr[data-profile-key='demo-primary'] td[data-label='Синхронизация и ошибки']"
             )
