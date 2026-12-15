@@ -12,6 +12,7 @@ from services.listing_storage import listing_storage_path
 
 
 _SCHEMAS = {
+    "buyer-faq-staging.sqlite3": {0: {"draft"}},
     "listing-observations.sqlite3": {1: {"observations"}},
     "listing-draft-journal.sqlite3": {1: {"drafts"}},
     "listing-rules.sqlite3": {1: {"rules"}},
@@ -28,12 +29,30 @@ def _validate(name, data):
         db.execute("PRAGMA trusted_schema = OFF")
         version = db.execute("PRAGMA user_version").fetchone()[0]
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-        optional = {"sqlite_sequence", "supplier_metadata"} if name == "supplier-catalog-staging.sqlite3" else set()
+        optional = ({"sqlite_sequence", "supplier_metadata"} if name == "supplier-catalog-staging.sqlite3"
+                    else {"base"} if name == "buyer-faq-staging.sqlite3" else set())
         if (version not in _SCHEMAS[name] or not _SCHEMAS[name][version].issubset(tables)
                 or tables - _SCHEMAS[name][version] - optional):
             raise backup.RuntimeBackupError("Версия или таблицы хранилища лотов не поддерживаются")
         try:
-            if name == "listing-rules.sqlite3":
+            if name == "buyer-faq-staging.sqlite3":
+                from buyer_consultant import BuyerKnowledge, _unique
+                for table in ("draft", "base"):
+                    if table not in tables:
+                        continue
+                    rows = db.execute(f"SELECT id,document FROM {table}").fetchall()
+                    if len(rows) > 1 or (rows and rows[0][0] != 1):
+                        raise ValueError()
+                    for _, payload in rows:
+                        if not isinstance(payload, str) or len(payload.encode("utf-8")) > 1024 * 1024:
+                            raise ValueError()
+                        document = json.loads(payload, object_pairs_hook=_unique)
+                        ids = [entry["product_id"] for entry in document["entries"]]
+                        BuyerKnowledge(document, ids)
+                if "base" in tables and db.execute("SELECT COUNT(*) FROM base").fetchone()[0] and not db.execute(
+                        "SELECT COUNT(*) FROM draft").fetchone()[0]:
+                    raise ValueError()
+            elif name == "listing-rules.sqlite3":
                 from services.listing_rules import _encoded, validate_rule
                 for source, platform, payload, revision in db.execute("SELECT source,platform,payload,revision FROM rules"):
                     if len(payload) > 20000:

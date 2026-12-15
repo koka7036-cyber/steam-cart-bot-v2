@@ -81,9 +81,9 @@ class BuyerFaqStaging:
                 stored = False
                 if connection is not None:
                     if action != "status":
-                        connection.execute("BEGIN IMMEDIATE")
                         connection.execute("CREATE TABLE IF NOT EXISTS draft (id INTEGER PRIMARY KEY, document TEXT NOT NULL)")
                         connection.execute("CREATE TABLE IF NOT EXISTS base (id INTEGER PRIMARY KEY, document TEXT NOT NULL)")
+                        connection.execute("BEGIN IMMEDIATE")
                     tables = {r[0] for r in connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
                     if tables - {"draft", "base"}:
