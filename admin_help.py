@@ -50,6 +50,7 @@ def build_admin_help_text() -> str:
         "",
         "<b>Контроль и диагностика</b>",
         "/automation_status — предохранитель автоматизации",
+        "/automation_stop — заблокировать новые отправки Steam и подтверждения ASF",
         "/watchdog_status — heartbeat и watchdog",
         "/status — сводная диагностика магазина",
         "/ai — рекомендации, /ai вопрос — ответ по локальным данным",

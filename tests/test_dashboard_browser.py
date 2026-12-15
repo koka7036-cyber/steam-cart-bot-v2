@@ -6823,3 +6823,21 @@ def test_funpay_candidate_demo_is_read_only():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_automation_stop_status_in_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            page.get_by_role("button", name="Проверить предохранитель").click()
+            expect(page.locator("#статус-остановки")).to_contain_text("Предохранитель не активен")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

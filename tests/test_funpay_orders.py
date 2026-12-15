@@ -1753,6 +1753,8 @@ def load_send_trade_offer_function():
         "requests": FakeRequests,
         "SteamTradeTransport": SteamTradeTransport,
         "SteamTradeAdapter": SteamTradeAdapter,
+        "остановка_активна": lambda _directory: False,
+        "DATA_DIR": "synthetic",
         "STEAM_LOGIN": "test-login",
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),
@@ -1767,6 +1769,14 @@ def load_send_trade_offer_function():
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     return namespace["send_trade_offer"], namespace
+
+
+def test_emergency_stop_blocks_steam_before_network():
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    namespace["остановка_активна"] = lambda _directory: True
+    result = send_trade_offer("https://example.invalid", ["1"], "test")
+    assert result[0] == "failed"
+    assert result[2] is None
 
 
 def test_every_bot_trade_offer_call_passes_an_authorization_object():
