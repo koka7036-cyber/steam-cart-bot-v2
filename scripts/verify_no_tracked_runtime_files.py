@@ -39,6 +39,7 @@ FORBIDDEN_NAMES = {
     "stock_thresholds.json",
     "stock_alert_state.json",
     "financial_records.json",
+    "financial_expenses.json",
     "market_history.json",
     "plugins.json",
     "supplier_candidates.json",

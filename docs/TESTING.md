@@ -2003,3 +2003,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Возвраты и расходы
 
 Тесты `tests/test_financial_analytics.py` и `tests/test_financial_preview.py` проверяют чистую прибыль, группировки, отрицательный результат, точность, неполные поля и валюты. Сценарий `test_demo_finance_report_is_readable_on_wide_and_mobile_viewports` проверяет отображение синтетических корректировок в Chromium.
+
+## Общие расходы магазина
+
+`tests/test_financial_expenses.py` проверяет период, полноту, валюты, повторные записи, отсутствие двойного вычитания и чтение локального API. Сценарий `test_demo_finance_report_is_readable_on_wide_and_mobile_viewports` проверяет синтетический итог. Тесты резервирования проверяют сохранение журнала при восстановлении.

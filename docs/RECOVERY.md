@@ -335,3 +335,7 @@ py -3.12 runtime_backup.py verify --backup 'D:\backup\store.scbkp' --require-sto
 Из корня проекта в PowerShell используйте `py -3.12 -m services.listing_backup create --project . --output .\var\listing-backups\manual.scb`. Парольная фраза вводится скрыто. Для проверки используйте `py -3.12 -m services.listing_backup verify --backup .\var\listing-backups\manual.scb`. Для восстановления в новый каталог выполните `py -3.12 -m services.listing_backup restore --backup .\var\listing-backups\manual.scb --destination .\var\listing-restore-check --restore-confirmed`.
 
 Восстановление создаёт только новый каталог с подпапкой `var`. Рабочие базы остаются на месте. Перед переносом остановите панель, сохраните текущие базы и проверьте содержимое восстановленного каталога. Парольную фразу храните отдельно от архива.
+
+## Журнал общих расходов
+
+`financial_expenses.json` входит в необязательные файлы согласованной зашифрованной копии. Восстановление создаёт файл в новом каталоге. Журнал содержит финансовые сведения, поэтому его нельзя публиковать в Git. Отсутствующий журнал оставляет общие расходы неизвестными.

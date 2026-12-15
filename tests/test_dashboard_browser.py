@@ -5981,6 +5981,7 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
             ).to_have_text("14,29 RUB")
             expect(page.locator("#строки-финансов tr").filter(has_text="Чистая прибыль").locator("td")).to_have_text("23.5 RUB")
             expect(page.locator("#финансы-категории tr td").last).to_have_text("23.5 RUB")
+            expect(page.locator("#статус-расходов-магазина")).to_contain_text("Чистая прибыль магазина — 21.5 RUB")
             expect(page.locator("#финансы-товары tr")).to_have_count(1)
             expect(page.locator("#финансы-категории tr")).to_contain_text("ДЕМО: цифровые товары")
             page.locator("#поиск-финансов-категории").fill("нет такой категории")

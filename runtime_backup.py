@@ -66,6 +66,7 @@ _OPTIONAL_STORE_DATA_FILES = (
     "bot_heartbeat.json",
     "catalog_audit.jsonl",
     "financial_records.json",
+    "financial_expenses.json",
     "funpay_config.json",
     "inventory_cache.json",
     "market_history.json",
@@ -89,6 +90,7 @@ _OPTIONAL_STORE_DATA_FILES = (
 )
 _OPTIONAL_STORE_DATABASE_FILES = ("plugin_manager.sqlite3",)
 _STORE_JSON_FILES = {
+    "financial_expenses.json": dict,
     "funpay_orders.json": dict,
     "playerok_orders.json": dict,
     "playerok_orders.pending-events.json": dict,
