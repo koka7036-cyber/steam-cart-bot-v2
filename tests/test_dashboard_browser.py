@@ -5304,6 +5304,105 @@ def test_demo_settings_page_confirms_read_only_mode_across_viewports(tmp_path):
         thread.join(timeout=2)
 
 
+def test_synthetic_product_catalog_is_readable_on_mobile_and_desktop(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    non_get_requests: list[str] = []
+    products = [
+        {
+            "товар_id": "demo-steam-1",
+            "категория": "Карточки Steam",
+            "название": "Набор карточек Steam x 1",
+            "цена_продажи": "149.00",
+            "валюта": "RUB",
+            "количество_каталога": 24,
+            "способ_выдачи": "Steam",
+        },
+        {
+            "товар_id": "demo-steam-5",
+            "категория": "Карточки Steam",
+            "название": "Набор карточек Steam x 5",
+            "цена_продажи": "699.00",
+            "валюта": "RUB",
+            "количество_каталога": 8,
+            "способ_выдачи": "Steam",
+        },
+        {
+            "товар_id": "demo-key-1",
+            "категория": "Цифровые ключи",
+            "название": "Подарочная карта Steam, тестовый регион",
+            "цена_продажи": "1 599.00",
+            "валюта": "RUB",
+            "количество_каталога": 0,
+            "способ_выдачи": "Цифровой ключ",
+        },
+    ]
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on(
+                "request",
+                lambda request: non_get_requests.append(request.method)
+                if request.method != "GET"
+                else None,
+            )
+            page.route(
+                "**/api/catalog?*",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"товары": products, "обрезано": False}, ensure_ascii=False),
+                ),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            rows = page.locator("#строки-каталога tr")
+            expect(rows).to_have_count(3)
+            expect(page.locator("#статус-каталога")).to_contain_text("Найдено товаров: 3")
+            expect(rows.nth(2)).to_contain_text("Подарочная карта Steam, тестовый регион")
+            expect(rows.nth(2)).to_contain_text("Цифровой ключ")
+
+            scroller = page.locator('[data-page="раздел-каталог"] .таблица-прокрутка').first
+            for width, height in ((390, 844), (1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_function(
+                    """() => {
+                      const element = document.querySelector('[data-page="раздел-каталог"] .таблица-прокрутка');
+                      if (!element) return false;
+                      const maxScroll = element.scrollWidth - element.clientWidth;
+                      const position = maxScroll <= 1 ? 'none'
+                        : element.scrollLeft <= 1 ? 'start'
+                          : element.scrollLeft >= maxScroll - 1 ? 'end' : 'middle';
+                      return element.dataset.scrollPosition === position;
+                    }"""
+                )
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= window.innerWidth"
+                ), f"Горизонтальное переполнение страницы при ширине {width} px"
+                if width == 390:
+                    assert scroller.evaluate("element => element.scrollWidth > element.clientWidth")
+                    expect(scroller).to_have_attribute("data-scroll-position", "start")
+                    expect(page.locator(".подсказка-таблиц")).to_be_visible()
+                else:
+                    assert scroller.evaluate("element => element.scrollWidth <= element.clientWidth + 1")
+                page.screenshot(
+                    path=str(screenshot_dir / f"dashboard-product-catalog-{width}.png"),
+                    full_page=True,
+                )
+
+            assert non_get_requests == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_marketplace_status_sections_fail_closed_when_components_missing():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

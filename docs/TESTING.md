@@ -1,3 +1,15 @@
+## Каталог товаров Dashboard
+
+Проверка подменяет только `GET /api/catalog` синтетическими карточками, поэтому реальные данные каталога и внешние площадки не затрагиваются. Скриншоты сохраняются в `artifacts/dashboard-preview/product-catalog-review-20261215/`.
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/product-catalog-review-20261215'
+py -3.12 -m pytest tests/test_dashboard_browser.py::test_synthetic_product_catalog_is_readable_on_mobile_and_desktop -q
+Remove-Item Env:\DASHBOARD_SCREENSHOT_DIR
+```
+
+Тест проверяет данные каталога, способ выдачи, нулевой остаток, read-only HTTP, мобильную подсказку прокрутки и отсутствие горизонтального переполнения страницы на 390×844, 1920×1080 и 2560×1440 CSS px.
+
 ## Страница настроек деморежима Dashboard
 
 Проверка использует изолированный демонстрационный сервер. Она подтверждает только безопасный read-only режим с синтетическими настройками; запросов записи, внешних подключений и изменения конфигурации нет. Снимки сохраняются в `artifacts/dashboard-preview/settings-review-20261215/`.
