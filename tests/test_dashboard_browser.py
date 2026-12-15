@@ -3950,6 +3950,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#заголовок-страницы")).to_have_text("Обзор магазина")
             expect(page.locator("#период-обзора")).to_have_value("7d")
             expect(page.locator("#метка-синтетических-данных")).to_be_visible()
+            expect(page.locator(".режим-просмотра")).to_contain_text("Все данные синтетические")
             expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
             expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
             expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
@@ -4081,7 +4082,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
             expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
 
-            for width, height in ((1920, 1080), (2560, 1440)):
+            for width, height in ((1440, 900), (1920, 1080), (2560, 1440)):
                 page.set_viewport_size({"width": width, "height": height})
                 layout = page.evaluate("""() => {
                   const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
@@ -4102,7 +4103,13 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                     metricTracks: getComputedStyle(metrics).gridTemplateColumns.split(' ').length,
                     metricLeftMargin: fifth.left - metricsRect.left,
                     metricRightMargin: metricsRect.right - last.right,
-                    metricWidthsMatch: Math.abs(metricCards[0].getBoundingClientRect().width - fifth.width) < 1.5,
+                    metricWidthsMatch: Math.abs(metricCards[0].getBoundingClientRect().width
+                      - metricCards[3].getBoundingClientRect().width) < 1.5
+                      && Math.abs(fifth.width - last.width) < 1.5,
+                    metricRows: Math.abs(metricCards[0].getBoundingClientRect().top
+                      - metricCards[3].getBoundingClientRect().top) < 1.5
+                      && fifth.top > metricCards[3].getBoundingClientRect().bottom
+                      && Math.abs(fifth.top - last.top) < 1.5,
                     trendChartViewBox: document.querySelector('#обзор-динамика svg').getAttribute('viewBox'),
                     ordersTrendHeightDelta: Math.abs(orders.height - trend.height),
                   };
@@ -4110,8 +4117,10 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 assert layout["overflow"] is False
                 assert abs(layout["orders"]["top"] - layout["trend"]["top"]) < 12
                 assert layout["trendChartViewBox"] == "0 0 760 170"
-                assert layout["metricTracks"] == 8
+                assert layout["metricTracks"] == 12
                 assert layout["metricWidthsMatch"] is True, layout
+                assert layout["metricRows"] is True, layout
+                assert abs(layout["metricLeftMargin"]) <= 1.5
                 assert abs(layout["metricLeftMargin"] - layout["metricRightMargin"]) <= 1.5
                 assert layout["ordersTrendHeightDelta"] <= 64
                 assert layout["orders"]["right"] < layout["trend"]["left"]
@@ -4141,7 +4150,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
             assert compact_layout["brandAndControlsAligned"] is True, compact_layout
             assert compact_layout["controlsSingleRow"] is True, compact_layout
             assert compact_layout["controlsInsideHeader"] is True, compact_layout
-            assert compact_layout["metricTracks"] == 4, compact_layout
+            assert compact_layout["metricTracks"] == 12, compact_layout
             page.screenshot(
                 path=str(screenshot_dir / "overview-redesign-compact-window-1628.png"),
                 full_page=True,
