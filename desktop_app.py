@@ -26,10 +26,12 @@ def создать_демо_сервер(*, порт: int):
     return create_server(порт=порт)
 
 
-def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None):
+def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None, зарегистрировать_пакет=None):
     from dashboard_local import создать_локальный_сервер as create_server
 
     параметры = {"каталог_проекта": каталог_проекта} if каталог_проекта is not None else {}
+    if зарегистрировать_пакет is not None:
+        параметры["зарегистрировать_пакет"] = зарегистрировать_пакет
     return create_server(каталог_данных, порт=порт, управление_процессом_asf=управление_процессом_asf, **параметры)
 
 
@@ -149,7 +151,8 @@ def _проверить_демо_запуск() -> int:
 
     try:
         from services.panel_update_download import prepare_panel_update
-        if not callable(prepare_panel_update):
+        from services.windows_update_bridge import DesktopUpdateBridge
+        if not callable(prepare_panel_update) or not callable(DesktopUpdateBridge):
             return 1
         with создать_демо_сервер(порт=0) as сервер:
             поток = threading.Thread(target=сервер.serve_forever, daemon=True)
@@ -217,9 +220,18 @@ def main(argv: list[str] | None = None) -> int:
             ширина, высота, _получить_размер_экрана()
         )
 
+        мост_обновления = None
+        if аргументы.local and аргументы.project_dir is not None:
+            from services.windows_update_bridge import DesktopUpdateBridge, installed_panel
+            if installed_panel():
+                from importlib.util import find_spec
+                мост_обновления = DesktopUpdateBridge(аргументы.project_dir, "playerok" if find_spec("PyPlayerokAPI") else "standard")
+
         if аргументы.local:
             каталог_данных = Path(аргументы.data_dir)
             параметры_проекта = {"каталог_проекта": аргументы.project_dir} if аргументы.project_dir is not None else {}
+            if мост_обновления is not None:
+                параметры_проекта["зарегистрировать_пакет"] = мост_обновления._register
             if аргументы.asf_instances is not None:
                 from services.asf_instance_config import загрузить_реестр_экземпляров_asf
 
@@ -258,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
 
         путь_иконки = _путь_ресурса("assets/steam_cart_manager.ico")
         адрес = f"http://127.0.0.1:{сервер.server_port}/"
+        параметры_окна = {"js_api": мост_обновления} if мост_обновления is not None else {}
         окно = webview.create_window(
             заголовок,
             адрес,
@@ -270,7 +283,10 @@ def main(argv: list[str] | None = None) -> int:
             zoomable=True,
             text_select=True,
             confirm_close=False,
+            **параметры_окна,
         )
+        if мост_обновления is not None:
+            мост_обновления._bind(окно, адрес)
         размер_окна = [ширина, высота]
         окно.events.resized += lambda новая_ширина, новая_высота: размер_окна.__setitem__(
             slice(None), [новая_ширина, новая_высота]

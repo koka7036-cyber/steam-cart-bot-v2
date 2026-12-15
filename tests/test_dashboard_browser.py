@@ -6039,6 +6039,7 @@ def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
         with sync_playwright() as driver:
             browser = driver.chromium.launch()
             page = browser.new_page()
+            page.add_init_script("window.pywebview = {api: {install_prepared_update: async () => ({ok: true})}}")
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Система", exact=True).click()
             prepare = page.get_by_role("button", name="Подготовить пакет")
@@ -6049,6 +6050,10 @@ def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
             prepare.click()
             expect(page.locator("#статус-обновления-панели")).to_contain_text("var/update-staging/test")
             assert calls == [("3.0.1", "a" * 64)]
+            install = page.get_by_role("button", name="Установить и закрыть панель")
+            expect(install).to_be_visible()
+            install.click()
+            expect(page.locator("#статус-обновления-панели")).to_contain_text("Панель закрывается")
             browser.close()
     finally:
         server.shutdown()

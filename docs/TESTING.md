@@ -1942,3 +1942,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Загрузка пакета панели
 
 `py -3.12 -m pytest -q tests/test_panel_update_download.py tests/test_panel_update_preview.py` проверяет подготовку, контрольные суммы, перенаправления, авторизацию и отказ при изменении релиза. Браузерный тест `test_panel_update_prepares_only_after_explicit_click` использует синтетический пакет и проверяет явное подтверждение.
+
+## Подтверждённая установка Windows
+
+`py -3.12 -m pytest -q tests/test_windows_update_bridge.py` проверяет отказ при чужом адресе, изменении архива и отмене подтверждения. На Windows помощник проверяется с подставным установщиком в отдельном временном каталоге. Браузерный сценарий проверяет кнопку с подставным мостом.
