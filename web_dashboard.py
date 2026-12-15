@@ -1531,7 +1531,9 @@ _HTML = """<!doctype html>
         </section>
         <section class="card профили-инвентарь">
           <h3>Снимок карточек</h3>
-          <p>Полные наборы и возможность передачи не вычисляются без подтверждённых данных.</p>
+          <p>Наборы рассчитываются по правилам каталога для запрошенного профиля ASF. Связь со SteamID64 и возможность передачи отдельно не подтверждены.</p>
+          <p id="статус-наборов-asf" role="status" aria-live="polite">Наборы по правилам ещё не рассчитаны.</p>
+          <ul id="строки-наборов-asf"></ul>
           <div class="таблица-прокрутка">
             <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
           </div>
@@ -3780,6 +3782,8 @@ const steamInventoryProfile = document.querySelector('#выбор-профиля
 const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
 const steamInventoryBody = document.querySelector('#строки-инвентаря-steam');
+const steamAsfSetStatus = document.querySelector('#статус-наборов-asf');
+const steamAsfSetRows = document.querySelector('#строки-наборов-asf');
 const steamAsfStatusButton = document.querySelector('#проверить-статус-asf');
 const steamAsfStatus = document.querySelector('#статус-asf');
 const steamIdentityCheckButton = document.querySelector('#проверить-привязку-steamid-asf');
@@ -3802,6 +3806,8 @@ const clearSteamProfileSnapshots = () => {
   steamInstanceStatus.textContent = 'Экземпляр ASF ещё не проверялся.';
   steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
   steamInventoryBody.replaceChildren();
+  steamAsfSetRows.replaceChildren();
+  steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
   steamIdentityOverview.textContent = 'Не проверена';
   steamInventoryOverview.textContent = 'Не загружен';
 };
@@ -7199,6 +7205,8 @@ steamInventoryButton.addEventListener('click', async () => {
     && profile === steamInventoryProfile.value;
   steamInventoryStatus.textContent = 'Запрашиваю ASF Inventory 753/6…';
   steamInventoryBody.replaceChildren();
+  steamAsfSetRows.replaceChildren();
+  steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
   try {
     const response = await fetch('/api/steam/inventory', {
       method: 'POST',
@@ -7234,11 +7242,23 @@ steamInventoryButton.addEventListener('click', async () => {
       }
       steamInventoryBody.append(row);
     }
-    steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Полные наборы и доступность передачи не подтверждены.`;
+    const sets = data.наборы_по_правилам;
+    if (sets && Array.isArray(sets.строки) && typeof sets.обрезано === 'boolean') {
+      for (const item of sets.строки) {
+        const row = document.createElement('li');
+        row.textContent = `${item.название}: ${item.наборов}`;
+        steamAsfSetRows.append(row);
+      }
+      steamAsfSetStatus.textContent = 'Расчёт по правилам каталога для профиля ASF. Доступность передачи не подтверждена.'
+        + (sets.обрезано ? ' Показаны первые 100 товаров.' : '');
+    } else {
+      steamAsfSetStatus.textContent = 'Правила наборов недоступны. Расчёт не выполнен.';
+    }
+    steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Доступность передачи не подтверждена.`;
     steamInventoryOverview.textContent = `Карточек в последнем снимке: ${data.количество_карточек}`;
     const accountInventoryCell = steamAccountInventoryCells.get(profile);
     if (accountInventoryCell) {
-      accountInventoryCell.textContent = `Карточек в снимке: ${data.количество_карточек} · SteamID64 не подтверждён · наборы и резервы не определены.`;
+      accountInventoryCell.textContent = `Карточек в снимке: ${data.количество_карточек} · SteamID64 не подтверждён · резервы не определены.`;
     }
     const accountSnapshotStatusCell = steamAccountSnapshotStatusCells.get(profile);
     if (accountSnapshotStatusCell) {
@@ -10029,6 +10049,22 @@ def создать_сервер(
                     ):
                         raise ValueError("Некорректная запись карточки")
                     safe_cards.append({"игра": card["игра"], "карточка": card["карточка"], "количество": card["количество"]})
+                sets = result.get("наборы_по_правилам")
+                safe_sets = None
+                if sets is not None:
+                    if (not isinstance(sets, dict) or set(sets) != {"строки", "обрезано"}
+                            or type(sets["обрезано"]) is not bool or not isinstance(sets["строки"], list)
+                            or len(sets["строки"]) > 100):
+                        raise ValueError("Некорректная сводка наборов")
+                    safe_rows = []
+                    for row in sets["строки"]:
+                        if (not isinstance(row, dict) or set(row) != {"название", "наборов"}
+                                or not isinstance(row["название"], str) or not 1 <= len(row["название"]) <= 256
+                                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in row["название"])
+                                or type(row["наборов"]) is not int or not 0 <= row["наборов"] <= total):
+                            raise ValueError("Некорректная строка наборов")
+                        safe_rows.append({"название": row["название"], "наборов": row["наборов"]})
+                    safe_sets = {"строки": safe_rows, "обрезано": sets["обрезано"]}
                 payload = {
                     "профиль": profile_name,
                     "отображаемое_имя": display_name,
@@ -10038,6 +10074,7 @@ def создать_сервер(
                     "количество_карточек": total,
                     "полные_наборы": None,
                     "доступность_наборов": "не подтверждена",
+                    "наборы_по_правилам": safe_sets,
                     "список_обрезан": result["список_обрезан"],
                     "карточки": safe_cards,
                 }

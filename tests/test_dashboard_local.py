@@ -878,6 +878,17 @@ def test_local_dashboard_does_not_replace_corrupted_profile_metadata(tmp_path):
 def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request(tmp_path, monkeypatch):
     import steam_asf
 
+    product = Product(
+        product_id="LOCAL-1", category="Steam", name="Локальный товар",
+        source="manual", source_product_id="LOCAL-1", purchase_price=Decimal("4"),
+        sale_price=Decimal("10"), currency="RUB", quantity=2,
+        delivery_method="manual", risk_level="low",
+    )
+    save_catalog(tmp_path / "products.json", (product,))
+    (tmp_path / "steam_set_rules.json").write_text(json.dumps({
+        "version": 1, "products": {"LOCAL-1": [["987", "0"]]},
+    }), encoding="utf-8")
+
     path = tmp_path / "steam_accounts.json"
     path.write_text(json.dumps({"active": "main", "accounts": {"main": {
         "display_name": "Основной", "steam_id": "76561198000000001", "asf_bot": "primary-asf",
@@ -912,6 +923,9 @@ def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request
         assert calls == ["primary-asf"]
         assert result["связь_steamid64"] == "не подтверждена"
         assert result["карточки"] == [{"игра": "Game", "карточка": "Card", "количество": 1}]
+        assert result["наборы_по_правилам"] == {
+            "строки": [{"название": "Локальный товар", "наборов": 1}], "обрезано": False,
+        }
         assert "123456" not in json.dumps(result)
     finally:
         server.shutdown()
