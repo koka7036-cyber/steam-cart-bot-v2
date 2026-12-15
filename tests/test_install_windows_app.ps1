@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $testRoot = Join-Path $env:TEMP ("steam-cart-install-test-$([guid]::NewGuid().ToString('N'))")
@@ -34,6 +34,12 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $foreignBackup 'keep.txt'), 'не удалять')
 
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\install_windows_app.ps1') -Destination $scriptDirectory
+    @'
+param([string]$ProgramPath, [switch]$IncludePlayerokSdk)
+if ([System.IO.File]::ReadAllText($ProgramPath) -eq 'test-install-failed-health') {
+    throw 'synthetic health failure'
+}
+'@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'check_windows_app.ps1') -Encoding utf8
     @'
 param([string]$ProjectRoot, [string]$ProgramPath, [string]$DataDirectory)
 $shortcutDirectory = Join-Path $ProjectRoot 'var\desktop-shortcuts'
@@ -120,6 +126,21 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
         throw 'Неудачная сборка не сохранена отдельно для диагностики.'
     }
     Write-Host 'PASS: после ошибки создания ярлыков восстановлена предыдущая установка.'
+
+    [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), 'test-install-failed-health')
+    $healthFailure = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-PreserveBackups') `
+        -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    $healthError = if (Test-Path -LiteralPath $installerErrors) { Get-Content -LiteralPath $installerErrors -Raw } else { '' }
+    if ($healthFailure.ExitCode -eq 0 -or $healthError -notmatch 'synthetic health failure' -or
+        [System.IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent) {
+        throw 'После ошибки проверки запуска предыдущая установка не восстановлена.'
+    }
+    $failedCopies = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'SteamCartManager.failed-*')
+    if ($failedCopies.Count -ne 2) { throw 'Неудачная сборка не сохранена для диагностики.' }
+    Write-Host 'PASS: после ошибки проверки запуска восстановлена предыдущая установка.'
 }
 finally {
     $env:LOCALAPPDATA = $originalLocalAppData
