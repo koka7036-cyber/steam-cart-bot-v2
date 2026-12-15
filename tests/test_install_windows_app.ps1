@@ -36,9 +36,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\install_windows_app.ps1') -Destination $scriptDirectory
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\windows_install_journal.ps1') -Destination $scriptDirectory
     @'
-param([string]$ProgramPath, [switch]$IncludePlayerokSdk)
+param([string]$ProgramPath, [switch]$IncludePlayerokSdk, [switch]$VerifyDesktopStartup, [string]$ProjectRoot)
 if ([System.IO.File]::ReadAllText($ProgramPath) -eq 'test-install-failed-health') {
     throw 'synthetic health failure'
+}
+if ($VerifyDesktopStartup -and [System.IO.File]::ReadAllText($ProgramPath) -eq 'test-install-failed-window') {
+    if (-not $ProjectRoot) { throw 'missing project root' }
+    throw 'synthetic desktop startup failure'
 }
 '@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'check_windows_app.ps1') -Encoding utf8
     @'
@@ -142,6 +146,19 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     $failedCopies = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'SteamCartManager.failed-*')
     if ($failedCopies.Count -ne 2) { throw 'Неудачная сборка не сохранена для диагностики.' }
     Write-Host 'PASS: после ошибки проверки запуска восстановлена предыдущая установка.'
+
+    [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), 'test-install-failed-window')
+    $windowFailure = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-PreserveBackups', '-VerifyDesktopStartup') `
+        -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    $windowError = if (Test-Path -LiteralPath $installerErrors) { Get-Content -LiteralPath $installerErrors -Raw } else { '' }
+    if ($windowFailure.ExitCode -eq 0 -or $windowError -notmatch 'synthetic desktop startup failure' -or
+        [System.IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent) {
+        throw 'После ошибки открытия окна предыдущая установка не восстановлена.'
+    }
+    Write-Host 'PASS: ошибка открытия окна приводит к откату установки.'
 
     . (Join-Path $scriptDirectory 'windows_install_journal.ps1')
     $staging = Join-Path $testLocalAppData 'Programs\.SteamCartManager-new'
