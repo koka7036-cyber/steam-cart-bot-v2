@@ -1368,6 +1368,9 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             expect(page.locator("#faq-preview-answer")).to_have_text(
                 "The local catalog lists the price as 100.00 RUB."
             )
+            page.locator("section", has=page.locator("#faq-preview-form")).last.screenshot(
+                path=str(screenshot_dir / "dashboard-catalog-faq-english.png")
+            )
             page.set_viewport_size({"width": 390, "height": 844})
             page.screenshot(path=str(screenshot_dir / "dashboard-buyer-message-drafts-mobile.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 900})
@@ -1381,7 +1384,7 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             expect(page.locator("#faq-preview-status")).to_contain_text("оператору")
             assert all(method == "GET" for method, url in request_log if "/api/playerok/inbox/" in url)
             assert all(method != "GET" for method, url in request_log if "faq-preview" in url)
-            assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 2
+            assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 3
             page.evaluate("""() => {
               const original = window.fetch;
               window.fetch = async (...args) => {
