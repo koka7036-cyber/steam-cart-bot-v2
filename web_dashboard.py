@@ -1432,6 +1432,14 @@ _HTML = """<!doctype html>
         <button type="button" data-неподтверждённая-выдача="FunPay">Неподтверждённые выдачи</button>
       </div>
     </div>
+    <div class="card" role="region" aria-label="Кандидат привязки FunPay">
+      <h3>Сверка кандидата на лот</h3>
+      <p>Проверяет локальный журнал, событие Cardinal и каталог. ID из описания заказа требует ручного подтверждения. Привязка и склад не меняются.</p>
+      <label for="номер-кандидата-funpay">Номер заказа FunPay</label>
+      <input id="номер-кандидата-funpay" maxlength="24" autocomplete="off" placeholder="Например, DEMO1001">
+      <button id="проверить-кандидата-funpay" type="button">Проверить кандидата</button>
+      <p id="статус-кандидата-funpay" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+    </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
     <h2 id="раздел-playerok">Playerok</h2>
@@ -4802,6 +4810,36 @@ function openFilteredOrders(platform, state) {
 }
 document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
 document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
+document.querySelector('#проверить-кандидата-funpay').addEventListener('click', async () => {
+  const input = document.querySelector('#номер-кандидата-funpay');
+  const status = document.querySelector('#статус-кандидата-funpay');
+  const button = document.querySelector('#проверить-кандидата-funpay');
+  const number = input.value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,24}$/.test(number)) {
+    status.textContent = 'Введите от 4 до 24 латинских букв или цифр.';
+    return;
+  }
+  button.disabled = true;
+  status.textContent = 'Проверяю локальные источники…';
+  try {
+    const response = await fetch('/api/funpay/candidate/' + number, {
+      headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (data.статус === 'кандидат' && typeof data.товар_id === 'string' &&
+        data.товар_id.length <= 256 && [1, 5].includes(data.наборов)) {
+      status.textContent = 'Кандидат: ' + data.товар_id + ', наборов: ' + data.наборов +
+        '. Привязка не подтверждена. Требуется ручная сверка.';
+    } else {
+      status.textContent = 'Уникальный кандидат не подтверждён.';
+    }
+  } catch (_) {
+    status.textContent = 'Локальные источники недоступны. Проверьте журнал и каталог.';
+  } finally {
+    button.disabled = false;
+  }
+});
 document.querySelectorAll('[data-неподтверждённая-выдача]').forEach(button => {
   button.addEventListener('click', () => {
     openFilteredOrders(button.getAttribute('data-неподтверждённая-выдача'), 'delivery_uncertain');
@@ -7796,6 +7834,7 @@ def создать_сервер(
     поставщик_каталога_помощника=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
+    поставщик_кандидата_funpay=None,
     хранилище_faq=None,
     поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
     поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
@@ -7870,6 +7909,8 @@ def создать_сервер(
         raise ValueError("Источник базы ответов должен быть вызываемым")
     if поставщик_событий_проверки is not None and not callable(поставщик_событий_проверки):
         raise ValueError("Источник событий проверки должен быть вызываемым")
+    if поставщик_кандидата_funpay is not None and not callable(поставщик_кандидата_funpay):
+        raise ValueError("Источник кандидата FunPay должен быть вызываемым")
     if поставщик_снимков_лотов is not None and not callable(поставщик_снимков_лотов):
         raise ValueError("Источник снимков лотов должен быть вызываемым")
     if поставщик_лотов_playerok is not None and not callable(поставщик_лотов_playerok):
@@ -7997,6 +8038,24 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            candidate_route = re.fullmatch(r"/api/funpay/candidate/([A-Z0-9]{4,24})", path)
+            if candidate_route:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_кандидата_funpay is None:
+                        raise ValueError()
+                    result = поставщик_кандидата_funpay(candidate_route[1])
+                    body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Источники недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             queue_route = re.fullmatch(r"/api/queues/(funpay|playerok)/review", path)
             if queue_route:
                 if not self._авторизован():

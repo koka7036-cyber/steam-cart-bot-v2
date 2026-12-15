@@ -6789,3 +6789,37 @@ def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_funpay_candidate_demo_is_read_only():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request)
+                    if "/api/funpay/candidate/" in request.url else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="FunPay", exact=True).click()
+            assert requests == []
+            page.locator("#номер-кандидата-funpay").fill("DEMO1001")
+            page.get_by_role("button", name="Проверить кандидата").click()
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Привязка не подтверждена")
+            assert len(requests) == 1 and requests[0].method == "GET"
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.get_by_role("region", name="Кандидат привязки FunPay").screenshot(
+                    path=str(target / "funpay-candidate.png")
+                )
+            page.locator("#номер-кандидата-funpay").fill("../invalid")
+            page.get_by_role("button", name="Проверить кандидата").click()
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Введите")
+            assert len(requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

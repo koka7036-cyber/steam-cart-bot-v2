@@ -220,6 +220,11 @@ def создать_демо_сервер(*, порт: int = 0):
             AsfControlSession(AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "ДЕМО: Резервный экземпляр"),
         ),
     ))
+    def кандидат_funpay(номер):
+        if номер != "DEMO1001":
+            return {"статус": "не_подтверждено"}
+        return {"статус": "кандидат", "товар_id": продукт.product_id, "наборов": 1}
+
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -239,6 +244,7 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO-FP-1001" else ()
         ),
         поставщик_каталога=lambda: (продукт,),
+        поставщик_кандидата_funpay=кандидат_funpay,
         поставщик_лотов_funpay=lambda ids: ListingSnapshot(
             "FunPay", datetime.now(timezone.utc), False,
             tuple({"id": identity, "title": продукт.name, "category": "demo-fp", "description": None,
