@@ -1,0 +1,167 @@
+from dataclasses import replace
+from decimal import Decimal
+import threading
+
+import pytest
+
+from product_catalog import load_catalog
+from services.supplier_catalog_staging import (
+    ConfiguredSupplierCatalogs, DemoSupplierCatalogStaging,
+    SupplierCatalogStaging, StagingConflict, prepare_supplier_product,
+)
+from supplier_model import ТоварПоставщика
+
+
+@pytest.fixture
+def setup_store(tmp_path):
+    (tmp_path / "listing_snapshots.py").touch()
+    items = [ТоварПоставщика("Поставщик", "external-1", "Подписка", Decimal("70"), "RUB", 9)]
+    local = []
+    calls = []
+
+    def read(source):
+        calls.append(source)
+        assert source == "Поставщик"
+        return tuple(items)
+
+    store = SupplierCatalogStaging(tmp_path, read, lambda: tuple(local), lambda: ["Поставщик"])
+    return store, items, local, calls
+
+
+def mapping(**changes):
+    return {"product_id": "local-1", "category": "Подписки", "sale_price": "100",
+            "currency": "RUB", "delivery_method": "manual", "risk_level": "low", **changes}
+
+
+def test_preview_save_export_isolated(setup_store):
+    store, items, local, calls = setup_store
+    assert store.sources() == ["Поставщик"] and store.list() == [] and calls == []
+    assert not (store.project / "var").exists()
+    assert store.catalog("Поставщик")[0]["available"] == 9
+    preview = store.preview("Поставщик", "external-1", mapping())
+    assert preview["product"]["quantity"] == 0
+    assert not (store.project / "var").exists()
+    store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    assert store.list() == [preview["product"]]
+    with pytest.raises(StagingConflict):
+        store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    exported = store.export()
+    products = load_catalog(store.project / exported["path"])
+    assert products[0].quantity == 0 and products[0].purchase_price == Decimal("70")
+    assert store.export() == exported
+    assert not (store.project / "products.json").exists() and local == []
+
+
+def test_changed_supplier_and_local_catalog_block_save(setup_store):
+    store, items, local, _ = setup_store
+    preview = store.preview("Поставщик", "external-1", mapping())
+    items[0] = replace(items[0], цена_единицы=Decimal("71"))
+    with pytest.raises(StagingConflict):
+        store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    preview = store.preview("Поставщик", "external-1", mapping())
+    from product_model import Product
+    local.append(Product(**preview["product"]))
+    with pytest.raises(StagingConflict):
+        store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    assert store.list() == []
+
+
+@pytest.mark.parametrize("changes", [
+    {"currency": "USD"}, {"sale_price": "NaN"}, {"sale_price": "0"},
+    {"product_id": "bad\x00id"}, {"category": ""}, {"quantity": 10},
+])
+def test_invalid_mapping(setup_store, changes):
+    _, items, _, _ = setup_store
+    with pytest.raises(ValueError):
+        prepare_supplier_product(items[0], mapping(**changes))
+
+
+def test_concurrent_save_has_one_winner(setup_store):
+    store, _, _, _ = setup_store
+    preview = store.preview("Поставщик", "external-1", mapping())
+    results = []
+
+    def save():
+        try:
+            store.save("Поставщик", "external-1", mapping(), preview["revision"])
+            results.append("saved")
+        except StagingConflict:
+            results.append("conflict")
+
+    workers = [threading.Thread(target=save) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+    assert sorted(results) == ["conflict", "saved"]
+
+
+def test_demo_is_memory_only(setup_store):
+    _, items, _, _ = setup_store
+    demo = DemoSupplierCatalogStaging(items)
+    preview = demo.preview("Поставщик", "external-1", mapping())
+    demo.save("Поставщик", "external-1", mapping(), preview["revision"])
+    assert demo.export()["path"] == "Демо, снимок в памяти"
+    assert not (setup_store[0].project / "var").exists()
+    assert DemoSupplierCatalogStaging(items).list() == []
+
+
+def test_configured_reader_uses_selected_read_only_adapter(monkeypatch, setup_store):
+    from types import SimpleNamespace
+    import supplier_http
+    from supplier_model import РезультатКаталога, СостояниеКаталога
+
+    _, items, _, _ = setup_store
+    settings = SimpleNamespace(имя="Поставщик", adapter_type="littlefox")
+    calls = []
+
+    class Adapter:
+        def __init__(self, config):
+            assert config is settings
+
+        def каталог_результат(self):
+            calls.append("read")
+            return РезультатКаталога(СостояниеКаталога.УСПЕХ, tuple(items))
+
+    monkeypatch.setenv("SUPPLIER_PROVIDERS_JSON", "configured")
+    monkeypatch.setattr(supplier_http, "настройки_поставщиков_из_окружения", lambda: (settings,))
+    monkeypatch.setattr(supplier_http, "LittleFoxПоставщикТолькоЧтение", Adapter)
+    reader = ConfiguredSupplierCatalogs()
+    assert reader.names() == ["Поставщик"] and not calls
+    assert reader.read("Поставщик") == tuple(items) and calls == ["read"]
+    with pytest.raises(ValueError):
+        reader.read("Другой")
+
+
+def test_staging_api_requires_token_and_rejects_unknown_actions():
+    import json
+    import urllib.error
+    import urllib.request
+    import dashboard_demo
+
+    server = dashboard_demo.создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/suppliers/staging"
+
+    def request(body, token=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
+        with urllib.request.urlopen(req, timeout=3) as response:
+            return json.load(response)
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request({"action": "status"})
+        assert error.value.code == 401
+        assert request({"action": "status"}, dashboard_demo._ДЕМО_ТОКЕН)["products"] == []
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request({"action": "purchase"}, dashboard_demo._ДЕМО_ТОКЕН)
+        assert error.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
