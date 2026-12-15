@@ -35,6 +35,7 @@ class ОшибкаЧтенияСводкиОчереди(RuntimeError):
 
 def прочитать_события_на_проверке(путь: str | Path, источник: str, до: int | None = None):
     """Прочитать страницу событий ручной проверки без ключей и данных обработки."""
+    from services.playerok_event_adapter import безопасный_тип_playerok
     if источник not in {"FunPay", "Playerok"} or (до is not None and
             (type(до) is not int or not 1 <= до <= 2**63 - 1)):
         raise ValueError("Некорректный источник или номер страницы")
@@ -60,10 +61,11 @@ def прочитать_события_на_проверке(путь: str | Path
                 number, order, kind, attempts = (row[k] for k in ("receipt_id", "order_id", "event_type", "attempt_count"))
                 if type(number) is not int or number < 1 or type(attempts) is not int or not 0 <= attempts <= 2**31 - 1:
                     raise ОшибкаЧтенияСводкиОчереди("Записи очереди не подтверждены")
+                safe_kind = безопасный_тип_playerok(kind) if источник == "Playerok" else None
                 items.append({"номер": number, "заказ": order if isinstance(order, str) and
                               re.fullmatch(r"[A-Za-z0-9_-]{1,64}", order) else None,
-                              "тип": kind if kind in {"paid", "deal_paid", "cancelled", "refunded",
-                                                       "reconcile_order", "sync"} else "unknown",
+                              "тип": safe_kind or (kind if kind in {"paid", "deal_paid", "cancelled", "refunded",
+                                                       "reconcile_order", "sync"} else "unknown"),
                               "попытки": attempts})
             return {"события": items, "до": items[-1]["номер"] if len(rows) > 50 else None}
     except ОшибкаЧтенияСводкиОчереди:

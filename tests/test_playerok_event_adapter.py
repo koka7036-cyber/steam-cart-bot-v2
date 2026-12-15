@@ -93,3 +93,14 @@ def test_playerok_callback_rejects_unpaired_surrogates_in_ids(field):
     callback[field] = f"id{chr(0xD800)}spoof"
 
     assert нормализовать_playerok_событие(callback) is None
+def test_review_type_accepts_only_canonical_adapter_values():
+    from services.playerok_event_adapter import (
+        _СТАТУСЫ, _ТИПЫ_СОБЫТИЙ, безопасный_тип_playerok, нормализовать_playerok_событие,
+    )
+    for kind in _ТИПЫ_СОБЫТИЙ:
+        for status in _СТАТУСЫ:
+            event = нормализовать_playerok_событие({"deal_id": "test", "event_type": kind, "status": status})
+            assert безопасный_тип_playerok(event.тип) == event.тип
+    for value in (None, "ITEM_PAID:paid", "item_paid:token", "item_paid:paid:extra",
+                  "initial_ſync:paid", "item_paid:paid "):
+        assert безопасный_тип_playerok(value) is None

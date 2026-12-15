@@ -268,7 +268,8 @@ def создать_демо_сервер(*, порт: int = 0):
         хранилище_faq=BuyerFaqStaging(),
         поставщик_событий_проверки=lambda source, before: {
             "события": ([{"номер": 2 if source == "FunPay" else 1, "заказ": "DEMO-ORDER-001",
-                         "тип": "paid", "попытки": 2}] if before is None else []), "до": None},
+                         "тип": "paid" if source == "FunPay" else "item_paid:paid",
+                         "попытки": 2}] if before is None else []), "до": None},
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_остатков_склада=lambda limit: (
             ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),
