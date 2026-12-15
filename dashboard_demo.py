@@ -11,6 +11,7 @@ import secrets
 
 from dashboard_logs import synthetic_demo_logs
 from buyer_consultant import BuyerKnowledge
+from services.buyer_faq_staging import BuyerFaqStaging
 from listing_snapshots import ListingSnapshot, parse_listing_snapshots
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
@@ -264,6 +265,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "answers": {"ru": "ДЕМО: способ получения указан в описании товара.",
                         "en": "DEMO: the delivery method is shown in the product description."},
         }]}, ids),
+        хранилище_faq=BuyerFaqStaging(),
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_остатков_склада=lambda limit: (
             ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),

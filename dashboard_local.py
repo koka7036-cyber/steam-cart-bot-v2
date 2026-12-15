@@ -39,6 +39,7 @@ from services.listing_rules import ListingRuleStore
 from services.listing_backup_panel import ListingBackupPanel
 from services.plugin_staging import PluginStaging
 from services.plugin_subscriptions import PluginSubscriptions
+from services.buyer_faq_staging import BuyerFaqStaging
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
@@ -398,6 +399,7 @@ def создать_локальный_сервер(
         поставщик_каталога=lambda: load_catalog(products_path),
         поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
         поставщик_базы_ответов=read_buyer_knowledge,
+        хранилище_faq=BuyerFaqStaging(каталог_проекта) if каталог_проекта is not None else None,
         поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
         поставщик_лотов_playerok=read_playerok_listings,
         поставщик_наблюдений_лотов=(lambda keys: load_listing_observations(Path(каталог_проекта), keys)) if каталог_проекта is not None else None,

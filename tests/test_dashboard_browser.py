@@ -1281,6 +1281,54 @@ def test_table_hint_hides_when_status_refresh_fails(tmp_path, failure_mode, erro
         thread.join(timeout=2)
 
 
+def test_faq_staging_edits_exports_and_preserves_active_demo():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            page.locator("#faq-stage-load").click()
+            expect(page.locator("#faq-stage-status")).to_have_text("Черновик загружен.")
+            page.locator("#faq-stage-id").fill("demo-new")
+            page.locator("#faq-stage-product").fill("DEMO-CARD-001")
+            page.locator("#faq-stage-ru-q").fill("Как связаться?\nГде связаться?")
+            page.locator("#faq-stage-ru-a").fill("Обратитесь в чат площадки.")
+            page.locator("#faq-stage-save").click()
+            expect(page.locator("#faq-stage-status")).to_contain_text("Подтвердите")
+            page.locator("#faq-stage-approved").check()
+            page.locator("#faq-stage-save").click()
+            expect(page.locator("#faq-stage-status")).to_contain_text("Черновик обновлён")
+            expect(page.locator("#faq-stage-list")).to_have_value("demo-new")
+            page.locator("#faq-stage-export").click()
+            exported = json.loads(page.locator("#faq-stage-json").input_value())
+            assert len(exported["entries"]) == 2
+            assert next(item for item in exported["entries"] if item["id"] == "demo-new")["questions"]["ru"] == [
+                "Как связаться?", "Где связаться?"]
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "faq-staging"
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("section", has=page.locator("#faq-staging-title")).last.screenshot(
+                    path=str(folder / "dashboard-faq-staging.png"),
+                    style=".верхняя-панель, .ссылка-пропуска { position:static !important; }")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#faq-stage-delete").click()
+            expect(page.locator("#faq-stage-status")).to_contain_text("Черновик обновлён")
+            page.locator("#faq-stage-export").click()
+            assert len(json.loads(page.locator("#faq-stage-json").input_value())["entries"]) == 1
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -81,6 +81,11 @@ class BuyerKnowledge:
             })))
             seen.add(identity)
         self.entries = tuple(entries)
+        # Preserve the operator's original spelling for a staged export.
+        self._document = json.dumps(document, ensure_ascii=False)
+
+    def document(self) -> dict:
+        return json.loads(self._document)
 
     @classmethod
     def from_file(cls, path: str | Path, product_ids: Iterable[str]) -> BuyerKnowledge:
