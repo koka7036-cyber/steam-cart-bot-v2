@@ -351,7 +351,23 @@ class LittleFoxCatalogAdapter(DefaultSupplierAdapter):
                 цена_в_копейках=raw_tier["unit_price_kopeks"],
             )
             tiers.append(tier)
-        return replace(item, оптовые_цены=tuple(tiers))
+        category = raw.get("category")
+        if category is None:
+            category = {}
+        if not isinstance(category, dict):
+            raise ValueError("Категория LittleFox должна быть объектом")
+        category_id = category.get("id")
+        if category_id is None:
+            category_id = ""
+        elif type(category_id) is int and category_id > 0:
+            category_id = str(category_id)
+        elif not isinstance(category_id, str):
+            raise ValueError("Некорректный ID категории LittleFox")
+        name = category.get("name")
+        description = raw.get("description")
+        return replace(item, оптовые_цены=tuple(tiers), категория_id=category_id,
+                       категория_название="" if name is None else name,
+                       описание="" if description is None else description)
 
 
 class HTTPПоставщикТолькоЧтение:

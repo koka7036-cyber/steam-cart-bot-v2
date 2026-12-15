@@ -77,9 +77,25 @@ def _revision(data: dict) -> str:
                              separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def _record(product, archived=False):
-    return {"product": product, "archived": archived,
-            "revision": _revision({"product": product, "archived": archived})}
+def _record(product, archived=False, metadata=None):
+    metadata = _validate_metadata(metadata)
+    state = {"product": product, "archived": archived, "supplier_metadata": metadata}
+    return {**state, "revision": _revision(state)}
+
+
+def _validate_metadata(metadata):
+    if metadata is None:
+        return {"category_id": "", "category_name": "", "description": ""}
+    limits = {"category_id": 128, "category_name": 256, "description": 8192}
+    if not isinstance(metadata, dict) or set(metadata) != set(limits):
+        raise ValueError("Некорректные сведения о товаре поставщика")
+    for key, limit in limits.items():
+        value = metadata[key]
+        if (not isinstance(value, str) or len(value) > limit or any(
+                unicodedata.category(c) in {"Cc", "Cf", "Cs"} and not (key == "description" and ord(c) in (9, 10, 13))
+                for c in value)):
+            raise ValueError("Некорректные сведения о товаре поставщика")
+    return dict(metadata)
 
 
 def _change_record(record, operation, changes, revision):
@@ -96,17 +112,22 @@ def _change_record(record, operation, changes, revision):
         product = _payload(Product(**product))
         if Product(**product).sale_price <= 0:
             raise ValueError("Цена продажи должна быть положительной")
-        return _record(product)
+        return _record(product, metadata=record["supplier_metadata"])
     if operation not in {"archive", "restore"} or changes is not None:
         raise ValueError("Некорректное действие")
     archived = operation == "archive"
     if record["archived"] == archived:
         raise StagingConflict("Товар уже находится в указанном состоянии")
-    return _record(record["product"], archived)
+    return _record(record["product"], archived, record["supplier_metadata"])
 
 
 def _timestamp():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _supplier_metadata(item):
+    return {"category_id": item.категория_id, "category_name": item.категория_название,
+            "description": item.описание}
 
 
 def prepare_supplier_product(item: ТоварПоставщика, mapping: dict) -> dict:
@@ -130,7 +151,8 @@ def prepare_supplier_product(item: ТоварПоставщика, mapping: dict
     )
     if product.sale_price <= 0:
         raise ValueError("Цена продажи должна быть положительной")
-    result = {"product": _payload(product), "supplier_available": item.доступно}
+    result = {"product": _payload(product), "supplier_available": item.доступно,
+              "supplier_metadata": _supplier_metadata(item)}
     return {**result, "revision": _revision(result)}
 
 
@@ -171,7 +193,7 @@ class SupplierCatalogStaging:
             raise ValueError("Каталог превышает лимит 500 товаров")
         return [{"id": _field(i.идентификатор_товара, 256),
                  "name": _field(i.название, 256), "price": str(i.цена_единицы),
-                 "currency": _field(i.валюта, 12), "available": i.доступно}
+                 "currency": _field(i.валюта, 12), "available": i.доступно, **_supplier_metadata(i)}
                 for i in items if isinstance(i, ТоварПоставщика) and i.поставщик == source]
 
     def preview(self, source, external_id, mapping):
@@ -230,7 +252,8 @@ class SupplierCatalogStaging:
         result = self._prepare_batch(source, entries)
         if not isinstance(revision, str) or revision != result["revision"]:
             raise StagingConflict("Данные поставщика изменились. Повторите предпросмотр")
-        self._persist([item["product"] for item in result["items"]])
+        self._persist([item["product"] for item in result["items"]],
+                      {item["product"]["product_id"]: item["supplier_metadata"] for item in result["items"]})
         return result
 
     def _check_staged(self, product, db=None):
@@ -258,22 +281,32 @@ class SupplierCatalogStaging:
                 raise ValueError("Версия каталога не поддерживается")
             archived = "archived" if version == 2 else "0"
             rows = db.execute(f"SELECT id,payload,{archived} FROM products ORDER BY id LIMIT 1001").fetchall()
+            metadata = self._read_metadata(db)
         if len(rows) > 1000:
             raise ValueError("Превышен лимит подготовленных товаров")
         result = []
         for identity, payload, archived in rows:
-            record = self._decode_record(identity, payload, archived)
+            record = self._decode_record(identity, payload, archived, metadata.get(identity))
             result.append(record)
         return result
 
     @staticmethod
-    def _decode_record(identity, payload, archived):
+    def _decode_record(identity, payload, archived, metadata=None):
         if len(payload) > 8192 or archived not in (0, 1):
             raise ValueError("Повреждённая запись каталога")
         product = _payload(Product(**json.loads(payload)))
         if product["product_id"] != identity or product["quantity"] != 0:
             raise ValueError("Повреждённая запись каталога")
-        return _record(product, bool(archived))
+        return _record(product, bool(archived), metadata)
+
+    @staticmethod
+    def _read_metadata(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_metadata'").fetchone():
+            return {}
+        rows = db.execute("SELECT product_id,payload FROM supplier_metadata LIMIT 1001").fetchall()
+        if len(rows) > 1000 or any(len(payload) > 65536 for _, payload in rows):
+            raise ValueError("Повреждены сведения о товарах поставщика")
+        return {identity: _validate_metadata(json.loads(payload)) for identity, payload in rows}
 
     def list(self):
         return [r["product"] for r in self.records() if not r["archived"]]
@@ -301,6 +334,7 @@ class SupplierCatalogStaging:
             db.execute("PRAGMA user_version=2")
         elif version != 2:
             raise ValueError("Версия каталога не поддерживается")
+        db.execute("CREATE TABLE IF NOT EXISTS supplier_metadata (product_id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
 
     @staticmethod
     def _backup_v1(db, path):
@@ -342,7 +376,7 @@ class SupplierCatalogStaging:
             row = db.execute("SELECT payload,archived FROM products WHERE id=?", (product_id,)).fetchone()
             if not row:
                 raise StagingConflict("Подготовленный товар не найден")
-            current = self._decode_record(product_id, *row)
+            current = self._decode_record(product_id, *row, self._read_metadata(db).get(product_id))
             updated = _change_record(current, operation, changes, revision)
             db.execute("UPDATE products SET payload=?,archived=? WHERE id=?", (
                 json.dumps(updated["product"], ensure_ascii=False), int(updated["archived"]), product_id))
@@ -366,17 +400,18 @@ class SupplierCatalogStaging:
                 raise ValueError("Версия каталога не поддерживается")
             rows = db.execute("SELECT operation,at,payload,archived FROM history WHERE product_id=? "
                               "ORDER BY seq DESC LIMIT 100", (product_id,)).fetchall()
-        return [{"operation": op, "at": at, **self._decode_record(product_id, payload, archived)}
+            metadata = self._read_metadata(db).get(product_id)
+        return [{"operation": op, "at": at, **self._decode_record(product_id, payload, archived, metadata)}
                 for op, at, payload, archived in rows]
 
     def save(self, source, external_id, mapping, revision):
         result = self._prepare(source, external_id, mapping)
         if not isinstance(revision, str) or revision != result["revision"]:
             raise StagingConflict("Данные поставщика изменились. Повторите предпросмотр")
-        self._persist([result["product"]])
+        self._persist([result["product"]], {result["product"]["product_id"]: result["supplier_metadata"]})
         return result
 
-    def _persist(self, products):
+    def _persist(self, products, metadata):
         path = self._path(create=True)
         with closing(sqlite3.connect(path, timeout=5)) as db, db:
             self._backup_v1(db, path)
@@ -389,14 +424,19 @@ class SupplierCatalogStaging:
                 db.execute("INSERT INTO products(id,source,external_id,payload) VALUES (?,?,?,?)", (
                     product["product_id"], product["source"], product["source_product_id"],
                     json.dumps(product, ensure_ascii=False)))
-                self._event(db, _record(product), "create")
+                info = _validate_metadata(metadata.get(product["product_id"]))
+                db.execute("INSERT INTO supplier_metadata VALUES (?,?)", (
+                    product["product_id"], json.dumps(info, ensure_ascii=False)))
+                self._event(db, _record(product, metadata=info), "create")
 
     def export(self):
         """Создать снимок в формате каталога проекта для последующего ручного переноса."""
-        rows = self.list()
-        if not rows:
+        records = [r for r in self.records() if not r["archived"]]
+        if not records:
             raise ValueError("Нет подготовленных товаров")
-        revision = _revision({"products": rows})
+        rows = [r["product"] for r in records]
+        metadata = {r["product"]["product_id"]: r["supplier_metadata"] for r in records}
+        revision = _revision({"products": rows, "metadata": metadata})
         base = self._path(create=True).parent
         folder = base / "supplier-catalog-exports"
         folder.mkdir(exist_ok=True)
@@ -413,7 +453,27 @@ class SupplierCatalogStaging:
                 raise ValueError("Существующий снимок экспорта повреждён")
         else:
             save_catalog(target, products)
-        return {"path": "var/supplier-catalog-exports/" + target.name, "count": len(products)}
+        metadata_target = folder / (revision + ".metadata.json")
+        contents = json.dumps({"version": 1, "products": metadata}, ensure_ascii=False, sort_keys=True,
+                              indent=2).encode("utf-8")
+        if metadata_target.exists() or metadata_target.is_symlink():
+            info = metadata_target.lstat()
+            if (not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+                    or info.st_size > 40 * 1024 * 1024
+                    or metadata_target.read_bytes() != contents):
+                raise ValueError("Снимок сведений поставщика повреждён")
+        else:
+            fd, temporary = tempfile.mkstemp(prefix=".metadata-", dir=folder)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(contents)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, metadata_target)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+        prefix = "var/supplier-catalog-exports/"
+        return {"path": prefix + target.name, "metadata_path": prefix + metadata_target.name, "count": len(products)}
 
 
 class DemoSupplierCatalogStaging(SupplierCatalogStaging):
@@ -431,12 +491,13 @@ class DemoSupplierCatalogStaging(SupplierCatalogStaging):
 
     def records(self):
         with self._lock:
-            return [_record(dict(r["product"]), r["archived"]) for r in self._records.values()]
+            return [_record(dict(r["product"]), r["archived"], r["supplier_metadata"]) for r in self._records.values()]
 
     def _remember(self, record, operation):
         identity = record["product"]["product_id"]
         self._history.setdefault(identity, []).insert(0, {
-            "operation": operation, "at": _timestamp(), **_record(dict(record["product"]), record["archived"])})
+            "operation": operation, "at": _timestamp(),
+            **_record(dict(record["product"]), record["archived"], record["supplier_metadata"])})
 
     def history(self, product_id):
         with self._lock:
@@ -450,16 +511,16 @@ class DemoSupplierCatalogStaging(SupplierCatalogStaging):
             updated = _change_record(current, operation, changes, revision)
             self._records[product_id] = updated
             self._remember(updated, operation)
-            return _record(dict(updated["product"]), updated["archived"])
+            return _record(dict(updated["product"]), updated["archived"], updated["supplier_metadata"])
 
-    def _persist(self, products):
+    def _persist(self, products, metadata):
         with self._lock:
             if len(self._records) + len(products) > 1000:
                 raise ValueError("Достигнут лимит подготовленных товаров")
             for product in products:
                 self._check_staged(product)
             for product in products:
-                record = _record(dict(product))
+                record = _record(dict(product), metadata=metadata.get(product["product_id"]))
                 self._records[product["product_id"]] = record
                 self._remember(record, "create")
 

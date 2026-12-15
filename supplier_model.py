@@ -265,8 +265,20 @@ class ТоварПоставщика:
     валюта: str
     доступно: int | None
     оптовые_цены: tuple[СтупеньОптовойЦены, ...] = ()
+    категория_id: str = ""
+    категория_название: str = ""
+    описание: str = ""
 
     def __post_init__(self) -> None:
+        import unicodedata
+
+        for name, limit in (("категория_id", 128), ("категория_название", 256), ("описание", 8192)):
+            value = getattr(self, name)
+            if (not isinstance(value, str) or len(value) > limit or any(
+                    unicodedata.category(c) in {"Cc", "Cf", "Cs"} and not (name == "описание" and c in "\n\r\t")
+                    for c in value)):
+                raise ValueError("Некорректные сведения о категории или описании товара")
+            object.__setattr__(self, name, value.strip())
         for name in ("поставщик", "идентификатор_товара", "название", "валюта"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
