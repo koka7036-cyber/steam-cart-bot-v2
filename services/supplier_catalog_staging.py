@@ -3,12 +3,16 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import asdict
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sqlite3
 import stat
+import tempfile
 import threading
+import time
 import unicodedata
 
 from product_model import Product
@@ -71,6 +75,38 @@ def _payload(product: Product) -> dict:
 def _revision(data: dict) -> str:
     return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False,
                              separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _record(product, archived=False):
+    return {"product": product, "archived": archived,
+            "revision": _revision({"product": product, "archived": archived})}
+
+
+def _change_record(record, operation, changes, revision):
+    if revision != record["revision"]:
+        raise StagingConflict("Подготовленный товар изменился. Обновите список")
+    if operation == "edit":
+        if record["archived"] or not isinstance(changes, dict) or set(changes) != {
+                "category", "sale_price", "delivery_method", "risk_level"}:
+            raise ValueError("Некорректное изменение товара")
+        product = dict(record["product"])
+        for field, limit in (("category", 128), ("delivery_method", 80), ("risk_level", 80)):
+            product[field] = _field(changes[field], limit)
+        product["sale_price"] = changes["sale_price"]
+        product = _payload(Product(**product))
+        if Product(**product).sale_price <= 0:
+            raise ValueError("Цена продажи должна быть положительной")
+        return _record(product)
+    if operation not in {"archive", "restore"} or changes is not None:
+        raise ValueError("Некорректное действие")
+    archived = operation == "archive"
+    if record["archived"] == archived:
+        raise StagingConflict("Товар уже находится в указанном состоянии")
+    return _record(record["product"], archived)
+
+
+def _timestamp():
+    return datetime.now(timezone.utc).isoformat()
 
 
 def prepare_supplier_product(item: ТоварПоставщика, mapping: dict) -> dict:
@@ -180,7 +216,7 @@ class SupplierCatalogStaging:
 
     def preview_batch(self, source, entries):
         result = self._prepare_batch(source, entries)
-        staged = self.list()
+        staged = [r["product"] for r in self.records()]
         ids = {p["product_id"] for p in staged}
         sources = {(p["source"], p["source_product_id"]) for p in staged}
         products = [item["product"] for item in result["items"]]
@@ -199,7 +235,7 @@ class SupplierCatalogStaging:
 
     def _check_staged(self, product, db=None):
         if db is None:
-            rows = self.list()
+            rows = [r["product"] for r in self.records()]
             exists = any(p["product_id"] == product["product_id"] or
                          (p["source"], p["source_product_id"]) ==
                          (product["source"], product["source_product_id"]) for p in rows)
@@ -209,7 +245,7 @@ class SupplierCatalogStaging:
         if exists:
             raise StagingConflict("Товар уже есть в подготовленном каталоге")
 
-    def list(self):
+    def records(self):
         try:
             path = self._path()
         except FileNotFoundError:
@@ -217,17 +253,121 @@ class SupplierCatalogStaging:
         if not path.exists():
             return []
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (1, 2):
                 raise ValueError("Версия каталога не поддерживается")
-            rows = db.execute("SELECT payload FROM products ORDER BY id LIMIT 1001").fetchall()
+            archived = "archived" if version == 2 else "0"
+            rows = db.execute(f"SELECT id,payload,{archived} FROM products ORDER BY id LIMIT 1001").fetchall()
         if len(rows) > 1000:
             raise ValueError("Превышен лимит подготовленных товаров")
         result = []
-        for (payload,) in rows:
-            if len(payload) > 8192:
-                raise ValueError("Повреждённая запись каталога")
-            result.append(_payload(Product(**json.loads(payload))))
+        for identity, payload, archived in rows:
+            record = self._decode_record(identity, payload, archived)
+            result.append(record)
         return result
+
+    @staticmethod
+    def _decode_record(identity, payload, archived):
+        if len(payload) > 8192 or archived not in (0, 1):
+            raise ValueError("Повреждённая запись каталога")
+        product = _payload(Product(**json.loads(payload)))
+        if product["product_id"] != identity or product["quantity"] != 0:
+            raise ValueError("Повреждённая запись каталога")
+        return _record(product, bool(archived))
+
+    def list(self):
+        return [r["product"] for r in self.records() if not r["archived"]]
+
+    @staticmethod
+    def _event(db, record, operation):
+        db.execute("INSERT INTO history(product_id,operation,payload,archived,at) VALUES (?,?,?,?,?)", (
+            record["product"]["product_id"], operation, json.dumps(record["product"], ensure_ascii=False),
+            int(record["archived"]), _timestamp()))
+
+    def _schema(self, db):
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
+                raise ValueError("Неизвестная структура каталога")
+            db.execute("CREATE TABLE products (id TEXT PRIMARY KEY, source TEXT NOT NULL, "
+                       "external_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(source,external_id))")
+            version = 1
+        if version == 1:
+            db.execute("ALTER TABLE products ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE TABLE history (seq INTEGER PRIMARY KEY AUTOINCREMENT, product_id TEXT NOT NULL, "
+                       "operation TEXT NOT NULL, payload TEXT NOT NULL, archived INTEGER NOT NULL, at TEXT NOT NULL)")
+            for identity, payload in db.execute("SELECT id,payload FROM products").fetchall():
+                self._event(db, self._decode_record(identity, payload, 0), "initial")
+            db.execute("PRAGMA user_version=2")
+        elif version != 2:
+            raise ValueError("Версия каталога не поддерживается")
+
+    @staticmethod
+    def _backup_v1(db, path):
+        if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+            return
+        fd, name = tempfile.mkstemp(prefix="supplier-catalog-v1-backup-", suffix=".sqlite3", dir=path.parent)
+        os.close(fd)
+        target = Path(name)
+        keep = False
+        try:
+            deadline = time.monotonic() + 15
+            def progress(_status, _remaining, _total):
+                if time.monotonic() > deadline:
+                    raise TimeoutError("Резервное копирование каталога не завершилось")
+            with closing(sqlite3.connect(target)) as backup:
+                db.backup(backup, pages=128, progress=progress, sleep=0.05)
+                version = backup.execute("PRAGMA user_version").fetchone()[0]
+                if version == 2:
+                    return
+                if version != 1 or backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("Резервная копия каталога не прошла проверку")
+            keep = True
+        finally:
+            if not keep:
+                target.unlink(missing_ok=True)
+
+    def change(self, product_id, operation, changes, revision):
+        product_id = _field(product_id, 128)
+        try:
+            path = self._path()
+        except FileNotFoundError:
+            raise StagingConflict("Подготовленный товар не найден") from None
+        if not path.exists():
+            raise StagingConflict("Подготовленный товар не найден")
+        with closing(sqlite3.connect(path, timeout=5)) as db, db:
+            self._backup_v1(db, path)
+            db.execute("BEGIN IMMEDIATE")
+            self._schema(db)
+            row = db.execute("SELECT payload,archived FROM products WHERE id=?", (product_id,)).fetchone()
+            if not row:
+                raise StagingConflict("Подготовленный товар не найден")
+            current = self._decode_record(product_id, *row)
+            updated = _change_record(current, operation, changes, revision)
+            db.execute("UPDATE products SET payload=?,archived=? WHERE id=?", (
+                json.dumps(updated["product"], ensure_ascii=False), int(updated["archived"]), product_id))
+            self._event(db, updated, operation)
+        return updated
+
+    def history(self, product_id):
+        product_id = _field(product_id, 128)
+        try:
+            path = self._path()
+        except FileNotFoundError:
+            return []
+        if not path.exists():
+            return []
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 1:
+                row = db.execute("SELECT payload FROM products WHERE id=?", (product_id,)).fetchone()
+                return [{"operation": "initial", "at": None, **self._decode_record(product_id, row[0], 0)}] if row else []
+            if version != 2:
+                raise ValueError("Версия каталога не поддерживается")
+            rows = db.execute("SELECT operation,at,payload,archived FROM history WHERE product_id=? "
+                              "ORDER BY seq DESC LIMIT 100", (product_id,)).fetchall()
+        return [{"operation": op, "at": at, **self._decode_record(product_id, payload, archived)}
+                for op, at, payload, archived in rows]
 
     def save(self, source, external_id, mapping, revision):
         result = self._prepare(source, external_id, mapping)
@@ -239,23 +379,17 @@ class SupplierCatalogStaging:
     def _persist(self, products):
         path = self._path(create=True)
         with closing(sqlite3.connect(path, timeout=5)) as db, db:
+            self._backup_v1(db, path)
             db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
-                    raise ValueError("Неизвестная структура каталога")
-                db.execute("CREATE TABLE products (id TEXT PRIMARY KEY, source TEXT NOT NULL, "
-                           "external_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(source,external_id))")
-                db.execute("PRAGMA user_version=1")
-            elif version != 1:
-                raise ValueError("Версия каталога не поддерживается")
+            self._schema(db)
             if db.execute("SELECT count(*) FROM products").fetchone()[0] + len(products) > 1000:
                 raise ValueError("Достигнут лимит подготовленных товаров")
             for product in products:
                 self._check_staged(product, db)
-                db.execute("INSERT INTO products VALUES (?,?,?,?)", (
+                db.execute("INSERT INTO products(id,source,external_id,payload) VALUES (?,?,?,?)", (
                     product["product_id"], product["source"], product["source_product_id"],
                     json.dumps(product, ensure_ascii=False)))
+                self._event(db, _record(product), "create")
 
     def export(self):
         """Создать снимок в формате каталога проекта для последующего ручного переноса."""
@@ -287,24 +421,47 @@ class DemoSupplierCatalogStaging(SupplierCatalogStaging):
 
     def __init__(self, items):
         self._items = tuple(items)
-        self._products = []
+        self._records = {}
+        self._history = {}
         self._lock = threading.RLock()
         super().__init__(None, self._read, lambda: (), lambda: sorted({i.поставщик for i in self._items}))
 
     def _read(self, source):
         return tuple(i for i in self._items if i.поставщик == source)
 
-    def list(self):
+    def records(self):
         with self._lock:
-            return [dict(p) for p in self._products]
+            return [_record(dict(r["product"]), r["archived"]) for r in self._records.values()]
+
+    def _remember(self, record, operation):
+        identity = record["product"]["product_id"]
+        self._history.setdefault(identity, []).insert(0, {
+            "operation": operation, "at": _timestamp(), **_record(dict(record["product"]), record["archived"])})
+
+    def history(self, product_id):
+        with self._lock:
+            return json.loads(json.dumps(self._history.get(_field(product_id, 128), [])[:100]))
+
+    def change(self, product_id, operation, changes, revision):
+        with self._lock:
+            current = self._records.get(_field(product_id, 128))
+            if current is None:
+                raise StagingConflict("Подготовленный товар не найден")
+            updated = _change_record(current, operation, changes, revision)
+            self._records[product_id] = updated
+            self._remember(updated, operation)
+            return _record(dict(updated["product"]), updated["archived"])
 
     def _persist(self, products):
         with self._lock:
-            if len(self._products) + len(products) > 1000:
+            if len(self._records) + len(products) > 1000:
                 raise ValueError("Достигнут лимит подготовленных товаров")
             for product in products:
                 self._check_staged(product)
-            self._products.extend(dict(product) for product in products)
+            for product in products:
+                record = _record(dict(product))
+                self._records[product["product_id"]] = record
+                self._remember(record, "create")
 
     def export(self):
         products = self.list()
