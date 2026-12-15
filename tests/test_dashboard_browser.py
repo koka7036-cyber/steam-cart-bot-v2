@@ -1306,6 +1306,7 @@ def test_faq_staging_edits_exports_and_preserves_active_demo():
             expect(page.locator("#faq-stage-status")).to_contain_text("Черновик обновлён")
             expect(page.locator("#faq-stage-list")).to_have_value("demo-new")
             page.locator("#faq-stage-export").click()
+            expect(page.locator("#faq-stage-json")).not_to_have_value("")
             exported = json.loads(page.locator("#faq-stage-json").input_value())
             assert len(exported["entries"]) == 2
             assert next(item for item in exported["entries"] if item["id"] == "demo-new")["questions"]["ru"] == [
@@ -1316,10 +1317,27 @@ def test_faq_staging_edits_exports_and_preserves_active_demo():
                 page.locator("section", has=page.locator("#faq-staging-title")).last.screenshot(
                     path=str(folder / "dashboard-faq-staging.png"),
                     style=".верхняя-панель, .ссылка-пропуска { position:static !important; }")
+            def changed_base(route):
+                response = route.fetch()
+                data = response.json()
+                data["comparison"] = "changed"
+                route.fulfill(response=response, json=data)
+            page.route("**/api/catalog/faq-staging", changed_base)
+            page.locator("#faq-stage-load").click()
+            expect(page.locator("#faq-stage-comparison")).to_contain_text("Рабочая база изменилась")
+            expect(page.locator("#faq-stage-export")).to_be_disabled()
+            page.unroute("**/api/catalog/faq-staging", changed_base)
+            page.locator("#faq-stage-list").select_option("demo-new")
             page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#faq-stage-rebase").click()
+            expect(page.locator("#faq-stage-comparison")).to_contain_text("совпадает")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#faq-stage-list").select_option("demo-new")
             page.locator("#faq-stage-delete").click()
+            expect(page.locator("#faq-stage-list option[value='demo-new']")).to_have_count(0)
             expect(page.locator("#faq-stage-status")).to_contain_text("Черновик обновлён")
             page.locator("#faq-stage-export").click()
+            expect(page.locator("#faq-stage-json")).not_to_have_value("")
             assert len(json.loads(page.locator("#faq-stage-json").input_value())["entries"]) == 1
             assert not errors
             browser.close()

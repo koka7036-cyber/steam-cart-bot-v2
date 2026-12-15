@@ -861,6 +861,7 @@ _HTML = """<!doctype html>
     #faq-stage-fields .параметр-помощника { display:flex; align-items:center; gap:9px; }
     #faq-stage-fields button { justify-self:start; }
     #faq-stage-fields textarea { min-height:4rem; }
+    #faq-stage-conflict-details { white-space:pre-wrap; overflow-wrap:anywhere; max-height:18rem; overflow:auto; }
     .параметр-помощника { display:flex; align-items:center; gap:9px; margin:0; }
     .параметр-помощника input[type="checkbox"] { width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #проверить-помощника { justify-self:start; }
@@ -1915,6 +1916,8 @@ _HTML = """<!doctype html>
         <h3 id="faq-staging-title">Подготовка базы ответов</h3>
         <p>Записи сохраняются в отдельный черновик проекта. Рабочая база не изменяется. Экспорт можно проверить и перенести вручную.</p>
         <button id="faq-stage-load" type="button">Загрузить черновик</button>
+        <p id="faq-stage-comparison" role="status" aria-live="polite"></p>
+        <pre id="faq-stage-conflict-details" hidden></pre>
         <fieldset id="faq-stage-fields" disabled class="faq-preview-form">
           <label for="faq-stage-list">Запись</label>
           <select id="faq-stage-list"><option value="">Новая запись</option></select>
@@ -1933,6 +1936,7 @@ _HTML = """<!doctype html>
           <label class="параметр-помощника"><input id="faq-stage-approved" type="checkbox"> Я проверил текст и разрешаю включить его в экспорт</label>
           <button id="faq-stage-save" type="button">Сохранить запись в черновик</button>
           <button id="faq-stage-delete" type="button">Удалить выбранную запись</button>
+          <button id="faq-stage-rebase" type="button">Объединить независимые изменения</button>
           <button id="faq-stage-export" type="button">Показать JSON для экспорта</button>
           <label for="faq-stage-json">Проверенный JSON</label>
           <textarea id="faq-stage-json" readonly></textarea>
@@ -3289,9 +3293,11 @@ const faqPreviewProduct = document.querySelector('#faq-preview-product');
 const faqPreviewQuestion = document.querySelector('#faq-preview-question');
 const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
 const faqStage = Object.fromEntries(['load','fields','list','id','product','ru-q','ru-a','en-q','en-a',
-  'approved','save','delete','export','json','status'].map(key => [key, document.querySelector('#faq-stage-' + key)]));
+  'approved','save','delete','rebase','comparison','conflict-details','export','json','status'].map(key => [key, document.querySelector('#faq-stage-' + key)]));
 let faqStageDocument = null;
 let faqStageRevision = null;
+let faqActiveRevision = null;
+let faqComparison = null;
 let faqStageBusy = false;
 function fillFaqStage(id) {
   const entry = faqStageDocument?.entries.find(item => item.id === id);
@@ -3306,10 +3312,25 @@ function fillFaqStage(id) {
   faqStage.json.value = '';
 }
 function renderFaqStage(data, selected = '') {
-  if (!data?.document || !Array.isArray(data.document.entries) || !/^[a-f0-9]{64}$/.test(data.revision))
+  if (!data?.document || !Array.isArray(data.document.entries) || !/^[a-f0-9]{64}$/.test(data.revision)
+    || !/^[a-f0-9]{64}$/.test(data.active_revision) || !['current','changed','conflict','unknown'].includes(data.comparison)
+    || !Array.isArray(data.conflicts))
     throw new Error('Некорректный ответ');
   faqStageDocument = data.document;
   faqStageRevision = data.revision;
+  faqActiveRevision = data.active_revision;
+  faqComparison = data.comparison;
+  faqStage.comparison.textContent = {
+    current:'Исходная рабочая база совпадает с текущей.',
+    changed:'Рабочая база изменилась. Объедините независимые изменения перед экспортом.',
+    conflict:'Есть конфликтующие записи. Сверьте их с рабочей базой вручную. ID: ' + data.conflicts.slice(0, 20).join(', '),
+    unknown:'Исходная версия черновика неизвестна. Перед экспортом сравните JSON с рабочей базой вручную.'
+  }[faqComparison];
+  faqStage.rebase.disabled = faqComparison !== 'changed';
+  faqStage.export.disabled = faqComparison === 'changed' || faqComparison === 'conflict';
+  faqStage['conflict-details'].hidden = faqComparison !== 'conflict';
+  faqStage['conflict-details'].textContent = faqComparison === 'conflict'
+    ? 'Текущие записи рабочей базы (null означает удаление):' + String.fromCharCode(10) + JSON.stringify(data.conflict_entries, null, 2) : '';
   faqStage.list.replaceChildren(new Option('Новая запись', ''),
     ...data.document.entries.map(item => new Option(item.id + ' · ' + item.product_id, item.id)));
   faqStage.list.value = selected;
@@ -3329,9 +3350,11 @@ async function requestFaqStage(payload, selected = '') {
       : 'Не удалось сохранить или проверить данные. Проверьте поля и загрузите черновик заново.');
     renderFaqStage(await response.json(), selected);
     faqStage.status.textContent = payload.action === 'status' ? 'Черновик загружен.' : 'Черновик обновлён. Рабочая база не изменена.';
+    return true;
   } catch (error) {
     faqStageRevision = null;
     faqStage.status.textContent = error.message || 'Черновик недоступен.';
+    return false;
   } finally {
     faqStageBusy = false;
     faqStage.load.disabled = false;
@@ -3367,7 +3390,18 @@ faqStage.delete.addEventListener('click', () => {
   if (id && window.confirm('Удалить выбранную запись из черновика?'))
     requestFaqStage({action:'delete', id, revision:faqStageRevision});
 });
-faqStage.export.addEventListener('click', () => {
+faqStage.rebase.addEventListener('click', () => {
+  if (faqComparison === 'changed' && window.confirm('Объединить изменения рабочей базы и черновика?'))
+    requestFaqStage({action:'rebase', revision:faqStageRevision, active_revision:faqActiveRevision});
+});
+faqStage.export.addEventListener('click', async () => {
+  const previous = faqStageRevision;
+  if (!previous || !await requestFaqStage({action:'status'}, faqStage.list.value)) return;
+  if (previous !== faqStageRevision) {
+    faqStage.status.textContent = 'Черновик изменился. Проверьте записи перед экспортом.'; return;
+  }
+  if (faqComparison === 'changed' || faqComparison === 'conflict') return;
+  if (faqComparison === 'unknown' && !window.confirm('Исходная версия неизвестна. Продолжить ручную сверку?')) return;
   if (faqStageDocument && faqStageRevision) {
     faqStage.json.value = JSON.stringify(faqStageDocument, null, 2);
     faqStage.status.textContent = 'JSON содержит сохранённые записи черновика.';
