@@ -79,6 +79,7 @@ def создать_локальный_сервер(
         return прочитать_сводку_наборов_steam(
             root / "inventory_cache.json", root / "steam_set_rules.json",
             {product.product_id: product.name for product in load_catalog(products_path)},
+            путь_ядра=trading_db,
         )
     steam_account_metadata = SteamAccountMetadataStore(
         root / "steam_account_metadata.json",

@@ -15,7 +15,9 @@ from services.dashboard_order_read_model import (
     объединить_заказы_панели,
     прочитать_журналы_заказов,
 )
-from services.sqlite_trading_store import ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
+from services.sqlite_trading_store import (
+    ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ, ОтчётСверкиЕдиниц, проверить_карту_единиц, сверить_строки_единиц,
+)
 from services.trading_core import СостояниеЗаказа
 
 
@@ -155,6 +157,7 @@ _ДЕЙСТВИЯ_АУДИТА = {
 }
 _ДЕЙСТВИЯ_СКЛАДА = {
     "inventory_units_added": "Товар добавлен на склад",
+    "inventory_units_reconciled": "Складские единицы сверены и добавлены",
     "supplier_stock_received": "Поступление на склад",
     "reservation_created": "Товар зарезервирован",
     "reservation_released": "Резерв освобождён",
@@ -391,6 +394,34 @@ def прочитать_остатки_склада(
         raise ОшибкаЧтенияСводкиСклада(
             "Локальная база торгового ядра недоступна или повреждена"
         ) from None
+
+
+def прочитать_сверку_единиц(путь: str | Path, units) -> ОтчётСверкиЕдиниц | None:
+    """Предпросмотр карты по существующей БД без миграций и записи."""
+    pairs = проверить_карту_единиц(units)
+    try:
+        path = Path(путь).expanduser()
+        if not path.exists():
+            return None
+        if path.is_symlink() or not path.is_file() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+            raise ОшибкаЧтенияСводкиСклада("Путь базы торгового ядра не является обычным файлом")
+        uri = f"{path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("BEGIN")
+            if int(connection.execute("PRAGMA user_version").fetchone()[0]) != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиСклада("Версия схемы торгового ядра не подтверждена")
+            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ОшибкаЧтенияСводкиСклада("Проверка базы торгового ядра не пройдена")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Связи базы торгового ядра повреждены")
+            new, available, blocked = сверить_строки_единиц(connection, pairs)
+            return ОтчётСверкиЕдиниц(len(new), available, blocked, False)
+    except ОшибкаЧтенияСводкиСклада:
+        raise
+    except (OSError, sqlite3.Error) as exc:
+        raise ОшибкаЧтенияСводкиСклада("База торгового ядра недоступна") from exc
 
 
 def прочитать_сводку_склада(путь: str | Path) -> СводкаСкладаЯдра | None:
@@ -736,7 +767,8 @@ def прочитать_историю_операций_склада(
             rows = connection.execute(
                 f"""SELECT order_platform, order_id, action, details_json, created_at FROM audit_log
                     WHERE action IN ({placeholders})
-                      AND (action != 'inventory_units_added' OR order_platform = 'inventory')
+                      AND (action NOT IN ('inventory_units_added', 'inventory_units_reconciled')
+                           OR order_platform = 'inventory')
                     ORDER BY audit_id DESC LIMIT ?""",
                 (*actions, лимит),
             ).fetchall()

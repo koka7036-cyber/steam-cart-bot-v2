@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import math
 import stat
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
+import time
 
 from services.steam_account_inventory import (
     SteamAccountInventorySnapshot,
@@ -16,6 +18,10 @@ from services.steam_account_inventory import (
 )
 from services.steam_account_routing import SteamAccountReservationRouter
 from services.steam_inventory_reservation_adapter import проверить_размер_набора_steam
+from services.steam_session_registry import SteamSessionRegistry
+from services.sqlite_trading_store import (
+    КонфликтРезервирования, ОтчётСверкиЕдиниц, SQLiteТорговоеХранилище,
+)
 from services.trading_core import Заказ
 
 
@@ -26,6 +32,15 @@ def _unique(pairs):
             raise ValueError("Повторный ключ в правилах Steam")
         result[key] = value
     return result
+
+
+def _finite_number(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 class SteamSetProductRules:
@@ -91,7 +106,22 @@ def оценить_наборы_steam(cache: dict, rules: SteamSetProductRules) 
             for product in rules.товары()}
 
 
-def прочитать_сводку_наборов_steam(cache_path: Path, rules_path: Path, product_names: Mapping[str, str]) -> dict:
+def сформировать_карту_поступления_steam(snapshot: SteamAccountInventorySnapshot, rules: SteamSetProductRules):
+    """Сопоставить точные единицы с явно заданными классами товаров."""
+    if not isinstance(rules, SteamSetProductRules):
+        raise ValueError("Нужны правила Steam")
+    сформировать_кэш_инвентаря(snapshot, 0)
+    products = {pair: product for product in rules.товары() for pair in rules.классы(product)}
+    result = {}
+    for card in snapshot.cards:
+        pair = проверить_класс_steam(card.class_id, card.instance_id)
+        if pair in products:
+            result[card.unit_id] = products[pair]
+    return result
+
+
+def прочитать_сводку_наборов_steam(cache_path: Path, rules_path: Path, product_names: Mapping[str, str],
+                                    *, путь_ядра: Path | None = None) -> dict:
     """Локальная сводка для панели. Не подтверждает свежесть или доступность резерва."""
     def signature(path):
         info = path.lstat()
@@ -121,7 +151,24 @@ def прочитать_сводку_наборов_steam(cache_path: Path, rules
         if signature(cache_path) != cache_sig or signature(rules_path) != rules_sig:
             raise ValueError("Файлы Steam изменились")
         rows = [{"название": product_names[product], "наборов": count} for product, count in counts.items()]
-        return {"состояние": "готово", "товары": rows}
+        result = {"состояние": "готово", "товары": rows}
+        if путь_ядра is not None:
+            from services.sqlite_trading_read_model import ОшибкаЧтенияСводкиСклада, прочитать_сверку_единиц
+            try:
+                units = сформировать_карту_поступления_steam(снимок_из_кэша_steam(cache), rules)
+                if not units:
+                    result["сверка"] = {"состояние": "нет_единиц"}
+                else:
+                    report = прочитать_сверку_единиц(путь_ядра, units)
+                    result["сверка"] = ({"состояние": "нет_базы"} if report is None else {
+                        "состояние": "готово", "новых": report.новых, "свободных": report.свободных,
+                        "заблокированных": report.заблокированных,
+                    })
+            except КонфликтРезервирования:
+                result["сверка"] = {"состояние": "конфликт"}
+            except (ОшибкаЧтенияСводкиСклада, ValueError):
+                result["сверка"] = {"состояние": "не_подтверждено"}
+        return result
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError, OverflowError):
         return {"состояние": "не_подтверждено", "товары": []}
 
@@ -227,3 +274,49 @@ class SteamSetReservationService:
             order, reservation_id, account_order, caches, mapping,
             карт_на_наборе=len(self._rules.классы(order.товар_id)),
         )
+
+
+class SteamStockReconciliationService:
+    """Явная сверка отфильтрованных снимков с ядром. Выдачу и продажу не запускает.
+
+    Вызывающая сторона передаёт проекции после исключения резервов и списаний.
+    По умолчанию выполняется только чтение ядра. Запись требует отдельного opt-in.
+    """
+
+    def __init__(self, store: SQLiteТорговоеХранилище, sessions: SteamSessionRegistry,
+                 rules: SteamSetProductRules, *, clock=time.time, max_age_seconds=120) -> None:
+        if not isinstance(store, SQLiteТорговоеХранилище) or not isinstance(sessions, SteamSessionRegistry):
+            raise ValueError("Для сверки нужны торговое ядро и реестр Steam-сессий")
+        if not isinstance(rules, SteamSetProductRules) or not callable(clock):
+            raise ValueError("Для сверки нужны правила Steam и часы")
+        if not _finite_number(max_age_seconds) or max_age_seconds <= 0:
+            raise ValueError("Допустимый возраст снимка задан некорректно")
+        self._store, self._sessions, self._rules = store, sessions, rules
+        self._clock, self._max_age = clock, max_age_seconds
+
+    def сверить(self, caches: Mapping, *, применить: bool = False) -> ОтчётСверкиЕдиниц:
+        if not isinstance(caches, Mapping) or type(применить) is not bool:
+            raise ValueError("Нужны проекции Steam и явный режим сверки")
+        now = self._clock()
+        if not _finite_number(now):
+            raise ValueError("Текущее время задано некорректно")
+        units = {}
+        for owner, cache in caches.items():
+            snapshot = снимок_из_кэша_steam(cache)
+            if snapshot.steamid64 != owner:
+                raise ValueError("Владелец проекции Steam не совпадает с аккаунтом")
+            updated = cache.get("updated_at")
+            if not _finite_number(updated) or updated > now or now - updated > self._max_age:
+                raise ValueError("Проекция Steam устарела или имеет неверное время")
+            if применить:
+                if self._sessions.get(owner) is None:
+                    raise ValueError("Steam-сессия не подтверждена")
+            elif not self._sessions.содержит_зарегистрированную_сессию(owner):
+                raise ValueError("Steam-сессия не зарегистрирована")
+            for unit, product in сформировать_карту_поступления_steam(snapshot, self._rules).items():
+                if unit in units:
+                    raise ValueError("Повторная единица в проекциях Steam")
+                units[unit] = product
+        if not units:
+            return ОтчётСверкиЕдиниц(0, 0, 0, применить)
+        return self._store.сверить_единицы_товаров(units, применить=применить)

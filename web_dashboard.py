@@ -1452,6 +1452,8 @@ _HTML = """<!doctype html>
           <button id="проверить-наборы-steam" type="button">Рассчитать наборы</button>
           <p id="статус-наборов-steam" role="status" aria-live="polite">Наборы ещё не рассчитаны.</p>
           <ul id="товары-наборов-steam"></ul>
+          <p id="сверка-наборов-steam" role="status" aria-live="polite">Сверка с ядром ещё не выполнена.</p>
+          <p>Сверка сравнивает кэш с ядром. Старые журналы и актуальность Steam отдельно не проверяются.</p>
         </section>
       </div>
     </section>
@@ -5439,10 +5441,12 @@ steamAsfLogButton.addEventListener('click', async () => {
 const steamSetsButton = document.querySelector('#проверить-наборы-steam');
 const steamSetsStatus = document.querySelector('#статус-наборов-steam');
 const steamSetsList = document.querySelector('#товары-наборов-steam');
+const steamSetsReconciliation = document.querySelector('#сверка-наборов-steam');
 steamSetsButton.addEventListener('click', async () => {
   steamSetsButton.disabled = true;
   steamSetsList.replaceChildren();
   steamSetsStatus.textContent = 'Рассчитываю наборы…';
+  steamSetsReconciliation.textContent = 'Проверяю локальный реестр…';
   try {
     const response = await fetch('/api/steam/set-estimates', {
       headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
@@ -5457,6 +5461,18 @@ steamSetsButton.addEventListener('click', async () => {
     };
     if (!Object.hasOwn(labels, data.состояние) || !Array.isArray(data.товары)) throw new Error('invalid');
     steamSetsStatus.textContent = labels[data.состояние];
+    const reconciliation = data.сверка;
+    const reconciliationLabels = {
+      'нет_базы': 'База ядра отсутствует.', 'нет_единиц': 'Нет карточек с правилами товара.',
+      'конфликт': 'Обнаружен конфликт товара или состояния. Запись запрещена.',
+      'не_подтверждено': 'Сверку с ядром подтвердить не удалось.'
+    };
+    if (reconciliation?.состояние === 'готово' && [reconciliation.новых, reconciliation.свободных,
+      reconciliation.заблокированных].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      steamSetsReconciliation.textContent = `Единиц вне ядра: ${reconciliation.новых} · Свободно в ядре: ${reconciliation.свободных} · Занято: ${reconciliation.заблокированных}. Запись не выполнялась.`;
+    } else {
+      steamSetsReconciliation.textContent = reconciliationLabels[reconciliation?.состояние] || 'Сверка с ядром недоступна.';
+    }
     if (data.состояние === 'готово') {
       for (const product of data.товары) {
         const row = document.createElement('li');
@@ -5467,6 +5483,7 @@ steamSetsButton.addEventListener('click', async () => {
   } catch {
     steamSetsList.replaceChildren();
     steamSetsStatus.textContent = 'Расчёт наборов недоступен.';
+    steamSetsReconciliation.textContent = 'Сверка с ядром недоступна.';
   } finally {
     steamSetsButton.disabled = false;
   }
@@ -5961,6 +5978,20 @@ def создать_сервер(
                             raise ValueError("Некорректный товар")
                         safe_rows.append({"название": name, "наборов": count})
                     payload = {"состояние": summary["состояние"], "товары": safe_rows}
+                    if "сверка" in summary:
+                        reconciliation = summary["сверка"]
+                        if not isinstance(reconciliation, dict) or reconciliation.get("состояние") not in {
+                            "нет_базы", "нет_единиц", "конфликт", "не_подтверждено", "готово",
+                        }:
+                            raise ValueError("Некорректная сверка")
+                        safe_reconciliation = {"состояние": reconciliation["состояние"]}
+                        if reconciliation["состояние"] == "готово":
+                            for key in ("новых", "свободных", "заблокированных"):
+                                value = reconciliation.get(key)
+                                if type(value) is not int or not 0 <= value <= 10_000:
+                                    raise ValueError("Некорректный счётчик сверки")
+                                safe_reconciliation[key] = value
+                        payload["сверка"] = safe_reconciliation
                 except Exception:
                     self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
                     return
