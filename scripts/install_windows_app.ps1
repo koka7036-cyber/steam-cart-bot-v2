@@ -1,14 +1,29 @@
 ﻿param(
     [switch]$PreserveBackups,
-    [switch]$IncludePlayerokSdk
+    [switch]$IncludePlayerokSdk,
+    [string]$UpdateArchive,
+    [string]$ExpectedSha256
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $root = (Get-Location).Path
+if ([bool]$UpdateArchive -ne [bool]$ExpectedSha256) {
+    throw 'Для пакета обновления нужны путь и доверенная контрольная сумма SHA-256.'
+}
 $buildDirectory = if ($IncludePlayerokSdk) { 'dist\windows-playerok' } else { 'dist\windows' }
 $source = Join-Path $root "$buildDirectory\SteamCartManager"
+if ($UpdateArchive) {
+    if ($ExpectedSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Ожидается SHA-256 в нижнем регистре.' }
+    $archivePath = (Resolve-Path -LiteralPath $UpdateArchive -ErrorAction Stop).Path
+    $stagingRoot = Join-Path $root 'var\update-staging'
+    $source = Join-Path $stagingRoot ([guid]::NewGuid().ToString('N'))
+    $edition = if ($IncludePlayerokSdk) { 'playerok' } else { 'standard' }
+    & py -3.12 (Join-Path $PSScriptRoot 'windows_update_package.py') stage `
+        --package $archivePath --sha256 $ExpectedSha256 --destination $source --edition $edition
+    if ($LASTEXITCODE -ne 0) { throw 'Пакет обновления не прошёл проверку.' }
+}
 $sourceExe = Join-Path $source 'SteamCartManager.exe'
 if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
     throw 'Сначала соберите приложение командой .\scripts\build_windows_app.ps1.'
