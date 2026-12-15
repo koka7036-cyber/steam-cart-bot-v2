@@ -831,6 +831,8 @@ _HTML = """<!doctype html>
     .профили-инвентарь h3 { margin:0 0 10px; }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
     .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    #метка-сохранения-наблюдений { display:flex; align-items:center; gap:9px; }
+    #метка-сохранения-наблюдений input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #метка-сохранения-наблюдений[hidden] { display:none; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
     .faq-preview-form textarea { min-height:7.5rem; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
