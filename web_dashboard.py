@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import StagingConflict
+from supplier_http import SupplierBalanceRateLimit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_period_snapshot
@@ -1124,6 +1125,8 @@ _HTML = """<!doctype html>
     .действия-импорта { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
     .пакет-импорта { margin:16px 0; border-top:1px solid var(--граница); padding-top:12px; }
     .пакет-импорта summary { cursor:pointer; font-weight:650; }
+    .баланс-поставщика { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:12px 0; }
+    .баланс-поставщика p { flex-basis:100%; margin:0; color:var(--текст-вторичный); }
     #форма-пакета-импорта { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
     .строка-пакета-импорта { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 14px; padding:12px; margin:8px 0; border:1px solid var(--граница); border-radius:10px; }
     .строка-пакета-импорта h4 { grid-column:1 / -1; margin:0; overflow-wrap:anywhere; }
@@ -2050,6 +2053,12 @@ _HTML = """<!doctype html>
       <label for="источник-импорта">Поставщик</label>
       <select id="источник-импорта"></select>
       <button id="читать-каталог-поставщика" type="button">Прочитать каталог поставщика</button>
+      <div class="баланс-поставщика">
+        <label for="валюта-баланса-поставщика">Валюта баланса</label>
+        <select id="валюта-баланса-поставщика"><option value="RUB">RUB</option><option value="USD">USD</option></select>
+        <button id="читать-баланс-поставщика" type="button" disabled>Проверить баланс и лимит</button>
+        <p id="баланс-поставщика" role="status" aria-live="polite">Баланс ещё не запрошен.</p>
+      </div>
       <form id="форма-импорта-поставщика">
         <label for="товар-импорта">Товар поставщика</label><select id="товар-импорта" required></select>
         <label for="id-импорта">Локальный ID</label><input id="id-импорта" required maxlength="128">
@@ -2517,6 +2526,33 @@ const stagingFields = {
 let stagingItems = [];
 let stagingRevision = null;
 let stagingRequest = 0;
+const balanceButton = document.querySelector('#читать-баланс-поставщика');
+const balanceCurrency = document.querySelector('#валюта-баланса-поставщика');
+const balanceStatus = document.querySelector('#баланс-поставщика');
+let balanceSources = new Set();
+let balanceRequest = 0;
+function resetBalance() {
+  balanceRequest++;
+  balanceButton.disabled = !balanceSources.has(stagingSource.value);
+  balanceStatus.textContent = balanceButton.disabled ? 'Баланс для этого поставщика не подключён.' : 'Баланс ещё не запрошен.';
+}
+balanceCurrency.addEventListener('change', resetBalance);
+balanceButton.addEventListener('click', async () => {
+  const request = ++balanceRequest;
+  balanceButton.disabled = true;
+  balanceStatus.textContent = 'Запрашиваю баланс…';
+  try {
+    const data = await stagingApi({action: 'balance', source: stagingSource.value, currency: balanceCurrency.value});
+    if (request !== balanceRequest) return;
+    const money = n => Math.floor(n / 100).toLocaleString('ru-RU') + ',' + String(n % 100).padStart(2, '0') + ' ' + data.currency;
+    balanceStatus.textContent = 'Доступно · ' + money(data.available_minor) + ' · В резерве · ' + money(data.held_minor)
+      + ' · Лимит запросов в минуту · ' + (data.requests_per_minute ?? 'не указан');
+  } catch (error) {
+    if (request === balanceRequest) balanceStatus.textContent = error.message || 'Баланс недоступен.';
+  } finally {
+    if (request === balanceRequest) balanceButton.disabled = !balanceSources.has(stagingSource.value);
+  }
+});
 const batchForm = document.querySelector('#форма-пакета-импорта');
 const batchSelect = document.querySelector('#товары-пакета-импорта');
 const batchRows = document.querySelector('#строки-пакета-импорта');
@@ -2738,6 +2774,8 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     const data = await stagingApi({action: 'status'});
     if (request !== stagingRequest) return;
     stagingSource.replaceChildren(...data.sources.map(s => new Option(s, s)));
+    balanceSources = new Set(data.balance_sources);
+    resetBalance();
     stagingItems = [];
     stagingItem.replaceChildren();
     resetBatchCatalog();
@@ -2748,6 +2786,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
   } catch (error) { stagingStatus.textContent = error.message || 'Не удалось загрузить каталог.'; }
 });
 stagingSource.addEventListener('change', () => {
+  resetBalance();
   resetStagingPreview();
   stagingItems = [];
   stagingItem.replaceChildren();
@@ -8402,7 +8441,10 @@ def создать_сервер(
                     if action == "status" and set(data) == {"action"}:
                         records = хранилище_поставщиков.records()
                         result = {"sources": хранилище_поставщиков.sources(), "records": records,
+                                  "balance_sources": хранилище_поставщиков.balance_sources(),
                                   "products": [r["product"] for r in records if not r["archived"]]}
+                    elif action == "balance" and set(data) == {"action", "source", "currency"}:
+                        result = хранилище_поставщиков.balance(data["source"], data["currency"])
                     elif action == "export" and set(data) == {"action"}:
                         result = хранилище_поставщиков.export()
                     elif action == "catalog" and set(data) == {"action", "source"}:
@@ -8425,6 +8467,9 @@ def создать_сервер(
                         raise ValueError()
                 except StagingConflict as exc:
                     self._ответ(409, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except SupplierBalanceRateLimit as exc:
+                    self._ответ(429, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 except (ValueError, TypeError, UnicodeError, RecursionError):
                     self._ответ(400, "Проверьте параметры и сопоставление товара".encode("utf-8"), "text/plain; charset=utf-8")
