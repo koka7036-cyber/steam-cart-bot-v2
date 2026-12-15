@@ -19,7 +19,7 @@ multidict==7.2.1
 propcache==0.5.4
 pyasn1==0.6.5
 pycparser==3.12
-pyTelegramBotAPI==4.37.1
+pyTelegramBotAPI==4.38.0
 pywin32-ctypes==0.2.3
 requests==2.34.2
 rsa==4.9.1
