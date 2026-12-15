@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import replace
+from decimal import Decimal
 from hashlib import sha256
 import json
 import re
@@ -14,6 +16,13 @@ from services.sqlite_trading_read_model import ОстаткиТовараЯдр�
 _PLATFORMS = {"FunPay", "Playerok"}
 _FIELDS = {"name", "category", "delivery", "price", "currency", "units"}
 _KEYS = {"product_id", "platform", "category", "source_category", "units_per_lot", "lots", "language", "title", "description"}
+
+
+def listing_price(value):
+    """Цена локального черновика в валюте товара."""
+    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,8})?", value, re.ASCII):
+        raise ValueError("Некорректная цена черновика")
+    return Decimal(value)
 
 
 def _text(value, limit):
@@ -35,7 +44,7 @@ def validate_listing_template(template):
 def _render(template, product, units, limit):
     template = validate_listing_template(template)
     values = {"name": product.name, "category": product.category, "delivery": product.delivery_method,
-              "price": str(product.sale_price), "currency": product.currency, "units": str(units)}
+              "price": format(product.sale_price, "f"), "currency": product.currency, "units": str(units)}
     return _text(template.format_map(values), limit)
 
 
@@ -66,8 +75,9 @@ def build_listing_preview(products, inventory, requests):
                 bound_names[(platform, _normalized(product.name))].add(product.product_id)
     result, allocations = [], defaultdict(int)
     for request in requests:
-        if not isinstance(request, dict) or set(request) != _KEYS:
+        if not isinstance(request, dict) or set(request) not in (_KEYS, _KEYS | {"price"}):
             raise ValueError("Некорректные поля черновика")
+        override = listing_price(request["price"]) if "price" in request else None
         pid = _text(request["product_id"], 256)
         platform = request["platform"]
         category = _text(request["category"], 256)
@@ -86,11 +96,13 @@ def build_listing_preview(products, inventory, requests):
         if product is None:
             row["issues"].append("Товар отсутствует в локальном каталоге.")
             continue
+        if override is not None:
+            product = replace(product, sale_price=override)
         binding = product.funpay_lot_id if platform == "FunPay" else product.playerok_item_id
         row.update(binding=binding, action="обновление" if binding else "создание",
                    title=_render(request["title"], product, units, 256),
                    description=_render(request["description"], product, units, 2000),
-                   price=str(product.sale_price), currency=product.currency)
+                   price=format(product.sale_price, "f"), currency=product.currency)
         if binding and bindings[(platform, binding)] != 1:
             row["issues"].append("Привязка лота повторяется в каталоге.")
         if product.category != source_category:

@@ -58,6 +58,13 @@ def test_staged_listing_preview_is_read_only_and_requires_current_revision(setup
     with pytest.raises(StagingConflict):
         store.save_listing_preview("local-1", record["revision"], rules, {**options, "lots": 2}, result["revision"])
     assert len(calls) == before_calls and local == []
+    both_rules = rules + [{"rule": {**rules[0]["rule"], "platform": "Playerok"}}]
+    priced_options = {**options, "platforms": ["FunPay", "Playerok"], "prices": {"FunPay": "115", "Playerok": "125"}}
+    priced = store.listing_preview("local-1", record["revision"], both_rules, priced_options)
+    assert [row["price"] for row in priced["rows"]] == ["115", "125"]
+    assert store.list()[0]["sale_price"] == "100"
+    with pytest.raises(ValueError):
+        store.listing_preview("local-1", record["revision"], rules, {**options, "prices": {"Playerok": "125"}})
     with pytest.raises(MissingListingRules):
         store.listing_preview("local-1", record["revision"], rules, {**options, "platforms": ["Playerok"]})
     with pytest.raises(StagingConflict):

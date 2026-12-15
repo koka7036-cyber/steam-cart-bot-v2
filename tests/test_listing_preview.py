@@ -71,3 +71,20 @@ def test_price_below_cost_and_existing_title_are_blocked():
     assert not row["ready"]
     assert any("себестоимости" in issue for issue in row["issues"])
     assert any("название" in issue.lower() for issue in row["issues"])
+
+
+def test_marketplace_draft_prices_are_independent_and_do_not_change_catalog():
+    p = product()
+    result = build_listing_preview([p], [stock()], [request(price="12.50"), request(platform="Playerok", price="4.99")])
+    first, second = result["rows"]
+    assert first["price"] == "12.50" and "12.50 RUB" in first["description"] and first["ready"]
+    assert second["price"] == "4.99" and not second["ready"]
+    assert any("себестоимости" in issue for issue in second["issues"])
+    assert p.sale_price == Decimal("10")
+    assert result["revision"] != build_listing_preview([p], [stock()], [request(), request(platform="Playerok")])["revision"]
+
+
+@pytest.mark.parametrize("price", [None, 10, True, "-1", "NaN", "1e4", "1,20", "01", "9" * 16])
+def test_invalid_marketplace_draft_prices_are_rejected(price):
+    with pytest.raises(ValueError):
+        build_listing_preview([product()], [stock()], [request(price=price)])
