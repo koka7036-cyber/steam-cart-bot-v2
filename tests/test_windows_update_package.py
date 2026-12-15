@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import zipfile
 
 import pytest
@@ -86,6 +87,19 @@ def test_bad_file_hash_does_not_publish_partial_directory(bundle, tmp_path):
         stage(archive, digest(archive), tmp_path / "prepared", "playerok")
     assert not (tmp_path / "prepared").exists()
     assert not list(tmp_path.glob(".prepare-*"))
+
+
+def test_cli_reports_russian_under_legacy_windows_encoding(bundle, tmp_path):
+    archive, checksum = bundle
+    script = Path(__file__).resolve().parents[1] / "scripts" / "windows_update_package.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "stage", "--package", str(archive),
+         "--sha256", checksum, "--destination", str(tmp_path / "prepared"),
+         "--edition", "playerok"],
+        env=dict(os.environ, PYTHONIOENCODING="cp1252"), capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Подготовлена версия: 3.0.1" in result.stdout.decode("utf-8")
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Установщик Windows")
