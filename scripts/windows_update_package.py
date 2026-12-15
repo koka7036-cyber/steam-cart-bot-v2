@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import zipfile
 
@@ -161,6 +162,10 @@ def _stage_verified(stream, destination: Path, edition: str) -> str:
 
 
 def main() -> None:
+    # Windows может использовать системную кодировку для перенаправленного вывода.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("pack")
