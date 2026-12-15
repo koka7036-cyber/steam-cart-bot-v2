@@ -30,6 +30,7 @@ from services.dotnet_runtime_diagnostics import прочитать_состоя�
 from services.asf_installations import read_asf_installations
 from services.asf_update_preview import preview_asf_update
 from services.panel_update_preview import preview_panel_update
+from services.panel_update_download import prepare_panel_update
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -57,6 +58,7 @@ def создать_локальный_сервер(
     порт: int = 8765,
     токен: str | None = None,
     управление_процессом_asf=None,
+    каталог_проекта: str | Path | None = None,
 ):
     """Use only documented read-only data files; never import or start bot runtime."""
     root = Path(каталог_данных).expanduser().resolve(strict=True)
@@ -394,6 +396,10 @@ def создать_локальный_сервер(
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установок_asf=read_asf_installations,
         поставщик_обновления_панели=lambda: preview_panel_update("playerok" if find_spec("PyPlayerokAPI") else "standard"),
+        подготовщик_обновления_панели=(
+            (lambda version, sha: prepare_panel_update(Path(каталог_проекта), "playerok" if find_spec("PyPlayerokAPI") else "standard", version, sha))
+            if каталог_проекта is not None else None
+        ),
         поставщик_предпросмотра_asf=preview_asf_update,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,

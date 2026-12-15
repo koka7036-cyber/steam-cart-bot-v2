@@ -26,10 +26,11 @@ def создать_демо_сервер(*, порт: int):
     return create_server(порт=порт)
 
 
-def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None):
+def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None):
     from dashboard_local import создать_локальный_сервер as create_server
 
-    return create_server(каталог_данных, порт=порт, управление_процессом_asf=управление_процессом_asf)
+    параметры = {"каталог_проекта": каталог_проекта} if каталог_проекта is not None else {}
+    return create_server(каталог_данных, порт=порт, управление_процессом_asf=управление_процессом_asf, **параметры)
 
 
 def _путь_данных_приложения() -> Path:
@@ -132,6 +133,7 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик = argparse.ArgumentParser(description="Steam Cart Manager для Windows")
     разборщик.add_argument("--local", action="store_true", help="открыть локальные данные только для чтения")
     разборщик.add_argument("--data-dir", default=r"C:\CardBot", help="каталог разрешённых данных магазина")
+    разборщик.add_argument("--project-dir", type=Path, help="каталог проекта для подготовки обновлений")
     разборщик.add_argument("--asf-executable", type=Path, help="явно выбранный локальный ArchiSteamFarm.exe")
     разборщик.add_argument("--asf-work-dir", type=Path, help="рабочий каталог выбранного экземпляра ASF")
     разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
@@ -146,6 +148,9 @@ def _проверить_демо_запуск() -> int:
     from http.client import HTTPConnection
 
     try:
+        from services.panel_update_download import prepare_panel_update
+        if not callable(prepare_panel_update):
+            return 1
         with создать_демо_сервер(порт=0) as сервер:
             поток = threading.Thread(target=сервер.serve_forever, daemon=True)
             поток.start()
@@ -214,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if аргументы.local:
             каталог_данных = Path(аргументы.data_dir)
+            параметры_проекта = {"каталог_проекта": аргументы.project_dir} if аргументы.project_dir is not None else {}
             if аргументы.asf_instances is not None:
                 from services.asf_instance_config import загрузить_реестр_экземпляров_asf
 
@@ -224,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
                     data_dir=каталог_данных,
                 )
                 сервер, токен = создать_локальный_сервер(
-                    каталог_данных, порт=0, управление_процессом_asf=реестр_asf,
+                    каталог_данных, порт=0, управление_процессом_asf=реестр_asf, **параметры_проекта,
                 )
                 заголовок = "Steam Cart Manager — управление ASF"
             elif all(регистрация_asf):
@@ -239,11 +245,11 @@ def main(argv: list[str] | None = None) -> int:
                     str(аргументы.asf_work_dir),
                 )
                 сервер, токен = создать_локальный_сервер(
-                    каталог_данных, порт=0, управление_процессом_asf=session,
+                    каталог_данных, порт=0, управление_процессом_asf=session, **параметры_проекта,
                 )
                 заголовок = "Steam Cart Manager — управление ASF"
             else:
-                сервер, токен = создать_локальный_сервер(каталог_данных, порт=0)
+                сервер, токен = создать_локальный_сервер(каталог_данных, порт=0, **параметры_проекта)
                 заголовок = "Steam Cart Manager — только чтение"
         else:
             сервер = создать_демо_сервер(порт=0)

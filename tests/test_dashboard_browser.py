@@ -6014,3 +6014,43 @@ def test_demo_panel_update_preview_is_offline():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
+    import dashboard_demo
+
+    original = dashboard_demo.создать_сервер
+    calls = []
+    def create(*args, **kwargs):
+        kwargs["поставщик_обновления_панели"] = lambda: {
+            "установлено": "3.0.0", "версия": "3.0.1", "состояние": "доступно",
+            "пакет": "synthetic.zip", "sha256": "a" * 64,
+        }
+        def prepare(version, sha):
+            calls.append((version, sha))
+            return {"каталог": "var/update-staging/test"}
+        kwargs["подготовщик_обновления_панели"] = prepare
+        return original(*args, **kwargs)
+    monkeypatch.setattr(dashboard_demo, "создать_сервер", create)
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Система", exact=True).click()
+            prepare = page.get_by_role("button", name="Подготовить пакет")
+            expect(prepare).to_be_hidden()
+            page.get_by_role("button", name="Проверить обновления").click()
+            expect(prepare).to_be_visible()
+            assert not calls
+            prepare.click()
+            expect(page.locator("#статус-обновления-панели")).to_contain_text("var/update-staging/test")
+            assert calls == [("3.0.1", "a" * 64)]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
