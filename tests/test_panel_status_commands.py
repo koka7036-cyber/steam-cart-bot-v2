@@ -96,6 +96,10 @@ def test_plugin_plan_commands_require_private_admin_and_confirmation(monkeypatch
         def audit(self):
             return [{"name": "catalog", "version": "1.0.0", "action": "откат", "actor_id": 42}]
 
+        def preview(self, name, version):
+            calls.append((name, version, "preview"))
+            return {}
+
     monkeypatch.setattr(bot, "_plugin_plan_storage", lambda: Staging())
     bot.plugin_plan_cmd(_message("/plugin_plan", admin_id=99))
     group = _message("/plugin_plan_set catalog 1.0.0 on CONFIRM")
@@ -115,6 +119,11 @@ def test_plugin_plan_commands_require_private_admin_and_confirmation(monkeypatch
     assert calls[-1] == ("catalog", "1.0.0", "rollback", 42)
     bot.plugin_plan_audit_cmd(_message("/plugin_plan_audit"))
     assert "Журнал" in outputs[-1] and "catalog" in outputs[-1]
+    bot.plugin_plan_preview_cmd(_message("/plugin_plan_preview catalog 1.0.0 CONFIRM", admin_id=99))
+    bot.plugin_plan_preview_cmd(_message("/plugin_plan_preview catalog 1.0.0"))
+    assert len(calls) == 3 and "Формат" in outputs[-1]
+    bot.plugin_plan_preview_cmd(_message("/plugin_plan_preview catalog 1.0.0 CONFIRM"))
+    assert calls[-1] == ("catalog", "1.0.0", "preview") and "завершена" in outputs[-1]
 
 
 def test_plugins_command_caps_large_manifest_preview_and_is_read_only(monkeypatch):

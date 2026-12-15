@@ -6429,6 +6429,24 @@ async function loadStagedPlugins(change = null) {
           loadStagedPlugins({name:plugin.название, version:plugin.версия, enabled:!plugin.включён});
       });
       item.append(label, button);
+      const preview = document.createElement('button');
+      preview.type = 'button'; preview.textContent = 'Проверить в изоляции';
+      preview.disabled = plugin.целостность !== 'проверена';
+      preview.addEventListener('click', async () => {
+        preview.disabled = true;
+        const output = document.querySelector('#журнал-подготовленных-модулей');
+        output.hidden = false; output.textContent = 'Проверяю модуль на синтетическом событии…';
+        try {
+          const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+            headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+            body:JSON.stringify({name:plugin.название, version:plugin.версия, action:'preview'})});
+          if (!response.ok) throw new Error();
+          const data = await response.json();
+          output.textContent = 'Результат изолированной проверки' + String.fromCharCode(10) + JSON.stringify(data.preview, null, 2);
+        } catch { output.textContent = 'Модуль отклонён или проверка не завершена.'; }
+        finally { preview.disabled = false; }
+      });
+      item.append(preview);
       for (const [action, title, prompt] of [
         ['rollback', 'Откатить', 'Вернуть предыдущую сохранённую версию'],
         ['remove', 'Удалить', 'Удалить все сохранённые версии из проектного плана']]) {
@@ -8931,7 +8949,10 @@ def создать_сервер(
                     if set(data) == {"name", "version", "enabled"}:
                         result = хранилище_модулей().change_state(data["name"], data["version"], data["enabled"])
                     elif set(data) == {"name", "version", "action"}:
-                        result = хранилище_модулей().recover(data["name"], data["version"], data["action"])
+                        if data["action"] == "preview":
+                            result = {"preview": хранилище_модулей().preview(data["name"], data["version"])}
+                        else:
+                            result = хранилище_модулей().recover(data["name"], data["version"], data["action"])
                     else:
                         raise ValueError()
                 except (ValueError, TypeError, UnicodeError, RecursionError):
