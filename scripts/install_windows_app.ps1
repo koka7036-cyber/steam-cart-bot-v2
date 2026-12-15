@@ -1,4 +1,8 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+    [switch]$PreserveBackups
+)
+
+$ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $root = (Get-Location).Path
@@ -58,7 +62,7 @@ catch {
 
 # После успешной установки оставляем три последние копии для ручного отката.
 # Удаляем только каталоги установщика без reparse points внутри папки проекта.
-if (Test-Path -LiteralPath $backupDirectory -PathType Container) {
+if (-not $PreserveBackups -and (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
     $backupRoot = Get-Item -LiteralPath $backupDirectory -Force
     if ($backupRoot.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         Write-Warning 'Папка резервных копий является ссылкой; автоматическая очистка пропущена.'
