@@ -1747,7 +1747,7 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         backup, "_prompt_passphrase",
         lambda confirm: pytest.fail("Запрошен ручной ввод") if confirm and source_option else PASSPHRASE,
     )
-    create_args = ["create-store", "--data-dir", str(source), "--offline-confirmed", *options]
+    create_args = ["create-store", "--data-dir", str(source), "--offline-confirmed", "--verify-after-create", *options]
     if source_option:
         output_dir = tmp_path / "archives"
         create_args.extend(("--output-dir", str(output_dir)))
@@ -1760,6 +1760,8 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
         archive = second
     else:
         assert backup.main([*create_args, "--output", str(archive)]) == 0
+    from backup_verification import read_verification_time
+    assert read_verification_time(archive, archive.stat()) is not None
     if source_option:
         monkeypatch.setattr(backup, "_prompt_passphrase", lambda confirm: pytest.fail("Запрошен ручной ввод"))
     assert backup.main(["verify", "--backup", str(archive), "--require-store-data", *options]) == 0
@@ -1996,3 +1998,24 @@ def test_import_backup_key_with_wrong_recovery_phrase_does_not_access_credential
     output = capsys.readouterr().out
     assert "Не удалось подтвердить подлинность архива" in output
     assert PASSPHRASE not in output
+
+
+def test_verify_key_checks_archive_without_writing_credentials(monkeypatch, tmp_path, capsys):
+    bundle = tmp_path / "key.scbkey"
+    bundle.write_bytes(backup.encrypt_backup_key_bundle(PASSPHRASE, RECOVERY_PASSPHRASE))
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "example.json").write_text("{}", encoding="utf-8")
+    archive = tmp_path / "archive.scbkp"
+    backup.create_backup(source, archive, PASSPHRASE)
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", lambda confirm: RECOVERY_PASSPHRASE)
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: PASSPHRASE)
+    monkeypatch.setattr(backup, "_store_windows_backup_passphrase", lambda *_: pytest.fail("Запись ключа запрещена"))
+    args = ["verify-key", "--bundle", str(bundle), "--backup", str(archive), "--match-windows-credential"]
+    assert backup.main(args) == 0
+    output = capsys.readouterr().out
+    assert PASSPHRASE not in output and RECOVERY_PASSPHRASE not in output
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: "different-passphrase-0123456789012345")
+    assert backup.main(args) == 1
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", lambda confirm: "wrong-recovery-passphrase-0123456789")
+    assert backup.main(args) == 1

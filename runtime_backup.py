@@ -1407,6 +1407,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     store_output.add_argument("--output-dir", type=Path, help="каталог для архива с уникальным именем")
     create_store.add_argument("--project-dir", type=Path,
                               help="включить проектные хранилища лотов из отдельного каталога проекта")
+    create_store.add_argument("--verify-after-create", action="store_true",
+                              help="проверить архив и записать отметку проверки после создания")
     for command in (create, create_store):
         command.add_argument("--data-dir", required=True, type=Path)
         command.add_argument(
@@ -1434,6 +1436,11 @@ def main(argv: Iterable[str] | None = None) -> int:
         "import-key", help="восстановить ключ runtime backup в Windows Credential Manager",
     )
     import_key.add_argument("--bundle", required=True, type=Path)
+    verify_key = commands.add_parser("verify-key", help="проверить переносимую копию ключа без записи credentials")
+    verify_key.add_argument("--bundle", required=True, type=Path)
+    verify_key.add_argument("--backup", type=Path, help="также проверить архив полученным ключом")
+    verify_key.add_argument("--match-windows-credential", action="store_true",
+                            help="сверить ключ с записью Windows Credential Manager")
     for command in (create_store, verify, restore):
         passphrase_options = command.add_mutually_exclusive_group()
         passphrase_options.add_argument(
@@ -1474,6 +1481,17 @@ def main(argv: Iterable[str] | None = None) -> int:
             _store_windows_backup_passphrase(backup_passphrase)
             print("Ключ резервной копии восстановлен в Windows Credential Manager.")
             return 0
+        if args.command == "verify-key":
+            recovery_passphrase = _prompt_recovery_passphrase(confirm=False)
+            backup_passphrase = decrypt_backup_key_bundle(_read_recovery_key_bundle(args.bundle), recovery_passphrase)
+            if args.match_windows_credential and not secrets.compare_digest(
+                _passphrase_bytes(backup_passphrase), _passphrase_bytes(_read_windows_backup_passphrase()),
+            ):
+                raise RuntimeBackupError("Windows backup credential conflict")
+            if args.backup:
+                verify_backup(args.backup, backup_passphrase)
+            print("Переносимая копия ключа проверена.")
+            return 0
         if args.command in {"create", "create-store"}:
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
@@ -1503,6 +1521,10 @@ def main(argv: Iterable[str] | None = None) -> int:
                             result = create_coordinated_store_backup(
                                 args.data_dir, output, passphrase, nullcontext, project_dir=args.project_dir,
                             )
+                        if args.verify_after_create:
+                            verify_backup(output, passphrase, required_files=(
+                                name for name in _STORE_DATA_FILES if name not in _OPTIONAL_STORE_DATABASE_FILES
+                            ), record_verification=True)
                         if args.output_dir is not None:
                             print(f"Имя архива: {output.name}")
                 else:
