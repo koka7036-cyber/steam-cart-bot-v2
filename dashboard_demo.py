@@ -10,6 +10,7 @@ import os
 import secrets
 
 from dashboard_logs import synthetic_demo_logs
+from buyer_consultant import BuyerKnowledge
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
@@ -229,6 +230,12 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO-FP-1001" else ()
         ),
         поставщик_каталога=lambda: (продукт,),
+        поставщик_базы_ответов=lambda ids: BuyerKnowledge({"version": 1, "entries": [{
+            "id": "demo-delivery", "product_id": продукт.product_id, "approved": True,
+            "questions": {"ru": ["Как получить товар?"], "en": ["How do I receive the item?"]},
+            "answers": {"ru": "ДЕМО: способ получения указан в описании товара.",
+                        "en": "DEMO: the delivery method is shown in the product description."},
+        }]}, ids),
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_остатков_склада=lambda limit: (
             ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),

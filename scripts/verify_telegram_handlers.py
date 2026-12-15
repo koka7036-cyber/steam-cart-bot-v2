@@ -81,6 +81,7 @@ def main() -> int:
         "plugins": bot.plugins_cmd,
         "ai": bot.ai_consultant_cmd,
         "faq_preview": bot.faq_preview_cmd,
+        "buyer_preview": bot.buyer_preview_cmd,
         "supplier_catalog": bot.supplier_catalog_cmd,
     }
     results: dict[str, bool] = {}

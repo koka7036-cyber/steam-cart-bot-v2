@@ -9,6 +9,7 @@ def build_admin_help_text() -> str:
         "<b>Каталог и склад</b>",
         "/catalog — посмотреть каталог (админ)",
         "/faq_preview product_id вопрос — черновик только из локального каталога; не отправляется покупателю",
+        "/buyer_preview product_id ru|en вопрос — черновик по утверждённой базе FAQ",
         "/shop [запрос] — публичная витрина и поиск товаров",
         "/catalog_add id|category|name|source|source_id|purchase|sale|currency|quantity|delivery|risk",
         "/catalog_wizard — пошаговое добавление локальной записи",

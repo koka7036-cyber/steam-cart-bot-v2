@@ -22,7 +22,7 @@ $DeploymentMutexOwned = $false
 $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $ApplicationFiles = @(
-    'admin_help.py', 'ai_consultant.py', 'automation_pause.py', 'automation_status.py',
+    'admin_help.py', 'admin_assistant.py', 'ai_consultant.py', 'buyer_consultant.py', 'local_ai.py', 'automation_pause.py', 'automation_status.py',
     'bot.py', 'catalog_audit.py', 'catalog_wizard.py', 'decimal_limits.py', 'demand_model.py', 'demand_preview.py',
     'financial_analytics.py', 'financial_preview.py', 'funpay_orders.py', 'funpay_risk.py',
     'integrations/__init__.py', 'integrations/funpay_cardinal/__init__.py',

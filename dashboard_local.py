@@ -14,6 +14,8 @@ from plugin_preview import load_plugin_manifests
 from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
+from buyer_consultant import BuyerKnowledge
+from local_ai import local_provider_from_environment
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
@@ -68,6 +70,14 @@ def создать_локальный_сервер(
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
+
+    def read_buyer_knowledge(product_ids):
+        path = root / "buyer_faq.json"
+        if not path.exists():
+            return None
+        if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400 or not path.is_file():
+            raise ValueError("Недопустимый путь базы FAQ")
+        return BuyerKnowledge.from_file(path, product_ids)
 
     def read_steam_mapping_summary():
         return прочитать_состояние_карты_steam(
@@ -330,6 +340,8 @@ def создать_локальный_сервер(
             trading_db, platform, order_id, лимит=limit
         ),
         поставщик_каталога=lambda: load_catalog(products_path),
+        поставщик_базы_ответов=read_buyer_knowledge,
+        локальный_ии=local_provider_from_environment(),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(
             trading_db, лимит=limit
         ),

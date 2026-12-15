@@ -20,6 +20,9 @@ from financial_preview import build_financial_dashboard_period_snapshot
 from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_faq import preview_product_faq
+from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
+from admin_assistant import сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью
+from local_ai import SelectionProvider
 from services.sqlite_trading_read_model import (
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
@@ -827,7 +830,10 @@ _HTML = """<!doctype html>
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
     .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
-    .faq-preview-form textarea { min-height:7.5rem; resize:vertical; }
+    .faq-preview-form textarea { min-height:7.5rem; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
+    .параметр-помощника { display:flex; align-items:center; gap:9px; margin:0; }
+    .параметр-помощника input[type="checkbox"] { width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
+    #проверить-помощника { justify-self:start; }
     .faq-preview-answer { margin:0; font-weight:650; }
     .playerok-inbox-grid { display:grid; grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr); gap:14px; margin-top:14px; }
     .playerok-inbox-pane { min-width:0; border:1px solid var(--граница); border-radius:12px; padding:12px; }
@@ -1295,6 +1301,14 @@ _HTML = """<!doctype html>
         </div>
         <ul id="компоненты" aria-label="Состояние компонентов"></ul>
       </section>
+      <section class="card система-секция" aria-labelledby="заголовок-помощника">
+        <h3 id="заголовок-помощника">Помощник администратора</h3>
+        <p>Локальный отчёт по состоянию служб и признакам ошибок в журналах. Действия не выполняются.</p>
+        <label class="параметр-помощника"><input id="ии-помощник" type="checkbox"> Уточнить приоритет локальной моделью, если настроена</label>
+        <button id="проверить-помощника" type="button">Сформировать отчёт</button>
+        <p id="статус-помощника" role="status" aria-live="polite">Отчёт ещё не сформирован.</p>
+        <ul id="советы-помощника"></ul>
+      </section>
       <p id="обновлено" class="система-обновлено"></p>
     </div>
     </section>
@@ -1644,6 +1658,16 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-каталог" hidden>
     <h2 id="раздел-каталог">Каталог товаров</h2>
+    <section class="card" aria-labelledby="заголовок-подбора">
+      <h3 id="заголовок-подбора">Подбор товара локальной моделью</h3>
+      <p>Подбор использует названия, категории и способы выдачи из локального каталога до 64 товаров. Модель должна быть настроена отдельно.</p>
+      <form id="форма-подбора" class="faq-preview-form">
+        <label for="запрос-подбора">Что ищет покупатель</label>
+        <textarea id="запрос-подбора" maxlength="1000" required></textarea>
+        <button type="submit">Подобрать товар</button>
+      </form>
+      <p id="статус-подбора" role="status" aria-live="polite">Подбор ещё не выполнялся.</p>
+    </section>
     <div class="card">
       <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
       <button id="показать-каталог" type="button">Загрузить каталог</button>
@@ -1714,9 +1738,13 @@ _HTML = """<!doctype html>
       </section>
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Для FunPay входящие сообщения не загружаются. Введите вопрос вручную: черновик строится только по локальному каталогу, не отправляется и требует проверки оператором.</p>
+        <p>Для FunPay входящие сообщения не загружаются. Введите вопрос вручную и выберите источник ответа. Черновик не отправляется и требует проверки оператором.</p>
         <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
+          <label for="faq-preview-source">Источник ответа</label>
+          <select id="faq-preview-source"><option value="catalog">Поля каталога</option><option value="approved">Утверждённая база FAQ</option><option value="local_ai">Локальная модель и утверждённая база FAQ</option></select>
+          <label for="faq-preview-language">Язык утверждённого ответа</label>
+          <select id="faq-preview-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
           <label for="faq-preview-product">Товар для черновика ответа</label>
           <select id="faq-preview-product" required disabled>
             <option value="">Сначала загрузите каталог</option>
@@ -2401,6 +2429,25 @@ const faqPreviewQuestion = document.querySelector('#faq-preview-question');
 const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
 const faqPreviewStatus = document.querySelector('#faq-preview-status');
 const faqPreviewAnswer = document.querySelector('#faq-preview-answer');
+document.querySelector('#форма-подбора').addEventListener('submit', async event => {
+  event.preventDefault();
+  const status = document.querySelector('#статус-подбора');
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  status.textContent = 'Подбираю товар…';
+  try {
+    const response = await fetch('/api/catalog/ai-recommend', {
+      method: 'POST', headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, 'Content-Type': 'application/json'},
+      body: JSON.stringify({вопрос: document.querySelector('#запрос-подбора').value}), cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    status.textContent = typeof data.название === 'string' && data.название.length <= 512
+      ? `Предложение из каталога · ${data.название}. Проверьте соответствие запросу.`
+      : 'Подтверждённый вариант не найден. Передайте запрос оператору.';
+  } catch { status.textContent = 'Локальная модель или каталог недоступны. Передайте запрос оператору.'; }
+  finally { button.disabled = false; }
+});
 const playerokInboxButton = document.querySelector('#обновить-чаты-playerok');
 const playerokInboxList = document.querySelector('#список-чатов-playerok');
 const playerokInboxMessages = document.querySelector('#сообщения-чата-playerok');
@@ -3571,7 +3618,10 @@ faqPreviewForm.addEventListener('submit', async event => {
       },
       body: JSON.stringify({
         товар_id: faqPreviewProduct.value,
-        вопрос: faqPreviewQuestion.value
+        вопрос: faqPreviewQuestion.value,
+        ...(document.querySelector('#faq-preview-source').value !== 'catalog' ? {
+          источник: document.querySelector('#faq-preview-source').value, язык: document.querySelector('#faq-preview-language').value
+        } : {})
       }),
       cache: 'no-store'
     });
@@ -3598,6 +3648,37 @@ faqPreviewForm.addEventListener('submit', async event => {
   } catch {
     faqPreviewStatus.textContent = 'Не удалось связаться с локальным каталогом.';
   }
+});
+
+const adminReportButton = document.querySelector('#проверить-помощника');
+adminReportButton.addEventListener('click', async () => {
+  const status = document.querySelector('#статус-помощника');
+  const list = document.querySelector('#советы-помощника');
+  adminReportButton.disabled = true;
+  list.replaceChildren();
+  status.textContent = 'Анализирую локальные данные…';
+  try {
+    const mode = document.querySelector('#ии-помощник').checked ? '?mode=local_ai' : '';
+    const response = await fetch('/api/admin/diagnostics' + mode, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const report = await response.json();
+    if (typeof report.журналы_доступны !== 'boolean' || !Array.isArray(report.советы) || report.советы.length > 12)
+      throw new Error('invalid');
+    for (const advice of report.советы) {
+      if (![advice.тема, advice.наблюдение, advice.действие].every(x => typeof x === 'string' && x.length <= 300))
+        throw new Error('invalid');
+      const item = document.createElement('li');
+      item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`;
+      list.append(item);
+    }
+    status.textContent = report.журналы_доступны ? 'Отчёт сформирован. Действия не выполнялись.'
+      : 'Отчёт по состоянию сформирован. Журналы доступны не полностью.';
+  } catch {
+    list.replaceChildren();
+    status.textContent = 'Отчёт временно недоступен.';
+  } finally { adminReportButton.disabled = false; }
 });
 
 catalogSearch.addEventListener('input', () => {
@@ -5843,6 +5924,8 @@ def создать_сервер(
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
+    локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
@@ -5897,6 +5980,8 @@ def создать_сервер(
         raise ValueError("Источник истории заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
         raise ValueError("Источник каталога товаров должен быть вызываемым")
+    if поставщик_базы_ответов is not None and not callable(поставщик_базы_ответов):
+        raise ValueError("Источник базы ответов должен быть вызываемым")
     if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
         raise ValueError("Источник складских остатков должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
@@ -5994,6 +6079,38 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/admin/diagnostics":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                query = urlsplit(self.path).query
+                if query not in ("", "mode=local_ai"):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                if query and локальный_ии is None:
+                    self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    try:
+                        logs = поставщик_журналов() if поставщик_журналов else None
+                    except Exception:
+                        logs = None
+                    finance = поставщик_финансовых_записей() if поставщик_финансовых_записей else None
+                    catalog = поставщик_каталога() if поставщик_каталога else None
+                    report = сформировать_отчёт_администратора(
+                        поставщик_снимка(), logs, финансовые_записи=finance, каталог=catalog,
+                    )
+                    if query:
+                        report = уточнить_отчёт_локальной_моделью(report, локальный_ии)
+                    payload = {"журналы_доступны": report.журналы_доступны, "советы": [
+                        {"тема": item.тема, "наблюдение": item.наблюдение, "действие": item.действие}
+                        for item in report.советы
+                    ]}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/api/demo/steam-stock-scenario":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -7322,6 +7439,7 @@ def создать_сервер(
                 "/api/steam/asf-farming-status",
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
+                "/api/catalog/ai-recommend",
                 "/api/system/asf-process-demo",
                 "/api/system/asf-process",
             }:
@@ -7332,6 +7450,29 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/catalog/ai-recommend":
+                if локальный_ии is None or поставщик_каталога is None:
+                    self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 8192:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"вопрос"} or not isinstance(data["вопрос"], str)
+                            or not data["вопрос"].strip() or len(data["вопрос"]) > 1000):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
+                    return
+                try:
+                    product = recommend_catalog_product(поставщик_каталога(), data["вопрос"], локальный_ии)
+                    payload = {"название": product.name[:512] if product else None}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path in {"/api/system/asf-process-demo", "/api/system/asf-process"}:
                 expected_mode = "demo" if path.endswith("-demo") else "local_read_only"
@@ -7495,9 +7636,13 @@ def создать_сервер(
                     request_data = json.loads(self.rfile.read(length).decode("utf-8"))
                     product_id = request_data.get("товар_id") if isinstance(request_data, dict) else None
                     question = request_data.get("вопрос") if isinstance(request_data, dict) else None
+                    approved = isinstance(request_data, dict) and request_data.get("источник") in ("approved", "local_ai")
                     if (
                         not isinstance(request_data, dict)
-                        or set(request_data) != {"товар_id", "вопрос"}
+                        or (set(request_data) != {"товар_id", "вопрос"} and not (
+                            approved and set(request_data) == {"товар_id", "вопрос", "источник", "язык"}
+                            and request_data.get("язык") in ("ru", "en")
+                        ))
                         or not isinstance(product_id, str)
                         or not product_id.strip()
                         or len(product_id) > 256
@@ -7522,7 +7667,19 @@ def создать_сервер(
                         return
                     if len(matches) != 1:
                         raise ValueError("Неоднозначный ID товара")
-                    preview = preview_product_faq(matches[0], question)
+                    if approved:
+                        ids = tuple(item.product_id for item in products)
+                        knowledge = поставщик_базы_ответов(ids) if поставщик_базы_ответов else None
+                        if knowledge is None:
+                            knowledge = BuyerKnowledge({"version": 1, "entries": []}, ids)
+                        if len(question) > 1000:
+                            preview = BuyerAnswer(None, True, "question_too_long")
+                        elif request_data["источник"] == "local_ai":
+                            preview = suggest_buyer_answer(knowledge, product_id, question, request_data["язык"], локальный_ии)
+                        else:
+                            preview = preview_buyer_answer(knowledge, product_id, question, request_data["язык"])
+                    else:
+                        preview = preview_product_faq(matches[0], question)
                 except Exception:
                     self._ответ(503, "Не удалось безопасно подготовить черновик ответа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -7532,7 +7689,8 @@ def создать_сервер(
                         if preview.reason == "marketplace_stock_not_verified"
                         else "Вопрос слишком длинный для безопасного предпросмотра. Передайте его оператору; черновик не отправлен."
                         if preview.reason == "question_too_long"
-                        else "В локальном каталоге нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
+                        else "В утверждённой базе нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
+                        if approved else "В локальном каталоге нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
                     )
                     payload = {
                         "ответ": None,
@@ -7545,7 +7703,10 @@ def создать_сервер(
                         "ответ": preview.answer,
                         "требуется_оператор": False,
                         "не_отправлено": True,
-                        "сообщение": "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой.",
+                        "сообщение": (
+                            "Ответ взят из утверждённой базы FAQ. Черновик не отправлен."
+                            if approved else "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой."
+                        ),
                     }
                 body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 self._ответ(200, body, "application/json; charset=utf-8")

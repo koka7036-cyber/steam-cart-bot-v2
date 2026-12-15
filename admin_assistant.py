@@ -1,0 +1,148 @@
+"""Read-only диагностика администратора по состоянию и ограниченным журналам."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+from collections.abc import Callable
+
+from system_status import СнимокСостояния, Состояние
+
+
+@dataclass(frozen=True)
+class СоветАдминистратору:
+    тема: str
+    приоритет: int
+    наблюдение: str
+    действие: str
+
+
+@dataclass(frozen=True)
+class ОтчётАдминистратора:
+    советы: tuple[СоветАдминистратору, ...]
+    журналы_доступны: bool
+
+
+_ПРАВИЛА = (
+    ("авторизация", re.compile(r"\b(?:401|403|unauthorized|forbidden)\b|авторизаци|недействительн.*сесси", re.I),
+     "Проверить состояние авторизации в соответствующей интеграции. Секреты в отчёт не включать."),
+    ("лимит запросов", re.compile(r"\b429\b|rate.?limit|too many requests|лимит запросов", re.I),
+     "Проверить частоту запросов и предусмотренную задержку повторов."),
+    ("таймаут", re.compile(r"time.?out|timed out|таймаут|время ожидания", re.I),
+     "Проверить доступность службы и время ожидания. Повторять критические операции только после сверки."),
+    ("хранилище", re.compile(r"sqlite.*(?:error|exception|locked|corrupt|malformed|ошиб)|database is locked|database.*(?:corrupt|malformed)|диск.*(?:ошиб|заполн)", re.I),
+     "Проверить свободное место и целостность копии базы. Рабочую базу автоматически не изменять."),
+    ("сетевая связь", re.compile(r"connection (?:refused|reset|error)|name resolution|сетев.*ошиб", re.I),
+     "Проверить сетевую доступность и локальную конфигурацию подключения."),
+)
+_ОШИБКА = re.compile(r"\b(?:error|exception|traceback|failed)\b|ошибк|сбой", re.I)
+
+
+def сформировать_отчёт_администратора(
+    snapshot: СнимокСостояния, logs: dict | None, *,
+    финансовые_записи: tuple[dict, ...] | list[dict] | None = None,
+    каталог: tuple | list | None = None,
+    сортировщик: Callable[[tuple[СоветАдминистратору, ...]], tuple[int, ...]] | None = None,
+) -> ОтчётАдминистратора:
+    """Классифицировать признаки без вывода строк журналов или выполнения действий."""
+    if not isinstance(snapshot, СнимокСостояния):
+        raise ValueError("Нужен подтверждённый снимок состояния")
+    advice = []
+    states = [item.состояние for item in snapshot.компоненты]
+    for state, priority, observation in (
+        (Состояние.ОШИБКА, 100, "Компонентов с ошибкой"),
+        (Состояние.НЕИЗВЕСТНО, 70, "Компонентов без подтверждённого состояния"),
+        (Состояние.ПРЕДУПРЕЖДЕНИЕ, 60, "Компонентов с предупреждением"),
+    ):
+        count = states.count(state)
+        if count:
+            advice.append(СоветАдминистратору("состояние служб", priority, f"{observation} — {count}.",
+                                             "Открыть список сервисов и проверить указанные состояния."))
+    if not states:
+        advice.append(СоветАдминистратору("состояние служб", 70, "Снимок компонентов пуст.",
+                                         "Проверить источник состояния служб."))
+    if snapshot.сводка_очереди and snapshot.сводка_очереди.ручная_проверка:
+        count = snapshot.сводка_очереди.ручная_проверка
+        advice.append(СоветАдминистратору("очередь", 90, f"На ручной проверке задач — {count}.",
+                                         "Проверить очередь и причины ручного рассмотрения."))
+    if финансовые_записи is not None:
+        from financial_analytics import построить_финансовый_отчёт
+        if not isinstance(финансовые_записи, (tuple, list)) or len(финансовые_записи) > 10000:
+            raise ValueError("Некорректные финансовые записи")
+        confirmed = [row for row in финансовые_записи if isinstance(row, dict) and row.get("confirmed") is True]
+        currencies = [row.get("currency") for row in confirmed]
+        if confirmed and (any(not isinstance(c, str) or not re.fullmatch(r"[A-Z]{3}", c) for c in currencies)
+                          or len(set(currencies)) != 1):
+            advice.append(СоветАдминистратору("финансы", 75, "Валюта записей не подтверждена или различается.",
+                                             "Проверить валюты перед сравнением прибыли."))
+            финансовые_записи = ()
+        financial = построить_финансовый_отчёт(финансовые_записи)
+        if financial.заказы and financial.причина_неполноты:
+            advice.append(СоветАдминистратору("финансы", 75, "Финансовые записи неполны.",
+                                             "Проверить себестоимость и комиссии перед оценкой прибыли."))
+        elif financial.заказы and financial.прибыль is not None and financial.прибыль < 0:
+            advice.append(СоветАдминистратору("цены и прибыль", 85, "По подтверждённым записям есть убыток.",
+                                             "Проверить себестоимость, комиссии и минимальную цену в предпросмотре."))
+    if каталог is not None:
+        from product_model import Product
+        if not isinstance(каталог, (tuple, list)) or any(not isinstance(item, Product) for item in каталог):
+            raise ValueError("Некорректный каталог")
+        if not каталог:
+            advice.append(СоветАдминистратору("ассортимент", 50, "Локальный каталог пуст.",
+                                             "Проверить заполнение каталога товаров."))
+    if logs is not None and (not isinstance(logs, dict) or not isinstance(logs.get("журналы"), list)):
+        raise ValueError("Формат журналов не подтверждён")
+    available = bool(logs and logs["журналы"])
+    counts = [0] * len(_ПРАВИЛА)
+    unknown = 0
+    for log in (logs["журналы"][:8] if available else ()):
+        if not isinstance(log, dict) or not isinstance(log.get("строки"), list):
+            available = False
+            continue
+        if log.get("ошибка"):
+            available = False
+        for line in log["строки"][-200:]:
+            if not isinstance(line, str):
+                available = False
+                continue
+            line = line[:4096]
+            match = next((i for i, (_, pattern, _) in enumerate(_ПРАВИЛА) if pattern.search(line)), None)
+            if match is not None:
+                counts[match] += 1
+            elif _ОШИБКА.search(line):
+                unknown += 1
+    for (topic, _, action), count in zip(_ПРАВИЛА, counts):
+        if count:
+            advice.append(СоветАдминистратору(topic, 80, f"Строк с соответствующими признаками — {count}.", action))
+    if unknown:
+        advice.append(СоветАдминистратору("другие ошибки", 75, f"Нераспознанных строк ошибок — {unknown}.",
+                                         "Проверить журнал вручную в разделе «Журналы»."))
+    ordered = tuple(sorted(advice, key=lambda x: -x.приоритет))
+    if сортировщик is not None:
+        # Провайдер получает только готовые безопасные советы и может менять их порядок.
+        try:
+            indexes = tuple(сортировщик(ordered))
+            if (len(indexes) == len(ordered) and all(type(i) is int for i in indexes)
+                    and set(indexes) == set(range(len(ordered)))):
+                ordered = tuple(ordered[i] for i in indexes)
+        except Exception:
+            pass
+    return ОтчётАдминистратора(ordered, available)
+
+
+def уточнить_отчёт_локальной_моделью(report: ОтчётАдминистратора, provider) -> ОтчётАдминистратора:
+    """Модель отмечает один из советов высшего приоритета, сохраняя остальные."""
+    if not report.советы or provider is None:
+        return report
+    highest = max(item.приоритет for item in report.советы)
+    candidates = tuple((str(i), f"{item.тема}. {item.наблюдение} {item.действие}")
+                       for i, item in enumerate(report.советы) if item.приоритет == highest)
+    try:
+        selected = provider.select("admin", "Какой совет проверить первым?", candidates)
+        if selected not in {key for key, _ in candidates}:
+            return report
+        index = int(selected)
+        items = list(report.советы)
+        items.insert(0, items.pop(index))
+        return ОтчётАдминистратора(tuple(items), report.журналы_доступны)
+    except Exception:
+        return report
