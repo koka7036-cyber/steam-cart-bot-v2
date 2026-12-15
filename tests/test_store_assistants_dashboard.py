@@ -61,6 +61,22 @@ def test_approved_faq_and_admin_report_are_read_only(monkeypatch):
             assert error.value.code == 401
 
 
+def test_review_queue_api_is_authenticated_scoped_and_read_only(monkeypatch):
+    with demo_server(monkeypatch) as base:
+        for source in ("funpay", "playerok"):
+            result = request(base, f"/api/queues/{source}/review")
+            assert result["события"][0]["заказ"] == "DEMO-ORDER-001"
+            assert set(result["события"][0]) == {"номер", "заказ", "тип", "попытки"}
+        for path, authorized, code in (
+            ("/api/queues/funpay/review", False, 401),
+            ("/api/queues/funpay/review?before=0", True, 400),
+            ("/api/queues/funpay/review?before=1&before=2", True, 400),
+        ):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                request(base, path, authorized=authorized)
+            assert error.value.code == code
+
+
 def test_catalog_draft_language_is_validated_and_legacy_requests_still_work(monkeypatch):
     with demo_server(monkeypatch) as base:
         body = {"товар_id": "DEMO-CARD-001", "вопрос": "How much does it cost?"}

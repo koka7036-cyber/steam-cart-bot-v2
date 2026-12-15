@@ -20,6 +20,40 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_marketplace_review_queue_demo_is_read_only():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Система", exact=True).click()
+            page.locator("#queue-review-load").click()
+            expect(page.locator("#queue-review-rows")).to_contain_text("DEMO-ORDER-001")
+            page.locator("#queue-review-source").select_option("playerok")
+            expect(page.locator("#queue-review-rows tr")).to_have_count(0)
+            page.locator("#queue-review-load").click()
+            expect(page.locator("#queue-review-rows")).to_contain_text("Оплата")
+            expect(page.locator("#queue-review-next")).to_be_disabled()
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "marketplace-review"
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("section", has=page.locator("#queue-review-title")).last.screenshot(
+                    path=str(folder / "dashboard-marketplace-review.png"),
+                    style=".верхняя-панель{position:static!important}.пропустить-к-содержимому{visibility:hidden!important}")
+            assert [(method, path) for method, path in requests if path.startswith("/api/queues/")] == [
+                ("GET", "/api/queues/funpay/review"), ("GET", "/api/queues/playerok/review")]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
 def test_listing_backup_panel_demo_workflow():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
