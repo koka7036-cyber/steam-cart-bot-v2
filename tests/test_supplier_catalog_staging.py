@@ -165,3 +165,60 @@ def test_staging_api_requires_token_and_rejects_unknown_actions():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def batch_entries():
+    return [{"external_id": "external-1", "mapping": mapping()},
+            {"external_id": "external-2", "mapping": mapping(product_id="local-2")}]
+
+
+def test_batch_reads_once_and_saves_atomically(setup_store):
+    store, items, _, calls = setup_store
+    items.append(replace(items[0], идентификатор_товара="external-2", название="Ключ"))
+    preview = store.preview_batch("Поставщик", batch_entries())
+    assert len(calls) == 1 and len(preview["items"]) == 2
+    store.save_batch("Поставщик", batch_entries(), preview["revision"])
+    assert len(calls) == 2
+    assert {p["product_id"] for p in store.list()} == {"local-1", "local-2"}
+    assert all(p["quantity"] == 0 for p in store.list())
+    with pytest.raises(StagingConflict):
+        store.save_batch("Поставщик", batch_entries(), preview["revision"])
+    assert len(store.list()) == 2
+
+
+def test_batch_conflict_rolls_back_every_insert(setup_store):
+    store, items, _, _ = setup_store
+    items.append(replace(items[0], идентификатор_товара="external-2"))
+    preview = store.preview_batch("Поставщик", batch_entries())
+    second = store.preview("Поставщик", "external-2", mapping(product_id="local-2"))
+    store.save("Поставщик", "external-2", mapping(product_id="local-2"), second["revision"])
+    with pytest.raises(StagingConflict):
+        store.save_batch("Поставщик", batch_entries(), preview["revision"])
+    assert [p["product_id"] for p in store.list()] == ["local-2"]
+
+
+def test_batch_rejects_changed_supplier_and_duplicate_ids(setup_store):
+    store, items, _, _ = setup_store
+    items.append(replace(items[0], идентификатор_товара="external-2"))
+    preview = store.preview_batch("Поставщик", batch_entries())
+    items[1] = replace(items[1], цена_единицы=Decimal("99"))
+    with pytest.raises(StagingConflict):
+        store.save_batch("Поставщик", batch_entries(), preview["revision"])
+    assert store.list() == []
+    duplicate = batch_entries()
+    duplicate[1]["mapping"] = mapping()
+    with pytest.raises(ValueError):
+        store.preview_batch("Поставщик", duplicate)
+    with pytest.raises(ValueError):
+        store.preview_batch("Поставщик", [batch_entries()[0]] * 2)
+
+
+def test_demo_batch_is_isolated(setup_store):
+    _, items, _, _ = setup_store
+    items.append(replace(items[0], идентификатор_товара="external-2"))
+    demo = DemoSupplierCatalogStaging(items)
+    preview = demo.preview_batch("Поставщик", batch_entries())
+    demo.save_batch("Поставщик", batch_entries(), preview["revision"])
+    assert len(demo.list()) == 2
+    assert DemoSupplierCatalogStaging(items).list() == []
+    assert not (setup_store[0].project / "var").exists()
