@@ -1862,3 +1862,9 @@ git diff --check
 ## 2026-12-15 — установленная Windows-панель после PR #700
 
 Из дерева `origin/main` после PR #700 выполнен `scripts/build_windows_app.ps1` и установленный `SteamCartManager.exe --smoke-check`. Оба кода завершения — **0**, SHA-256 build/installed EXE совпадает: `6216A69316934AF00B8450F1F634C1EA68CAB9E6508AF8D5BDC4A75474D89B4B`. Установочный каталог процесса после проверки закрыт. Нативное окно визуально не открывалось; браузерная визуальная проверка Dashboard 390/1920/2560 px — см. предыдущую запись и PR #700. Бот, ASF, `C:\CardBot` и внешние операции не затрагивались.
+
+## 2026-12-15 — перенос ключа runtime backup в Windows Credential Manager
+
+Новый `tests/test_runtime_backup_windows.py` выполняется только на Windows runner GitHub-hosted CI. Он создаёт уникальную синтетическую запись Credential Manager, экспортирует её в зашифрованный bundle, удаляет только эту запись, импортирует bundle и проверяет восстановленное значение, область хранения и отсутствие секретных фраз в выводе и bundle. Уникальный сервис удаляется в `finally`; на локальной машине владельца тест пропускается.
+
+Локально выполнено: `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **97 passed**; `py -3.12 -m pytest -q tests/test_runtime_backup_windows.py` — **1 skipped** (защитное условие для непостоянного GitHub-hosted runner); `py -3.12 -m py_compile tests/test_runtime_backup_windows.py` и `git diff --check` прошли. Нативный WinVault тест ещё должен пройти в CI после отправки ветки. Он проверит API Credential Manager на временном runner, но не докажет перенос ключа между отдельными Windows-профилями. Production credentials, `C:\CardBot`, бот, ASF и торговые операции не использовались. Откат — удалить CI-шаг и тест из этой ветки.
