@@ -40,7 +40,7 @@ def verify_plugin_signature(manifest, signature: bytes, public_key: bytes) -> bo
 class PluginStaging:
     def __init__(self, project: Path, *, trading_db: Path | None = None):
         self.root = project.resolve(strict=True)
-        self.trading_db = trading_db
+        self.trading_db = Path(trading_db) if trading_db is not None else None
         if not (self.root / "plugin_manager.py").is_file():
             raise ValueError("Каталог проекта не подтверждён")
 
@@ -90,7 +90,8 @@ class PluginStaging:
                     pass
                 modules.append({"название": name, "версия": version, "включён": enabled == 1,
                                 "целостность": "проверена" if valid else "повреждена", "код_исполняется": False,
-                                "подписка_доступна": bool(valid and enabled == 1 and isinstance(manifest.get("права"), list)
+                                "подписка_доступна": bool(self.trading_db is not None and self.trading_db.is_file()
+                                                         and valid and enabled == 1 and isinstance(manifest.get("права"), list)
                                                          and "events.subscribe" in manifest["права"] )})
         return {"доступность": "доступна", "модули": modules, "скрыто": total - len(modules)}
 

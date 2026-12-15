@@ -37,6 +37,8 @@ def setup(tmp_path, *, permission=True, enabled=True):
 
 def test_replay_is_bounded_deduplicated_and_redacted(tmp_path):
     staging, history = setup(tmp_path)
+    assert staging.snapshot()['модули'][0]['подписка_доступна']
+    assert not PluginStaging(tmp_path).snapshot()['модули'][0]['подписка_доступна']
     original = history.read_bytes()
     first = staging.replay_events('example', '1.0.0')
     assert first['обработано'] == 3 and first['состояние'] == 'пакет завершён'
