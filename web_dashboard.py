@@ -894,6 +894,9 @@ _HTML = """<!doctype html>
         overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
       }
     }
+    @media (min-width: 1320px) and (max-width: 1450px) {
+      #открыть-поиск-разделов > span, #обновить-снимок > span { display:none; }
+    }
     @media (min-width: 1151px) and (max-width: 1750px) {
       .обзор-метрики { grid-template-columns:repeat(4,minmax(0,1fr)); }
       .обзор-метрика { grid-column:span 2; }

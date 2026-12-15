@@ -1309,7 +1309,7 @@ def test_compact_desktop_header_keeps_controls_accessible():
                 controls = page.locator(".кнопки-панели").bounding_box()
                 assert header and brand and controls
                 assert brand["x"] + brand["width"] <= controls["x"]
-                assert controls["height"] <= 40
+                assert controls["height"] <= 40, (width, controls)
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 expect(page.get_by_role("button", name="Открыть настройки")).to_be_visible()
                 expect(page.get_by_role("button", name="Открыть уведомления")).to_be_visible()
