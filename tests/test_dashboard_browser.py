@@ -3930,7 +3930,14 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(automation.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
             )
-            expect(automation.get_by_role("button")).to_have_count(0)
+            expect(automation.get_by_role("button")).to_have_count(1)
+            with page.expect_request("**/api/automation/stop-status") as stop_request:
+                automation.get_by_role("button", name="Проверить предохранитель").click()
+            request = stop_request.value
+            assert request.method == "GET"
+            expect(automation.locator("#статус-остановки")).to_contain_text(
+                "Предохранитель не активен"
+            )
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
 
