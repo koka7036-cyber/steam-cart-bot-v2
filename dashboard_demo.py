@@ -231,6 +231,13 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO-FP-1001" else ()
         ),
         поставщик_каталога=lambda: (продукт,),
+        поставщик_лотов_funpay=lambda ids: ListingSnapshot(
+            "FunPay", datetime.now(timezone.utc), False,
+            tuple({"id": identity, "title": продукт.name, "category": "demo-fp",
+                   "localized": {"ru": {"title": продукт.name, "description": "ДЕМО: описание"},
+                                 "en": {"title": "DEMO cards", "description": "Demo description"}},
+                   "price": None, "currency": None, "quantity": None}
+                  for identity in ids if identity == "900001")),
         поставщик_лотов_playerok=lambda ids: ListingSnapshot(
             "Playerok", datetime.now(timezone.utc), False,
             tuple({"id": identity, "title": продукт.name, "category": "demo-po",

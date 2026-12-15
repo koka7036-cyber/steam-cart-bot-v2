@@ -122,11 +122,15 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
                 if found is None:
                     check["state"] = "лот отсутствует в полном снимке" if snapshot.complete else "снимок неполный"
                 else:
+                    localized = found.get("localized")
+                    comparison = found
+                    if isinstance(localized, dict):
+                        comparison = {**found, **localized.get(row.get("language", "ru"), {})}
                     fields = {"title": row["title"], "category": row["category"], "description": row["description"],
                               "price": Decimal(row["price"]), "currency": row["currency"], "quantity": row["lots"]}
-                    check["unverified"] = [key for key in fields if found.get(key) is None]
+                    check["unverified"] = [key for key in fields if comparison.get(key) is None]
                     check["differences"] = [key for key, value in fields.items()
-                                            if found.get(key) is not None and found[key] != value]
+                                            if comparison.get(key) is not None and comparison[key] != value]
                     check["state"] = ("есть отличия" if check["differences"] else
                                       "частичное совпадение" if check["unverified"] else "совпадает со снимком")
                     if not snapshot.complete:
