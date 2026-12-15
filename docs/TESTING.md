@@ -1870,3 +1870,11 @@ git diff --check
 Локально: `py -3.12 -m pytest -q tests/test_runtime_backup.py` — **97 passed**; `py -3.12 -m pytest -q tests/test_runtime_backup_windows.py` — **1 skipped** (защитное условие для GitHub-hosted runner); `py_compile`, `git diff --check`, проверки секретов и runtime-файлов прошли. После исправления представления `CRED_PERSIST_LOCAL_MACHINE` нативный WinVault тест прошёл в CI — **1 passed**. Общие регрессионные наборы CI: Python 3.11 — **3247 passed, 6 skipped**, Python 3.12 — **3247 passed, 6 skipped**; браузер Dashboard — **106 passed**; сборка Windows, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review — успешно.
 
 CI использовал только уникальные синтетические credentials на одноразовом runner. Проверка не доказывает перенос ключа между отдельными Windows-профилями. Production credentials, `C:\CardBot`, бот, ASF и торговые операции не использовались. Откат — удалить CI-шаг и тест из этой ветки.
+
+## 2026-12-15 — убран визуальный дубль периода на главной
+
+На главной панели период уже виден в подписанном списке выбора; соседняя подпись повторяла то же значение. Текстовую строку перенесли в визуально скрытую live-region: она сохраняет `role=status` и `aria-live=polite` для экранного диктора, а в раскладке не занимает место.
+
+Проверки: `test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend` — **1 passed**; `test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile` — **1 passed**; весь `tests/test_dashboard_browser.py` — **106 passed**; `py_compile` и `git diff --check` прошли. Снимки 1920×1080, 2560×1440 и 390×844 сохранены и просмотрены в `artifacts/dashboard-preview/period-status-accessibility-20261215/overview-language-simplification/`.
+
+Данные были синтетическими в read-only demo; внешние сервисы и торговые операции не запускались. Native WebView 1920×1080/2560×1440 и референсы BotForge остаются непроверенными. Откат — вернуть span в обычную видимую строку и удалить эту визуальную регрессию.
