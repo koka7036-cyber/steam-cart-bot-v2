@@ -21,9 +21,20 @@ def test_scenarios_are_isolated_and_repeatable(tmp_path, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", deny_network)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: выполнить_сценарии_магазина(), range(2)))
-    assert results[0] == results[1] and len(results[0]) == 5
+    assert results[0] == results[1] and len(results[0]) == 9
     assert "Неопределённая выдача" in results[0][-1]
     assert list(tmp_path.iterdir()) == []
+
+
+def test_scenario_failure_is_not_reported_as_success(monkeypatch):
+    import services.shop_sandbox_scenarios as scenarios
+
+    def broken_supplier(_provider):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(scenarios, "получить_каталог_безопасно", broken_supplier)
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        scenarios.выполнить_сценарии_магазина()
 
 
 @pytest.mark.parametrize("demo", [True, False])
@@ -42,7 +53,7 @@ def test_scenario_route_requires_auth_and_demo(tmp_path, demo):
         request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
         if demo:
             with urllib.request.urlopen(request, timeout=5) as response:
-                assert len(json.load(response)["шаги"]) == 5
+                assert len(json.load(response)["шаги"]) == 9
         else:
             with pytest.raises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(request, timeout=5)

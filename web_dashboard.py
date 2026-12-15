@@ -1325,7 +1325,7 @@ _HTML = """<!doctype html>
     <h2 id="раздел-система">Система</h2>
       <section class="card" id="демо-магазин-сценарии" hidden>
         <div class="обзор-заголовок"><h3>Тестовый магазин</h3><span>Изолированное демо</span></div>
-        <p>Проверяет события площадок, общий склад, повтор, отмену, возврат и восстановление SQLite в памяти.</p>
+        <p>Девять проверок площадок, оплаты, склада, поставщика и восстановления SQLite в памяти. Внешние операции отключены.</p>
         <button id="запустить-сценарии-магазина" type="button">Запустить проверки магазина</button>
         <p id="статус-сценариев-магазина" role="status" aria-live="polite">Проверки ещё не запускались.</p>
         <ol id="шаги-сценариев-магазина"></ol>
@@ -7073,7 +7073,7 @@ document.querySelector('#запустить-сценарии-магазина').
     });
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
-    if (!Array.isArray(data.шаги) || data.шаги.length !== 5 ||
+    if (!Array.isArray(data.шаги) || data.шаги.length !== 9 ||
       !data.шаги.every(step => typeof step === 'string' && step.length <= 250)) throw new Error('invalid');
     for (const step of data.шаги) {
       const item = document.createElement('li');
