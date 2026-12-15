@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 from contextlib import closing
+from decimal import Decimal
 from sqlite3 import connect
 
 from services.local_shop_sandbox import (
     ЛокальнаяВыдача, ЛокальныйМагазин, ЛокальныйПлатёжныйШлюз,
-    ЛокальнаяПлощадка, СобытиеЗаказа,
+    ЛокальнаяПлощадка, ЛокальныйПоставщик, СобытиеЗаказа,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
-from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
+from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
+from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
+
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 9
 
 
 def _require(condition, message):
@@ -18,10 +22,85 @@ def _require(condition, message):
         raise RuntimeError(message)
 
 
-def _event(platform, identity, kind="paid", state=СостояниеЗаказа.ОПЛАЧЕН):
-    order = Заказ(platform, identity, "demo-product", 1, state, f"order:{platform}:{identity}")
+def _event(platform, identity, kind="paid", state=СостояниеЗаказа.ОПЛАЧЕН, product="demo-product"):
+    order = Заказ(platform, identity, product, 1, state, f"order:{platform}:{identity}")
     event_id = f"{identity}:{kind}"
     return СобытиеЗаказа(ТорговоеСобытие(platform, event_id, kind, event_id, identity), order)
+
+
+def _проверить_отказ_оплаты():
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        store.добавить_единицы("demo-product", ["payment-unit"])
+        market, delivery, gateway = ЛокальнаяПлощадка(), ЛокальнаяВыдача(), ЛокальныйПлатёжныйШлюз()
+        shop = ЛокальныйМагазин(store, market, delivery, namespace="FunPay")
+        order = _event("FunPay", "failed-payment", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ).заказ
+        pending = gateway.создать_платёж(order, "failed-payment", "10", "RUB")
+        market.добавить(pending)
+        _require(shop.обработать_следующее() == "ожидает_оплаты", "Ожидание оплаты потеряно")
+        failed = gateway.отклонить_оплату("failed-payment")
+        market.добавить(failed)
+        _require(shop.обработать_следующее() == "оплата_не_прошла", "Отказ оплаты потерян")
+        market.повторить(failed)
+        _require(shop.обработать_следующее() == "повтор_игнорирован", "Повтор отказа не распознан")
+        _require(delivery.вызовы == 0 and store.свободные_единицы("demo-product") == ("payment-unit",),
+                 "Неуспешная оплата изменила склад")
+
+
+def _проверить_поставщика_и_не_steam_товар():
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        market, delivery = ЛокальнаяПлощадка(), ЛокальнаяВыдача()
+        shop = ЛокальныйМагазин(store, market, delivery, namespace="Playerok")
+        market.добавить(_event("Playerok", "digital-order", product="digital-key"))
+        _require(shop.обработать_следующее() == "недостаточно_товара", "Заказ без остатка выдан")
+        failed = получить_каталог_безопасно(ЛокальныйПоставщик("demo", ошибка=TimeoutError()))
+        _require(failed.состояние == СостояниеКаталога.ОШИБКА and not failed.товары,
+                 "Таймаут поставщика принят за успешный каталог")
+        item = ТоварПоставщика("demo", "digital-key", "Демо ключ", Decimal("10"), "RUB", 3)
+        catalog = получить_каталог_безопасно(ЛокальныйПоставщик("demo", (item,)))
+        _require(catalog.состояние == СостояниеКаталога.УСПЕХ and not store.свободные_единицы("digital-key")
+                 and delivery.вызовы == 0, "Каталог поставщика изменил склад")
+        store.добавить_единицы("digital-key", ["local-digital-unit"])
+        _require(shop.обработать_следующее() == "delivered" and delivery.вызовы == 1,
+                 "Локальный цифровой товар не обработан")
+        _require(store.проверить_целостность().здорово, "Нарушена целостность цифрового склада")
+
+
+def _проверить_перезапуск_очереди():
+    now = [100.0]
+    paid = _event("FunPay", "restart-pending")
+    with closing(connect(":memory:")) as backup:
+        with SQLiteТорговоеХранилище(":memory:", clock=lambda: now[0]) as store:
+            store.добавить_единицы("demo-product", ["restart-unit"])
+            store.создать(paid.заказ, 1)
+            shop = ЛокальныйМагазин(store, ЛокальнаяПлощадка(), ЛокальнаяВыдача(), namespace="FunPay")
+            _require(shop.очередь.поставить(paid.событие), "Событие не сохранено")
+            (claim,) = shop.очередь.забрать(1)
+            with closing(store._подключиться()) as source:
+                source.backup(backup)
+        now[0] = 161.0
+        with SQLiteТорговоеХранилище(":memory:", clock=lambda: now[0]) as restored:
+            with closing(restored._подключиться()) as target:
+                backup.backup(target)
+            delivery = ЛокальнаяВыдача()
+            shop = ЛокальныйМагазин(restored, ЛокальнаяПлощадка(), delivery, namespace="FunPay")
+            _require(shop.очередь.восстановить_истёкшие() == 1, "Аренда не восстановлена")
+            _require(shop.обработать_следующее() == "delivered" and delivery.вызовы == 1,
+                     "Событие не обработано после перезапуска")
+            _require(not shop.очередь.завершить(claim) and restored.проверить_целостность().здорово,
+                     "Старая аренда принята или нарушена целостность")
+
+
+def _проверить_возврат_после_выдачи():
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        store.добавить_единицы("demo-product", ["consumed-unit"])
+        market, delivery = ЛокальнаяПлощадка(), ЛокальнаяВыдача()
+        shop = ЛокальныйМагазин(store, market, delivery, namespace="Playerok")
+        market.добавить(_event("Playerok", "delivered-refund"))
+        _require(shop.обработать_следующее() == "delivered", "Начальная выдача не завершена")
+        market.добавить(_event("Playerok", "delivered-refund", "refunded", СостояниеЗаказа.ВОЗВРАТ))
+        _require(shop.обработать_следующее() == "требуется_проверка", "Поздний возврат не направлен на проверку")
+        _require(delivery.вызовы == 1 and not store.свободные_единицы("demo-product")
+                 and store.проверить_целостность().здорово, "Выданный товар возвращён в свободный остаток")
 
 
 def выполнить_сценарии_магазина() -> tuple[str, ...]:
@@ -78,6 +157,15 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
             raise RuntimeError("Таймаут площадки не обнаружен")
         _require(store.проверить_целостность().здорово, "Нарушена целостность склада")
         steps.append("Таймаут площадки обработан без изменения склада.")
+
+    _проверить_отказ_оплаты()
+    steps.append("Неуспешная оплата и её повтор не привели к выдаче.")
+    _проверить_поставщика_и_не_steam_товар()
+    steps.append("Таймаут поставщика не изменил склад. Локальный цифровой товар обработан без ASF.")
+    _проверить_перезапуск_очереди()
+    steps.append("Очередь восстановлена из копии. Старая аренда отклонена, выдача выполнена один раз.")
+    _проверить_возврат_после_выдачи()
+    steps.append("Возврат после выдачи направлен на проверку. Использованный товар остался заблокирован.")
 
     now = [100.0]
     with closing(connect(":memory:")) as backup:

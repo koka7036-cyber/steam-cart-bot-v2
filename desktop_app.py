@@ -203,8 +203,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     if аргументы.shop_sandbox_check:
         try:
-            from services.shop_sandbox_scenarios import выполнить_сценарии_магазина
-            return 0 if len(выполнить_сценарии_магазина()) == 5 else 1
+            from services.shop_sandbox_scenarios import (
+                КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА, выполнить_сценарии_магазина,
+            )
+            return 0 if len(выполнить_сценарии_магазина()) == КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА else 1
         except Exception:
             return 1
     if аргументы.playerok_sdk_check:

@@ -2019,3 +2019,8 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Динамика продаж в финансах
 
 Браузерный сценарий `test_finance_sales_trend_uses_selected_period_and_clears_stale_data` проверяет график, дневную таблицу, мобильную ширину и очистку при смене периода. Снимок синтетических данных сохранён в `artifacts/dashboard-preview/finance-sales-trend-20261216/`.
+
+## Расширенный тестовый магазин
+
+`python -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop.py tests/test_local_shop_supplier.py` проверяет изоляцию и повторяемость сценариев. Браузерный сценарий `test_demo_shop_scenarios_run_only_on_request` проверяет ручной запуск и девять результатов. `SteamCartManager.exe --shop-sandbox-check` выполняет тот же набор без GUI. Используются только SQLite в памяти и синтетические адаптеры.
+Связанный набор сценариев, ядра, поставщика, desktop и браузера дал 48 passed. Pyflakes и git diff --check прошли.
