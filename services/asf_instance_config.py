@@ -76,7 +76,7 @@ def загрузить_реестр_экземпляров_asf(
     normalized: list[tuple[str, str, Path, Path, str]] = []
     ids: set[str] = set()
     names: set[str] = set()
-    executables: set[str] = set()
+    executables: dict[str, str] = {}
     work_dirs: set[str] = set()
     for item in instances:
         if not isinstance(item, dict) or set(item) != _INSTANCE_KEYS:
@@ -109,15 +109,15 @@ def загрузить_реестр_экземпляров_asf(
         work_path = Path(work_dir).expanduser()
         if not executable_path.is_absolute() or not work_path.is_absolute():
             raise ValueError("Пути к ASF должны быть абсолютными.")
-        executable_key = os.path.normcase(os.path.abspath(executable_path))
-        work_key = os.path.normcase(os.path.abspath(work_path))
-        if executable_key in executables:
-            raise ValueError("Путь к исполняемому файлу ASF повторяется.")
+        executable_key = os.path.normcase(os.path.realpath(executable_path))
+        work_key = os.path.normcase(os.path.realpath(work_path))
+        if executable_key in executables and executables[executable_key] != digest.lower():
+            raise ValueError("Для общего исполняемого файла ASF указаны разные SHA-256.")
         if work_key in work_dirs:
             raise ValueError("Рабочий каталог экземпляра ASF повторяется.")
         ids.add(instance_id)
         names.add(name.casefold())
-        executables.add(executable_key)
+        executables[executable_key] = digest.lower()
         work_dirs.add(work_key)
         normalized.append((instance_id, name.strip(), executable_path, work_path, digest.lower()))
 

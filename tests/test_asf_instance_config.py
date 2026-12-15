@@ -71,10 +71,31 @@ def test_loads_multiple_pinned_instances_without_starting_or_inspecting_them(tmp
     assert all(not host.started for host in created)
 
 
+def test_shared_binary_requires_matching_hash_and_distinct_work_directories(tmp_path):
+    first = _entry(tmp_path, "primary", "Основной ASF")
+    second = _entry(tmp_path, "reserve", "Резервный ASF")
+    second.update(исполняемый_файл=first["исполняемый_файл"], sha256=first["sha256"])
+    config = _write_config(tmp_path / "asf.json", [first, second])
+    hosts = []
+
+    def factory(*args):
+        host = FakeHost(*args)
+        hosts.append(host)
+        return host
+
+    registry = загрузить_реестр_экземпляров_asf(
+        config, project_dir=tmp_path, data_dir=tmp_path, host_factory=factory,
+        maintenance_factory=lambda *_args: None,
+    )
+    assert len(registry.список_экземпляров()) == 2
+    assert hosts[0].executable == hosts[1].executable
+    assert hosts[0].work_dir != hosts[1].work_dir
+
+
 @pytest.mark.parametrize("mutation, message", [
     (lambda entries: entries[1].update(id=entries[0]["id"]), "(?i)идентификатор.*повторяется"),
     (lambda entries: entries[1].update(рабочий_каталог=entries[0]["рабочий_каталог"]), "каталог.*повторяется"),
-    (lambda entries: entries[1].update(исполняемый_файл=entries[0]["исполняемый_файл"]), "(?i)путь.*повторяется"),
+    (lambda entries: entries[1].update(исполняемый_файл=entries[0]["исполняемый_файл"]), "разные SHA-256"),
     (lambda entries: entries[0].update(password="secret-sentinel"), "неизвестные.*поля"),
 ])
 def test_rejects_ambiguous_or_secret_bearing_instance_config(tmp_path, mutation, message):

@@ -10,15 +10,71 @@ from services import asf_windows_host
 from services.asf_windows_host import WindowsAsfProcessHost, request_console_shutdown
 
 
+def test_process_detection_distinguishes_work_directories_for_same_or_other_binary(tmp_path):
+    binary = tmp_path / "ArchiSteamFarm.exe"
+    other_binary = tmp_path / "other.exe"
+    binary.touch()
+    other_binary.touch()
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    for executable in (binary, other_binary):
+        rows = [{"path": str(executable), "command": "synthetic"}]
+        args = lambda _command: [str(executable), "--path", str(first)]
+        asf_windows_host._check_other_instances(rows, second, args)
+        with pytest.raises(RuntimeError, match="уже работает"):
+            asf_windows_host._check_other_instances(rows, first, args)
+
+
+@pytest.mark.parametrize("arguments", [[], ["exe"], ["exe", "--path", "relative"],
+                                       ["exe", "--other", "relative"]])
+def test_process_detection_rejects_ambiguous_arguments(tmp_path, arguments):
+    binary = tmp_path / "ArchiSteamFarm.exe"
+    binary.touch()
+    with pytest.raises(RuntimeError, match="не определён однозначно"):
+        asf_windows_host._check_other_instances(
+            [{"path": str(binary), "command": "synthetic"}], tmp_path, lambda _: arguments,
+        )
+
+
+def test_process_detection_rejects_hidden_process_path(tmp_path):
+    with pytest.raises(RuntimeError, match="Путь работающего процесса"):
+        asf_windows_host._check_other_instances([{"path": None, "command": None}], tmp_path, list)
+
+
+def test_process_detection_rejects_missing_command_or_mismatched_executable(tmp_path):
+    binary = tmp_path / "ArchiSteamFarm.exe"
+    other = tmp_path / "other.exe"
+    binary.touch()
+    other.touch()
+    with pytest.raises(RuntimeError, match="Аргументы.*не определены"):
+        asf_windows_host._check_other_instances([{"path": str(binary), "command": None}], tmp_path, list)
+    with pytest.raises(RuntimeError, match="не подтверждён"):
+        asf_windows_host._check_other_instances(
+            [{"path": str(binary), "command": "synthetic"}], tmp_path,
+            lambda _: [str(other), "--path", str(tmp_path)],
+        )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Нужен Windows CommandLineToArgvW")
+def test_windows_argument_parser_handles_quoted_paths():
+    command = '"C:\\Program Files\\ArchiSteamFarm.exe" --path "C:\\ASF profiles\\one"'
+    assert asf_windows_host._windows_arguments(command) == [
+        r"C:\Program Files\ArchiSteamFarm.exe", "--path", r"C:\ASF profiles\one",
+    ]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Нужна файловая система Windows")
 def test_host_rejects_replaced_binary_and_unowned_process(tmp_path, monkeypatch):
     executable = tmp_path / "ArchiSteamFarm.exe"
     executable.write_bytes(b"synthetic executable")
     host = WindowsAsfProcessHost(executable, tmp_path, hashlib.sha256(executable.read_bytes()).hexdigest())
-    monkeypatch.setattr(asf_windows_host, "read_asf_installations", lambda _path: {
-        "проверено": True, "установки": [{"состояние": "запущен"}],
-    })
-    with pytest.raises(RuntimeError, match="незарегистрированного процесса"):
+    def unknown_process(_path):
+        raise RuntimeError("Не удалось проверить процессы ASF.")
+
+    monkeypatch.setattr(asf_windows_host, "_check_running_instances", unknown_process)
+    with pytest.raises(RuntimeError, match="проверить процессы"):
         host.inspect()
     executable.write_bytes(b"changed")
     with pytest.raises(ValueError, match="зарегистрированной сборкой"):
