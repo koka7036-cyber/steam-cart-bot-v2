@@ -5182,6 +5182,73 @@ def test_log_viewer_inserts_untrusted_lines_as_text():
         thread.join(timeout=2)
 
 
+def test_demo_log_page_stays_readable_with_long_synthetic_entries(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    long_line = "[2026-12-15 12:00:00] synthetic-diagnostic " + ("длинный-идентификатор-" * 45)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.route(
+                "**/api/logs",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        {
+                            "журналы": [
+                                {
+                                    "имя": "steam-cart-demo.log",
+                                    "изменено": "15.12.2026 12:00",
+                                    "обрезано": True,
+                                    "синтетические": True,
+                                    "строки": [
+                                        "Журнал создан тестом; внешние сервисы не вызывались.",
+                                        long_line,
+                                    ],
+                                }
+                            ]
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа > summary").click()
+            page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Журналы").click()
+            page.get_by_role("button", name="Обновить журналы").click()
+
+            expect(page.locator("#статус-журналов")).to_have_text(
+                "Журналы загружены. Данные не изменялись."
+            )
+            expect(page.locator("#список-журналов h3")).to_have_text("steam-cart-demo.log")
+            expect(page.locator("#список-журналов small")).to_contain_text(
+                "Синтетические данные демо-режима."
+            )
+            expect(page.locator("#список-журналов pre")).to_contain_text(long_line)
+
+            for width, height in ((390, 844), (1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= window.innerWidth"
+                ), f"Горизонтальное переполнение на странице журналов при ширине {width} px"
+                page.screenshot(
+                    path=str(screenshot_dir / f"dashboard-logs-{width}.png"),
+                    full_page=True,
+                )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_marketplace_status_sections_fail_closed_when_components_missing():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

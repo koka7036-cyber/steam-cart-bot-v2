@@ -1,3 +1,15 @@
+## Страница системных журналов Dashboard
+
+Проверка использует изолированный демосервер и синтетическую длинную запись; реальные журналы, торговые сервисы и локальные секреты не читаются. Три снимка страницы сохраняются рядом в `artifacts/dashboard-preview/logs-review-20261215/`.
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/logs-review-20261215'
+py -3.12 -m pytest tests/test_dashboard_browser.py::test_demo_log_page_stays_readable_with_long_synthetic_entries -q
+Remove-Item Env:\DASHBOARD_SCREENSHOT_DIR
+```
+
+Тест проверяет состояние read-only, синтетическую маркировку, длинную строку, отсутствие горизонтального переполнения и отображение на 390×844, 1920×1080 и 2560×1440 CSS px.
+
 ## Очередь Playerok на мобильной ширине — 2026-12-15
 
 ```powershell
