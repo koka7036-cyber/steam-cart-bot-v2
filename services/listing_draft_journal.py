@@ -7,28 +7,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
-import stat
-
-
-def _plain(path: Path, directory: bool = False) -> None:
-    info = path.lstat()
-    if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
-            or not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))):
-        raise ValueError("Недопустимый путь журнала")
+from services.listing_storage import listing_storage_path
 
 
 def _path(project: Path, create: bool) -> Path:
-    root = project.resolve(strict=True)
-    if not (root / "listing_snapshots.py").is_file():
-        raise ValueError("Каталог проекта не подтверждён")
-    folder = root / "var"
-    if create:
-        folder.mkdir(exist_ok=True)
-    _plain(folder, directory=True)
-    path = folder / "listing-draft-journal.sqlite3"
-    if path.exists() or path.is_symlink():
-        _plain(path)
-    return path
+    return listing_storage_path(project, "listing-draft-journal.sqlite3", create=create)
 
 
 def _payload(preview: dict) -> str:
