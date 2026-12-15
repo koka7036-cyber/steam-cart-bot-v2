@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from enum import IntEnum
 
 import pytest
 
@@ -12,6 +13,26 @@ class OwnItem:
         self.name = "Карточки"
         self.description = "Описание"
         self.category = SimpleNamespace(id="cat")
+
+
+class ItemStatuses(IntEnum):
+    APPROVED = 2
+    BLOCKED = 4
+    UNKNOWN = 99
+
+
+@pytest.mark.parametrize("status,expected", [(ItemStatuses.APPROVED, "Активен"),
+                                            (ItemStatuses.BLOCKED, "Заблокирован"),
+                                            (ItemStatuses.UNKNOWN, None), (2, None)])
+def test_observed_status_is_informational_and_requires_named_value(status, expected):
+    item = OwnItem("123")
+    item.status = status
+    snapshot = reader(FakeClient({"123": item})).читать_лоты(("123",), OwnItem)
+    row = {"platform": "Playerok", "binding": "123", "title": "Карточки", "category": "cat",
+           "description": "Описание", "price": "10", "currency": "RUB", "lots": 1}
+    check = reconcile_listing_preview({"rows": [row]}, (snapshot,))["rows"][0]["snapshot_check"]
+    assert check.get("playerok_status") == expected
+    assert check["unverified"] == ["price", "currency", "quantity"]
 
 
 class FakeClient:

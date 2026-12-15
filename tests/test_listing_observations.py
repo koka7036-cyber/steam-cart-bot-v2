@@ -71,6 +71,26 @@ def test_funpay_price_and_quantity_survive_storage_and_reconcile(project):
         store.save_listing_observations(project, snapshot("Playerok", "item", price="20", currency="RUB"), ("item",))
 
 
+def test_playerok_status_roundtrip_and_staleness(project):
+    observed = snapshot("Playerok", "item-1", playerok_status="BLOCKED")
+    store.save_listing_observations(project, observed, ("item-1",))
+    loaded = store.load_listing_observations(project, (("Playerok", "item-1"),))
+    assert loaded[("Playerok", "item-1")] == observed
+    row = {"platform": "Playerok", "binding": "item-1", "title": "Карты", "category": "10",
+           "description": "Описание", "price": "20", "currency": "RUB", "lots": 1}
+    check = reconcile_listing_preview({"rows": [row]}, (), observations=loaded)["rows"][0]["snapshot_check"]
+    assert check["playerok_status"] == "Заблокирован"
+    stale = reconcile_listing_preview({"rows": [row]}, (), observations=loaded,
+                                      now=observed.captured_at + timedelta(days=2))
+    assert "playerok_status" not in stale["rows"][0]["snapshot_check"]
+
+
+@pytest.mark.parametrize("platform,status", [("Playerok", "UNKNOWN"), ("Playerok", None), ("FunPay", "APPROVED")])
+def test_rejects_invalid_status_observations(project, platform, status):
+    with pytest.raises(ValueError):
+        store.save_listing_observations(project, snapshot(platform, "123", playerok_status=status), ("123",))
+
+
 @pytest.mark.parametrize("changes", [{"price": "1"}, {"quantity": True}, {"quantity": -1}, {"currency": "RUB"},
                                      {"token": "secret"}, {"id": "456"}])
 def test_rejects_unverified_fields_and_unbound_ids(project, changes):

@@ -7,6 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 
+def test_listing_status_names_match_pinned_sdk():
+    enums = pytest.importorskip("PyPlayerokAPI.types.enums")
+    from playerok_listing_status import STATUS_LABELS, observed_playerok_status
+
+    assert {status.name for status in enums.ItemStatuses} == set(STATUS_LABELS)
+    assert all(observed_playerok_status(status) == status.name for status in enums.ItemStatuses)
+
+
 def test_chat_read_methods_use_queries_only_with_expected_filters_and_no_mutations():
     account_module = pytest.importorskip("PyPlayerokAPI.account")
     account = account_module.AccountClient.__new__(account_module.AccountClient)

@@ -11,6 +11,7 @@ import sqlite3
 from services.listing_storage import listing_storage_path
 
 from listing_snapshots import ListingSnapshot
+from playerok_listing_status import STATUS_LABELS
 
 _LIMIT = 10_000
 _PLATFORMS = {"FunPay", "Playerok"}
@@ -33,7 +34,8 @@ def _row(platform: str, value: object) -> dict:
     if platform not in _PLATFORMS or not isinstance(value, dict):
         raise ValueError("Некорректное наблюдение")
     required = {"id", "title", "category", "description", "price", "currency", "quantity"}
-    if set(value) not in (required, required | {"localized"}):
+    optional = {"localized"} | ({"playerok_status"} if platform == "Playerok" else set())
+    if not required <= set(value) or set(value) - required - optional:
         raise ValueError("Неизвестные поля наблюдения")
     identity = _text(value["id"], 128)
     pattern = r"[1-9][0-9]{0,14}" if platform == "FunPay" else r"[A-Za-z0-9_-]{1,128}"
@@ -54,6 +56,11 @@ def _row(platform: str, value: object) -> dict:
               "category": _text(value["category"], 256),
               "description": _text(value["description"], 2000, nullable=True, empty=True),
               "price": price, "currency": currency, "quantity": quantity}
+    if "playerok_status" in value:
+        status = value["playerok_status"]
+        if not isinstance(status, str) or status not in STATUS_LABELS:
+            raise ValueError("Неизвестный статус лота Playerok")
+        result["playerok_status"] = status
     if "localized" in value:
         localized = value["localized"]
         if not isinstance(localized, dict) or set(localized) != {"ru", "en"}:
