@@ -57,6 +57,23 @@ class ConfiguredSupplierCatalogs:
             raise RuntimeError("Каталог поставщика недоступен")
         return result.товары
 
+    def balance_names(self):
+        from urllib.parse import urlparse
+        result = []
+        for config in self._settings():
+            url = urlparse(config.url_каталога)
+            if (config.adapter_type == "littlefox" and config.токен and url.hostname == "littlefox-api.ru"
+                    and url.port in (None, 443) and url.path == "/api/v1/products"):
+                result.append(_field(config.имя, 128))
+        return result
+
+    def balance(self, source, currency):
+        from supplier_http import LittleFoxПоставщикТолькоЧтение
+        settings = [s for s in self._settings() if s.имя.strip() == source]
+        if len(settings) != 1 or settings[0].adapter_type != "littlefox":
+            raise ValueError("Баланс поставщика недоступен")
+        return LittleFoxПоставщикТолькоЧтение(settings[0]).баланс(currency)
+
 
 def _field(value: object, limit: int) -> str:
     if (not isinstance(value, str) or not value.strip() or len(value) > limit
@@ -159,14 +176,25 @@ def prepare_supplier_product(item: ТоварПоставщика, mapping: dict
 class SupplierCatalogStaging:
     """Не изменяет products.json, торговое ядро, склад и внешние площадки."""
 
-    def __init__(self, project: Path, read_source, read_products, source_names=None):
+    def __init__(self, project: Path, read_source, read_products, source_names=None, read_balance=None, balance_names=None):
         self.project = project
         self.read_source = read_source
         self.read_products = read_products
         self.source_names = source_names
+        self.read_balance = read_balance
+        self.balance_names = balance_names
 
     def sources(self):
         return self.source_names() if self.source_names is not None else []
+
+    def balance_sources(self):
+        return self.balance_names() if self.balance_names is not None else []
+
+    def balance(self, source, currency):
+        source = _field(source, 128)
+        if source not in self.balance_sources() or currency not in ("RUB", "USD") or self.read_balance is None:
+            raise ValueError("Баланс поставщика недоступен")
+        return self.read_balance(source, currency)
 
     def _path(self, create=False):
         return listing_storage_path(self.project, "supplier-catalog-staging.sqlite3", create=create)
@@ -488,6 +516,14 @@ class DemoSupplierCatalogStaging(SupplierCatalogStaging):
 
     def _read(self, source):
         return tuple(i for i in self._items if i.поставщик == source)
+
+    def balance_sources(self):
+        return self.sources()
+
+    def balance(self, source, currency):
+        if source not in self.balance_sources() or currency not in ("RUB", "USD"):
+            raise ValueError("Баланс поставщика недоступен")
+        return {"currency": currency, "available_minor": 123450, "held_minor": 5000, "requests_per_minute": 60}
 
     def records(self):
         with self._lock:

@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Any, Callable, Protocol
 import json
 import os
+import threading
 import time
 from urllib.parse import urlparse
 
@@ -28,6 +29,12 @@ _MAX_CATALOG_ITEMS = 10_000
 _CATALOG_CHUNK_BYTES = 64 * 1024
 _MAX_HEALTH_RESPONSE_BYTES = 128 * 1024
 _MAX_PROVIDER_REGISTRY_CHARS = 16 * 1024
+_BALANCE_LOCK = threading.Lock()
+_BALANCE_LAST_REQUEST = {}
+
+
+class SupplierBalanceRateLimit(RuntimeError):
+    """Повторный запрос баланса пока ограничен."""
 
 
 def _read_catalog_payload(
@@ -510,6 +517,56 @@ class LittleFoxПоставщикТолькоЧтение(HTTPПоставщик
 
     def __init__(self, settings: HTTPНастройкиПоставщика, *, get=None, adapter=None) -> None:
         super().__init__(settings, get=get, adapter=adapter or LittleFoxCatalogAdapter())
+
+    def баланс(self, валюта="RUB"):
+        """Прочитать только баланс и лимит аккаунта по документированному GET /me."""
+        from hashlib import sha256
+
+        parsed = urlparse(self.настройки.url_каталога)
+        if (parsed.scheme != "https" or parsed.hostname != "littlefox-api.ru"
+                or parsed.port not in (None, 443) or parsed.path != "/api/v1/products"
+                or not self.настройки.токен or валюта not in ("RUB", "USD")):
+            raise ValueError("Баланс доступен только для официального API LittleFox")
+        key = sha256(self.настройки.токен.encode("utf-8")).digest()
+        with _BALANCE_LOCK:
+            now = time.monotonic()
+            last = _BALANCE_LAST_REQUEST.get(key)
+            if last is not None and now - last < 2:
+                raise SupplierBalanceRateLimit("Повторите запрос баланса через несколько секунд")
+            if len(_BALANCE_LAST_REQUEST) >= 128:
+                expired = [k for k, at in _BALANCE_LAST_REQUEST.items() if now - at >= 60]
+                for k in expired:
+                    del _BALANCE_LAST_REQUEST[k]
+                if len(_BALANCE_LAST_REQUEST) >= 128 and key not in _BALANCE_LAST_REQUEST:
+                    raise SupplierBalanceRateLimit("Лимит запросов баланса исчерпан")
+            _BALANCE_LAST_REQUEST[key] = now
+        deadline = time.monotonic() + min(self.настройки.таймаут_сек, 10)
+        response = None
+        try:
+            response = self._get(
+                "https://littlefox-api.ru/api/v1/me?currency=" + валюта,
+                headers={"Authorization": "Bearer " + self.настройки.токен},
+                timeout=(min(self.настройки.таймаут_сек, 10), 1),
+                allow_redirects=False, stream=True)
+            if response.status_code == 429:
+                raise SupplierBalanceRateLimit("LittleFox ограничил частоту запросов баланса")
+            if not 200 <= response.status_code < 300:
+                raise RuntimeError("LittleFox не подтвердил запрос баланса")
+            payload = _read_catalog_payload(response, deadline=deadline, max_bytes=_MAX_HEALTH_RESPONSE_BYTES)
+            data = payload.get("data") if isinstance(payload, dict) and payload.get("ok") is True else None
+            if not isinstance(data, dict) or data.get("currency") != валюта:
+                raise ValueError("Некорректный ответ баланса LittleFox")
+            available, held = data.get("balance_kopeks"), data.get("held_kopeks")
+            limits = data.get("limits")
+            rate = limits.get("requests_per_minute") if isinstance(limits, dict) else None
+            if (any(type(n) is not int or not 0 <= n <= 10**15 for n in (available, held))
+                    or (rate is not None and (type(rate) is not int or not 1 <= rate <= 10**6))):
+                raise ValueError("Некорректные суммы или лимит LittleFox")
+            return {"currency": валюта, "available_minor": available, "held_minor": held,
+                    "requests_per_minute": rate}
+        finally:
+            if response is not None:
+                response.close()
 
 
 def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTTPНастройкиПоставщика | None:

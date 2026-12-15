@@ -70,6 +70,8 @@ def test_supplier_staging_demo_workflow():
             page.get_by_role("link", name="Поставщики", exact=True).click()
             page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
             expect(page.locator("#источник-импорта option")).to_have_count(1)
+            page.get_by_role("button", name="Проверить баланс и лимит").click()
+            expect(page.locator("#баланс-поставщика")).to_contain_text("Лимит запросов в минуту · 60")
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
             expect(page.locator("#товар-импорта option")).to_have_count(2)
             page.get_by_text("Сведения о выбранном товаре поставщика", exact=True).click()
