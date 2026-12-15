@@ -1320,6 +1320,19 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-система" hidden>
     <h2 id="раздел-система">Система</h2>
+      <section class="card система-секция" aria-labelledby="queue-review-title">
+        <h3 id="queue-review-title">События на ручной проверке</h3>
+        <p>Локальная очередь ядра. Просмотр не повторяет обработку и не изменяет заказы.</p>
+        <label for="queue-review-source">Площадка</label>
+        <select id="queue-review-source"><option value="funpay">FunPay</option><option value="playerok">Playerok</option></select>
+        <button id="queue-review-load" type="button">Загрузить события</button>
+        <button id="queue-review-next" type="button" disabled>Следующая страница</button>
+        <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
+        <div class="таблица-прокрутка">
+          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th></tr></thead>
+            <tbody id="queue-review-rows"></tbody></table>
+        </div>
+      </section>
       <section class="card" id="демо-магазин-сценарии" hidden>
         <div class="обзор-заголовок"><h3>Тестовый магазин</h3><span>Изолированное демо</span></div>
         <p>Девять проверок площадок, оплаты, склада, поставщика и восстановления SQLite в памяти. Внешние операции отключены.</p>
@@ -2280,6 +2293,53 @@ _HTML = """<!doctype html>
 _JS = """'use strict';
 const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
+const queueReview = Object.fromEntries(['source','load','next','status','rows'].map(
+  key => [key, document.querySelector('#queue-review-' + key)]));
+let queueReviewCursor = null;
+let queueReviewGeneration = 0;
+const queueReviewTypes = {paid:'Оплата', deal_paid:'Оплата', cancelled:'Отмена', refunded:'Возврат',
+  reconcile_order:'Сверка заказа', sync:'Синхронизация', unknown:'Неизвестный тип'};
+async function loadQueueReview(before = null) {
+  const generation = ++queueReviewGeneration;
+  const source = queueReview.source.value;
+  queueReview.rows.replaceChildren();
+  queueReview.next.disabled = true;
+  queueReviewCursor = null;
+  queueReview.status.textContent = 'Читаю локальную очередь…';
+  try {
+    const response = await fetch('/api/queues/' + source + '/review' +
+      (before === null ? '' : '?before=' + before), {headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'});
+    if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Локальная очередь недоступна.');
+    const data = await response.json();
+    if (generation !== queueReviewGeneration) return;
+    if (!Array.isArray(data.события) || data.события.length > 50 ||
+        !(data.до === null || Number.isSafeInteger(data.до) && data.до > 0)) throw new Error('Формат очереди не подтверждён.');
+    for (const item of data.события) {
+      if (!Number.isSafeInteger(item.номер) || item.номер < 1 || !Number.isSafeInteger(item.попытки) ||
+          item.попытки < 0 || !(item.заказ === null || typeof item.заказ === 'string') ||
+          !Object.hasOwn(queueReviewTypes, item.тип)) throw new Error('Формат очереди не подтверждён.');
+      const row = document.createElement('tr');
+      for (const value of [item.номер, item.заказ || 'Не указан', queueReviewTypes[item.тип], item.попытки]) {
+        const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
+      }
+      queueReview.rows.append(row);
+    }
+    queueReviewCursor = data.до;
+    queueReview.next.disabled = queueReviewCursor === null;
+    queueReview.status.textContent = data.события.length ? 'Показано записей: ' + data.события.length + '.' : 'Событий на проверке нет.';
+  } catch (error) {
+    if (generation === queueReviewGeneration) {
+      queueReview.rows.replaceChildren();
+      queueReview.status.textContent = error.message || 'Очередь недоступна.';
+    }
+  }
+}
+queueReview.load.addEventListener('click', () => loadQueueReview());
+queueReview.next.addEventListener('click', () => { if (queueReviewCursor !== null) loadQueueReview(queueReviewCursor); });
+queueReview.source.addEventListener('change', () => {
+  queueReviewGeneration++; queueReviewCursor = null; queueReview.next.disabled = true;
+  queueReview.rows.replaceChildren(); queueReview.status.textContent = 'Загрузите события выбранной площадки.';
+});
 const backupPassword = document.querySelector('#пароль-копий-лотов');
 const backupSelect = document.querySelector('#список-копий-лотов');
 const backupStatus = document.querySelector('#статус-копий-лотов');
@@ -7719,6 +7779,7 @@ def создать_сервер(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
+    поставщик_событий_проверки=None,
     хранилище_faq=None,
     поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
     поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
@@ -7791,6 +7852,8 @@ def создать_сервер(
         raise ValueError("Источник каталога товаров должен быть вызываемым")
     if поставщик_базы_ответов is not None and not callable(поставщик_базы_ответов):
         raise ValueError("Источник базы ответов должен быть вызываемым")
+    if поставщик_событий_проверки is not None and not callable(поставщик_событий_проверки):
+        raise ValueError("Источник событий проверки должен быть вызываемым")
     if поставщик_снимков_лотов is not None and not callable(поставщик_снимков_лотов):
         raise ValueError("Источник снимков лотов должен быть вызываемым")
     if поставщик_лотов_playerok is not None and not callable(поставщик_лотов_playerok):
@@ -7918,6 +7981,31 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            queue_route = re.fullmatch(r"/api/queues/(funpay|playerok)/review", path)
+            if queue_route:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                query = urlsplit(self.path).query
+                if query and not re.fullmatch(r"before=[1-9][0-9]{0,18}", query):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                before = int(query[7:]) if query else None
+                if before is not None and before > 2**63 - 1:
+                    self._ответ(400, b"Invalid cursor", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = поставщик_событий_проверки(
+                        "FunPay" if queue_route[1] == "funpay" else "Playerok", before
+                    ) if поставщик_событий_проверки else None
+                    if result is None:
+                        raise ValueError()
+                    body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Очередь недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path == "/api/listings/rules":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")

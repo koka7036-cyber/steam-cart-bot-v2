@@ -56,6 +56,7 @@ from services.sqlite_trading_read_model import (
     прочитать_сводку_заказов,
     прочитать_сводку_склада,
     прочитать_сводку_очереди,
+    прочитать_события_на_проверке,
 )
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
@@ -399,6 +400,7 @@ def создать_локальный_сервер(
         поставщик_каталога=lambda: load_catalog(products_path),
         поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
         поставщик_базы_ответов=read_buyer_knowledge,
+        поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(trading_db, source, before),
         хранилище_faq=BuyerFaqStaging(каталог_проекта) if каталог_проекта is not None else None,
         поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
         поставщик_лотов_playerok=read_playerok_listings,

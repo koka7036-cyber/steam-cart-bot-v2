@@ -7,6 +7,7 @@ from datetime import datetime
 import json
 import math
 from pathlib import Path
+import re
 import sqlite3
 import time
 
@@ -30,6 +31,45 @@ class ОшибкаЧтенияСводкиСклада(RuntimeError):
 
 class ОшибкаЧтенияСводкиОчереди(RuntimeError):
     """Локальная сводка очереди недоступна или её схема не подтверждена."""
+
+
+def прочитать_события_на_проверке(путь: str | Path, источник: str, до: int | None = None):
+    """Прочитать страницу событий ручной проверки без ключей и данных обработки."""
+    if источник not in {"FunPay", "Playerok"} or (до is not None and
+            (type(до) is not int or not 1 <= до <= 2**63 - 1)):
+        raise ValueError("Некорректный источник или номер страницы")
+    try:
+        path = Path(путь).expanduser()
+        if not path.exists():
+            return None
+        info = path.lstat()
+        if path.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400 or not path.is_file():
+            raise ОшибкаЧтенияСводкиОчереди("Недопустимый путь базы очереди")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA query_only = ON")
+            db.execute("BEGIN")
+            if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиОчереди("Версия схемы очереди не подтверждена")
+            rows = db.execute(
+                "SELECT receipt_id, order_id, event_type, attempt_count FROM marketplace_events "
+                "WHERE source=? AND state='manual_review' AND (? IS NULL OR receipt_id < ?) "
+                "ORDER BY receipt_id DESC LIMIT 51", (источник, до, до)).fetchall()
+            items = []
+            for row in rows[:50]:
+                number, order, kind, attempts = (row[k] for k in ("receipt_id", "order_id", "event_type", "attempt_count"))
+                if type(number) is not int or number < 1 or type(attempts) is not int or not 0 <= attempts <= 2**31 - 1:
+                    raise ОшибкаЧтенияСводкиОчереди("Записи очереди не подтверждены")
+                items.append({"номер": number, "заказ": order if isinstance(order, str) and
+                              re.fullmatch(r"[A-Za-z0-9_-]{1,64}", order) else None,
+                              "тип": kind if kind in {"paid", "deal_paid", "cancelled", "refunded",
+                                                       "reconcile_order", "sync"} else "unknown",
+                              "попытки": attempts})
+            return {"события": items, "до": items[-1]["номер"] if len(rows) > 50 else None}
+    except ОшибкаЧтенияСводкиОчереди:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиОчереди("Очередь недоступна или повреждена") from None
 
 
 class ОшибкаЧтенияСводкиЗаказов(RuntimeError):
