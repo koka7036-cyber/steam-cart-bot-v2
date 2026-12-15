@@ -139,8 +139,23 @@ def test_supplier_staging_demo_workflow():
             expect(page.locator("#статус-импорта")).to_contain_text("Демо, снимок в памяти")
             page.get_by_text("Изменить подготовленный товар", exact=True).click()
             page.locator('.форма-правки-товара [data-field="sale_price"]').fill("125")
+            page.evaluate("""() => {
+              const original = window.fetch;
+              window.fetch = async (...args) => {
+                const response = await original(...args);
+                if (args[0] === '/api/suppliers/staging' && JSON.parse(args[1].body).action === 'change') {
+                  window.fetch = original;
+                  document.documentElement.dataset.changeWaiting = 'true';
+                  await new Promise(resolve => { window.releaseChange = resolve; });
+                }
+                return response;
+              };
+            }""")
             page.get_by_role("button", name="Сохранить изменения").click()
-            expect(page.locator("#подготовленные-товары")).to_contain_text("125 RUB")
+            expect(page.locator("html")).to_have_attribute("data-change-waiting", "true")
+            expect(page.get_by_role("button", name="В архив", exact=True)).to_be_disabled()
+            page.evaluate("window.releaseChange()")
+            expect(page.locator("#подготовленные-товары > li > strong")).to_contain_text("125 RUB")
             page.get_by_role("button", name="В архив", exact=True).click()
             expect(page.locator("#подготовленные-товары")).to_contain_text("Архив")
             page.get_by_role("button", name="История", exact=True).click()
@@ -1317,6 +1332,19 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             product = page.get_by_label("Товар для черновика ответа")
             expect(product).to_have_value("DEMO-CARD-001")
             question = page.get_by_label("Вопрос покупателя")
+            message_text = page.locator(".playerok-message p").first.inner_text()
+            transfer = page.get_by_role("button", name="Перенести текст в черновик").first
+            transfer.click()
+            expect(question).to_have_value(message_text)
+            expect(page.locator("#faq-preview-status")).to_contain_text("Сообщение не отправлено")
+            question.fill("Сохранённый вопрос")
+            transfer.click()
+            expect(question).to_have_value("Сохранённый вопрос")
+            page.get_by_role("button", name="Отменить замену").click()
+            expect(question).to_have_value("Сохранённый вопрос")
+            transfer.click()
+            page.get_by_role("button", name="Подтвердить замену вопроса").click()
+            expect(question).to_have_value(message_text)
             assert question.evaluate("element => element.getBoundingClientRect().height") >= 120
             page.set_viewport_size({"width": 390, "height": 844})
             assert question.evaluate("element => element.getBoundingClientRect().height") >= 120
@@ -1347,9 +1375,29 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             assert all(method == "GET" for method, url in request_log if "/api/playerok/inbox/" in url)
             assert all(method != "GET" for method, url in request_log if "faq-preview" in url)
             assert sum(method == "POST" and "faq-preview" in url for method, url in request_log) == 2
+            page.evaluate("""() => {
+              const original = window.fetch;
+              window.fetch = async (...args) => {
+                const response = await original(...args);
+                if (args[0] === '/api/catalog/faq-preview') {
+                  document.documentElement.dataset.faqWaiting = 'true';
+                  await new Promise(resolve => { window.releaseFaq = resolve; });
+                  document.documentElement.dataset.faqReleased = 'true';
+                }
+                return response;
+              };
+            }""")
+            question.fill("Сколько стоит?")
+            page.get_by_role("button", name="Составить черновик", exact=True).click()
+            expect(page.locator("html")).to_have_attribute("data-faq-waiting", "true")
+            question.fill("Новый вопрос")
+            page.evaluate("window.releaseFaq()")
+            expect(page.locator("html")).to_have_attribute("data-faq-released", "true")
+            expect(page.locator("#faq-preview-answer")).to_have_text("")
+            expect(page.locator("#faq-preview-status")).to_contain_text("Проверьте товар и вопрос")
             expect(page.locator("[data-page='раздел-сообщения']")).to_be_visible()
             expect(page.locator("[data-page='раздел-сообщения']")).to_contain_text(
-                "Для FunPay входящие сообщения не загружаются"
+                "перенесите текст из чата Playerok"
             )
             page.get_by_role("link", name="Каталог", exact=True).click()
             expect(page.locator("[data-page='раздел-каталог']")).to_be_visible()
@@ -1362,6 +1410,29 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
                 path=str(screenshot_dir / "dashboard-buyer-message-drafts-mobile.png"),
                 full_page=True,
             )
+            page.evaluate("""() => {
+              const original = window.fetch;
+              let count = 0;
+              window.fetch = async (...args) => {
+                const response = await original(...args);
+                if (typeof args[0] === 'string' && args[0].startsWith('/api/playerok/inbox/messages') && ++count === 1) {
+                  const data = await response.json();
+                  data.сообщения[0].текст = 'Устаревшее сообщение';
+                  document.documentElement.dataset.chatWaiting = 'true';
+                  await new Promise(resolve => { window.releaseChat = resolve; });
+                  document.documentElement.dataset.chatReleased = 'true';
+                  return new Response(JSON.stringify(data), {status:200, headers:{'Content-Type':'application/json'}});
+                }
+                return response;
+              };
+            }""")
+            chat_button.click()
+            expect(page.locator("html")).to_have_attribute("data-chat-waiting", "true")
+            chat_button.click()
+            expect(page.locator("#сообщения-чата-playerok")).to_contain_text("Здравствуйте, подскажите по товару.")
+            page.evaluate("window.releaseChat()")
+            expect(page.locator("html")).to_have_attribute("data-chat-released", "true")
+            expect(page.locator("#сообщения-чата-playerok")).not_to_contain_text("Устаревшее сообщение")
             browser.close()
     finally:
         server.shutdown()

@@ -1888,7 +1888,7 @@ _HTML = """<!doctype html>
       </section>
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Для FunPay входящие сообщения не загружаются. Введите вопрос вручную и выберите источник ответа. Черновик не отправляется и требует проверки оператором.</p>
+        <p>Введите вопрос вручную или перенесите текст из чата Playerok. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
         <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
           <label for="faq-preview-source">Источник ответа</label>
@@ -2888,6 +2888,7 @@ function renderSupplierMetadata() {
     : 'Категория не указана.';
   document.querySelector('#описание-источника-импорта').textContent = item?.description || 'Описание не указано.';
 }
+let stagingMutationPending = false;
 function renderStagedProducts(records) {
   const list = document.querySelector('#подготовленные-товары');
   const operations = {create: 'Создан', initial: 'Начальный снимок', edit: 'Изменён', archive: 'В архиве', restore: 'Восстановлен'};
@@ -2904,12 +2905,22 @@ function renderStagedProducts(records) {
     const history = document.createElement('pre');
     history.className = 'история-подготовленного';
     async function change(operation, changes = null) {
+      if (stagingMutationPending) return;
+      stagingMutationPending = true;
+      const buttons = [...list.querySelectorAll('button')].map(button => [button, button.disabled]);
+      for (const [button] of buttons) button.disabled = true;
+      list.setAttribute('aria-busy', 'true');
       try {
         await stagingApi({action: 'change', product_id: p.product_id, operation, changes, revision: record.revision});
         const status = await stagingApi({action: 'status'});
         renderStagedProducts(status.records);
         stagingStatus.textContent = 'Подготовленный товар обновлён.';
       } catch (error) { stagingStatus.textContent = error.message || 'Обновление не удалось. Загрузите список заново.'; }
+      finally {
+        for (const [button, disabled] of buttons) if (button.isConnected) button.disabled = disabled;
+        list.removeAttribute('aria-busy');
+        stagingMutationPending = false;
+      }
     }
     const archive = document.createElement('button');
     archive.type = 'button';
@@ -4747,8 +4758,17 @@ catalogButton.addEventListener('click', async () => {
   }
 });
 
+let faqPreviewGeneration = 0;
+function invalidateFaqPreview() {
+  faqPreviewGeneration += 1;
+  faqPreviewAnswer.textContent = '';
+  faqPreviewStatus.textContent = 'Проверьте товар и вопрос перед созданием черновика.';
+}
+faqPreviewForm.addEventListener('input', invalidateFaqPreview);
+faqPreviewForm.addEventListener('change', invalidateFaqPreview);
 faqPreviewForm.addEventListener('submit', async event => {
   event.preventDefault();
+  const generation = ++faqPreviewGeneration;
   const token = tokenInput.value.trim();
   faqPreviewStatus.textContent = 'Проверяю локальный каталог…';
   faqPreviewAnswer.textContent = '';
@@ -4768,6 +4788,7 @@ faqPreviewForm.addEventListener('submit', async event => {
       }),
       cache: 'no-store'
     });
+    if (generation !== faqPreviewGeneration) return;
     if (!response.ok) {
       faqPreviewStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите черновик.'
@@ -4777,6 +4798,7 @@ faqPreviewForm.addEventListener('submit', async event => {
       return;
     }
     const data = await response.json();
+    if (generation !== faqPreviewGeneration) return;
     if (!(typeof data.ответ === 'string' || data.ответ === null)
       || (typeof data.ответ === 'string' && data.ответ.length > 1000)
       || typeof data.требуется_оператор !== 'boolean'
@@ -4789,6 +4811,7 @@ faqPreviewForm.addEventListener('submit', async event => {
     faqPreviewAnswer.textContent = data.ответ || '';
     faqPreviewStatus.textContent = data.сообщение;
   } catch {
+    if (generation !== faqPreviewGeneration) return;
     faqPreviewStatus.textContent = 'Не удалось связаться с локальным каталогом.';
   }
 });
@@ -4882,7 +4905,9 @@ function валидноСообщениеPlayerok(message) {
     && typeof message.дата === 'string' && message.дата.length <= 64;
 }
 
+let playerokMessagesGeneration = 0;
 async function loadPlayerokMessages(chatId) {
+  const generation = ++playerokMessagesGeneration;
   const token = tokenInput.value.trim();
   const params = new URLSearchParams({chat_id: chatId});
   playerokInboxMessages.textContent = 'Загружаю сообщения по запросу…';
@@ -4891,6 +4916,7 @@ async function loadPlayerokMessages(chatId) {
       headers: {Authorization: `Bearer ${token}`},
       cache: 'no-store'
     });
+    if (generation !== playerokMessagesGeneration) return;
     if (!response.ok) {
       playerokInboxMessages.textContent = '';
       playerokInboxStatus.textContent = response.status === 401
@@ -4899,6 +4925,7 @@ async function loadPlayerokMessages(chatId) {
       return;
     }
     const data = await response.json();
+    if (generation !== playerokMessagesGeneration) return;
     if (!Array.isArray(data.сообщения) || data.сообщения.length > 24
       || !data.сообщения.every(валидноСообщениеPlayerok)) {
       throw new Error('Формат сообщений не подтверждён');
@@ -4915,6 +4942,38 @@ async function loadPlayerokMessages(chatId) {
       const body = document.createElement('p');
       body.textContent = message.текст;
       article.append(sender, date, body);
+      if (message.текст.trim() && message.текст.length <= 1000) {
+        const draft = document.createElement('button');
+        draft.type = 'button';
+        draft.textContent = 'Перенести текст в черновик';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Отменить замену';
+        cancel.hidden = true;
+        let replaceValue = null;
+        cancel.addEventListener('click', () => {
+          replaceValue = null;
+          draft.textContent = 'Перенести текст в черновик';
+          cancel.hidden = true;
+        });
+        draft.addEventListener('click', () => {
+          const current = faqPreviewQuestion.value;
+          if (current && current !== message.текст && replaceValue !== current) {
+            replaceValue = current;
+            draft.textContent = 'Подтвердить замену вопроса';
+            cancel.hidden = false;
+            return;
+          }
+          faqPreviewQuestion.value = message.текст;
+          replaceValue = null;
+          draft.textContent = 'Перенести текст в черновик';
+          cancel.hidden = true;
+          invalidateFaqPreview();
+          faqPreviewStatus.textContent = 'Текст перенесён. Выберите товар и проверьте вопрос. Сообщение не отправлено.';
+          faqPreviewQuestion.focus();
+        });
+        article.append(draft, cancel);
+      }
       playerokInboxMessages.append(article);
     }
     if (!data.сообщения.length) {
@@ -4922,12 +4981,14 @@ async function loadPlayerokMessages(chatId) {
     }
     playerokInboxStatus.textContent = `Показано сообщений: ${data.сообщения.length}.`;
   } catch {
+    if (generation !== playerokMessagesGeneration) return;
     playerokInboxMessages.textContent = '';
     playerokInboxStatus.textContent = 'Не удалось прочитать сообщения Playerok.';
   }
 }
 
 playerokInboxButton.addEventListener('click', async () => {
+  playerokMessagesGeneration += 1;
   const token = tokenInput.value.trim();
   playerokInboxButton.disabled = true;
   playerokInboxStatus.textContent = 'Запрашиваю список чатов Playerok…';
