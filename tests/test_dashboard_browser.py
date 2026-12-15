@@ -5962,6 +5962,49 @@ def test_listing_batch_preview_in_dashboard():
         worker.join(timeout=2)
 
 
+def test_listing_observation_save_requires_explicit_selection(monkeypatch, tmp_path):
+    import dashboard_demo
+    from services.listing_observations import load_listing_observations, save_listing_observations
+
+    (tmp_path / "listing_snapshots.py").touch()
+    original = dashboard_demo.создать_сервер
+
+    def create_server(*args, **kwargs):
+        kwargs["поставщик_наблюдений_лотов"] = lambda keys: load_listing_observations(tmp_path, keys)
+        kwargs["сохранитель_наблюдений_лотов"] = lambda value, ids: save_listing_observations(tmp_path, value, ids)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(dashboard_demo, "создать_сервер", create_server)
+    server = dashboard_demo.создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.locator("#товары-черновиков").fill("DEMO-CARD-001")
+            page.locator("#исходная-категория-черновика").fill("Steam")
+            page.locator("#площадки-черновиков").select_option("FunPay")
+            page.locator("#категория-фп-черновика").fill("demo-fp")
+            save = page.locator("#сохранить-наблюдения")
+            expect(save).to_be_hidden()
+            page.get_by_role("button", name="Проверить пакет").click()
+            expect(save).to_be_visible()
+            assert not (tmp_path / "var").exists()
+            save.check()
+            page.get_by_role("button", name="Сверить привязки FunPay через сайт").click()
+            expect(page.locator("#статус-черновиков")).to_contain_text("Сохранено наблюдений в проекте: 1")
+            expect(save).not_to_be_checked()
+            assert (tmp_path / "var" / "listing-observations.sqlite3").is_file()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 def test_demo_shop_scenarios_run_only_on_request():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)

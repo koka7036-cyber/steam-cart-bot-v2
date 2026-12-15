@@ -233,7 +233,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_каталога=lambda: (продукт,),
         поставщик_лотов_funpay=lambda ids: ListingSnapshot(
             "FunPay", datetime.now(timezone.utc), False,
-            tuple({"id": identity, "title": продукт.name, "category": "demo-fp",
+            tuple({"id": identity, "title": продукт.name, "category": "demo-fp", "description": None,
                    "localized": {"ru": {"title": продукт.name, "description": "ДЕМО: описание"},
                                  "en": {"title": "DEMO cards", "description": "Demo description"}},
                    "price": None, "currency": None, "quantity": None}
