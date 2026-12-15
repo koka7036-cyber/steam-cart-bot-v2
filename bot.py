@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+import sqlite3
 import re
 import html
 import json
@@ -1082,6 +1084,7 @@ from plugin_preview import (
     load_plugin_manifests,
 )
 from plugin_manager import прочитать_состояние_модулей
+from services.plugin_staging import PluginStaging
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
@@ -5508,6 +5511,64 @@ def plugins_cmd(message):
         reply_markup=build_admin_keyboard(),
         parse_mode="HTML",
     )
+
+def _plugin_plan_admin(message):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    admin = db.get("admin_id")
+    return (type(admin) is int and admin > 0 and message.chat and message.chat.type == "private"
+            and message.chat.id == admin and message.from_user and message.from_user.id == admin)
+
+
+def _plugin_plan_storage():
+    project = os.getenv("SCM_PLUGIN_PROJECT_DIR", "").strip()
+    if not project:
+        raise ValueError("Проектное хранилище не настроено")
+    return PluginStaging(Path(project))
+
+
+@bot.message_handler(commands=["plugin_plan"])
+def plugin_plan_cmd(message):
+    """Показать проектный план расширений только администратору."""
+    if not _plugin_plan_admin(message):
+        return
+    try:
+        state = _plugin_plan_storage().snapshot()
+        if state["доступность"] != "доступна":
+            text = "Проектное хранилище расширений ещё не создано."
+        else:
+            lines = ["🧩 <b>Подготовленные расширения</b>"]
+            for item in state["модули"]:
+                name, version = html.escape(item["название"]), html.escape(item["версия"])
+                line = f"{name} {version} · {'включён в плане' if item['включён'] else 'отключён'}"
+                if sum(map(len, lines)) + len(lines) + len(line) > 3350:
+                    lines.append("Остальные записи скрыты по ограничению размера.")
+                    break
+                lines.append(line)
+            if state.get("скрыто"):
+                lines.append(f"Скрыто записей: {int(state['скрыто'])}")
+            lines.append("Код расширений не запускается.")
+            text = "\n".join(lines)
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+        text = "⚠️ Проектный план недоступен. Проверьте настройку SCM_PLUGIN_PROJECT_DIR и хранилище."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["plugin_plan_set"])
+def plugin_plan_set_cmd(message):
+    """Изменить только проектный план после явного подтверждения."""
+    if not _plugin_plan_admin(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 5 or parts[3] not in {"on", "off"} or parts[4] != "CONFIRM":
+        text = "Формат: /plugin_plan_set имя версия on|off CONFIRM"
+    else:
+        try:
+            _plugin_plan_storage().change_state(parts[1], parts[2], parts[3] == "on", actor_id=message.from_user.id)
+            text = "✅ Проектный план сохранён. Код расширений не запускается."
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            text = "⚠️ Изменение отклонено. Проверьте настройку, версию, целостность и зависимости."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["market_preview"])
 def market_preview_cmd(message):

@@ -59,18 +59,19 @@ class PluginStaging:
     def snapshot(self):
         return прочитать_состояние_модулей(self._path())
 
-    def change_state(self, name: str, version: str, enabled: bool):
+    def change_state(self, name: str, version: str, enabled: bool, *, actor_id: int = LOCAL_OPERATOR):
         if (not isinstance(name, str) or not _NAME.fullmatch(name)
-                or not isinstance(version, str) or not _VERSION.fullmatch(version) or type(enabled) is not bool):
+                or not isinstance(version, str) or not _VERSION.fullmatch(version) or type(enabled) is not bool
+                or type(actor_id) is not int or actor_id <= 0):
             raise ValueError("Некорректные параметры модуля")
         path = self._path()
         if not path.is_file() or self.snapshot()["доступность"] != "доступна":
             raise ValueError("Хранилище подготовки отсутствует или повреждено")
-        manager = МенеджерМодулей(path, authorize=lambda actor, action, _name: actor == LOCAL_OPERATOR
+        manager = МенеджерМодулей(path, authorize=lambda actor, action, _name: actor == actor_id
                                   and action in {"включение", "отключение"},
                                   verify_source=lambda *_: False)
         change = manager.включить if enabled else manager.отключить
-        change(name, actor_id=LOCAL_OPERATOR, expected_version=version)
+        change(name, actor_id=actor_id, expected_version=version)
         return self.snapshot()
 
     def import_signed(self, manifest, package: bytes, signature: bytes, public_key: bytes, *, update=False):

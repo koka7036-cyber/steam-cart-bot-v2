@@ -41,6 +41,8 @@ def build_admin_help_text() -> str:
         "/supplier_compare — сравнение явных кандидатов",
         "/purchase_preview — dry-run плана закупки",
         "/plugins — статус манифестов модулей",
+        "/plugin_plan — проектный план расширений",
+        "/plugin_plan_set имя версия on|off CONFIRM — изменить состояние проектного плана",
         "",
         "<b>Контроль и диагностика</b>",
         "/automation_status — предохранитель автоматизации",
