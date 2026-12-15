@@ -2035,6 +2035,9 @@ _HTML = """<!doctype html>
         <button id="скачать-финансы" type="button">Скачать JSON</button>
       </div>
       <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
+      <h3>Динамика продаж</h3>
+      <p>Выручка, прибыль после комиссий и число заказов по дням UTC. Показаны дни с подтверждёнными записями.</p>
+      <div id="финансы-динамика" class="обзор-не-live"><p>Выберите период и загрузите отчёт.</p></div>
       <h3>Общие расходы магазина</h3>
       <p>Расходы, которые ещё не включены в записи заказов, вычитаются из чистой прибыли магазина один раз.</p>
       <p id="статус-расходов-магазина" role="status" aria-live="polite">Журнал расходов не загружен.</p>
@@ -4024,18 +4027,18 @@ function renderOverviewOrders(data) {
     : 'В доступных локальных снимках заказов нет.';
   return true;
 }
-function renderOverviewTrend(finance, period) {
-  overviewTrend.replaceChildren();
+function renderFinancialTrend(finance, period, container = overviewTrend) {
+  container.replaceChildren();
   const status = document.createElement('p');
   status.className = 'обзор-не-live';
   if (period === 'all') {
     status.textContent = 'Выберите период, чтобы увидеть финансовую динамику по дням.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   if (finance?.статус === 'нужна_проверка') {
     status.textContent = finance.причина || 'Даты финансовых записей не подтверждены.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   const points = Array.isArray(finance?.динамика) ? finance.динамика : [];
@@ -4043,7 +4046,7 @@ function renderOverviewTrend(finance, period) {
     status.textContent = finance?.статус === 'пусто'
       ? 'За выбранный период подтверждённых финансовых записей нет.'
       : 'История по дням недоступна для этих данных.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   const isCalendarDate = value => {
@@ -4072,7 +4075,7 @@ function renderOverviewTrend(finance, period) {
   );
   if (!chartIsValid) {
     status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
 
@@ -4086,7 +4089,7 @@ function renderOverviewTrend(finance, period) {
   const span = maximum - minimum;
   if (!Number.isFinite(span)) {
     status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   const safeSpan = span || 1;
@@ -4174,7 +4177,7 @@ function renderOverviewTrend(finance, period) {
     legend.append(entry);
   }
   chartWrapper.append(svg, legend);
-  overviewTrend.append(chartWrapper);
+  container.append(chartWrapper);
 
   const scroller = document.createElement('div');
   scroller.className = 'таблица-прокрутка таблица-прокрутка--динамика';
@@ -4207,7 +4210,7 @@ function renderOverviewTrend(finance, period) {
   const dailySummary = document.createElement('summary');
   dailySummary.textContent = 'Подробности по дням';
   dailyDetails.append(dailySummary, scroller);
-  overviewTrend.append(dailyDetails);
+  container.append(dailyDetails);
 }
 async function loadHomeOverview(token, snapshot) {
   renderAutomationQueue(snapshot);
@@ -4287,7 +4290,7 @@ async function loadHomeOverview(token, snapshot) {
     overviewOrders.replaceChildren();
     overviewOrdersStatus.textContent = 'Снимки заказов временно недоступны.';
   }
-  renderOverviewTrend(finance, period);
+  renderFinancialTrend(finance, period);
   renderOverviewWarnings(
     snapshot, finance, ordersAvailable,
     coreOrderSummaryAvailable ? coreOrderSummary.выдача_не_подтверждена : 0
@@ -5205,6 +5208,7 @@ const financeSummary = document.querySelector('#строки-финансов');
 const financeChart = document.querySelector('#финансовая-диаграмма');
 const financeChartStatus = document.querySelector('#статус-диаграммы');
 const financePeriod = document.querySelector('#период-финансов');
+const financeTrend = document.querySelector('#финансы-динамика');
 const financeExport = document.querySelector('#экспорт-финансов');
 const financeExportBlock = document.querySelector('#блок-экспорта-финансов');
 const financeExportText = document.querySelector('#json-экспорта-финансов');
@@ -5394,6 +5398,7 @@ const clearFinance = () => {
   financeExportText.value = '';
   storeExpenseStatus.textContent = 'Журнал расходов не загружен.';
   financeSummary.replaceChildren();
+  renderFinancialTrend(null, 'all', financeTrend);
   financeChart.replaceChildren();
   financeChartStatus.textContent = 'Диаграмма появится после загрузки отчёта.';
   financeGroupsTruncated = false;
@@ -5552,6 +5557,7 @@ financeButton.addEventListener('click', async () => {
     }
     const data = await response.json();
     if (requestVersion !== financeRequestVersion) return;
+    renderFinancialTrend(data, period, financeTrend);
     const expenses = data.расходы_магазина;
     if (expenses?.статус === 'готово') {
       const net = expenses.чистая_прибыль_магазина;

@@ -2015,3 +2015,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 
 `python -m pytest -q tests/test_inventory_turnover_command.py` проверяет авторизацию, выбор периода, общую формулу и обработку отсутствующих или повреждённых файлов без подключения к Telegram.
 Связанный набор расчёта, команды, справки и манифеста установки дал 44 passed. Pyflakes для bot.py показал два прежних предупреждения, совпадающих с main.
+
+## Динамика продаж в финансах
+
+Браузерный сценарий `test_finance_sales_trend_uses_selected_period_and_clears_stale_data` проверяет график, дневную таблицу, мобильную ширину и очистку при смене периода. Снимок синтетических данных сохранён в `artifacts/dashboard-preview/finance-sales-trend-20261216/`.
