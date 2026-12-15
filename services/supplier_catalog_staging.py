@@ -143,6 +143,60 @@ class SupplierCatalogStaging:
         self._check_staged(result["product"])
         return result
 
+    def _prepare_batch(self, source, entries):
+        source = _field(source, 128)
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
+            raise ValueError("В пакете должно быть от 1 до 100 товаров")
+        requested = []
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {"external_id", "mapping"}:
+                raise ValueError("Некорректная запись пакета")
+            requested.append(_field(entry["external_id"], 256))
+        if len(set(requested)) != len(requested):
+            raise ValueError("Повторный ID поставщика в пакете")
+        by_id = {}
+        for item in self.read_source(source):
+            if not isinstance(item, ТоварПоставщика) or item.поставщик != source:
+                raise ValueError("Некорректный каталог поставщика")
+            if item.идентификатор_товара in by_id:
+                raise ValueError("Повторный ID в каталоге поставщика")
+            by_id[item.идентификатор_товара] = item
+        if any(identity not in by_id for identity in requested):
+            raise StagingConflict("Часть товаров отсутствует в каталоге поставщика")
+        items = [prepare_supplier_product(by_id[identity], entry["mapping"])
+                 for identity, entry in zip(requested, entries)]
+        products = [item["product"] for item in items]
+        ids = [p["product_id"] for p in products]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Повторный локальный ID в пакете")
+        local = self.read_products()
+        local_ids = {p.product_id for p in local}
+        local_sources = {(p.source, p.source_product_id) for p in local}
+        if any(p["product_id"] in local_ids or (p["source"], p["source_product_id"]) in local_sources
+               for p in products):
+            raise StagingConflict("Часть товаров уже есть в рабочем каталоге")
+        result = {"source": source, "items": items}
+        return {**result, "revision": _revision(result)}
+
+    def preview_batch(self, source, entries):
+        result = self._prepare_batch(source, entries)
+        staged = self.list()
+        ids = {p["product_id"] for p in staged}
+        sources = {(p["source"], p["source_product_id"]) for p in staged}
+        products = [item["product"] for item in result["items"]]
+        if any(p["product_id"] in ids or (p["source"], p["source_product_id"]) in sources for p in products):
+            raise StagingConflict("Часть товаров уже есть в подготовленном каталоге")
+        if len(staged) + len(products) > 1000:
+            raise ValueError("Превышен лимит подготовленных товаров")
+        return result
+
+    def save_batch(self, source, entries, revision):
+        result = self._prepare_batch(source, entries)
+        if not isinstance(revision, str) or revision != result["revision"]:
+            raise StagingConflict("Данные поставщика изменились. Повторите предпросмотр")
+        self._persist([item["product"] for item in result["items"]])
+        return result
+
     def _check_staged(self, product, db=None):
         if db is None:
             rows = self.list()
@@ -179,7 +233,10 @@ class SupplierCatalogStaging:
         result = self._prepare(source, external_id, mapping)
         if not isinstance(revision, str) or revision != result["revision"]:
             raise StagingConflict("Данные поставщика изменились. Повторите предпросмотр")
-        product = result["product"]
+        self._persist([result["product"]])
+        return result
+
+    def _persist(self, products):
         path = self._path(create=True)
         with closing(sqlite3.connect(path, timeout=5)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -192,13 +249,13 @@ class SupplierCatalogStaging:
                 db.execute("PRAGMA user_version=1")
             elif version != 1:
                 raise ValueError("Версия каталога не поддерживается")
-            self._check_staged(product, db)
-            if db.execute("SELECT count(*) FROM products").fetchone()[0] >= 1000:
+            if db.execute("SELECT count(*) FROM products").fetchone()[0] + len(products) > 1000:
                 raise ValueError("Достигнут лимит подготовленных товаров")
-            db.execute("INSERT INTO products VALUES (?,?,?,?)", (
-                product["product_id"], product["source"], product["source_product_id"],
-                json.dumps(product, ensure_ascii=False)))
-        return result
+            for product in products:
+                self._check_staged(product, db)
+                db.execute("INSERT INTO products VALUES (?,?,?,?)", (
+                    product["product_id"], product["source"], product["source_product_id"],
+                    json.dumps(product, ensure_ascii=False)))
 
     def export(self):
         """Создать снимок в формате каталога проекта для последующего ручного переноса."""
@@ -241,16 +298,13 @@ class DemoSupplierCatalogStaging(SupplierCatalogStaging):
         with self._lock:
             return [dict(p) for p in self._products]
 
-    def save(self, source, external_id, mapping, revision):
-        result = self._prepare(source, external_id, mapping)
-        if not isinstance(revision, str) or revision != result["revision"]:
-            raise StagingConflict("Данные поставщика изменились. Повторите предпросмотр")
+    def _persist(self, products):
         with self._lock:
-            self._check_staged(result["product"])
-            if len(self._products) >= 1000:
+            if len(self._products) + len(products) > 1000:
                 raise ValueError("Достигнут лимит подготовленных товаров")
-            self._products.append(dict(result["product"]))
-        return result
+            for product in products:
+                self._check_staged(product)
+            self._products.extend(dict(product) for product in products)
 
     def export(self):
         products = self.list()

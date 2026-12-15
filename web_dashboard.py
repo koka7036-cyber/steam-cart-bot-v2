@@ -1122,10 +1122,19 @@ _HTML = """<!doctype html>
     #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:2; }
     #форма-импорта-поставщика input, #форма-импорта-поставщика select, #источник-импорта { min-width:0; width:100%; }
     .действия-импорта { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+    .пакет-импорта { margin:16px 0; border-top:1px solid var(--граница); padding-top:12px; }
+    .пакет-импорта summary { cursor:pointer; font-weight:650; }
+    #форма-пакета-импорта { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+    .строка-пакета-импорта { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 14px; padding:12px; margin:8px 0; border:1px solid var(--граница); border-radius:10px; }
+    .строка-пакета-импорта h4 { grid-column:1 / -1; margin:0; overflow-wrap:anywhere; }
+    .строка-пакета-импорта input { width:100%; min-width:0; }
+    .строка-пакета-импорта label { grid-column:auto; display:grid; gap:4px; margin:0; font-size:.82rem; }
+    #предпросмотр-пакета-импорта { white-space:pre-wrap; overflow-wrap:anywhere; }
     #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-вторичный); }
     @media (max-width:760px) {
       #форма-импорта-поставщика { grid-template-columns:minmax(0,1fr); }
       #форма-импорта-поставщика label, #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:1; }
+      .строка-пакета-импорта { grid-template-columns:minmax(0,1fr); }
     }
   </style>
 </head>
@@ -2048,6 +2057,21 @@ _HTML = """<!doctype html>
           <button id="сохранить-импорт" type="button" disabled>Сохранить в подготовленный каталог</button>
         </div>
       </form>
+      <details class="пакет-импорта">
+        <summary>Пакетная подготовка товаров</summary>
+        <p>Прочитайте каталог выше, выберите до 100 товаров и заполните сопоставление для каждого. Пакет сохраняется целиком после проверки.</p>
+        <form id="форма-пакета-импорта">
+          <label for="товары-пакета-импорта">Товары поставщика</label>
+          <select id="товары-пакета-импорта" multiple size="6"></select>
+          <div id="строки-пакета-импорта"></div>
+          <div class="действия-импорта">
+            <button type="submit">Проверить пакет</button>
+            <button id="сохранить-пакет-импорта" type="button" disabled>Сохранить пакет</button>
+          </div>
+        </form>
+        <p id="статус-пакета-импорта" role="status" aria-live="polite">Пакет ещё не подготовлен.</p>
+        <pre id="предпросмотр-пакета-импорта"></pre>
+      </details>
       <p id="статус-импорта" role="status" aria-live="polite">Подготовка ещё не загружена.</p>
       <pre id="предпросмотр-импорта"></pre>
       <ul id="подготовленные-товары"></ul>
@@ -2482,6 +2506,105 @@ const stagingFields = {
 let stagingItems = [];
 let stagingRevision = null;
 let stagingRequest = 0;
+const batchForm = document.querySelector('#форма-пакета-импорта');
+const batchSelect = document.querySelector('#товары-пакета-импорта');
+const batchRows = document.querySelector('#строки-пакета-импорта');
+const batchSave = document.querySelector('#сохранить-пакет-импорта');
+const batchStatus = document.querySelector('#статус-пакета-импорта');
+const batchPreview = document.querySelector('#предпросмотр-пакета-импорта');
+let batchRevision = null;
+let batchRequest = 0;
+const batchFields = [
+  ['product_id', 'Локальный ID'], ['category', 'Категория'], ['sale_price', 'Цена продажи'],
+  ['delivery_method', 'Способ выдачи'], ['risk_level', 'Уровень риска']
+];
+function resetBatchPreview() {
+  batchRequest++;
+  batchRevision = null;
+  batchSave.disabled = true;
+  batchPreview.textContent = '';
+}
+function resetBatchCatalog() {
+  resetBatchPreview();
+  batchSelect.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
+  batchRows.replaceChildren();
+  batchStatus.textContent = 'Выберите товары для пакета.';
+}
+batchSelect.addEventListener('change', () => {
+  resetBatchPreview();
+  const selected = [...batchSelect.selectedOptions].map(option => option.value);
+  if (selected.length > 100) {
+    batchStatus.textContent = 'Выберите не более 100 товаров.';
+    batchSave.disabled = true;
+    return;
+  }
+  for (const row of [...batchRows.children]) if (!selected.includes(row.dataset.externalId)) row.remove();
+  const existing = new Set([...batchRows.children].map(row => row.dataset.externalId));
+  for (const id of selected) {
+    if (existing.has(id)) continue;
+    const item = stagingItems.find(i => i.id === id);
+    if (!item) continue;
+    const row = document.createElement('section');
+    row.className = 'строка-пакета-импорта';
+    row.dataset.externalId = id;
+    const title = document.createElement('h4');
+    title.textContent = item.name + ' · ' + item.price + ' ' + item.currency;
+    row.append(title);
+    for (const [key, title] of batchFields) {
+      const label = document.createElement('label');
+      label.textContent = title;
+      const input = document.createElement('input');
+      input.required = true;
+      input.maxLength = key === 'product_id' || key === 'category' ? 128 : 80;
+      input.dataset.field = key;
+      label.append(input);
+      row.append(label);
+    }
+    batchRows.append(row);
+  }
+  batchStatus.textContent = 'Выбрано товаров · ' + selected.length;
+});
+function batchEntries() {
+  const selected = [...batchSelect.selectedOptions].map(option => option.value);
+  if (selected.length > 100) return [];
+  return [...batchRows.children].filter(row => selected.includes(row.dataset.externalId)).map(row => {
+    const mapping = Object.fromEntries([...row.querySelectorAll('input')].map(input => [input.dataset.field, input.value.trim()]));
+    mapping.currency = stagingItems.find(i => i.id === row.dataset.externalId)?.currency || '';
+    return {external_id: row.dataset.externalId, mapping};
+  });
+}
+batchForm.addEventListener('input', resetBatchPreview);
+batchForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  resetBatchPreview();
+  const entries = batchEntries();
+  if (!stagingSource.value || !entries.length) { batchStatus.textContent = 'Выберите от 1 до 100 товаров.'; return; }
+  const request = batchRequest;
+  batchStatus.textContent = 'Проверяю пакет…';
+  try {
+    const result = await stagingApi({action: 'preview_batch', source: stagingSource.value, entries});
+    if (request !== batchRequest) return;
+    batchRevision = result.revision;
+    batchPreview.textContent = result.items.map(item => {
+      const p = item.product;
+      return p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency + ' · локальный остаток 0';
+    }).join(String.fromCharCode(10));
+    batchSave.disabled = false;
+    batchStatus.textContent = 'Пакет проверен · товаров ' + result.items.length;
+  } catch (error) { batchStatus.textContent = error.message || 'Проверка пакета не удалась.'; }
+});
+batchSave.addEventListener('click', async () => {
+  if (!batchRevision) return;
+  const data = {action: 'save_batch', source: stagingSource.value, entries: batchEntries(), revision: batchRevision};
+  resetBatchPreview();
+  batchStatus.textContent = 'Сохраняю пакет…';
+  try {
+    const result = await stagingApi(data);
+    const status = await stagingApi({action: 'status'});
+    renderStagedProducts(status.products);
+    batchStatus.textContent = 'Пакет сохранён · товаров ' + result.items.length;
+  } catch (error) { batchStatus.textContent = error.message || 'Не удалось подтвердить сохранение. Обновите список.'; }
+});
 function resetStagingPreview() {
   stagingRequest++;
   stagingRevision = null;
@@ -2521,6 +2644,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     stagingSource.replaceChildren(...data.sources.map(s => new Option(s, s)));
     stagingItems = [];
     stagingItem.replaceChildren();
+    resetBatchCatalog();
     document.querySelector('#валюта-импорта').value = '';
     renderStagedProducts(data.products);
     stagingStatus.textContent = data.sources.length ? 'Выберите поставщика и прочитайте каталог.' : 'Поставщики не настроены в окружении приложения.';
@@ -2530,11 +2654,15 @@ stagingSource.addEventListener('change', () => {
   resetStagingPreview();
   stagingItems = [];
   stagingItem.replaceChildren();
+  resetBatchCatalog();
   document.querySelector('#валюта-импорта').value = '';
   stagingStatus.textContent = 'Прочитайте каталог выбранного поставщика.';
 });
 document.querySelector('#читать-каталог-поставщика').addEventListener('click', async () => {
   resetStagingPreview();
+  stagingItems = [];
+  stagingItem.replaceChildren();
+  resetBatchCatalog();
   const request = stagingRequest;
   if (!stagingSource.value) { stagingStatus.textContent = 'Сначала загрузите настройки поставщиков.'; return; }
   stagingStatus.textContent = 'Читаю каталог поставщика…';
@@ -2542,6 +2670,7 @@ document.querySelector('#читать-каталог-поставщика').addE
     const data = await stagingApi({action: 'catalog', source: stagingSource.value});
     if (request !== stagingRequest) return;
     stagingItems = data.items;
+    resetBatchCatalog();
     stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
     document.querySelector('#валюта-импорта').value = stagingItems[0]?.currency || '';
     stagingStatus.textContent = 'Получено товаров · ' + stagingItems.length;
@@ -8162,7 +8291,7 @@ def создать_сервер(
                 try:
                     length = self.headers.get("Content-Length", "")
                     if (self.headers.get_content_type() != "application/json"
-                            or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 8192):
+                            or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536):
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
                     if not isinstance(data, dict):
@@ -8179,6 +8308,10 @@ def создать_сервер(
                     elif action == "save" and set(data) == {"action", "source", "external_id", "mapping", "revision"}:
                         result = хранилище_поставщиков.save(
                             data["source"], data["external_id"], data["mapping"], data["revision"])
+                    elif action == "preview_batch" and set(data) == {"action", "source", "entries"}:
+                        result = хранилище_поставщиков.preview_batch(data["source"], data["entries"])
+                    elif action == "save_batch" and set(data) == {"action", "source", "entries", "revision"}:
+                        result = хранилище_поставщиков.save_batch(data["source"], data["entries"], data["revision"])
                     else:
                         raise ValueError()
                 except StagingConflict as exc:

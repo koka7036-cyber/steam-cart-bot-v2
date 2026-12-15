@@ -20,6 +20,44 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_supplier_batch_staging_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
+            expect(page.locator("#источник-импорта option")).to_have_count(1)
+            page.get_by_role("button", name="Прочитать каталог поставщика").click()
+            expect(page.locator("#товар-импорта option")).to_have_count(2)
+            page.get_by_text("Пакетная подготовка товаров", exact=True).click()
+            page.locator("#товары-пакета-импорта").select_option(["demo-subscription", "demo-key"])
+            rows = page.locator(".строка-пакета-импорта")
+            expect(rows).to_have_count(2)
+            for index in range(2):
+                row = rows.nth(index)
+                for field, value in (("product_id", f"local-{index}"), ("category", "Товары"),
+                                     ("sale_price", "150"), ("delivery_method", "Вручную"), ("risk_level", "Низкий")):
+                    row.locator(f'[data-field="{field}"]').fill(value)
+            page.get_by_role("button", name="Проверить пакет").click()
+            expect(page.locator("#предпросмотр-пакета-импорта")).to_contain_text("local-1")
+            rows.first.locator('[data-field="sale_price"]').fill("160")
+            expect(page.get_by_role("button", name="Сохранить пакет")).to_be_disabled()
+            page.get_by_role("button", name="Проверить пакет").click()
+            page.get_by_role("button", name="Сохранить пакет").click()
+            expect(page.locator("#статус-пакета-импорта")).to_contain_text("Пакет сохранён")
+            expect(page.locator("#подготовленные-товары li")).to_have_count(2)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
 def test_supplier_staging_demo_workflow():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
