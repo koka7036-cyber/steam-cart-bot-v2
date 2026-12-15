@@ -167,12 +167,32 @@ def создать_локальный_сервер(
 
         bot_name = str(binding["asf_bot"])
         page = get_inventory_for_dashboard(bot_name)
+        rules = names = None
+        try:
+            import stat
+            from services.steam_set_product_rules import SteamSetProductRules
+
+            rules_path = root / "steam_set_rules.json"
+            before = rules_path.lstat()
+            if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400:
+                raise ValueError("Недопустимый файл правил")
+            names = {product.product_id: product.name for product in load_catalog(products_path)}
+            rules = SteamSetProductRules.загрузить(rules_path, names)
+            after = rules_path.lstat()
+            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
+            ):
+                raise ValueError("Правила изменились")
+        except (OSError, ValueError, UnicodeError, RecursionError):
+            rules = names = None
         return summarize_asf_inventory(
             page,
             profile_name=profile_name,
             display_name=str(binding["display_name"]),
             configured_steam_id=str(binding["steam_id"]),
             bot_name=bot_name,
+            set_rules=rules,
+            product_names=names,
         )
 
     def read_asf_status(profile_name: str, binding=None):
