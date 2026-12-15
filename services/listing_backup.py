@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
@@ -96,19 +96,16 @@ def _paths(project):
     return result
 
 
-def create(project: Path, output: Path, passphrase: str):
-    backup._passphrase_bytes(passphrase)
+@contextmanager
+def capture(project: Path):
+    """Удерживать наблюдателей SQLite до завершения общего снимка."""
     project = project.resolve(strict=True)
-    output = output.expanduser()
-    if output.is_symlink() or output.exists():
-        raise backup.RuntimeBackupError("Файл резервной копии уже существует")
-    output = output.resolve()
-    if output.name in _SCHEMAS or any(output.name == name + "-" + suffix for name in _SCHEMAS
-                                       for suffix in ("wal", "shm", "journal")):
-        raise backup.RuntimeBackupError("Недопустимое имя резервной копии")
     paths = _paths(project)
     if not paths:
-        raise backup.RuntimeBackupError("Хранилища лотов отсутствуют")
+        yield []
+        if _paths(project):
+            raise backup.RuntimeBackupError("Хранилища изменились во время копирования")
+        return
     signatures = {name: backup._file_signature(path.lstat()) for name, path in paths.items()}
     files = []
     with ExitStack() as stack:
@@ -122,10 +119,25 @@ def create(project: Path, output: Path, passphrase: str):
             data, _version = backup._copy_sqlite_bytes(path, deadline)
             _validate(name, data)
             files.append(("var/" + name, data))
+        yield files
         if (paths != _paths(project)
                 or signatures != {name: backup._file_signature(path.lstat()) for name, path in paths.items()}
                 or any(db.execute("PRAGMA data_version").fetchone()[0] != version for db, version in observers)):
             raise backup.RuntimeBackupError("Хранилища изменились во время копирования")
+
+
+def create(project: Path, output: Path, passphrase: str):
+    backup._passphrase_bytes(passphrase)
+    output = output.expanduser()
+    if output.is_symlink() or output.exists():
+        raise backup.RuntimeBackupError("Файл резервной копии уже существует")
+    output = output.resolve()
+    if output.name in _SCHEMAS or any(output.name == name + "-" + suffix for name in _SCHEMAS
+                                       for suffix in ("wal", "shm", "journal")):
+        raise backup.RuntimeBackupError("Недопустимое имя резервной копии")
+    with capture(project) as files:
+        if not files:
+            raise backup.RuntimeBackupError("Хранилища лотов отсутствуют")
     result = backup._publish_archive(output, passphrase, backup._archive_contents(files))
     verified = verify(output, passphrase)
     if verified["files"] != result["files"] or verified["source_bytes"] != result["source_bytes"]:

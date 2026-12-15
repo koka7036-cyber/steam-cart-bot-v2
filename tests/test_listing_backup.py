@@ -1,5 +1,6 @@
 from contextlib import closing
 import sqlite3
+from contextlib import nullcontext
 
 import pytest
 
@@ -7,9 +8,72 @@ import runtime_backup
 from services import listing_backup
 from services.listing_rules import ListingRuleStore
 from services.supplier_listing_drafts import SupplierListingDraftJournal, draft_revision
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
 PHRASE = "test-only-passphrase-32-characters-long"
+
+
+def store_runtime(tmp_path):
+    root = tmp_path / "runtime"
+    root.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (root / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(root / "trading_core.sqlite3")
+    return root
+
+
+def test_combined_store_backup_restores_project_stores(tmp_path):
+    project = project_with_data(tmp_path)
+    runtime = store_runtime(tmp_path)
+    archive = tmp_path / "combined.scbkp"
+    result = runtime_backup.create_coordinated_store_backup(
+        runtime, archive, PHRASE, nullcontext, project_dir=project,
+    )
+    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 6
+    restored = tmp_path / "restored"
+    runtime_backup.restore_backup(archive, restored, PHRASE)
+    (restored / "listing_snapshots.py").touch()
+    assert ListingRuleStore(restored).list() == ListingRuleStore(project).list()
+    assert SupplierListingDraftJournal(restored).list("p") == SupplierListingDraftJournal(project).list("p")
+    assert (restored / "trading_core.sqlite3").is_file()
+    assert b"test-only-passphrase" not in archive.read_bytes()
+
+
+def test_combined_backup_rejects_project_change_during_runtime_capture(tmp_path, monkeypatch):
+    project = project_with_data(tmp_path)
+    runtime = store_runtime(tmp_path)
+    original = runtime_backup._read_stable_file
+    changed = False
+
+    def read_and_change(path):
+        nonlocal changed
+        data = original(path)
+        if not changed and path.parent == runtime:
+            changed = True
+            with closing(sqlite3.connect(project / "var" / "listing-rules.sqlite3")) as db, db:
+                db.execute("UPDATE rules SET revision='changed-during-capture'")
+        return data
+
+    monkeypatch.setattr(runtime_backup, "_read_stable_file", read_and_change)
+    archive = tmp_path / "combined.scbkp"
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="изменились"):
+        runtime_backup.create_coordinated_store_backup(runtime, archive, PHRASE, nullcontext, project_dir=project)
+    assert changed and not archive.exists()
+
+
+def test_combined_restore_rejects_invalid_project_database(tmp_path):
+    project = project_with_data(tmp_path)
+    database = project / "var" / "listing-rules.sqlite3"
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE rules SET revision='invalid'")
+    archive = tmp_path / "invalid.scbkp"
+    runtime_backup._publish_archive(archive, PHRASE, runtime_backup._archive_contents([
+        ("var/listing-rules.sqlite3", database.read_bytes()),
+    ]))
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="содержимое"):
+        runtime_backup.restore_backup(archive, tmp_path / "restored", PHRASE)
+    assert not (tmp_path / "restored").exists()
 
 
 def project_with_data(tmp_path):

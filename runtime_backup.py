@@ -564,6 +564,7 @@ def create_coordinated_store_backup(
     output_file: str | Path,
     passphrase: str,
     pause_writers: Callable[[], ContextManager[None]],
+    *, project_dir: str | Path | None = None,
 ) -> dict[str, int]:
     """Capture store files while the caller has paused all their writers."""
     from integrations.funpay_cardinal.steam_cart_bridge import ORDER_ID_RE, read_order_event
@@ -581,9 +582,18 @@ def create_coordinated_store_backup(
     if output.exists():
         raise RuntimeBackupError("backup destination already exists")
 
+    if project_dir is not None:
+        from services.listing_backup import capture
+        project = Path(project_dir).expanduser().resolve(strict=True)
+        if project == source or source in project.parents or project in source.parents:
+            raise RuntimeBackupError("каталоги проекта и данных должны быть раздельными")
+        listing_capture = capture(project)
+    else:
+        listing_capture = nullcontext([])
+
     files = []
     total = 0
-    with pause_writers(), _observe_store_changes(source):
+    with pause_writers(), _observe_store_changes(source), listing_capture as listing_files:
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
         funpay_ledger_archives = []
@@ -711,6 +721,12 @@ def create_coordinated_store_backup(
                 if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
                     raise RuntimeBackupError("runtime data exceeds the backup limit")
                 files.append((relative, data))
+        for name, data in listing_files:
+            total += len(data)
+            if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
+                raise RuntimeBackupError("runtime data exceeds the backup limit")
+            files.append((name, data))
+
     for name, data in files:
         _validate_backup_member(name, data)
     return _publish_archive(output, passphrase, _archive_contents(files))
@@ -937,6 +953,10 @@ def _reject_duplicate_json_keys(pairs):
 
 def _validate_backup_member(relative: str, data: bytes) -> None:
     name = relative.casefold()
+    if name.startswith("var/"):
+        from services.listing_backup import _MEMBERS, _validate
+        if name in _MEMBERS:
+            _validate(name.removeprefix("var/"), data)
     json_type = _STORE_JSON_FILES.get(name)
     if json_type is None and name in _OPTIONAL_STORE_DATA_FILES and name.endswith(".json"):
         json_type = object
@@ -1385,6 +1405,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     store_output = create_store.add_mutually_exclusive_group(required=True)
     store_output.add_argument("--output", type=Path, help="имя файла нового архива")
     store_output.add_argument("--output-dir", type=Path, help="каталог для архива с уникальным именем")
+    create_store.add_argument("--project-dir", type=Path,
+                              help="включить проектные хранилища лотов из отдельного каталога проекта")
     for command in (create, create_store):
         command.add_argument("--data-dir", required=True, type=Path)
         command.add_argument(
@@ -1479,7 +1501,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                             output = args.output_dir / f"store-{timestamp}-{secrets.token_hex(4)}.scbkp"
                         with snapshot_lock:
                             result = create_coordinated_store_backup(
-                                args.data_dir, output, passphrase, nullcontext,
+                                args.data_dir, output, passphrase, nullcontext, project_dir=args.project_dir,
                             )
                         if args.output_dir is not None:
                             print(f"Имя архива: {output.name}")

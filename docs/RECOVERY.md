@@ -109,7 +109,7 @@ Runtime пока только читает `plugin_manager.sqlite3`; первы�
 
 Для остановленного магазина доступна команда `create-store`. Она удерживает блокировку запуска бота и использует SQLite Backup API даже при наличии остаточных WAL-файлов. Перед запуском остановите бота, watchdog и прочие процессы записи. Выходной архив должен находиться вне каталога данных.
 
-```powershell
+`````powershell
 py -3.12 runtime_backup.py create-store --data-dir 'C:\CardBot' --output '.\var\backups\store.scbkp' --offline-confirmed
 ```
 
@@ -143,7 +143,7 @@ py -3.12 runtime_backup.py create-store --data-dir 'C:\CardBot' --output '.\var\
 
 Для Windows скрипт `scripts/new_windows_backup_task.ps1` строит определение задачи для текущего пользователя без регистрации. По умолчанию запуск запланирован на 03:00, пока пользователь вошёл в систему. Действие использует отдельный credential резервного копирования и сохраняет архивы в заданную папку. Повторный запуск игнорируется, пока предыдущий ещё выполняется. Проверены пути с пробелами и отсутствие регистрации и записи архивов при построении определения.
 
-```powershell
+`````powershell
 & .\scripts\new_windows_backup_task.ps1 -PythonPath '.\.venv\Scripts\python.exe' -DataDirectory 'C:\CardBot' -BackupDirectory '.\var\backups'
 ```
 
@@ -157,7 +157,7 @@ py -3.12 runtime_backup.py create-store --data-dir 'C:\CardBot' --output '.\var\
 
 Для офлайн-копии существующих версий ключей используйте `scripts/manage_supplier_vault_keyring_backup.py`. Команды выполняются только вручную и сами не запускают бота, ASF, поставщика или runtime:
 
-```powershell
+`````powershell
 py -3.12 -m scripts.manage_supplier_vault_keyring_backup --backup "D:\\закрытая-копия\\supplier-keyring.scvbackup"
 py -3.12 -m scripts.manage_supplier_vault_keyring_backup --verify "D:\\закрытая-копия\\supplier-keyring.scvbackup"
 py -3.12 -m scripts.manage_supplier_vault_keyring_backup --restore "D:\\закрытая-копия\\supplier-keyring.scvbackup"
@@ -189,7 +189,7 @@ py -3.12 -m scripts.manage_supplier_vault_keyring_backup --restore "D:\\закр
 
 Проверяйте только закрытый снимок в новом изолированном каталоге. У файла не должно быть соседних `-wal`, `-shm` или `-journal`; размер не должен превышать 128 МиБ. Команда принимает только текущую схему v11, открывает проверяемую копию в immutable/read-only режиме, копирует её во временный каталог, выполняет структурный `integrity_check`/`foreign_key_check`, проверяет наличие ключей и целостность AEAD/HMAC всех зашифрованных партий. Legacy-записи без подтверждённого шифрования закрывают проверку. Временная копия удаляется после завершения; исходный snapshot не меняется.
 
-```powershell
+`````powershell
 py -3.12 scripts/verify_supplier_vault_backup.py --sqlite-snapshot "C:\restore\trading.sqlite3"
 ```
 
@@ -238,7 +238,7 @@ Schema v10 добавляет `reservations.unit_count` для физическ�
 
 Для дополнительной сверки с уже созданной изолированной копией SQLite можно передать `--sqlite-snapshot` и JSON `--asset-unit-map` следующей формы: `{"asset_to_unit":{"<asset_id>":"<unit_id>"}}`. Проверка читает только явно указанные файлы, требует закрытую SQLite-копию без `-wal`/`-shm`, не применяет миграции и возвращает только агрегаты и коды препятствий. Она сравнивает FunPay order ID, явные asset→unit связи, состояния единиц и состав резервов, запускает `quick_check` и `foreign_key_check`; карта не подтверждает товар, площадочный source of truth или допуск к импорту, поэтому общий флаг `готово_к_импорту` остаётся `false`.
 
-```powershell
+`````powershell
 py -3.12 -m scripts.audit_legacy_migration --orders "<копия-funpay_orders.json>" --inventory "<копия-inventory_cache.json>" --sqlite-snapshot "<закрытая-копия-trading.sqlite3>" --asset-unit-map "<проверенная-карта.json>"
 ```
 
@@ -246,13 +246,13 @@ py -3.12 -m scripts.audit_legacy_migration --orders "<копия-funpay_orders.j
 
 Чтобы сохранить проверенную staging-копию в новый файл, дополнительно передайте `--staging-output` и явное подтверждение `--staging-confirmed`:
 
-```powershell
+`````powershell
 py -3.12 -m scripts.audit_legacy_migration --orders "<копия-funpay_orders.json>" --inventory "<копия-inventory_cache.json>" --migration-map "<явная-карта-миграции.json>" --staging-output "<новый-каталог>/staging.sqlite3" --staging-confirmed
 ```
 
 Назначение должно быть новым абсолютным `.sqlite3`-файлом в существующем каталоге без symlink/reparse point; одноимённые `-wal`, `-shm` и `-journal` sidecar также должны отсутствовать. Публикация атомарная и не перезаписывает существующий файл; назначение не может совпадать с любым входным источником. При недоступной поддержке hard link команда оставит staging-файл несозданным. Отчёт всегда содержит `production_ready: false`: staging-копия не подтверждает источник production-данных и не переключает runtime. Используйте только доверенные копии и синтетические данные; не указывайте рабочую базу или runtime-каталог.
 
-```powershell
+`````powershell
 py -3.12 -m scripts.audit_legacy_migration --orders "<копия-funpay_orders.json>" --inventory "<копия-inventory_cache.json>" --migration-map "<явная-карта-миграции.json>"
 ```
 
@@ -279,7 +279,7 @@ Recovery Steam delivery intent остаётся ручным и требует �
 
 В режиме `verify` можно повторить `--require-file` для каждого файла, необходимого конкретной установке. Для магазина с двумя площадками, ваучерами, ядром и плагинами проверка выглядит так.
 
-```powershell
+`````powershell
 py -3.12 runtime_backup.py verify --backup 'D:\backup\store.scbkp' --require-store-data
 ```
 
@@ -357,3 +357,15 @@ py -3.12 runtime_backup.py verify --backup 'D:\backup\store.scbkp' --require-sto
 Для отдельной проверки выполните `./scripts/check_windows_app.ps1 -ProgramPath <путь-к-exe> -VerifyDesktopStartup -ProjectRoot <путь-к-проекту>`. Профиль создаётся в `var/desktop-startup-checks/` и удаляется после проверки. При ошибке очистки он остаётся там для диагностики.
 
 Проверка подтверждает начальную загрузку демо в WebView2. Сбои при дальнейшей работе или чтении локального магазина требуют отдельной диагностики. После закрытия панели для восстановления прерванной установки используйте `./scripts/install_windows_app.ps1 -RecoverOnly` из того же проекта.
+
+## Общая копия магазина и проектных лотов
+
+Для остановленного магазина можно включить проектные хранилища лотов в тот же зашифрованный архив. Каталоги проекта и данных должны быть раздельными. Перед запуском остановите бота, watchdog и прочие процессы записи в данные магазина.
+
+```powershell
+py -3.12 runtime_backup.py create-store --data-dir "C:\CardBot" --project-dir "D:\проекты\steam-cart-bot-v2" --output-dir "D:\проекты\steam-cart-bot-v2\var\store-backups" --offline-confirmed
+`
+
+Парольная фраза вводится скрыто. Проектные SQLite-хранилища сохраняются под var/ в архиве. Во время снимка проверяются изменения данных магазина и проектных баз. При обнаружении изменений архив не публикуется. Процедура требует остановки писателей магазина и не заменяет независимую копию ключей поставщиков и парольной фразы.
+
+Для проверки используйте команду verify с параметрами --backup и --require-store-data. Для пробного восстановления используйте restore с --restore-confirmed и новым --destination. Восстановление создаёт отдельный каталог. Проектные базы находятся в его var/. Перед использованием восстановленной копии проверьте наличие ожидаемых баз и отдельно восстановите внешние ключи. Автоматического переключения магазина нет.
