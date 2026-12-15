@@ -1878,3 +1878,8 @@ CI использовал только уникальные синтетичес
 Проверки: `test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend` — **1 passed**; `test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile` — **1 passed**; весь `tests/test_dashboard_browser.py` — **106 passed**; `py_compile` и `git diff --check` прошли. Снимки 1920×1080, 2560×1440 и 390×844 сохранены и просмотрены в `artifacts/dashboard-preview/period-status-accessibility-20261215/overview-language-simplification/`.
 
 Данные были синтетическими в read-only demo; внешние сервисы и торговые операции не запускались. Native WebView 1920×1080/2560×1440 и референсы BotForge остаются непроверенными. Откат — вернуть span в обычную видимую строку и удалить эту визуальную регрессию.
+## Изолированная проверка запуска ASF в Windows
+
+`tests/test_asf_lifecycle_integration.py` по умолчанию пропускается. Для явного запуска укажите `STEAM_CART_ASF_SMOKE_EXE` с путём к официальной ASF 7.0.1.0 для Windows x64. Тест проверяет закреплённый SHA-256 EXE, создаёт два пустых профиля с выключенными IPC и обновлениями, ждёт регистрации пустого списка ботов и штатно останавливает оба дочерних процесса. Учётные записи и рабочие данные не используются.
+
+Архив берётся из [официального выпуска ASF](https://github.com/JustArchiNET/ArchiSteamFarm/releases/tag/7.0.1.0). SHA-256 `ASF-win-x64.zip` — `e7b419779a3d6073d9fe57c851d7fb7496155109c091074b1486824e681ff6bf`. Разместите распакованную сборку в локальной папке проекта `var/`. Для `--basetemp` выберите новый, ещё не существующий каталог внутри `var/`, поскольку pytest очищает этот каталог при старте. После проверки снимите переменную `STEAM_CART_ASF_SMOKE_EXE`. При наличии неоднозначного процесса ASF проверка останавливается.
