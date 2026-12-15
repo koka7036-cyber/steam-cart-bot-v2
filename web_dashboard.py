@@ -2888,6 +2888,7 @@ function renderSupplierMetadata() {
     : 'Категория не указана.';
   document.querySelector('#описание-источника-импорта').textContent = item?.description || 'Описание не указано.';
 }
+let stagingMutationPending = false;
 function renderStagedProducts(records) {
   const list = document.querySelector('#подготовленные-товары');
   const operations = {create: 'Создан', initial: 'Начальный снимок', edit: 'Изменён', archive: 'В архиве', restore: 'Восстановлен'};
@@ -2904,12 +2905,22 @@ function renderStagedProducts(records) {
     const history = document.createElement('pre');
     history.className = 'история-подготовленного';
     async function change(operation, changes = null) {
+      if (stagingMutationPending) return;
+      stagingMutationPending = true;
+      const buttons = [...list.querySelectorAll('button')].map(button => [button, button.disabled]);
+      for (const [button] of buttons) button.disabled = true;
+      list.setAttribute('aria-busy', 'true');
       try {
         await stagingApi({action: 'change', product_id: p.product_id, operation, changes, revision: record.revision});
         const status = await stagingApi({action: 'status'});
         renderStagedProducts(status.records);
         stagingStatus.textContent = 'Подготовленный товар обновлён.';
       } catch (error) { stagingStatus.textContent = error.message || 'Обновление не удалось. Загрузите список заново.'; }
+      finally {
+        for (const [button, disabled] of buttons) if (button.isConnected) button.disabled = disabled;
+        list.removeAttribute('aria-busy');
+        stagingMutationPending = false;
+      }
     }
     const archive = document.createElement('button');
     archive.type = 'button';

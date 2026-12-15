@@ -139,8 +139,23 @@ def test_supplier_staging_demo_workflow():
             expect(page.locator("#статус-импорта")).to_contain_text("Демо, снимок в памяти")
             page.get_by_text("Изменить подготовленный товар", exact=True).click()
             page.locator('.форма-правки-товара [data-field="sale_price"]').fill("125")
+            page.evaluate("""() => {
+              const original = window.fetch;
+              window.fetch = async (...args) => {
+                const response = await original(...args);
+                if (args[0] === '/api/suppliers/staging' && JSON.parse(args[1].body).action === 'change') {
+                  window.fetch = original;
+                  document.documentElement.dataset.changeWaiting = 'true';
+                  await new Promise(resolve => { window.releaseChange = resolve; });
+                }
+                return response;
+              };
+            }""")
             page.get_by_role("button", name="Сохранить изменения").click()
-            expect(page.locator("#подготовленные-товары")).to_contain_text("125 RUB")
+            expect(page.locator("html")).to_have_attribute("data-change-waiting", "true")
+            expect(page.get_by_role("button", name="В архив", exact=True)).to_be_disabled()
+            page.evaluate("window.releaseChange()")
+            expect(page.locator("#подготовленные-товары > li > strong")).to_contain_text("125 RUB")
             page.get_by_role("button", name="В архив", exact=True).click()
             expect(page.locator("#подготовленные-товары")).to_contain_text("Архив")
             page.get_by_role("button", name="История", exact=True).click()
