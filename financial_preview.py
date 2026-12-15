@@ -104,6 +104,7 @@ def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
             f"Средний чек: <b>{_money(report.средний_чек)}</b>",
         ])
         lines.extend(_render_group_lines("Прибыль по товарам", report.по_товарам))
+        lines.extend(_render_group_lines("Прибыль по категориям", report.по_категориям))
         lines.extend(_render_group_lines("Прибыль по площадкам", report.по_площадкам))
         lines.extend(_render_group_lines("Прибыль по поставщикам", report.по_поставщикам))
     lines.append("ℹ️ Только чтение: цены, комиссии, заказы и финансовые записи не изменялись.")
@@ -123,7 +124,7 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
         raise ValueError("financial records are unavailable or invalid")
 
     report = построить_финансовый_отчёт(records)
-    empty_groups = {"товары": [], "площадки": [], "поставщики": []}
+    empty_groups = {"товары": [], "категории": [], "площадки": [], "поставщики": []}
     confirmed = [row for row in records if row.get("confirmed") is True]
     if not confirmed:
         return {
@@ -186,6 +187,7 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
         return rows, len(ordered) > MAX_FINANCIAL_DASHBOARD_GROUP_ROWS
 
     product_groups, product_truncated = render_groups(report.по_товарам)
+    category_groups, category_truncated = render_groups(report.по_категориям)
     platform_groups, platform_truncated = render_groups(report.по_площадкам)
     supplier_groups, supplier_truncated = render_groups(report.по_поставщикам)
     margin = None if report.маржа is None else format(report.маржа * 100, ".2f")
@@ -201,10 +203,11 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
         "средний_чек": None if report.средний_чек is None else format(report.средний_чек, "f"),
         "группы": {
             "товары": product_groups,
+            "категории": category_groups,
             "площадки": platform_groups,
             "поставщики": supplier_groups,
         },
-        "группы_обрезаны": product_truncated or platform_truncated or supplier_truncated,
+        "группы_обрезаны": product_truncated or category_truncated or platform_truncated or supplier_truncated,
         "причина": None,
     }
 
@@ -295,7 +298,7 @@ def _financial_period_needs_review(period: str, confirmed_count: int) -> dict:
         "прибыль": None,
         "маржа_процентов": None,
         "средний_чек": None,
-        "группы": {"товары": [], "площадки": [], "поставщики": []},
+        "группы": {"товары": [], "категории": [], "площадки": [], "поставщики": []},
         "причина": "Не удалось подтвердить даты всех финансовых записей для выбранного периода.",
         "период": period,
         "динамика": [],

@@ -186,14 +186,14 @@ def test_dashboard_snapshot_fails_closed_for_ambiguous_currency_or_amounts(recor
     assert result["статус"] == "нужна_проверка"
     assert result["выручка"] is None
     assert result["прибыль"] is None
-    assert result["группы"] == {"товары": [], "площадки": [], "поставщики": []}
+    assert result["группы"] == {"товары": [], "категории": [], "площадки": [], "поставщики": []}
 
 
 def test_dashboard_snapshot_limits_each_dimension_to_one_hundred_rows():
     records = [
         {
             **row(), "currency": "RUB", "product": f"product-{index}",
-            "platform": f"platform-{index}", "supplier": f"supplier-{index}",
+            "platform": f"platform-{index}", "supplier": f"supplier-{index}", "category": f"category-{index}",
         }
         for index in range(102)
     ]
@@ -203,7 +203,26 @@ def test_dashboard_snapshot_limits_each_dimension_to_one_hundred_rows():
     assert len(result["группы"]["товары"]) == 100
     assert len(result["группы"]["площадки"]) == 100
     assert len(result["группы"]["поставщики"]) == 100
+    assert len(result["группы"]["категории"]) == 100
     assert result["группы_обрезаны"] is True
+
+
+def test_category_profit_uses_only_recorded_category_and_confirmed_period():
+    records = [
+        {**row("100", "60", "10"), "currency": "RUB", "category": "Подписки",
+         "occurred_at": "2026-12-01T12:00:00Z"},
+        {**row("50", "30", "5"), "currency": "RUB", "product": "Подписки",
+         "occurred_at": "2026-12-02T12:00:00Z"},
+        {**row("500", "0", "0"), "currency": "RUB", "category": "Старые",
+         "occurred_at": "2026-10-01T12:00:00Z"},
+    ]
+    result = build_financial_dashboard_period_snapshot(
+        records, "7d", now=datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
+    )
+    categories = {item["название"]: item for item in result["группы"]["категории"]}
+    assert categories["Подписки"]["прибыль"] == "30"
+    assert categories["не указан"]["прибыль"] == "15"
+    assert "Старые" not in categories
 
 
 def test_dashboard_snapshot_rejects_non_object_records():

@@ -528,7 +528,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.locator("#строки-финансов tr").first.wait_for()
             page.locator("#финансовая-диаграмма svg").wait_for(timeout=2000)
             assert page.locator("#финансовая-диаграмма svg").get_attribute("aria-label") == (
-                "Чистая прибыль по площадкам"
+                "Прибыль по площадкам"
             )
             assert page.locator("#финансовая-диаграмма svg text").all_text_contents()[-1] == (
                 "25 RUB"
@@ -5751,7 +5751,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             button = page.locator("#загрузить-финансы")
             chart = page.locator("#финансовая-диаграмма svg")
             chart.wait_for(timeout=2000)
-            assert chart.get_attribute("aria-label") == "Чистая прибыль по площадкам"
+            assert chart.get_attribute("aria-label") == "Прибыль по площадкам"
             assert page.locator("#финансовая-диаграмма .столбец-прибыли").count() == 10
             assert page.locator("#финансовая-диаграмма .положительная-прибыль").count() == 8
             assert page.locator("#финансовая-диаграмма .отрицательная-прибыль").count() == 1
@@ -5980,10 +5980,15 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
                 .locator("td")
             ).to_have_text("14,29 RUB")
             expect(page.locator("#финансы-товары tr")).to_have_count(1)
+            expect(page.locator("#финансы-категории tr")).to_contain_text("ДЕМО: цифровые товары")
+            page.locator("#поиск-финансов-категории").fill("нет такой категории")
+            expect(page.locator("#финансы-категории tr")).to_have_count(0)
+            page.locator("#поиск-финансов-категории").fill("")
+            expect(page.locator("#финансы-категории tr")).to_have_count(1)
             expect(page.locator("#финансы-площадки tr")).to_have_count(1)
             expect(page.locator("#финансы-поставщики tr")).to_have_count(1)
             expect(page.locator("#финансовая-диаграмма svg")).to_have_attribute(
-                "aria-label", "Чистая прибыль по площадкам"
+                "aria-label", "Прибыль по площадкам"
             )
             assert requests == [("GET", "/api/finance")]
 
@@ -6009,6 +6014,16 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
                     full_page=True,
                 )
             assert all(method == "GET" for method, _path in requests)
+            page.locator("#период-финансов").select_option("7d")
+            expect(page.locator("#экспорт-финансов")).to_be_disabled()
+            page.get_by_role("button", name="Загрузить отчёт").click()
+            expect(page.locator("#экспорт-финансов")).to_be_enabled()
+            page.locator("#экспорт-финансов").click()
+            exported = page.locator("#json-экспорта-финансов").input_value()
+            assert '"период": "7d"' in exported and '"категории"' in exported
+            with page.expect_download() as download:
+                page.locator("#скачать-финансы").click()
+            assert download.value.suggested_filename == "steam-cart-finance.json"
             browser.close()
     finally:
         server.shutdown()
