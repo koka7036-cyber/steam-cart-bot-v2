@@ -6027,6 +6027,18 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
             with page.expect_download() as download:
                 page.locator("#скачать-финансы").click()
             assert download.value.suggested_filename == "steam-cart-finance.json"
+            page.locator("#период-оборачиваемости").select_option("30d")
+            page.locator("#загрузить-оборачиваемость").click()
+            expect(page.locator("#статус-оборачиваемости")).to_contain_text("Расчёт завершён")
+            expect(page.locator("#строки-оборачиваемости tr")).to_have_count(5)
+            expect(page.locator("#строки-оборачиваемости tr").filter(has_text="Средний остаток")).to_contain_text("80.00 RUB")
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.locator("#блок-оборачиваемости").scroll_into_view_if_needed()
+                page.locator("#блок-оборачиваемости").evaluate("element => { element.scrollIntoView({block: 'start'}); window.scrollBy(0, -160); }")
+                page.screenshot(path=str(screenshot_dir / "inventory-turnover.png"))
+            page.locator("#период-оборачиваемости").select_option("90d")
+            expect(page.locator("#строки-оборачиваемости tr")).to_have_count(0)
             browser.close()
     finally:
         server.shutdown()

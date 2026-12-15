@@ -279,6 +279,13 @@ def создать_демо_сервер(*, порт: int = 0):
             "entries": [{"id": "demo-expense", "confirmed": True, "amount": "2",
                          "occurred_at": datetime.now(timezone.utc).isoformat()}],
         },
+        поставщик_данных_оборачиваемости=lambda: (финансовые_записи, {
+            "version": 1, "scope": "store", "valuation": "cost", "sales_complete": True, "currency": "RUB",
+            "coverage_start": (сегодняшняя_дата - timedelta(days=90)).isoformat(),
+            "coverage_end": (сегодняшняя_дата - timedelta(days=1)).isoformat(),
+            "values": [{"date": (сегодняшняя_дата - timedelta(days=day)).isoformat(),
+                        "confirmed": True, "amount": "80"} for day in range(1, 91)],
+        }),
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_лотов=DemoListingRuleStore({

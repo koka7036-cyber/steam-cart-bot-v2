@@ -20,12 +20,14 @@ _CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$", re.ASCII)
 _FINANCIAL_PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 
 
-def load_financial_records(path: str | Path) -> tuple[dict, ...]:
+def load_financial_records(path: str | Path, *, missing_is_error: bool = False) -> tuple[dict, ...]:
     """Load explicit records; absence is empty, corruption is an error."""
     try:
         with Path(path).open("rb") as records_file:
             contents = records_file.read(MAX_FINANCIAL_RECORDS_BYTES + 1)
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if missing_is_error:
+            raise ValueError("Журнал финансовых записей отсутствует") from exc
         return ()
     except OSError as exc:
         raise ValueError("financial records are unavailable or corrupted") from exc

@@ -20,6 +20,7 @@ from supplier_http import SupplierBalanceRateLimit
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_period_snapshot
 from financial_expenses import attach_store_expenses
+from inventory_turnover import build_inventory_turnover
 from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_faq import preview_product_faq
@@ -2037,6 +2038,19 @@ _HTML = """<!doctype html>
       <h3>Общие расходы магазина</h3>
       <p>Расходы, которые ещё не включены в записи заказов, вычитаются из чистой прибыли магазина один раз.</p>
       <p id="статус-расходов-магазина" role="status" aria-live="polite">Журнал расходов не загружен.</p>
+      <div id="блок-оборачиваемости">
+      <h3>Оборачиваемость склада</h3>
+      <p>Расчёт за полные сутки UTC по себестоимости продаж и среднему дневному остатку по себестоимости.</p>
+      <label for="период-оборачиваемости">Период оборачиваемости</label>
+      <select id="период-оборачиваемости">
+        <option value="7d">7 полных дней</option><option value="30d">30 полных дней</option>
+        <option value="90d">90 полных дней</option>
+      </select>
+      <button id="загрузить-оборачиваемость" type="button">Рассчитать оборачиваемость</button>
+      <p id="статус-оборачиваемости" role="status" aria-live="polite">Расчёт не загружен.</p>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Показатель</th><th>Значение</th></tr></thead>
+        <tbody id="строки-оборачиваемости"></tbody></table></div>
+      </div>
       <p>Прибыль после комиссий учитывает себестоимость и комиссии. Чистая прибыль дополнительно вычитает явно записанные возвраты и прочие расходы. При неполных данных она не показывается.</p>
       <h3>Прибыль после комиссий по площадкам</h3>
       <p id="статус-диаграммы" role="status" aria-live="polite">Диаграмма появится после загрузки отчёта.</p>
@@ -5195,6 +5209,48 @@ const financeExport = document.querySelector('#экспорт-финансов')
 const financeExportBlock = document.querySelector('#блок-экспорта-финансов');
 const financeExportText = document.querySelector('#json-экспорта-финансов');
 const storeExpenseStatus = document.querySelector('#статус-расходов-магазина');
+const turnoverPeriod = document.querySelector('#период-оборачиваемости');
+const turnoverStatus = document.querySelector('#статус-оборачиваемости');
+const turnoverRows = document.querySelector('#строки-оборачиваемости');
+let turnoverVersion = 0;
+turnoverPeriod.addEventListener('change', () => {
+  turnoverVersion += 1; turnoverRows.replaceChildren(); turnoverStatus.textContent = 'Период изменён. Выполните расчёт.';
+});
+document.querySelector('#загрузить-оборачиваемость').addEventListener('click', async () => {
+  const version = ++turnoverVersion;
+  turnoverRows.replaceChildren(); turnoverStatus.textContent = 'Рассчитываю…';
+  try {
+    const response = await fetch('/api/finance/turnover?period=' + encodeURIComponent(turnoverPeriod.value), {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (version !== turnoverVersion) return;
+    if (data.статус !== 'готово') {
+      turnoverStatus.textContent = data.статус === 'недоступно' ? 'Журнал оценок или продаж отсутствует.'
+        : data.статус === 'неопределено' ? 'Средний остаток равен нулю. Коэффициент не определён.'
+          : 'Проверьте полноту дневных оценок, продаж и валюты.';
+      return;
+    }
+    const values = [
+      ['Период UTC', data.начало + ' — ' + data.конец],
+      ['Себестоимость продаж', data.себестоимость_продаж + ' ' + data.валюта],
+      ['Средний остаток', data.средний_остаток + ' ' + data.валюта],
+      ['Оборотов за период', data.оборотов],
+      ['Дней в запасе при таком темпе', data.дней_в_запасе ?? 'Не определено']
+    ];
+    for (const [label, value] of values) {
+      const row = document.createElement('tr');
+      for (const text of [label, value]) {
+        const cell = document.createElement('td'); cell.textContent = text; row.append(cell);
+      }
+      turnoverRows.append(row);
+    }
+    turnoverStatus.textContent = 'Расчёт завершён по подтверждённым данным.';
+  } catch {
+    if (version === turnoverVersion) turnoverStatus.textContent = 'Данные оборачиваемости временно недоступны.';
+  }
+});
 let financeExportData = null;
 let financeRequestVersion = 0;
 financeExport.addEventListener('click', () => {
@@ -7439,6 +7495,7 @@ def создать_сервер(
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
+    поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
@@ -7506,6 +7563,8 @@ def создать_сервер(
         raise ValueError("Источник финансовых записей должен быть вызываемым")
     if поставщик_расходов_магазина is not None and not callable(поставщик_расходов_магазина):
         raise ValueError("Источник расходов магазина должен быть вызываемым")
+    if поставщик_данных_оборачиваемости is not None and not callable(поставщик_данных_оборачиваемости):
+        raise ValueError("Источник оборачиваемости должен быть вызываемым")
     if поставщик_рынка is not None and not callable(поставщик_рынка):
         raise ValueError("Источник рыночной сводки должен быть вызываемым")
     if поставщик_предпросмотра_цен is not None and not callable(поставщик_предпросмотра_цен):
@@ -8634,6 +8693,23 @@ def создать_сервер(
                     )
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/finance/turnover":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if set(params) != {"period"} or len(params["period"]) != 1 or params["period"][0] not in {"7d", "30d", "90d"}:
+                    self._ответ(400, "Выберите период 7, 30 или 90 дней".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    inputs = поставщик_данных_оборачиваемости() if поставщик_данных_оборачиваемости else None
+                    records, valuations = inputs if inputs is not None else ((), None)
+                    result = build_inventory_turnover(records, valuations, params["period"][0])
+                except Exception:
+                    self._ответ(503, "Данные оборачиваемости требуют проверки".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/finance":
                 if not self._авторизован():
@@ -10004,6 +10080,7 @@ def запустить_если_включена(
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
+    поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
@@ -10034,6 +10111,7 @@ def запустить_если_включена(
         поставщик_истории_склада=поставщик_истории_склада,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
         поставщик_расходов_магазина=поставщик_расходов_магазина,
+        поставщик_данных_оборачиваемости=поставщик_данных_оборачиваемости,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
         поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,
