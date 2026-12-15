@@ -192,6 +192,8 @@ class SupplierCatalogStaging:
         self.read_balance = read_balance
         self.balance_names = balance_names
         self.read_supplier_history = read_supplier_history
+        from services.supplier_listing_drafts import SupplierListingDraftJournal
+        self.listing_journal = SupplierListingDraftJournal(project)
 
     def sources(self):
         return self.source_names() if self.source_names is not None else []
@@ -360,6 +362,7 @@ class SupplierCatalogStaging:
         """Подготовить текст лотов без складского остатка и публикации."""
         from listing_preview import build_listing_preview
         from services.listing_rules import prepare_mapped_listings
+        from services.supplier_listing_drafts import draft_revision
 
         product_id = _field(product_id, 128)
         records = [r for r in self.records() if r["product"]["product_id"] == product_id]
@@ -370,8 +373,17 @@ class SupplierCatalogStaging:
         product = Product(**records[0]["product"])
         items = prepare_mapped_listings([product], rules, {**options, "product_ids": [product_id]})
         result = build_listing_preview([product], [], items)
-        return {"rows": result["rows"], "dry_run": True,
-                "notice": "Предпросмотр подготовленного товара. Локальный склад не подтверждён, публикация недоступна."}
+        snapshot = {"product_id": product_id, "product_revision": revision, "options": options,
+                    "rows": result["rows"], "dry_run": True,
+                    "notice": "Предпросмотр подготовленного товара. Локальный склад не подтверждён, публикация недоступна."}
+        return {**snapshot, "revision": draft_revision(snapshot)}
+
+    def save_listing_preview(self, product_id, revision, rules, options, expected):
+        result = self.listing_preview(product_id, revision, rules, options)
+        actual = result.pop("revision")
+        if actual != expected:
+            raise StagingConflict("Предпросмотр изменился. Проверьте тексты заново")
+        return self.listing_journal.save(result, actual)
 
     @staticmethod
     def _event(db, record, operation):
