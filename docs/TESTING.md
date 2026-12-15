@@ -1905,3 +1905,11 @@ py -3.12 -m pytest -q tests/test_listing_preview.py tests/test_listing_dashboard
 ```
 
 Проверяются шаблоны, дубликаты, распределение общего остатка, локальная себестоимость, авторизация и браузерный сценарий двух площадок. Все данные синтетические.
+
+## Сверка снимков лотов
+
+```powershell
+py -3.12 -m pytest -q tests/test_listing_snapshots.py tests/test_listing_dashboard.py tests/test_dashboard_browser.py::test_listing_batch_preview_in_dashboard
+```
+
+Проверяются точные привязки, возможные дубликаты, неполные и устаревшие снимки, ошибки схемы и браузерный вывод. Все снимки синтетические.

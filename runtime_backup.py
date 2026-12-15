@@ -79,6 +79,7 @@ _OPTIONAL_STORE_DATA_FILES = (
     "steam_product_map.json",
     "steam_set_rules.json",
     "buyer_faq.json",
+    "listing_snapshots.json",
     "steam_session.json",
     "stock_alert_state.json",
     "stock_thresholds.json",

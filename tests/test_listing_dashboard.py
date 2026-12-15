@@ -28,6 +28,7 @@ def test_listing_preview_requires_auth_and_never_publishes():
         with request({"items": [item]}) as response:
             result = json.load(response)
         assert result["dry_run"] and result["rows"][0]["ready"]
+        assert result["rows"][0]["snapshot_check"]["state"] == "есть отличия"
         with pytest.raises(urllib.error.HTTPError) as error:
             request({"items": [{**item, "title": "{name.__class__}"}]})
         assert error.value.code == 400
