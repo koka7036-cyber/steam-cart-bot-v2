@@ -41,6 +41,7 @@ _ОШИБКА = re.compile(r"\b(?:error|exception|traceback|failed)\b|ошибк
 def сформировать_отчёт_администратора(
     snapshot: СнимокСостояния, logs: dict | None, *,
     финансовые_записи: tuple[dict, ...] | list[dict] | None = None,
+    журнал_расходов: dict | None = None,
     каталог: tuple | list | None = None,
     сортировщик: Callable[[tuple[СоветАдминистратору, ...]], tuple[int, ...]] | None = None,
 ) -> ОтчётАдминистратора:
@@ -94,11 +95,28 @@ def сформировать_отчёт_администратора(
                 and currencies and len(set(currencies)) == 1 and isinstance(currencies[0], str)
                 and re.fullmatch(r"[A-Z]{3}", currencies[0]) and abs(financial.прибыль.adjusted()) <= 12):
             amount = financial.чистая_прибыль if financial.чистая_прибыль is not None else financial.прибыль
-            label = "чистая прибыль" if financial.чистая_прибыль is not None else "прибыль после себестоимости и комиссий"
+            label = "чистая прибыль по заказам" if financial.чистая_прибыль is not None else "прибыль после себестоимости и комиссий"
             if abs(amount.adjusted()) <= 12:
                 facts.append(("финансы", f"Подтверждённых заказов — {financial.заказы}, "
                               f"{label} — {amount:.2f} {currencies[0]}."))
         effective_profit = financial.чистая_прибыль if financial.чистая_прибыль is not None else financial.прибыль
+        if журнал_расходов is not None:
+            from financial_expenses import attach_store_expenses
+            currency = (currencies[0] if currencies and all(isinstance(code, str) for code in currencies)
+                        and len(set(currencies)) == 1 else None)
+            expense_snapshot = attach_store_expenses({
+                "статус": "готово" if financial.чистая_прибыль is not None and not financial.причина_неполноты else "нет_данных",
+                "валюта": currency,
+                "чистая_прибыль": str(financial.чистая_прибыль) if financial.чистая_прибыль is not None else None,
+            }, журнал_расходов, "all")["расходы_магазина"]
+            if expense_snapshot["статус"] == "готово" and len(expense_snapshot["сумма"]) <= 40:
+                facts.append(("финансы", f"Общие расходы магазина — {expense_snapshot['сумма']} {expense_snapshot['валюта']}."))
+                store_net = expense_snapshot["чистая_прибыль_магазина"]
+                if store_net is not None and len(store_net) <= 40:
+                    facts.append(("финансы", f"Чистая прибыль магазина — {store_net} {expense_snapshot['валюта']}."))
+                    if store_net.startswith("-"):
+                        advice.append(СоветАдминистратору("финансы", 85, "Чистая прибыль магазина отрицательна.",
+                                                         "Проверить общие расходы и рентабельность заказов."))
         if financial.заказы and financial.причина_неполноты:
             advice.append(СоветАдминистратору("финансы", 75, "Финансовые записи неполны.",
                                              "Проверить себестоимость и комиссии перед оценкой прибыли."))

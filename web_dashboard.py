@@ -19,6 +19,7 @@ from supplier_http import SupplierBalanceRateLimit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_period_snapshot
+from financial_expenses import attach_store_expenses
 from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_faq import preview_product_faq
@@ -2033,6 +2034,9 @@ _HTML = """<!doctype html>
         <button id="скачать-финансы" type="button">Скачать JSON</button>
       </div>
       <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
+      <h3>Общие расходы магазина</h3>
+      <p>Расходы, которые ещё не включены в записи заказов, вычитаются из чистой прибыли магазина один раз.</p>
+      <p id="статус-расходов-магазина" role="status" aria-live="polite">Журнал расходов не загружен.</p>
       <p>Прибыль после комиссий учитывает себестоимость и комиссии. Чистая прибыль дополнительно вычитает явно записанные возвраты и прочие расходы. При неполных данных она не показывается.</p>
       <h3>Прибыль после комиссий по площадкам</h3>
       <p id="статус-диаграммы" role="status" aria-live="polite">Диаграмма появится после загрузки отчёта.</p>
@@ -5190,6 +5194,7 @@ const financePeriod = document.querySelector('#период-финансов');
 const financeExport = document.querySelector('#экспорт-финансов');
 const financeExportBlock = document.querySelector('#блок-экспорта-финансов');
 const financeExportText = document.querySelector('#json-экспорта-финансов');
+const storeExpenseStatus = document.querySelector('#статус-расходов-магазина');
 let financeExportData = null;
 let financeRequestVersion = 0;
 financeExport.addEventListener('click', () => {
@@ -5331,6 +5336,7 @@ const clearFinance = () => {
   financeExport.disabled = true;
   financeExportBlock.hidden = true;
   financeExportText.value = '';
+  storeExpenseStatus.textContent = 'Журнал расходов не загружен.';
   financeSummary.replaceChildren();
   financeChart.replaceChildren();
   financeChartStatus.textContent = 'Диаграмма появится после загрузки отчёта.';
@@ -5490,7 +5496,19 @@ financeButton.addEventListener('click', async () => {
     }
     const data = await response.json();
     if (requestVersion !== financeRequestVersion) return;
+    const expenses = data.расходы_магазина;
+    if (expenses?.статус === 'готово') {
+      const net = expenses.чистая_прибыль_магазина;
+      storeExpenseStatus.textContent = `Общие расходы — ${expenses.сумма} ${expenses.валюта} · записей: ${expenses.записей}. `
+        + (net == null ? 'Прибыль магазина не подтверждена: нужны полные данные и совпадающая валюта.'
+          : `Чистая прибыль магазина — ${net} ${expenses.валюта}.`);
+    } else {
+      storeExpenseStatus.textContent = expenses?.статус === 'нужна_проверка'
+        ? 'Журнал расходов требует проверки. Итог магазина не рассчитан.'
+        : 'Журнал общих расходов недоступен. Итог магазина не рассчитан.';
+    }
     if (data.статус === 'пусто') {
+      if (expenses?.статус === 'готово') { financeExportData = data; financeExport.disabled = false; }
       financeStatus.textContent = 'Нет подтверждённых финансовых записей.';
       renderFinanceProfitChart([], '');
       return;
@@ -5508,8 +5526,8 @@ financeButton.addEventListener('click', async () => {
       ['Прибыль после комиссий', `${data.прибыль} ${data.валюта}`],
       ['Возвраты', data.возвраты == null ? 'Не подтверждены' : `${data.возвраты} ${data.валюта}`],
       ['Прочие расходы', data.расходы == null ? 'Не подтверждены' : `${data.расходы} ${data.валюта}`],
-      ['Чистая прибыль', data.чистая_прибыль == null ? 'Не подтверждена' : `${data.чистая_прибыль} ${data.валюта}`],
-      ['Маржа', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
+      ['Чистая прибыль по заказам', data.чистая_прибыль == null ? 'Не подтверждена' : `${data.чистая_прибыль} ${data.валюта}`],
+      ['Маржа после комиссий', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
       ['Средний чек', data.средний_чек === null ? '—' : formatFinanceAmount(data.средний_чек, data.валюта)]
     ];
     for (const [label, value] of summary) {
@@ -7420,6 +7438,7 @@ def создать_сервер(
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
@@ -7485,6 +7504,8 @@ def создать_сервер(
         raise ValueError("Источник складских остатков должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
         raise ValueError("Источник финансовых записей должен быть вызываемым")
+    if поставщик_расходов_магазина is not None and not callable(поставщик_расходов_магазина):
+        raise ValueError("Источник расходов магазина должен быть вызываемым")
     if поставщик_рынка is not None and not callable(поставщик_рынка):
         raise ValueError("Источник рыночной сводки должен быть вызываемым")
     if поставщик_предпросмотра_цен is not None and not callable(поставщик_предпросмотра_цен):
@@ -7531,6 +7552,7 @@ def создать_сервер(
         return сформировать_отчёт_администратора(
             поставщик_снимка(), optional(поставщик_журналов),
             финансовые_записи=optional(поставщик_финансовых_записей),
+            журнал_расходов=optional(поставщик_расходов_магазина),
             каталог=optional(поставщик_каталога_помощника or поставщик_каталога),
         )
 
@@ -8643,6 +8665,12 @@ def создать_сервер(
                     if records is None:
                         raise ValueError("Источник финансовых записей не подтверждён")
                     payload = build_financial_dashboard_period_snapshot(records, period)
+                    if поставщик_расходов_магазина is not None:
+                        try:
+                            expenses = поставщик_расходов_магазина()
+                        except Exception:
+                            expenses = {}
+                        payload = attach_store_expenses(payload, expenses, period)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(
@@ -9975,6 +10003,7 @@ def запустить_если_включена(
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
@@ -10004,6 +10033,7 @@ def запустить_если_включена(
         поставщик_остатков_склада=поставщик_остатков_склада,
         поставщик_истории_склада=поставщик_истории_склада,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
+        поставщик_расходов_магазина=поставщик_расходов_магазина,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
         поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,

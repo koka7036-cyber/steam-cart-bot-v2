@@ -8,6 +8,7 @@ from importlib.util import find_spec
 from types import MappingProxyType
 
 from financial_preview import load_financial_records
+from financial_expenses import load_financial_expenses
 from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from plugin_manager import прочитать_состояние_модулей
@@ -397,6 +398,7 @@ def создать_локальный_сервер(
             trading_db, лимит=limit
         ),
         поставщик_финансовых_записей=lambda: load_financial_records(finance_path),
+        поставщик_расходов_магазина=lambda: load_financial_expenses(root / "financial_expenses.json"),
         поставщик_рынка=lambda limit: build_market_dashboard_snapshot(
             load_catalog(products_path), market_path, limit=limit
         ),

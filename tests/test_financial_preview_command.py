@@ -19,6 +19,7 @@ def _prepare(monkeypatch):
     outputs = []
     monkeypatch.setattr(bot, "load_json", lambda filename, default: {"admin_id": 42, "vouchers": {}} if filename == bot.DB_FILE else default)
     monkeypatch.setattr(bot, "build_admin_keyboard", lambda: None)
+    monkeypatch.setattr(bot, "load_financial_expenses", lambda path: None)
     monkeypatch.setattr(bot.bot, "send_message", lambda chat_id, text, *args, **kwargs: outputs.append(str(text)))
     return outputs
 
@@ -44,6 +45,20 @@ def test_financial_preview_command_handles_empty_records(monkeypatch):
     monkeypatch.setattr(bot, "build_financial_preview", lambda records: "💼 Нет подтверждённых записей; расчёт неполный. Read-only")
     bot.financial_preview_cmd(_message())
     assert outputs and "Нет подтверждённых записей" in outputs[-1]
+
+
+def test_financial_preview_command_includes_store_expenses(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_financial_records", lambda path: ({
+        "confirmed": True, "revenue": "100", "cost": "50", "commission": "10",
+        "refunds": "0", "expenses": "3", "currency": "RUB",
+    },))
+    monkeypatch.setattr(bot, "load_financial_expenses", lambda path: {
+        "version": 1, "scope": "unallocated", "complete": True, "currency": "RUB",
+        "entries": [{"id": "test", "confirmed": True, "amount": "7", "occurred_at": "2026-01-01T00:00:00Z"}],
+    })
+    bot.financial_preview_cmd(_message())
+    assert "Чистая прибыль магазина — 30 RUB" in outputs[-1]
 
 
 def test_financial_preview_command_is_admin_only(monkeypatch):

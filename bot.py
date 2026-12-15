@@ -1074,6 +1074,7 @@ from replenishment_preview import build_replenishment_preview
 from demand_preview import build_demand_preview
 from watchdog_status import build_watchdog_status
 from financial_preview import build_financial_preview, load_financial_records
+from financial_expenses import format_store_expense_preview, load_financial_expenses
 from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
 from market_preview import build_market_dashboard_snapshot, build_market_preview
@@ -5678,7 +5679,13 @@ def financial_preview_cmd(message):
     if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
         return
     try:
-        text = build_financial_preview(load_financial_records(FINANCIAL_RECORDS_FILE))
+        records = load_financial_records(FINANCIAL_RECORDS_FILE)
+        text = build_financial_preview(records)
+        try:
+            expenses = load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json")
+        except ValueError:
+            expenses = {}
+        text += "\n" + format_store_expense_preview(records, expenses)
     except (OSError, TypeError, ValueError, ArithmeticError):
         text = "⚠️ Финансовый отчёт заблокирован: журнал отсутствует или повреждён."
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
@@ -5825,6 +5832,7 @@ def ai_consultant_cmd(message):
         report = сформировать_отчёт_администратора(
             snapshot, optional(lambda: read_local_logs(DATA_DIR)),
             финансовые_записи=optional(lambda: load_financial_records(FINANCIAL_RECORDS_FILE)),
+            журнал_расходов=optional(lambda: load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json")),
             каталог=optional(lambda: load_catalog(PRODUCTS_FILE) if Path(PRODUCTS_FILE).is_file() else None),
         )
         try:
@@ -8679,6 +8687,7 @@ def run_bot():
                     TRADING_CORE_DB_FILE, лимит=лимит,
                 ),
                 поставщик_финансовых_записей=lambda: load_financial_records(FINANCIAL_RECORDS_FILE),
+                поставщик_расходов_магазина=lambda: load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json"),
                 поставщик_рынка=lambda лимит: build_market_dashboard_snapshot(
                     load_catalog(PRODUCTS_FILE), MARKET_HISTORY_FILE, limit=лимит
                 ),

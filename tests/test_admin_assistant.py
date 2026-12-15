@@ -44,7 +44,7 @@ def test_financial_advice_uses_confirmed_net_loss():
     record = {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10",
               "currency": "RUB", "refunds": "25", "expenses": "10"}
     report = сформировать_отчёт_администратора(собрать_снимок([]), None, финансовые_записи=[record])
-    assert any("чистая прибыль — -5.00 RUB" in text for _, text in report.факты)
+    assert any("чистая прибыль по заказам — -5.00 RUB" in text for _, text in report.факты)
     assert any(item.тема == "цены и прибыль" for item in report.советы)
 
 

@@ -274,6 +274,11 @@ def создать_демо_сервер(*, порт: int = 0):
             ),
         )[:limit],
         поставщик_финансовых_записей=lambda: финансовые_записи,
+        поставщик_расходов_магазина=lambda: {
+            "version": 1, "scope": "unallocated", "complete": True, "currency": "RUB",
+            "entries": [{"id": "demo-expense", "confirmed": True, "amount": "2",
+                         "occurred_at": datetime.now(timezone.utc).isoformat()}],
+        },
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_лотов=DemoListingRuleStore({
