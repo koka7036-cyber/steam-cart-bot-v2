@@ -78,7 +78,8 @@ def test_backup_key_export_and_import_use_windows_credential_manager(
         assert restored is not None
         assert restored.username == username
         assert secrets.compare_digest(restored.password, backup_passphrase)
-        assert backend.persist == "local machine"
+        # WinVaultKeyring normalizes CRED_PERSIST_LOCAL_MACHINE to integer 2.
+        assert backend.persist == 2
         import_output = capsys.readouterr().out
         assert "Ключ резервной копии восстановлен" in import_output
         assert backup_passphrase not in import_output
