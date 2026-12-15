@@ -6317,6 +6317,56 @@ def test_demo_panel_update_preview_is_offline():
         worker.join(timeout=2)
 
 
+def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
+    import dashboard_demo
+
+    class Staging:
+        enabled = False
+        calls = []
+
+        def snapshot(self):
+            return {"доступность": "доступна", "модули": [{"название": "catalog", "версия": "1.0.0",
+                     "включён": self.enabled}], "скрыто": 0}
+
+        def change_state(self, name, version, enabled):
+            self.calls.append((name, version, enabled))
+            self.enabled = enabled
+            return self.snapshot()
+
+    staging = Staging()
+    original = dashboard_demo.создать_сервер
+    def create(*args, **kwargs):
+        kwargs["хранилище_модулей"] = lambda: staging
+        return original(*args, **kwargs)
+    monkeypatch.setattr(dashboard_demo, "создать_сервер", create)
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Модули", exact=True).click()
+            page.get_by_role("button", name="Загрузить подготовленные расширения").click()
+            enable = page.locator("#подготовленные-модули").get_by_role("button", name="Включить")
+            expect(enable).to_be_visible()
+            assert not staging.calls
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            enable.click()
+            assert not staging.calls
+            page.once("dialog", lambda dialog: dialog.accept())
+            enable.click()
+            expect(page.locator("#статус-подготовленных-модулей")).to_contain_text("Состояние сохранено")
+            expect(page.locator("#подготовленные-модули").get_by_role("button", name="Отключить")).to_be_visible()
+            assert staging.calls == [("catalog", "1.0.0", True)]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
     import dashboard_demo
     from scripts import update_signatures

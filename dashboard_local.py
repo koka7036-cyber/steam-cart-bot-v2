@@ -35,6 +35,7 @@ from services.listing_observations import load_listing_observations, save_listin
 from services.listing_draft_journal import read_listing_drafts, save_listing_draft
 from services.listing_rules import ListingRuleStore
 from services.listing_backup_panel import ListingBackupPanel
+from services.plugin_staging import PluginStaging
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
@@ -435,6 +436,7 @@ def создать_локальный_сервер(
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),
+        хранилище_модулей=(lambda: PluginStaging(Path(каталог_проекта))) if каталог_проекта is not None else None,
         режим_панели="local_read_only",
         управление_процессом_asf=управление_процессом_asf,
         порт=порт,

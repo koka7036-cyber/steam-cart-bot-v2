@@ -2055,6 +2055,13 @@ _HTML = """<!doctype html>
       <ul id="установленные-модули"></ul>
     </section>
     <section class="card">
+      <h3>Подготовленные расширения</h3>
+      <p>Проектное хранилище для подготовки. Переключение сохраняет состояние пакета. Код расширений не запускается.</p>
+      <button id="загрузить-подготовленные-модули" type="button">Загрузить подготовленные расширения</button>
+      <p id="статус-подготовленных-модулей" role="status" aria-live="polite">Список ещё не запрошен.</p>
+      <ul id="подготовленные-модули"></ul>
+    </section>
+    <section class="card">
       <h3>Каталог подключаемых модулей</h3>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
@@ -6387,6 +6394,47 @@ const sendAsfProcessRequest = async (payload) => {
 };
 asfProcessPrepare.addEventListener('click', () => sendAsfProcessRequest({действие: asfProcessAction.value}));
 asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({подтверждение: asfProcessToken}));
+const stagedPluginsButton = document.querySelector('#загрузить-подготовленные-модули');
+const stagedPluginsStatus = document.querySelector('#статус-подготовленных-модулей');
+const stagedPluginsList = document.querySelector('#подготовленные-модули');
+async function loadStagedPlugins(change = null) {
+  stagedPluginsButton.disabled = true;
+  stagedPluginsList.querySelectorAll('button').forEach(button => button.disabled = true);
+  stagedPluginsStatus.textContent = change ? 'Сохраняю состояние…' : 'Загружаю список…';
+  try {
+    const response = await fetch('/api/system/plugin-staging', {
+      method:change ? 'POST' : 'GET', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), ...(change ? {'Content-Type':'application/json'} : {})},
+      ...(change ? {body:JSON.stringify(change)} : {})
+    });
+    if (!response.ok) throw new Error(response.status === 409 ? 'Изменение отклонено. Обновите список и проверьте зависимости.' : 'Проектное хранилище недоступно.');
+    const data = await response.json();
+    stagedPluginsList.replaceChildren();
+    if (data.доступность === 'не настроена') {
+      stagedPluginsStatus.textContent = 'Хранилище ещё не создано. Импортируйте подписанный пакет командой stage_plugin.py.'; return;
+    }
+    if (data.доступность !== 'доступна' || !Array.isArray(data.модули)) throw new Error('Список недоступен.');
+    stagedPluginsStatus.textContent = change ? 'Состояние сохранено. Код не запускается.' : 'Список подготовленных расширений загружен.';
+    for (const plugin of data.модули) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${plugin.название} ${plugin.версия} · ${plugin.включён ? 'включён в плане' : 'отключён'} · `;
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = plugin.включён ? 'Отключить' : 'Включить';
+      button.addEventListener('click', () => {
+        if (window.confirm(`${button.textContent} ${plugin.название} в проектном плане? Код не запускается.`))
+          loadStagedPlugins({name:plugin.название, version:plugin.версия, enabled:!plugin.включён});
+      });
+      item.append(label, button); stagedPluginsList.append(item);
+    }
+    if (data.скрыто) stagedPluginsStatus.textContent += ` Скрыто записей: ${data.скрыто}.`;
+  } catch (error) {
+    stagedPluginsStatus.textContent = error.message || 'Не удалось загрузить список.';
+    stagedPluginsList.querySelectorAll('button').forEach(button => button.disabled = false);
+  } finally { stagedPluginsButton.disabled = false; }
+}
+stagedPluginsButton.addEventListener('click', () => loadStagedPlugins());
+
 const panelUpdateButton = document.querySelector('#проверить-обновление-панели');
 const panelUpdateStatus = document.querySelector('#статус-обновления-панели');
 const panelPrepareButton = document.querySelector('#подготовить-обновление-панели');
@@ -7093,6 +7141,7 @@ def создать_сервер(
     *,
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
+    хранилище_модулей=None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
@@ -7603,6 +7652,20 @@ def создать_сервер(
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-staging":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_модулей is None:
+                    self._ответ(503, "Проектное хранилище недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = хранилище_модулей().snapshot()
+                except Exception:
+                    self._ответ(503, "Не удалось прочитать хранилище".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/system/panel-update-preview":
                 if not self._авторизован():
@@ -8807,6 +8870,29 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-staging":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_модулей is None:
+                    self._ответ(503, "Проектное хранилище недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if not isinstance(data, dict) or set(data) != {"name", "version", "enabled"}:
+                        raise ValueError()
+                    result = хранилище_модулей().change_state(data["name"], data["version"], data["enabled"])
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(409, "Изменение отклонено. Проверьте версию, целостность и зависимости".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище недоступно".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
