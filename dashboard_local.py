@@ -16,6 +16,7 @@ from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from buyer_consultant import BuyerKnowledge
 from local_ai import local_provider_from_environment
+from listing_snapshots import load_listing_snapshots
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
@@ -341,6 +342,7 @@ def создать_локальный_сервер(
         ),
         поставщик_каталога=lambda: load_catalog(products_path),
         поставщик_базы_ответов=read_buyer_knowledge,
+        поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
         локальный_ии=local_provider_from_environment(),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(
             trading_db, лимит=limit

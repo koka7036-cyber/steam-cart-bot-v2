@@ -11,6 +11,7 @@ import secrets
 
 from dashboard_logs import synthetic_demo_logs
 from buyer_consultant import BuyerKnowledge
+from listing_snapshots import parse_listing_snapshots
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
@@ -230,6 +231,14 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO-FP-1001" else ()
         ),
         поставщик_каталога=lambda: (продукт,),
+        поставщик_снимков_лотов=lambda: parse_listing_snapshots({"version": 1, "platforms": [
+            {"platform": platform, "captured_at": datetime.now(timezone.utc).isoformat(), "complete": True,
+             "listings": [{"id": identity, "title": продукт.name, "category": category,
+                           "description": "ДЕМО: описание", "price": str(продукт.sale_price),
+                           "currency": продукт.currency, "quantity": 1}]}
+            for platform, identity, category in (("FunPay", "900001", "demo-fp"),
+                                                  ("Playerok", "demo-item-001", "demo-po"))
+        ]}),
         поставщик_базы_ответов=lambda ids: BuyerKnowledge({"version": 1, "entries": [{
             "id": "demo-delivery", "product_id": продукт.product_id, "approved": True,
             "questions": {"ru": ["Как получить товар?"], "en": ["How do I receive the item?"]},

@@ -5939,6 +5939,7 @@ def test_listing_batch_preview_in_dashboard():
             expect(page.locator("#описание-черновика")).to_have_value("Category: {category}\nDelivery: {delivery}")
             page.get_by_role("button", name="Проверить пакет").click()
             expect(page.locator("#результат-черновиков li")).to_have_count(2)
+            expect(page.locator("#результат-черновиков")).to_contain_text("Сверка снимка")
             expect(page.locator("#статус-черновиков")).to_contain_text("Предпросмотр")
             assert not errors
             screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")

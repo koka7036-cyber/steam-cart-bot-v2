@@ -24,6 +24,7 @@ from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, 
 from admin_assistant import сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью
 from local_ai import SelectionProvider
 from listing_preview import build_listing_preview
+from listing_snapshots import ListingSnapshot, reconcile_listing_preview
 from services.sqlite_trading_read_model import (
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
@@ -2508,6 +2509,16 @@ listingForm.addEventListener('submit', async event => {
         body.textContent = `Категория · ${row.category}. Продаж · ${row.lots}. Единиц на продажу · ${row.units_per_lot}. ${row.description}`;
         detail.append(summary, body);
         item.append(detail);
+      }
+      if (row.snapshot_check && typeof row.snapshot_check.state === 'string') {
+        const check = document.createElement('p');
+        const labels = {title:'название', category:'категория', description:'описание', price:'цена', currency:'валюта', quantity:'количество'};
+        const differences = Array.isArray(row.snapshot_check.differences)
+          ? row.snapshot_check.differences.map(key => labels[key] || key).join(', ') : '';
+        check.textContent = `Сверка снимка · ${row.snapshot_check.state}` +
+          (differences ? ` · Отличия: ${differences}` : '') +
+          (row.snapshot_check.captured_at ? ` · ${row.snapshot_check.captured_at}` : '');
+        item.append(check);
       }
       list.append(item);
     }
@@ -6011,6 +6022,7 @@ def создать_сервер(
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
+    поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -6068,6 +6080,8 @@ def создать_сервер(
         raise ValueError("Источник каталога товаров должен быть вызываемым")
     if поставщик_базы_ответов is not None and not callable(поставщик_базы_ответов):
         raise ValueError("Источник базы ответов должен быть вызываемым")
+    if поставщик_снимков_лотов is not None and not callable(поставщик_снимков_лотов):
+        raise ValueError("Источник снимков лотов должен быть вызываемым")
     if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
         raise ValueError("Источник складских остатков должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
@@ -7564,6 +7578,12 @@ def создать_сервер(
                     result = build_listing_preview(products, inventory, data["items"])
                 except (ValueError, TypeError, RecursionError):
                     self._ответ(400, b"Invalid listing preview", "text/plain; charset=utf-8")
+                    return
+                try:
+                    snapshots = поставщик_снимков_лотов() if поставщик_снимков_лотов else None
+                    result = reconcile_listing_preview(result, snapshots)
+                except Exception:
+                    self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
