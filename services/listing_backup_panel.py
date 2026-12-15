@@ -91,25 +91,25 @@ class DemoListingBackupPanel:
     def __init__(self):
         self._entries = {}
         self._lock = threading.Lock()
-        self._key = secrets.token_bytes(32)
 
     def list(self):
         with self._lock:
             return [dict(entry[0]) for entry in self._entries.values()][::-1]
 
     def execute(self, action, phrase, identity=None):
-        from runtime_backup import _passphrase_bytes
-        digest = hmac.digest(self._key, _passphrase_bytes(phrase), "sha256")
+        from runtime_backup import _derive_key
         with self._lock:
             if action == "create" and identity is None:
                 if len(self._entries) >= 1000:
                     raise ValueError("Достигнут лимит резервных копий")
+                salt = secrets.token_bytes(16)
+                digest = _derive_key(phrase, salt)
                 identity = uuid4().hex
                 entry = {"id": identity, "created_at": datetime.now(timezone.utc).isoformat(), "bytes": 0}
-                self._entries[identity] = (entry, digest)
+                self._entries[identity] = (entry, salt, digest)
             elif action in ("verify", "restore"):
                 entry = self._entries.get(_identity(identity))
-                if not entry or not hmac.compare_digest(entry[1], digest):
+                if not entry or not hmac.compare_digest(entry[2], _derive_key(phrase, entry[1])):
                     raise ValueError("Копия или парольная фраза не подтверждены")
             else:
                 raise ValueError("Некорректное действие")
