@@ -356,6 +356,23 @@ class SupplierCatalogStaging:
     def list(self):
         return [r["product"] for r in self.records() if not r["archived"]]
 
+    def listing_preview(self, product_id, revision, rules, options):
+        """Подготовить текст лотов без складского остатка и публикации."""
+        from listing_preview import build_listing_preview
+        from services.listing_rules import prepare_mapped_listings
+
+        product_id = _field(product_id, 128)
+        records = [r for r in self.records() if r["product"]["product_id"] == product_id]
+        if len(records) != 1 or records[0]["archived"] or records[0]["revision"] != revision:
+            raise StagingConflict("Подготовленный товар изменился. Обновите список")
+        if not isinstance(options, dict) or set(options) != {"platforms", "units_per_lot", "lots", "language"}:
+            raise ValueError("Некорректные параметры предпросмотра")
+        product = Product(**records[0]["product"])
+        items = prepare_mapped_listings([product], rules, {**options, "product_ids": [product_id]})
+        result = build_listing_preview([product], [], items)
+        return {"rows": result["rows"], "dry_run": True,
+                "notice": "Предпросмотр подготовленного товара. Локальный склад не подтверждён, публикация недоступна."}
+
     @staticmethod
     def _event(db, record, operation):
         db.execute("INSERT INTO history(product_id,operation,payload,archived,at) VALUES (?,?,?,?,?)", (

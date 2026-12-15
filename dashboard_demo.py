@@ -17,6 +17,7 @@ from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.asf_command_center import AsfCommandCenter
 from services.supplier_catalog_staging import DemoSupplierCatalogStaging
+from services.listing_rules import DemoListingRuleStore
 from supplier_model import ТоварПоставщика
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
@@ -270,6 +271,11 @@ def создать_демо_сервер(*, порт: int = 0):
         )[:limit],
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+        хранилище_правил_лотов=DemoListingRuleStore({
+            "source_category": "Подписки", "platform": platform, "category": "ДЕМО: Подписки",
+            "templates": {"ru": {"title": "{name}", "description": "Категория: {category}. Выдача: {delivery}."},
+                          "en": {"title": "{name}", "description": "Category: {category}. Delivery: {delivery}."}}
+        } for platform in ("FunPay", "Playerok")),
         хранилище_поставщиков=DemoSupplierCatalogStaging((
             ТоварПоставщика("ДЕМО: поставщик", "demo-subscription", "ДЕМО: Подписка", Decimal("70"), "RUB", 4,
                             категория_id="demo-3", категория_название="Подписки",
