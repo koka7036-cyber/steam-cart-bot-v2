@@ -23,6 +23,7 @@ from product_faq import preview_product_faq
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
 from admin_assistant import сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью
 from local_ai import SelectionProvider
+from listing_preview import build_listing_preview
 from services.sqlite_trading_read_model import (
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
@@ -1689,6 +1690,29 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-лоты" hidden>
     <h2 id="раздел-лоты">Лоты</h2>
+    <section class="card" aria-labelledby="заголовок-черновиков-лотов">
+      <h3 id="заголовок-черновиков-лотов">Массовый предпросмотр лотов</h3>
+      <p>План по локальному каталогу и свободным единицам ядра. Категории площадок задаёт оператор. Публикация и изменение лотов отключены.</p>
+      <form id="форма-черновиков-лотов" class="faq-preview-form">
+        <label for="товары-черновиков">ID товаров через запятую</label>
+        <input id="товары-черновиков" maxlength="4000" required placeholder="Например: demo-1, demo-2">
+        <label for="площадки-черновиков">Площадки</label>
+        <select id="площадки-черновиков"><option value="FunPay">FunPay</option><option value="Playerok">Playerok</option><option value="both">FunPay и Playerok</option></select>
+        <label for="исходная-категория-черновика">Категория товаров в локальном каталоге</label><input id="исходная-категория-черновика" maxlength="256" required>
+        <label for="категория-фп-черновика">Категория FunPay</label><input id="категория-фп-черновика" maxlength="256" required>
+        <label for="категория-по-черновика">Категория Playerok</label><input id="категория-по-черновика" maxlength="256" disabled>
+        <label for="единиц-черновика">Единиц склада на лот</label><input id="единиц-черновика" type="number" min="1" max="100000" value="1" required>
+        <label for="лотов-черновика">Количество продаж на лоте</label><input id="лотов-черновика" type="number" min="1" max="100000" value="1" required>
+        <label for="язык-черновика">Язык шаблона</label><select id="язык-черновика"><option value="ru">Русский</option><option value="en">Английский</option></select>
+        <label for="название-черновика">Шаблон названия</label><input id="название-черновика" value="{name}" maxlength="256" required>
+        <label for="описание-черновика">Шаблон описания</label><textarea id="описание-черновика" maxlength="2000" required>Категория: {category}
+Способ выдачи: {delivery}</textarea>
+        <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из локального каталога.</p>
+        <button type="submit">Проверить пакет</button>
+      </form>
+      <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
+      <ul id="результат-черновиков"></ul>
+    </section>
     <div class="card">
       <p>Локальные привязки товаров. Состояние лотов и связь с заказами на площадках здесь не проверяются.</p>
       <form class="панель-лотов" id="форма-фильтров-лотов" aria-label="Управление списком лотов">
@@ -2429,6 +2453,68 @@ const faqPreviewQuestion = document.querySelector('#faq-preview-question');
 const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
 const faqPreviewStatus = document.querySelector('#faq-preview-status');
 const faqPreviewAnswer = document.querySelector('#faq-preview-answer');
+const listingForm = document.querySelector('#форма-черновиков-лотов');
+const batchListingPlatform = document.querySelector('#площадки-черновиков');
+const listingFp = document.querySelector('#категория-фп-черновика');
+const listingPo = document.querySelector('#категория-по-черновика');
+function updateListingCategories() {
+  listingFp.disabled = batchListingPlatform.value === 'Playerok';
+  listingPo.disabled = batchListingPlatform.value === 'FunPay';
+  listingFp.required = !listingFp.disabled;
+  listingPo.required = !listingPo.disabled;
+}
+batchListingPlatform.addEventListener('change', updateListingCategories);
+updateListingCategories();
+document.querySelector('#язык-черновика').addEventListener('change', event => {
+  const field = document.querySelector('#описание-черновика');
+  const ru = ['Категория: {category}', 'Способ выдачи: {delivery}'].join(String.fromCharCode(10));
+  const en = ['Category: {category}', 'Delivery: {delivery}'].join(String.fromCharCode(10));
+  if ([ru, en].includes(field.value)) field.value = event.target.value === 'ru' ? ru : en;
+});
+listingForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const status = document.querySelector('#статус-черновиков');
+  const list = document.querySelector('#результат-черновиков');
+  const button = listingForm.querySelector('button');
+  const value = id => document.getElementById(id).value.trim();
+  list.replaceChildren();
+  const ids = value('товары-черновиков').split(',').map(x => x.trim()).filter(Boolean);
+  const platforms = batchListingPlatform.value === 'both' ? ['FunPay', 'Playerok'] : [batchListingPlatform.value];
+  const items = ids.flatMap(product_id => platforms.map(platform => ({product_id, platform,
+    category: platform === 'FunPay' ? listingFp.value.trim() : listingPo.value.trim(),
+    source_category: value('исходная-категория-черновика'),
+    units_per_lot: Number(value('единиц-черновика')), lots: Number(value('лотов-черновика')),
+    language: value('язык-черновика'), title: value('название-черновика'), description: value('описание-черновика')
+  })));
+  if (!items.length || items.length > 100) { status.textContent = 'Укажите от 1 до 100 строк пакета.'; return; }
+  button.disabled = true;
+  status.textContent = 'Проверяю локальный пакет…';
+  try {
+    const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
+      headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({items})});
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
+    for (const row of data.rows) {
+      const item = document.createElement('li');
+      item.textContent = `${row.platform} · ${row.product_id} · ${row.action || 'без действия'} · ${row.title || '—'} · ` +
+        `${row.price || '—'} ${row.currency || ''} · ${row.ready ? 'локальная проверка пройдена' : row.issues.join(' ')}`;
+      if (row.description) {
+        const detail = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Описание и параметры';
+        const body = document.createElement('p');
+        body.textContent = `Категория · ${row.category}. Продаж · ${row.lots}. Единиц на продажу · ${row.units_per_lot}. ${row.description}`;
+        detail.append(summary, body);
+        item.append(detail);
+      }
+      list.append(item);
+    }
+    status.textContent = `Предпросмотр ${data.revision.slice(0, 12)}. ${data.notice}`;
+  } catch { list.replaceChildren(); status.textContent = 'Проверка недоступна. Проверьте данные, шаблоны и состояние склада.'; }
+  finally { button.disabled = false; }
+});
 document.querySelector('#форма-подбора').addEventListener('submit', async event => {
   event.preventDefault();
   const status = document.querySelector('#статус-подбора');
@@ -7440,6 +7526,7 @@ def создать_сервер(
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
                 "/api/catalog/ai-recommend",
+                "/api/listings/preview",
                 "/api/system/asf-process-demo",
                 "/api/system/asf-process",
             }:
@@ -7450,6 +7537,35 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/listings/preview":
+                if поставщик_каталога is None or поставщик_остатков_склада is None:
+                    self._ответ(503, b"Local data unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if not isinstance(data, dict) or set(data) != {"items"} or not isinstance(data["items"], list):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
+                    return
+                try:
+                    products = поставщик_каталога()
+                    inventory = поставщик_остатков_склада(100)
+                    if products is None or inventory is None:
+                        raise RuntimeError()
+                except Exception:
+                    self._ответ(503, b"Local data unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = build_listing_preview(products, inventory, data["items"])
+                except (ValueError, TypeError, RecursionError):
+                    self._ответ(400, b"Invalid listing preview", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/ai-recommend":
                 if локальный_ии is None or поставщик_каталога is None:

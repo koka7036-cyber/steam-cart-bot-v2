@@ -5915,3 +5915,41 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_listing_batch_preview_in_dashboard():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            assert not errors, errors
+            page.locator("#товары-черновиков").fill("DEMO-CARD-001")
+            page.locator("#исходная-категория-черновика").fill("Steam")
+            page.locator("#площадки-черновиков").select_option("both")
+            page.locator("#категория-фп-черновика").fill("demo-fp")
+            page.locator("#категория-по-черновика").fill("demo-po")
+            page.locator("#язык-черновика").select_option("en")
+            expect(page.locator("#описание-черновика")).to_have_value("Category: {category}\nDelivery: {delivery}")
+            page.get_by_role("button", name="Проверить пакет").click()
+            expect(page.locator("#результат-черновиков li")).to_have_count(2)
+            expect(page.locator("#статус-черновиков")).to_contain_text("Предпросмотр")
+            assert not errors
+            screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+            if screenshot_root:
+                directory = Path(screenshot_root)
+                directory.mkdir(parents=True, exist_ok=True)
+                page.locator("section", has=page.locator("#форма-черновиков-лотов")).last.screenshot(
+                    path=str(directory / "listing-batch-preview.png"),
+                    style=".верхняя-панель { position: static !important; } .пропустить-к-содержимому { display: none !important; }")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

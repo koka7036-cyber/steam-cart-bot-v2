@@ -1897,3 +1897,11 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_store_assistants_sho
 ```
 
 Тесты используют синтетические данные и подставной провайдер. Запросы к платным API и установленным моделям не выполняются.
+
+## Предпросмотр лотов
+
+```powershell
+py -3.12 -m pytest -q tests/test_listing_preview.py tests/test_listing_dashboard.py tests/test_dashboard_browser.py::test_listing_batch_preview_in_dashboard
+```
+
+Проверяются шаблоны, дубликаты, распределение общего остатка, локальная себестоимость, авторизация и браузерный сценарий двух площадок. Все данные синтетические.
