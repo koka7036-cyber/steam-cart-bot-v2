@@ -18,6 +18,7 @@ from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
+from services.steam_mapping_preview import прочитать_состояние_карты_steam
 from services.asf_dashboard_profiles import get_asf_ipc_scope
 from services.asf_command_center import AsfCommandCenter
 from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
@@ -66,6 +67,12 @@ def создать_локальный_сервер(
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
+
+    def read_steam_mapping_summary():
+        return прочитать_состояние_карты_steam(
+            root / "inventory_cache.json", root / "steam_product_map.json",
+            (product.product_id for product in load_catalog(products_path)),
+        )
     steam_account_metadata = SteamAccountMetadataStore(
         root / "steam_account_metadata.json",
     )
@@ -342,6 +349,7 @@ def создать_локальный_сервер(
         поставщик_аккаунтов_steam=load_steam_accounts,
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
+        поставщик_карты_steam=read_steam_mapping_summary,
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
         поставщик_сводки_фарма_asf=read_asf_farming_status,

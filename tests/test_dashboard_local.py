@@ -22,6 +22,44 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from playerok_orders import enqueue_pending_notification, save_orders, set_pending_notification_state
 
 
+def test_local_steam_mapping_is_authenticated_read_only_and_redacted(tmp_path):
+    product = Product(
+        product_id="LOCAL-1", category="Steam", name="Локальный товар",
+        source="manual", source_product_id="LOCAL-1", purchase_price=Decimal("4"),
+        sale_price=Decimal("10"), currency="RUB", quantity=2,
+        delivery_method="manual", risk_level="low",
+    )
+    save_catalog(tmp_path / "products.json", (product,))
+    owner = "76561198000000001"
+    (tmp_path / "inventory_cache.json").write_text(json.dumps({
+        "steamid64": owner, "updated_at": 100, "total_cards": 2,
+        "games": {"Game": {"Card": ["1", "2"]}},
+    }), encoding="utf-8")
+    (tmp_path / "steam_product_map.json").write_text(json.dumps({
+        "version": 1, "unit_to_product": {f"steam-card:v1:{owner}:1": "LOCAL-1"},
+    }), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.json")}
+    server, token = создать_локальный_сервер(tmp_path, порт=0, токен="steam-map-read-only-test-token-00001")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/api/steam/product-mapping"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            raw = response.read().decode("utf-8")
+        assert json.loads(raw) == {"состояние": "готово", "карточек": 2, "привязано": 1,
+                                   "без_привязки": 1, "вне_снимка": 0}
+        assert owner not in raw and "LOCAL-1" not in raw
+        assert {p.name: p.read_bytes() for p in tmp_path.glob("*.json")} == before
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 @pytest.mark.parametrize("endpoint", ["asf-process-demo", "asf-process"])
 def test_local_dashboard_rejects_demo_asf_process_controls(tmp_path, endpoint):
     server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")

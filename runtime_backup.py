@@ -76,6 +76,7 @@ _OPTIONAL_STORE_DATA_FILES = (
     "steam_account_metadata.json",
     "steam_accounts.json",
     "steam_inventory_cooldown.json",
+    "steam_product_map.json",
     "steam_session.json",
     "stock_alert_state.json",
     "stock_thresholds.json",

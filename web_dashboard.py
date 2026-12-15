@@ -1422,6 +1422,12 @@ _HTML = """<!doctype html>
             <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
           </div>
         </section>
+        <section class="card профили-инвентарь">
+          <div class="обзор-заголовок"><h3>Карта товаров Steam</h3><span>Только чтение</span></div>
+          <p>Проверяет явные привязки единиц из локального кэша к каталогу. Свежесть и возможность передачи не подтверждаются.</p>
+          <button id="проверить-карту-товаров-steam" type="button">Проверить локальную карту</button>
+          <p id="статус-карты-товаров-steam" role="status" aria-live="polite">Карта ещё не проверялась.</p>
+        </section>
       </div>
     </section>
     <section class="страница" data-page="раздел-steam-asf-система" hidden>
@@ -5405,6 +5411,36 @@ steamAsfLogButton.addEventListener('click', async () => {
   }
 });
 
+const steamMappingButton = document.querySelector('#проверить-карту-товаров-steam');
+const steamMappingStatus = document.querySelector('#статус-карты-товаров-steam');
+steamMappingButton.addEventListener('click', async () => {
+  steamMappingButton.disabled = true;
+  steamMappingStatus.textContent = 'Проверяю локальную карту…';
+  try {
+    const response = await fetch('/api/steam/product-mapping', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (data.состояние === 'нет_снимка') {
+      steamMappingStatus.textContent = 'Локальный снимок с владельцем отсутствует.';
+    } else if (data.состояние === 'не_подтверждено') {
+      steamMappingStatus.textContent = 'Не удалось подтвердить формат снимка или карты.';
+    } else if (data.состояние === 'нет_карты') {
+      steamMappingStatus.textContent = 'Локальная карта товаров отсутствует. Привязки не подтверждены.';
+    } else if (data.состояние === 'готово' && [data.карточек, data.привязано, data.без_привязки, data.вне_снимка]
+      .every(value => Number.isSafeInteger(value) && value >= 0)) {
+      steamMappingStatus.textContent = `Карточек в кэше: ${data.карточек} · Привязано: ${data.привязано} · Без привязки: ${data.без_привязки} · Привязок вне снимка: ${data.вне_снимка}.`;
+    } else {
+      throw new Error('invalid');
+    }
+  } catch {
+    steamMappingStatus.textContent = 'Состояние локальной карты недоступно.';
+  } finally {
+    steamMappingButton.disabled = false;
+  }
+});
+
 steamInventoryButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -5701,6 +5737,7 @@ def создать_сервер(
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
@@ -5764,6 +5801,8 @@ def создать_сервер(
         raise ValueError("Источник сохранения меток профиля должен быть вызываемым")
     if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
+    if поставщик_карты_steam is not None and not callable(поставщик_карты_steam):
+        raise ValueError("Источник состояния карты Steam должен быть вызываемым")
     if поставщик_статуса_asf is not None and not callable(поставщик_статуса_asf):
         raise ValueError("Источник статуса ASF должен быть вызываемым")
     if поставщик_проверки_steamid_asf is not None and not callable(поставщик_проверки_steamid_asf):
@@ -5837,6 +5876,32 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/steam/product-mapping":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if поставщик_карты_steam is None:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    summary = поставщик_карты_steam()
+                    states = {"нет_снимка", "нет_карты", "готово", "не_подтверждено"}
+                    keys = ("карточек", "привязано", "без_привязки", "вне_снимка")
+                    if not isinstance(summary, dict) or summary.get("состояние") not in states:
+                        raise ValueError("Некорректное состояние карты")
+                    payload = {"состояние": summary["состояние"]}
+                    for key in keys:
+                        value = summary.get(key)
+                        if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                                  or not 0 <= value <= 1_000_000):
+                            raise ValueError("Некорректная сводка карты")
+                        payload[key] = value
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
             if path in {"/api/steam/asf-commands", "/api/steam/asf-command-history"}:
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")

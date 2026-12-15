@@ -449,6 +449,7 @@ def test_updater_deploys_steam_account_routing_gate():
     assert manifest
     assert "services/steam_account_routing.py" in re.findall(r"'([^']+)'", manifest.group(1))
     assert "services/steam_product_mapping.py" in re.findall(r"'([^']+)'", manifest.group(1))
+    assert "services/steam_mapping_preview.py" in re.findall(r"'([^']+)'", manifest.group(1))
 
 
 def test_router_does_not_fallback_after_atomic_reservation_conflict(tmp_path):
