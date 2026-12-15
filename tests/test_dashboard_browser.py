@@ -5992,6 +5992,8 @@ def test_listing_observation_save_requires_explicit_selection(monkeypatch, tmp_p
             expect(save).to_be_hidden()
             page.get_by_role("button", name="Проверить пакет").click()
             expect(save).to_be_visible()
+            assert save.bounding_box()["width"] == 18
+            assert save.bounding_box()["height"] == 18
             assert not (tmp_path / "var").exists()
             save.check()
             page.get_by_role("button", name="Сверить привязки FunPay через сайт").click()
