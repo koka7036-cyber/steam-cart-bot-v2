@@ -3470,6 +3470,12 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
           (unverified ? ` · Не проверено: ${unverified}` : '') +
           (row.snapshot_check.captured_at ? ` · ${row.snapshot_check.captured_at}` : '');
         item.append(check);
+        if (row.snapshot_check.playerok_attention) {
+          const attention = document.createElement('p');
+          attention.className = 'сравнение-предупреждение';
+          attention.textContent = `Playerok · ${row.snapshot_check.playerok_attention}`;
+          item.append(attention);
+        }
       }
       list.append(item);
     }

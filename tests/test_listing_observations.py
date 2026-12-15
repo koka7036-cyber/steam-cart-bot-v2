@@ -80,9 +80,11 @@ def test_playerok_status_roundtrip_and_staleness(project):
            "description": "Описание", "price": "20", "currency": "RUB", "lots": 1}
     check = reconcile_listing_preview({"rows": [row]}, (), observations=loaded)["rows"][0]["snapshot_check"]
     assert check["playerok_status"] == "Заблокирован"
+    assert "причину блокировки" in check["playerok_attention"]
     stale = reconcile_listing_preview({"rows": [row]}, (), observations=loaded,
                                       now=observed.captured_at + timedelta(days=2))
     assert "playerok_status" not in stale["rows"][0]["snapshot_check"]
+    assert "playerok_attention" not in stale["rows"][0]["snapshot_check"]
 
 
 @pytest.mark.parametrize("platform,status", [("Playerok", "UNKNOWN"), ("Playerok", None), ("FunPay", "APPROVED")])

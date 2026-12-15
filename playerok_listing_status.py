@@ -13,6 +13,16 @@ STATUS_LABELS = {
     "DRAFT": "Черновик",
 }
 
+STATUS_GUIDANCE = {
+    "PENDING_APPROVAL": "Проверьте результат модерации на Playerok.",
+    "PENDING_MODERATION": "Дождитесь проверки изменений и повторите сверку.",
+    "DECLINED": "Проверьте причину отклонения на Playerok.",
+    "BLOCKED": "Проверьте причину блокировки на Playerok.",
+    "EXPIRED": "Проверьте срок действия лота на Playerok.",
+    "SOLD": "Проверьте историю продажи перед дальнейшими действиями.",
+    "DRAFT": "Проверьте черновик на Playerok перед публикацией.",
+}
+
 
 def observed_playerok_status(value: object) -> str | None:
     """Принимает только именованный статус SDK с известным значением."""
