@@ -3,8 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import sqlite3
+import json
+from hashlib import sha256
+from contextlib import closing
 
-from plugin_manager import МенеджерМодулей, прочитать_состояние_модулей
+from plugin_manager import МенеджерМодулей, МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА
 from plugin_registry import ОшибкаМодуля
 
 LOCAL_OPERATOR = 1
@@ -57,22 +61,86 @@ class PluginStaging:
         return path
 
     def snapshot(self):
-        return прочитать_состояние_модулей(self._path())
+        path = self._path()
+        if not path.is_file():
+            return {"доступность": "не настроена", "модули": [], "скрыто": 0}
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                raise ValueError("Неподдерживаемая версия хранилища")
+            total = db.execute("SELECT count(*) FROM plugin_current").fetchone()[0]
+            rows = db.execute(
+                "SELECT c.name,c.active_version,c.enabled,v.manifest_json,v.package_sha256,"
+                "CASE WHEN length(v.package)<=? THEN v.package ELSE NULL END "
+                "FROM plugin_current c LEFT JOIN plugin_versions v ON v.name=c.name AND v.version=c.active_version "
+                "ORDER BY c.name LIMIT 30", (МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА,),
+            )
+            modules = []
+            for name, version, enabled, raw, checksum, package in rows:
+                if not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(version, str) or not _VERSION.fullmatch(version):
+                    continue
+                valid = False
+                try:
+                    manifest = json.loads(raw)
+                    valid = (isinstance(manifest, dict) and manifest.get("название") == name
+                             and manifest.get("версия") == version and type(enabled) is int and enabled in (0, 1)
+                             and isinstance(package, bytes) and bool(package) and sha256(package).hexdigest() == checksum
+                             and manifest.get("контрольная_сумма", "").lower() == checksum)
+                except (TypeError, ValueError, AttributeError):
+                    pass
+                modules.append({"название": name, "версия": version, "включён": enabled == 1,
+                                "целостность": "проверена" if valid else "повреждена", "код_исполняется": False})
+        return {"доступность": "доступна", "модули": modules, "скрыто": total - len(modules)}
 
-    def change_state(self, name: str, version: str, enabled: bool, *, actor_id: int = LOCAL_OPERATOR):
+    def _manager(self, name, version, actor_id, actions):
         if (not isinstance(name, str) or not _NAME.fullmatch(name)
-                or not isinstance(version, str) or not _VERSION.fullmatch(version) or type(enabled) is not bool
+                or not isinstance(version, str) or not _VERSION.fullmatch(version)
                 or type(actor_id) is not int or actor_id <= 0):
             raise ValueError("Некорректные параметры модуля")
         path = self._path()
-        if not path.is_file() or self.snapshot()["доступность"] != "доступна":
-            raise ValueError("Хранилище подготовки отсутствует или повреждено")
-        manager = МенеджерМодулей(path, authorize=lambda actor, action, _name: actor == actor_id
-                                  and action in {"включение", "отключение"},
-                                  verify_source=lambda *_: False)
+        if not path.is_file():
+            raise ValueError("Хранилище подготовки отсутствует")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                raise ValueError("Неподдерживаемая версия хранилища")
+            db.execute("SELECT name,active_version,enabled FROM plugin_current LIMIT 0")
+            db.execute("SELECT name,version,manifest_json,package,package_sha256 FROM plugin_versions LIMIT 0")
+        return МенеджерМодулей(path, authorize=lambda actor, action, _name: actor == actor_id and action in actions,
+                               verify_source=lambda *_: False)
+
+    def _after_change(self):
+        try:
+            return self.snapshot()
+        except (ValueError, OSError):
+            return {"доступность": "неизвестна", "модули": (), "скрыто": 0}
+
+    def change_state(self, name: str, version: str, enabled: bool, *, actor_id: int = LOCAL_OPERATOR):
+        if type(enabled) is not bool:
+            raise ValueError("Некорректное состояние модуля")
+        manager = self._manager(name, version, actor_id, {"включение", "отключение"})
         change = manager.включить if enabled else manager.отключить
         change(name, actor_id=actor_id, expected_version=version)
-        return self.snapshot()
+        return self._after_change()
+
+    def recover(self, name: str, version: str, action: str, *, actor_id: int = LOCAL_OPERATOR):
+        if action not in {"rollback", "remove"}:
+            raise ValueError("Неизвестное действие")
+        manager = self._manager(name, version, actor_id, {"откат" if action == "rollback" else "удаление"})
+        change = manager.откатить if action == "rollback" else manager.удалить
+        change(name, actor_id=actor_id, expected_version=version)
+        return self._after_change()
+
+    def audit(self):
+        path = self._path()
+        if not path.is_file():
+            return []
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                raise ValueError("Неподдерживаемая версия хранилища")
+            rows = db.execute("SELECT plugin_name,action,actor_id,version FROM plugin_audit ORDER BY id DESC LIMIT 50").fetchall()
+        return [{"name": name, "action": action, "actor_id": actor, "version": version}
+                for name, action, actor, version in rows if isinstance(name, str) and _NAME.fullmatch(name)
+                and action in {"установка", "обновление", "включение", "отключение", "откат", "удаление"}
+                and type(actor) is int and actor > 0 and isinstance(version, str) and _VERSION.fullmatch(version)]
 
     def import_signed(self, manifest, package: bytes, signature: bytes, public_key: bytes, *, update=False):
         if not _NAME.fullmatch(manifest.название) or not _VERSION.fullmatch(manifest.версия):

@@ -56,6 +56,21 @@ def test_corrupt_package_cannot_be_enabled(staging, tmp_path):
         connection.execute("UPDATE plugin_versions SET package=?", (b"corrupt",))
     with pytest.raises(ValueError):
         staging.change_state("catalog", "1.0.0", True)
+    assert staging.snapshot()["модули"][0]["целостность"] == "повреждена"
+
+
+def test_corrupt_active_package_can_be_rolled_back(staging, tmp_path):
+    from dataclasses import replace
+    manifest, package, signature, public = signed_plugin()
+    staging.import_signed(manifest, package, signature, public)
+    newer = replace(manifest, версия="2.0.0")
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    staging.import_signed(newer, package, key.sign(plugin_manifest_message(newer)), pub, update=True)
+    with sqlite3.connect(tmp_path / "var/plugin-staging/plugins.sqlite3") as connection:
+        connection.execute("UPDATE plugin_versions SET package=? WHERE version=?", (b"corrupt", "2.0.0"))
+    assert staging.snapshot()["модули"][0]["целостность"] == "повреждена"
+    assert staging.recover("catalog", "2.0.0", "rollback")["модули"][0]["целостность"] == "проверена"
 
 
 def test_staged_dependencies_must_be_enabled_first(staging):
@@ -81,6 +96,23 @@ def test_enabled_update_cannot_add_disabled_dependency(staging):
     with pytest.raises(ОшибкаМодуля, match="зависимости"):
         staging.import_signed(manifest, package, key.sign(plugin_manifest_message(manifest)), public, update=True)
     assert next(m for m in staging.snapshot()["модули"] if m["название"] == "child")["версия"] == "1.0.0"
+
+
+def test_recovery_checks_version_and_records_actor(staging):
+    from dataclasses import replace
+    manifest, package, signature, public = signed_plugin()
+    staging.import_signed(manifest, package, signature, public)
+    newer = replace(manifest, версия="2.0.0")
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    staging.import_signed(newer, package, key.sign(plugin_manifest_message(newer)), pub, update=True)
+    with pytest.raises(ValueError, match="версия"):
+        staging.recover("catalog", "1.0.0", "remove", actor_id=42)
+    state = staging.recover("catalog", "2.0.0", "rollback", actor_id=42)
+    assert state["модули"][0]["версия"] == "1.0.0"
+    assert staging.audit()[0] == {"name": "catalog", "version": "1.0.0", "action": "откат", "actor_id": 42}
+    assert staging.recover("catalog", "1.0.0", "remove", actor_id=42)["модули"] == []
+    assert staging.audit()[0]["action"] == "удаление"
 
 
 def test_signed_cli_import(staging, tmp_path):
@@ -120,6 +152,17 @@ def test_staging_http_requires_auth_and_rejects_bad_requests(staging):
             assert error.value.code == status
         with request({"name": "catalog", "version": "1.0.0", "enabled": True}) as response:
             assert json.load(response)["модули"][0]["включён"] is True
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request({"name": "catalog", "version": "2.0.0", "action": "remove"})
+        assert error.value.code == 409
+        audit_url = url + "-audit"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(audit_url, timeout=5)
+        assert error.value.code == 401
+        with urllib.request.urlopen(urllib.request.Request(audit_url, headers={"Authorization": "Bearer " + token}), timeout=5) as response:
+            assert json.load(response)[0]["action"] == "включение"
+        with request({"name": "catalog", "version": "1.0.0", "action": "remove"}) as response:
+            assert json.load(response)["модули"] == []
     finally:
         server.shutdown()
         server.server_close()

@@ -185,6 +185,29 @@ class МенеджерМодулей:
         if missing:
             raise ОшибкаМодуля("отсутствуют зависимости: " + ", ".join(sorted(missing)))
 
+    @staticmethod
+    def _check_graph(db: sqlite3.Connection, item: МанифестМодуля) -> None:
+        graph = {}
+        for row in db.execute(
+            "SELECT c.name,v.manifest_json FROM plugin_current c JOIN plugin_versions v "
+            "ON v.name=c.name AND v.version=c.active_version"
+        ):
+            graph[row["name"]] = set(МенеджерМодулей._manifest_from_json(row["manifest_json"]).зависимости)
+        graph[item.название] = set(item.зависимости)
+        complete = set()
+        def visit(node, active):
+            if node in active:
+                raise ОшибкаМодуля("обнаружен цикл зависимостей")
+            if node in complete:
+                return
+            active.add(node)
+            for dependency in graph.get(node, ()):
+                visit(dependency, active)
+            active.remove(node)
+            complete.add(node)
+        for node in graph:
+            visit(node, set())
+
     def _store(self, item: МанифестМодуля, package: bytes, actor_id: int, *, update: bool) -> None:
         action = "обновление" if update else "установка"
         self._authorize_action(actor_id, action, item.название)
@@ -193,26 +216,7 @@ class МенеджерМодулей:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._check_dependencies(db, item)
-                graph: dict[str, set[str]] = {}
-                for row in db.execute(
-                    "SELECT c.name,v.manifest_json FROM plugin_current c JOIN plugin_versions v "
-                    "ON v.name=c.name AND v.version=c.active_version"
-                ):
-                    graph[row["name"]] = set(self._manifest_from_json(row["manifest_json"]).зависимости)
-                graph[item.название] = set(item.зависимости)
-                def visit(node: str, active: set[str], complete: set[str]) -> None:
-                    if node in active:
-                        raise ОшибкаМодуля("обнаружен цикл зависимостей")
-                    if node in complete:
-                        return
-                    active.add(node)
-                    for dependency in graph.get(node, ()):
-                        visit(dependency, active, complete)
-                    active.remove(node)
-                    complete.add(node)
-                visited: set[str] = set()
-                for node in graph:
-                    visit(node, set(), visited)
+                self._check_graph(db, item)
                 current = db.execute(
                     "SELECT active_version,enabled FROM plugin_current WHERE name=?", (item.название,),
                 ).fetchone()
@@ -320,14 +324,16 @@ class МенеджерМодулей:
     def отключить(self, name: str, *, actor_id: int, expected_version: str | None = None) -> None:
         self._change_state(name, actor_id, False, expected_version)
 
-    def откатить(self, name: str, *, actor_id: int) -> str:
+    def откатить(self, name: str, *, actor_id: int, expected_version: str | None = None) -> str:
         self._authorize_action(actor_id, "откат", name)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                current = db.execute("SELECT active_version FROM plugin_current WHERE name=?", (name,)).fetchone()
+                current = db.execute("SELECT active_version,enabled FROM plugin_current WHERE name=?", (name,)).fetchone()
                 if current is None:
                     raise ОшибкаМодуля("модуль не установлен")
+                if expected_version is not None and current["active_version"] != expected_version:
+                    raise ОшибкаМодуля("версия модуля изменилась; обновите список")
                 versions = db.execute(
                     "SELECT version FROM plugin_versions WHERE name=? AND version<>? ORDER BY installed_at DESC, version DESC",
                     (name, current["active_version"]),
@@ -341,8 +347,16 @@ class МенеджерМодулей:
                 ).fetchone()
                 if candidate is None or sha256(bytes(candidate["package"])).hexdigest() != candidate["package_sha256"]:
                     raise ОшибкаМодуля("предыдущая версия повреждена; откат отменён")
-                if sha256(bytes(candidate["package"])).hexdigest() != self._manifest_from_json(candidate["manifest_json"]).контрольная_сумма.lower():
+                manifest = self._manifest_from_json(candidate["manifest_json"])
+                if (manifest.название != name or manifest.версия != version
+                        or sha256(bytes(candidate["package"])).hexdigest() != manifest.контрольная_сумма.lower()):
                     raise ОшибкаМодуля("контрольная сумма предыдущей версии не совпадает; откат отменён")
+                self._check_dependencies(db, manifest)
+                self._check_graph(db, manifest)
+                if current["enabled"]:
+                    active = {r[0] for r in db.execute("SELECT name FROM plugin_current WHERE enabled=1")}
+                    if set(manifest.зависимости) - active:
+                        raise ОшибкаМодуля("сначала включите зависимости предыдущей версии")
                 db.execute(
                     "UPDATE plugin_current SET active_version=?,updated_at=? WHERE name=?",
                     (version, float(self._clock()), name),
@@ -355,7 +369,7 @@ class МенеджерМодулей:
                     db.execute("ROLLBACK")
                 raise
 
-    def удалить(self, name: str, *, actor_id: int) -> None:
+    def удалить(self, name: str, *, actor_id: int, expected_version: str | None = None) -> None:
         self._authorize_action(actor_id, "удаление", name)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -363,6 +377,8 @@ class МенеджерМодулей:
                 current = db.execute("SELECT active_version FROM plugin_current WHERE name=?", (name,)).fetchone()
                 if current is None:
                     raise ОшибкаМодуля("модуль не установлен")
+                if expected_version is not None and current["active_version"] != expected_version:
+                    raise ОшибкаМодуля("версия модуля изменилась; обновите список")
                 dependents = []
                 for row in db.execute(
                     "SELECT c.name,v.manifest_json FROM plugin_current c JOIN plugin_versions v "
