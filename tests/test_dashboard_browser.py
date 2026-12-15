@@ -5432,3 +5432,63 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            requests = []
+            page.on(
+                "request",
+                lambda request: requests.append((request.method, urlsplit(request.url).path)),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            finance_group = page.locator(
+                '[data-nav-group="финансы-модули"] .группа-переключатель'
+            )
+            if finance_group.get_attribute("aria-expanded") == "false":
+                finance_group.click()
+            supplier_link = page.get_by_role("link", name="Поставщики", exact=True)
+            expect(supplier_link).to_be_visible()
+            supplier_link.click()
+
+            supplier_page = page.locator('[data-page="раздел-поставщики"]')
+            expect(supplier_page).to_be_visible()
+            expect(supplier_page.locator(".card > p").first).to_have_text(
+                "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
+            )
+            requests.clear()
+            page.get_by_role("button", name="Показать сравнение").click()
+            comparison = supplier_page.locator("#сравнение-поставщиков")
+            expect(comparison.locator(".сравнение-заголовок")).to_have_text(
+                "Сравнение поставщиков"
+            )
+            expect(comparison.locator(".сравнение-сводка")).to_contain_text(
+                "ДЕМО: поставщик А — 70 RUB; закупка отключена."
+            )
+            assert requests == [("GET", "/api/suppliers/compare")]
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-demo-suppliers-1920.png"),
+                full_page=True,
+            )
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-demo-suppliers-390.png"),
+                full_page=True,
+            )
+            assert all(method == "GET" for method, _path in requests)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
