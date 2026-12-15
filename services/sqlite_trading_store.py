@@ -1524,6 +1524,8 @@ class SQLiteТорговоеХранилище:
         заказ: Заказ,
         резерв_id: str,
         unit_ids: Iterable[str],
+        *,
+        ожидаемый_товар_единиц: str | None = None,
     ) -> Резерв:
         """Атомарно закрепить конкретные складские ID для составного заказа."""
         if not isinstance(заказ, Заказ):
@@ -1531,6 +1533,8 @@ class SQLiteТорговоеХранилище:
         _идентификатор(заказ.площадка, "Площадка заказа")
         _идентификатор(заказ.идентификатор, "Идентификатор заказа")
         _идентификатор(заказ.товар_id, "Идентификатор товара")
+        if ожидаемый_товар_единиц is not None and ожидаемый_товар_единиц != заказ.товар_id:
+            raise ValueError("Ожидаемый товар единиц должен совпадать с товаром заказа")
         _идентификатор(заказ.ключ_идемпотентности, "Ключ идемпотентности", maximum=512)
         reservation_id = _идентификатор(резерв_id, "Идентификатор резерва")
         if isinstance(unit_ids, (str, bytes)):
@@ -1578,6 +1582,17 @@ class SQLiteТорговоеХранилище:
                     raise КонфликтРезервирования(
                         "Повторный точный резерв содержит другой список складских единиц"
                     )
+                valid_count = connection.execute(
+                    """SELECT COUNT(*) FROM reservation_units ru
+                       JOIN inventory_units iu ON iu.unit_id = ru.unit_id
+                       WHERE ru.reservation_id = ? AND (? IS NULL OR iu.product_id = ?)
+                         AND iu.state = 'reserved' AND iu.reservation_id = ?
+                         AND iu.order_platform = ? AND iu.order_id = ?""",
+                    (existing["reservation_id"], ожидаемый_товар_единиц, ожидаемый_товар_единиц, existing["reservation_id"],
+                     заказ.площадка, заказ.идентификатор),
+                ).fetchone()[0]
+                if valid_count != len(unit_ids_tuple):
+                    raise КонфликтРезервирования("Сохранённый резерв не соответствует товару или заказу")
                 return saved_reservation
 
             try:
@@ -1594,11 +1609,12 @@ class SQLiteТорговоеХранилище:
 
             for unit_id in unit_ids_tuple:
                 row = connection.execute(
-                    "SELECT state FROM inventory_units WHERE unit_id = ?", (unit_id,)
+                    "SELECT state, product_id FROM inventory_units WHERE unit_id = ?", (unit_id,)
                 ).fetchone()
-                if row is None or row["state"] != "available":
+                if (row is None or row["state"] != "available"
+                    or (ожидаемый_товар_единиц is not None and row["product_id"] != ожидаемый_товар_единиц)):
                     raise НедостаточноЕдиниц(
-                        "Одна или несколько точных складских единиц недоступны для резерва"
+                        "Одна или несколько точных единиц недоступны для товара заказа"
                     )
 
             try:
@@ -1619,8 +1635,9 @@ class SQLiteТорговоеХранилище:
                 cursor = connection.execute(
                     """UPDATE inventory_units SET state = 'reserved', reservation_id = ?,
                            order_platform = ?, order_id = ?
-                       WHERE unit_id = ? AND state = 'available'""",
-                    (reservation_id, заказ.площадка, заказ.идентификатор, unit_id),
+                       WHERE unit_id = ? AND state = 'available' AND (? IS NULL OR product_id = ?)""",
+                    (reservation_id, заказ.площадка, заказ.идентификатор, unit_id,
+                     ожидаемый_товар_единиц, ожидаемый_товар_единиц),
                 )
                 if cursor.rowcount != 1:
                     raise НедостаточноЕдиниц(

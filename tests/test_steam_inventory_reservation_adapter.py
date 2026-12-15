@@ -25,7 +25,7 @@ def test_adapter_reserves_exact_assets_and_restores_ids_for_same_account(tmp_pat
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     first = f"steam-card:v1:{ACCOUNT_A}:700"
     second = f"steam-card:v1:{ACCOUNT_A}:701"
-    store.добавить_единицы("steam-card", [first, second])
+    store.добавить_единицы("steam-card-set", [first, second])
     adapter = SteamInventoryReservationAdapter(store)
 
     reservation = adapter.зарезервировать_активы(
@@ -42,7 +42,7 @@ def test_adapter_reserves_exactly_five_assets_per_steam_set(tmp_path, sets):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     assets = tuple(str(asset_id) for asset_id in range(100, 100 + sets * 5))
     units = tuple(f"steam-card:v1:{ACCOUNT_A}:{asset_id}" for asset_id in assets)
-    store.добавить_единицы("steam-card", units)
+    store.добавить_единицы("steam-card-set", units)
     adapter = SteamInventoryReservationAdapter(store)
 
     reservation = adapter.зарезервировать_наборы(
@@ -58,7 +58,7 @@ def test_adapter_reserves_exactly_five_assets_per_steam_set(tmp_path, sets):
 def test_adapter_rejects_steam_set_with_wrong_asset_count_without_reserving(tmp_path, assets):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     units = tuple(f"steam-card:v1:{ACCOUNT_A}:{asset_id}" for asset_id in range(100, 106))
-    store.добавить_единицы("steam-card", units)
+    store.добавить_единицы("steam-card-set", units)
     adapter = SteamInventoryReservationAdapter(store)
 
     with pytest.raises(ValueError, match="пять Steam asset ID на каждый набор"):
@@ -68,14 +68,14 @@ def test_adapter_rejects_steam_set_with_wrong_asset_count_without_reserving(tmp_
 
     assert store.получить_заказ("FunPay", "order-1") is None
     assert store.получить_резерв("reservation-1") is None
-    assert store.свободные_единицы("steam-card") == units
+    assert store.свободные_единицы("steam-card-set") == units
     assert store.проверить_целостность().здорово
 
 
 def test_adapter_rejects_duplicate_asset_within_set_without_reserving(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     units = tuple(f"steam-card:v1:{ACCOUNT_A}:{asset_id}" for asset_id in range(100, 105))
-    store.добавить_единицы("steam-card", units)
+    store.добавить_единицы("steam-card-set", units)
     adapter = SteamInventoryReservationAdapter(store)
 
     with pytest.raises(ValueError, match="повторяется asset ID"):
@@ -85,7 +85,7 @@ def test_adapter_rejects_duplicate_asset_within_set_without_reserving(tmp_path):
 
     assert store.получить_заказ("FunPay", "order-1") is None
     assert store.получить_резерв("reservation-1") is None
-    assert store.свободные_единицы("steam-card") == units
+    assert store.свободные_единицы("steam-card-set") == units
     assert store.проверить_целостность().здорово
 
 
@@ -93,7 +93,7 @@ def test_same_asset_id_on_different_accounts_reserves_distinct_stock_units(tmp_p
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     unit_a = f"steam-card:v1:{ACCOUNT_A}:700"
     unit_b = f"steam-card:v1:{ACCOUNT_B}:700"
-    store.добавить_единицы("steam-card", [unit_a, unit_b])
+    store.добавить_единицы("steam-card-set", [unit_a, unit_b])
     adapter = SteamInventoryReservationAdapter(store)
 
     reservation_a = adapter.зарезервировать_активы(
@@ -111,7 +111,7 @@ def test_same_asset_id_on_different_accounts_reserves_distinct_stock_units(tmp_p
 def test_adapter_refuses_to_extract_assets_for_a_different_account(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     unit = f"steam-card:v1:{ACCOUNT_A}:700"
-    store.добавить_единицы("steam-card", [unit])
+    store.добавить_единицы("steam-card-set", [unit])
     adapter = SteamInventoryReservationAdapter(store)
     reservation = adapter.зарезервировать_активы(
         _order("order-a"), "reservation-a", ACCOUNT_A, ("700",)
@@ -127,7 +127,7 @@ def test_adapter_rejects_noncanonical_or_legacy_stock_ids(tmp_path):
 
     with pytest.raises(ValueError):
         adapter.asset_ids_для_резерва(
-            Резерв("legacy-reserve", "order-a", "steam-card", ("700",)), ACCOUNT_A
+            Резерв("legacy-reserve", "order-a", "steam-card-set", ("700",)), ACCOUNT_A
         )
 
 

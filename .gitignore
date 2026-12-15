@@ -228,6 +228,8 @@ __marimo__/
 .asf_path.txt
 vouchers.json
 inventory_cache.json
+steam_product_map.json
+steam_set_rules.json
 steam_session.json
 funpay_config.json
 funpay_orders.json

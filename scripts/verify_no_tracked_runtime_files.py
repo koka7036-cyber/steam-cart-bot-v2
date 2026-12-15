@@ -28,6 +28,8 @@ FORBIDDEN_NAMES = {
     "steam_account_selection.json",
     "steam_buyer_tradeoffers.html",
     "steam_session.json",
+    "steam_product_map.json",
+    "steam_set_rules.json",
     "vouchers.json",
     "inventory_cache.json",
     "products.json",
