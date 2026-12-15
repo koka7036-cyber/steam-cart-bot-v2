@@ -5249,6 +5249,61 @@ def test_demo_log_page_stays_readable_with_long_synthetic_entries(tmp_path):
         thread.join(timeout=2)
 
 
+def test_demo_settings_page_confirms_read_only_mode_across_viewports(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    non_get_requests: list[str] = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on(
+                "request",
+                lambda request: non_get_requests.append(request.method)
+                if request.method != "GET"
+                else None,
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Настройки", exact=True).click()
+
+            settings = page.locator('[data-page="раздел-настройки"]')
+            expect(settings).to_be_visible()
+            expect(page.locator("#статус-настроек")).to_have_text(
+                "Настройки безопасного режима загружены. Конфигурация не изменялась."
+            )
+            for value in (
+                "Демонстрационный режим",
+                "Синтетические данные",
+                "Только чтение: Да",
+                "Внешние подключения: Выключены",
+                "Автовыдача: Выключена",
+                "Изменение реальных цен и лотов: Выключено",
+            ):
+                expect(page.locator("#настройки-режима")).to_contain_text(value)
+            assert settings.locator("button, input, select, textarea").count() == 0
+
+            for width, height in ((390, 844), (1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= window.innerWidth"
+                ), f"Горизонтальное переполнение на странице настроек при ширине {width} px"
+                page.screenshot(
+                    path=str(screenshot_dir / f"dashboard-settings-{width}.png"),
+                    full_page=True,
+                )
+
+            assert non_get_requests == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_marketplace_status_sections_fail_closed_when_components_missing():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -1,3 +1,15 @@
+## Страница настроек деморежима Dashboard
+
+Проверка использует изолированный демонстрационный сервер. Она подтверждает только безопасный read-only режим с синтетическими настройками; запросов записи, внешних подключений и изменения конфигурации нет. Снимки сохраняются в `artifacts/dashboard-preview/settings-review-20261215/`.
+
+```powershell
+$env:DASHBOARD_SCREENSHOT_DIR = 'artifacts/dashboard-preview/settings-review-20261215'
+py -3.12 -m pytest tests/test_dashboard_browser.py::test_demo_settings_page_confirms_read_only_mode_across_viewports -q
+Remove-Item Env:\DASHBOARD_SCREENSHOT_DIR
+```
+
+Тест проверяет значения безопасного режима, отсутствие элементов изменения настроек и не-GET запросов, отсутствие горизонтального переполнения на 390×844, 1920×1080 и 2560×1440 CSS px.
+
 ## Страница системных журналов Dashboard
 
 Проверка использует изолированный демосервер и синтетическую длинную запись; реальные журналы, торговые сервисы и локальные секреты не читаются. Три снимка страницы сохраняются рядом в `artifacts/dashboard-preview/logs-review-20261215/`.
