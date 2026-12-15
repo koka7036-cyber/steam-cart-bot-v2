@@ -144,16 +144,73 @@ def test_littlefox_balance_refuses_untrusted_origin(url):
 
 def test_littlefox_balance_handles_rate_limit_and_invalid_response(monkeypatch):
     monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
     config = HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products", "test-limit-key")
     response = Response({}, status_code=429)
     with pytest.raises(supplier_http.SupplierBalanceRateLimit):
         LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: response).баланс()
     assert response.closed
     monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
     invalid = Response({"ok": True, "data": {"currency": "USD", "balance_kopeks": True, "held_kopeks": 0}})
     with pytest.raises(ValueError):
         LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: invalid).баланс()
     assert invalid.closed
+
+
+def test_littlefox_history_filters_delivery_data_and_validates_pagination(monkeypatch):
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
+    row = {"id": "LF-ORDER-1", "product": {"id": 42, "name": "private name"}, "quantity": 1,
+           "status": "delivered", "created_at": "2026-09-21 09:00:00", "total_kopeks": 19900,
+           "charged_kopeks": 19900, "held_kopeks": 0, "refunded_kopeks": 0,
+           "delivery_data": "sensitive delivery", "failure_message": "private error"}
+    response = Response({"ok": True, "data": {"items": [row], "page": 1, "limit": 20,
+                                             "has_more": True, "currency": "RUB"}})
+    calls = []
+    client = LittleFoxПоставщикТолькоЧтение(HTTPНастройкиПоставщика(
+        "LittleFox", "https://littlefox-api.ru/api/v1/products", "test-history-key"),
+        get=lambda *a, **kw: calls.append((a, kw)) or response)
+    result = client.история("orders")
+    assert result["has_more"] and result["items"][0]["created_at"] == "2026-09-21T09:00:00Z"
+    assert "sensitive" not in repr(result) and "private" not in repr(result)
+    assert calls[0][0] == ("https://littlefox-api.ru/api/v1/orders?page=1&limit=20&currency=RUB",)
+    assert calls[0][1]["allow_redirects"] is False and response.closed
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.история("orders", 2)
+    assert len(calls) == 1
+
+
+def test_littlefox_transaction_history_and_retry_after(monkeypatch):
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
+    config = HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products", "test-tx-key")
+    row = {"id": 1042, "type": "purchase", "order_id": "LF-ORDER-1", "amount_kopeks": -19900,
+           "created_at": "2026-09-21 09:00:00"}
+    response = Response({"ok": True, "data": {"items": [row], "page": 2, "limit": 50,
+                                             "has_more": False, "currency": "USD"}})
+    client = LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: response)
+    assert client.история("transactions", 2, "USD")["items"][0]["amount_minor"] == -19900
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    limited = Response({}, status_code=429, headers={"Retry-After": "120"})
+    client = LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: limited)
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.история("transactions")
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.баланс()
+    assert limited.closed
+
+
+@pytest.mark.parametrize("kind,page,currency", [("orders/1", 1, "RUB"), ("orders", 0, "RUB"),
+                                                ("orders", True, "RUB"), ("orders", 1, "EUR")])
+def test_littlefox_history_rejects_invalid_requests_before_network(kind, page, currency):
+    calls = []
+    client = LittleFoxПоставщикТолькоЧтение(HTTPНастройкиПоставщика(
+        "LittleFox", "https://littlefox-api.ru/api/v1/products", "test-invalid-key"),
+        get=lambda *a, **kw: calls.append(a))
+    with pytest.raises(ValueError):
+        client.история(kind, page, currency)
+    assert not calls
 
 
 def test_littlefox_catalog_preserves_public_category_and_plain_description():

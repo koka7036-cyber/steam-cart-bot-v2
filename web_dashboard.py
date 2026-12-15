@@ -2059,6 +2059,19 @@ _HTML = """<!doctype html>
         <button id="читать-баланс-поставщика" type="button" disabled>Проверить баланс и лимит</button>
         <p id="баланс-поставщика" role="status" aria-live="polite">Баланс ещё не запрошен.</p>
       </div>
+      <details class="пакет-импорта">
+        <summary>История поставщика</summary>
+        <p>Выберите историю заказов или операций. Используется валюта запросов выше. Между запросами истории выдерживается пауза не менее 5 секунд.</p>
+        <label for="вид-истории-поставщика">Вид истории</label>
+        <select id="вид-истории-поставщика"><option value="orders">Заказы</option><option value="transactions">Операции баланса</option></select>
+        <div class="действия-импорта">
+          <button id="читать-историю-поставщика" type="button" disabled>Загрузить историю</button>
+          <button id="назад-история-поставщика" type="button" disabled>Предыдущая страница</button>
+          <button id="далее-история-поставщика" type="button" disabled>Следующая страница</button>
+        </div>
+        <p id="статус-истории-поставщика" role="status" aria-live="polite">История ещё не запрошена.</p>
+        <ul id="записи-истории-поставщика"></ul>
+      </details>
       <form id="форма-импорта-поставщика">
         <label for="товар-импорта">Товар поставщика</label><select id="товар-импорта" required></select>
         <label for="id-импорта">Локальный ID</label><input id="id-импорта" required maxlength="128">
@@ -2531,12 +2544,72 @@ const balanceCurrency = document.querySelector('#валюта-баланса-п�
 const balanceStatus = document.querySelector('#баланс-поставщика');
 let balanceSources = new Set();
 let balanceRequest = 0;
+const supplierHistoryKind = document.querySelector('#вид-истории-поставщика');
+const supplierHistoryLoad = document.querySelector('#читать-историю-поставщика');
+const supplierHistoryPrev = document.querySelector('#назад-история-поставщика');
+const supplierHistoryNext = document.querySelector('#далее-история-поставщика');
+const supplierHistoryStatus = document.querySelector('#статус-истории-поставщика');
+const supplierHistoryList = document.querySelector('#записи-истории-поставщика');
+let supplierHistoryPage = 0;
+let supplierHistoryMore = false;
+let supplierHistoryRequest = 0;
+function resetSupplierHistory() {
+  supplierHistoryRequest++;
+  supplierHistoryPage = 0;
+  supplierHistoryMore = false;
+  supplierHistoryLoad.disabled = !balanceSources.has(stagingSource.value);
+  supplierHistoryPrev.disabled = true;
+  supplierHistoryNext.disabled = true;
+  supplierHistoryList.replaceChildren();
+  supplierHistoryStatus.textContent = 'История ещё не запрошена.';
+}
+async function loadSupplierHistory(page) {
+  const request = ++supplierHistoryRequest;
+  supplierHistoryLoad.disabled = supplierHistoryPrev.disabled = supplierHistoryNext.disabled = true;
+  supplierHistoryStatus.textContent = 'Загружаю историю…';
+  try {
+    const data = await stagingApi({action: 'supplier_history', source: stagingSource.value,
+      kind: supplierHistoryKind.value, page, currency: balanceCurrency.value});
+    if (request !== supplierHistoryRequest) return;
+    const names = {processing: 'Обрабатывается', recovering: 'Уточняется', delivered: 'Выдан',
+      failed: 'Ошибка', refunded: 'Возвращён', unknown: 'Неизвестен',
+      purchase: 'Покупка', purchase_hold: 'Резерв', purchase_refund: 'Возврат', other: 'Другая операция'};
+    const money = n => (n / 100).toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + data.currency;
+    supplierHistoryList.replaceChildren(...data.items.map(item => {
+      const row = document.createElement('li');
+      const date = new Date(item.created_at).toLocaleString('ru-RU');
+      row.textContent = data.kind === 'orders'
+        ? item.id + ' · товар ' + item.product_id + ' · ' + (names[item.status] || names.unknown)
+          + ' · ' + item.quantity + ' шт. · сумма ' + money(item.total_minor)
+          + ' · списано ' + money(item.charged_minor) + ' · резерв ' + money(item.held_minor)
+          + ' · возврат ' + money(item.refunded_minor) + ' · ' + date
+        : 'Операция ' + item.id + ' · ' + (names[item.type] || names.other) + ' · ' + money(item.amount_minor)
+          + (item.order_id ? ' · заказ ' + item.order_id : '') + ' · ' + date;
+      return row;
+    }));
+    supplierHistoryPage = data.page;
+    supplierHistoryMore = data.has_more;
+    supplierHistoryStatus.textContent = 'Страница ' + data.page + ' · записей ' + data.items.length;
+  } catch (error) {
+    if (request === supplierHistoryRequest) supplierHistoryStatus.textContent = error.message || 'История недоступна.';
+  } finally {
+    if (request === supplierHistoryRequest) {
+      supplierHistoryLoad.disabled = !balanceSources.has(stagingSource.value);
+      supplierHistoryPrev.disabled = supplierHistoryPage <= 1;
+      supplierHistoryNext.disabled = !supplierHistoryMore || supplierHistoryPage >= 1000;
+    }
+  }
+}
+supplierHistoryKind.addEventListener('change', resetSupplierHistory);
+supplierHistoryLoad.addEventListener('click', () => loadSupplierHistory(1));
+supplierHistoryPrev.addEventListener('click', () => loadSupplierHistory(supplierHistoryPage - 1));
+supplierHistoryNext.addEventListener('click', () => loadSupplierHistory(supplierHistoryPage + 1));
 function resetBalance() {
   balanceRequest++;
   balanceButton.disabled = !balanceSources.has(stagingSource.value);
   balanceStatus.textContent = balanceButton.disabled ? 'Баланс для этого поставщика не подключён.' : 'Баланс ещё не запрошен.';
 }
-balanceCurrency.addEventListener('change', resetBalance);
+balanceCurrency.addEventListener('change', () => { resetBalance(); resetSupplierHistory(); });
 balanceButton.addEventListener('click', async () => {
   const request = ++balanceRequest;
   balanceButton.disabled = true;
@@ -2776,6 +2849,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     stagingSource.replaceChildren(...data.sources.map(s => new Option(s, s)));
     balanceSources = new Set(data.balance_sources);
     resetBalance();
+    resetSupplierHistory();
     stagingItems = [];
     stagingItem.replaceChildren();
     resetBatchCatalog();
@@ -2787,6 +2861,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
 });
 stagingSource.addEventListener('change', () => {
   resetBalance();
+  resetSupplierHistory();
   resetStagingPreview();
   stagingItems = [];
   stagingItem.replaceChildren();
@@ -8445,6 +8520,9 @@ def создать_сервер(
                                   "products": [r["product"] for r in records if not r["archived"]]}
                     elif action == "balance" and set(data) == {"action", "source", "currency"}:
                         result = хранилище_поставщиков.balance(data["source"], data["currency"])
+                    elif action == "supplier_history" and set(data) == {"action", "source", "kind", "page", "currency"}:
+                        result = хранилище_поставщиков.supplier_history(
+                            data["source"], data["kind"], data["page"], data["currency"])
                     elif action == "export" and set(data) == {"action"}:
                         result = хранилище_поставщиков.export()
                     elif action == "catalog" and set(data) == {"action", "source"}:

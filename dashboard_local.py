@@ -379,7 +379,7 @@ def создать_локальный_сервер(
         хранилище_правил_лотов=ListingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_поставщиков=SupplierCatalogStaging(
             Path(каталог_проекта), supplier_sources.read, lambda: load_catalog(products_path),
-            supplier_sources.names, supplier_sources.balance, supplier_sources.balance_names
+            supplier_sources.names, supplier_sources.balance, supplier_sources.balance_names, supplier_sources.history
         ) if каталог_проекта is not None else None,
         поставщик_лотов_funpay=read_funpay_listings,
         локальный_ии=local_provider_from_environment(),
