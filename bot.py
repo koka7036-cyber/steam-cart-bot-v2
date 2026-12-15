@@ -32,6 +32,9 @@ from telegram_handler_checks import validate_required_handlers
 from catalog_wizard import CatalogWizardDraft
 from catalog_audit import append_catalog_event, load_catalog_events
 from product_faq import preview_product_faq
+from buyer_consultant import BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer
+from local_ai import local_provider_from_environment
+from admin_assistant import сформировать_отчёт_администратора
 from supplier_preview import build_supplier_catalog_preview, build_supplier_import_preview
 from supplier_health import (
     компонент_состояния_поставщика,
@@ -5696,11 +5699,42 @@ def ai_consultant_cmd(message):
         КомпонентСостояния("заказы", Состояние.НЕИЗВЕСТНО),
         КомпонентСостояния("внешние API", Состояние.НЕИЗВЕСТНО),
     ]
-    answer = проанализировать(собрать_снимок(components))
+    snapshot = собрать_снимок(components)
+    answer = проанализировать(snapshot)
     lines = ["🧠 <b>Read-only рекомендации</b>", f"Общий статус: <code>{html.escape(собрать_снимок(components).состояние.value)}</code>"]
     lines.extend(f"• {html.escape(item.текст)}" for item in answer.рекомендации)
+    diagnostics = сформировать_отчёт_администратора(snapshot, None)
+    lines.extend(f"• {html.escape(item.наблюдение)} {html.escape(item.действие)}" for item in diagnostics.советы)
     lines.append("ℹ️ Изменения цен, закупки, выдача и финансовые операции не выполнялись.")
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["buyer_preview"])
+def buyer_preview_cmd(message):
+    """Проверить ответ по утверждённой базе для администратора."""
+    db = load_json(DB_FILE, {"admin_id": None})
+    if (not isinstance(db, dict) or not message.chat or message.chat.type != "private"
+            or message.chat.id != db.get("admin_id") or not message.from_user
+            or message.from_user.id != db.get("admin_id")):
+        return
+    arguments = str(getattr(message, "text", "") or "").split(maxsplit=3)
+    text = "Формат: /buyer_preview product_id ru|en вопрос"
+    if len(arguments) == 4 and arguments[2] in {"ru", "en"}:
+        try:
+            products = load_catalog(PRODUCTS_FILE)
+            ids = tuple(p.product_id for p in products)
+            if arguments[1] not in ids or ids.count(arguments[1]) != 1:
+                raise ValueError()
+            knowledge = BuyerKnowledge.from_file(os.path.join(DATA_DIR, "buyer_faq.json"), ids)
+            provider = local_provider_from_environment()
+            result = (suggest_buyer_answer(knowledge, arguments[1], arguments[3], arguments[2], provider)
+                      if provider else preview_buyer_answer(knowledge, arguments[1], arguments[3], arguments[2]))
+            text = ("Передайте вопрос оператору. Ответ покупателю не отправлен." if result.handoff_required else
+                    "🧪 <b>Черновик из утверждённой базы</b>\n" + _safe_html_text(result.answer, 1000)
+                    + "\nПокупателю не отправлен.")
+        except Exception:
+            text = "База ответов или локальная модель недоступна. Передайте вопрос оператору."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
 @bot.message_handler(commands=["faq_preview"])

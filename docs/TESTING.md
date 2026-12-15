@@ -1889,3 +1889,11 @@ CI использовал только уникальные синтетичес
 В демо-панели откройте «Инвентарь Steam» и нажмите «Запустить сценарий» в карточке проверки склада. Сценарий также запускается командой `py -3.12 -m services.steam_stock_sandbox`. Он использует SQLite в памяти и синтетические сессии, проверяет повтор события, конфликт резервов, отмену и восстановление прерванной попытки. Внешние запросы и выдача отсутствуют. Локальный режим панели не предоставляет этот сценарий.
 
 Автоматические проверки находятся в `tests/test_steam_stock_sandbox.py` и `test_demo_steam_stock_scenario_runs_only_on_request` в `tests/test_dashboard_browser.py`.
+## Проверки помощников
+
+```powershell
+py -3.12 -m pytest -q tests/test_buyer_consultant.py tests/test_admin_assistant.py tests/test_local_ai.py tests/test_store_assistants_dashboard.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_store_assistants_show_approved_answers_and_local_diagnostics
+```
+
+Тесты используют синтетические данные и подставной провайдер. Запросы к платным API и установленным моделям не выполняются.

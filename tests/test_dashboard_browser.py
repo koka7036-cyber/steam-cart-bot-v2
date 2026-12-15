@@ -5880,3 +5880,38 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+def test_store_assistants_show_approved_answers_and_local_diagnostics():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Система", exact=True).click()
+            page.locator("#проверить-помощника").click()
+            expect(page.locator("#статус-помощника")).to_contain_text("Отчёт сформирован")
+            screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+            if screenshot_root:
+                directory = Path(screenshot_root)
+                directory.mkdir(parents=True, exist_ok=True)
+                page.locator("section", has=page.locator("#проверить-помощника")).last.screenshot(
+                    path=str(directory / "admin-assistant.png"))
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            page.locator("#faq-preview-source").select_option("approved")
+            page.locator("#faq-preview-question").fill("Как получить товар?")
+            page.locator("#faq-preview-submit").click()
+            expect(page.locator("#faq-preview-answer")).to_contain_text("ДЕМО:")
+            expect(page.locator("#faq-preview-status")).to_contain_text("не отправлен")
+            if screenshot_root:
+                page.locator("section", has=page.locator("#faq-preview-form")).last.screenshot(
+                    path=str(directory / "buyer-assistant.png"))
+            page.locator("#faq-preview-source").select_option("local_ai")
+            page.locator("#faq-preview-submit").click()
+            expect(page.locator("#faq-preview-status")).to_contain_text("оператору")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
