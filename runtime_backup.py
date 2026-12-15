@@ -1044,6 +1044,11 @@ def restore_backup(
     payload = _decrypt_backup(backup, passphrase)
     files, _manifest = _archive_members(payload)
     _check_required_files((relative for relative, _ in files), required_files)
+    return _restore_files(files, destination)
+
+
+def _restore_files(files: list[tuple[str, bytes]], destination: Path) -> dict[str, int]:
+    """Publish already authenticated and validated files into a new directory."""
     parent = destination.parent
     parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".scbkp-restore-", dir=parent))

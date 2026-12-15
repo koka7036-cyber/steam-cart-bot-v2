@@ -36,7 +36,7 @@ $ApplicationFiles = @(
     'runtime/process_guards.py', 'runtime/store_operation_gate.py',
     'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
     'services/__init__.py', 'services/funpay_order_service.py', 'services/funpay_service.py', 'services/funpay_listing_reader.py',
-    'services/listing_draft_journal.py', 'services/listing_observations.py',
+    'services/listing_draft_journal.py', 'services/listing_observations.py', 'services/listing_backup.py',
     'services/listing_rules.py', 'services/listing_storage.py',
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/playerok_chat_reader.py', 'services/playerok_listing_reader.py', 'services/sqlite_trading_store.py',
