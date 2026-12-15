@@ -64,6 +64,14 @@ if (-not $smokeCheck.WaitForExit(60000)) {
 $smokeCheck.Refresh()
 if ($smokeCheck.ExitCode -ne 0) { throw 'Собранное приложение не прошло smoke-check запуска.' }
 
+$shopCheck = Start-Process -FilePath $executable -ArgumentList '--shop-sandbox-check' -PassThru -WindowStyle Hidden
+if (-not $shopCheck.WaitForExit(60000)) {
+    Stop-Process -Id $shopCheck.Id -Force -ErrorAction SilentlyContinue
+    throw 'Проверка тестового магазина не завершилась за 60 секунд.'
+}
+$shopCheck.Refresh()
+if ($shopCheck.ExitCode -ne 0) { throw 'Тестовый магазин недоступен в собранном приложении.' }
+
 if ($IncludePlayerokSdk) {
     $sdkCheck = Start-Process -FilePath $executable -ArgumentList '--playerok-sdk-check' -PassThru -WindowStyle Hidden
     if (-not $sdkCheck.WaitForExit(60000)) {

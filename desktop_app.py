@@ -138,6 +138,7 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--asf-instances", type=Path, help="явная конфигурация нескольких локальных экземпляров ASF")
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--shop-sandbox-check", action="store_true", help=argparse.SUPPRESS)
     return разборщик
 
 
@@ -180,6 +181,12 @@ def main(argv: list[str] | None = None) -> int:
         разборщик.error(
             "Для управления ASF укажите --local и либо --asf-instances, либо все три параметра одиночного экземпляра."
         )
+    if аргументы.shop_sandbox_check:
+        try:
+            from services.shop_sandbox_scenarios import выполнить_сценарии_магазина
+            return 0 if len(выполнить_сценарии_магазина()) == 5 else 1
+        except Exception:
+            return 1
     if аргументы.playerok_sdk_check:
         try:
             account = importlib.import_module("PyPlayerokAPI.account")

@@ -128,6 +128,15 @@ def test_playerok_sdk_check_imports_without_starting_services(desktop_app, monke
     assert desktop_app.main(["--playerok-sdk-check"]) == 1
 
 
+def test_shop_sandbox_check_runs_without_gui(desktop_app, monkeypatch):
+    import services.shop_sandbox_scenarios as scenarios
+
+    assert desktop_app.main(["--shop-sandbox-check"]) == 0
+    monkeypatch.setattr(scenarios, "выполнить_сценарии_магазина",
+                        lambda: (_ for _ in ()).throw(RuntimeError("synthetic")))
+    assert desktop_app.main(["--shop-sandbox-check"]) == 1
+
+
 def test_smoke_check_serves_demo_without_local_runtime_or_gui(desktop_app, monkeypatch):
     original_import = builtins.__import__
 
