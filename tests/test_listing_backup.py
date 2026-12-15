@@ -6,6 +6,8 @@ import pytest
 
 import runtime_backup
 from services import listing_backup
+from buyer_consultant import BuyerKnowledge
+from services.buyer_faq_staging import BuyerFaqStaging
 from services.listing_rules import ListingRuleStore
 from services.supplier_listing_drafts import SupplierListingDraftJournal, draft_revision
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -123,6 +125,50 @@ def test_listing_backup_restore_roundtrip_and_no_overwrite(tmp_path):
         listing_backup.create(project, archive, PHRASE)
     with pytest.raises(runtime_backup.RuntimeBackupError):
         listing_backup.verify(archive, "different-passphrase-32-characters-long")
+
+
+def test_store_backup_restores_faq_draft_and_original_revision(tmp_path):
+    project = project_with_data(tmp_path)
+    original = {"version": 1, "entries": [{"id": "delivery", "product_id": "p", "approved": True,
+                "questions": {"ru": ["Как получить?"]}, "answers": {"ru": "Ответ"}}]}
+    baseline = BuyerKnowledge(original, ["p"])
+    store = BuyerFaqStaging(project)
+    initial = store.operate({"action": "status"}, ["p"], baseline)
+    saved = store.operate({"action": "delete", "id": "delivery", "revision": initial["revision"]}, ["p"], baseline)
+    runtime = store_runtime(tmp_path)
+    archive = tmp_path / "store-faq.scbkp"
+    runtime_backup.create_coordinated_store_backup(runtime, archive, PHRASE, nullcontext, project_dir=project)
+    restored = tmp_path / "restored-faq"
+    runtime_backup.restore_backup(archive, restored, PHRASE)
+    (restored / "listing_snapshots.py").touch()
+    assert BuyerFaqStaging(restored).operate({"action": "status"}, ["p"], baseline) == saved
+    assert saved["document"]["entries"] == []
+    assert "Ответ".encode("utf-8") not in archive.read_bytes()
+
+
+@pytest.mark.parametrize("table", ["draft", "base"])
+def test_faq_backup_rejects_invalid_draft_content(tmp_path, table):
+    project = project_with_data(tmp_path)
+    store = BuyerFaqStaging(project)
+    status = store.operate({"action": "status"}, ["p"])
+    store.operate({"action": "upsert", "revision": status["revision"], "entry": {
+        "id": "a", "product_id": "p", "approved": True,
+        "questions": {"ru": ["Вопрос?"]}, "answers": {"ru": "Ответ"}}}, ["p"])
+    path = project / "var" / "buyer-faq-staging.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(f"UPDATE {table} SET document='{{}}'")
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="содержимое"):
+        listing_backup.create(project, tmp_path / "bad.scb", PHRASE)
+    assert not (tmp_path / "bad.scb").exists()
+
+
+def test_failed_initial_faq_edit_leaves_a_backup_compatible_store(tmp_path):
+    project = project_with_data(tmp_path)
+    store = BuyerFaqStaging(project)
+    with pytest.raises(ValueError):
+        store.operate({"action": "delete", "id": "missing", "revision": "stale"}, ["p"])
+    archive = tmp_path / "empty-draft.scb"
+    assert listing_backup.create(project, archive, PHRASE)["files"] == 3
 
 
 def test_listing_backup_rejects_changed_or_corrupt_database(tmp_path, monkeypatch):
