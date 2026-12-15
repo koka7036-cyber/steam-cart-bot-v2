@@ -6352,9 +6352,28 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             return [{"name": "catalog", "version": "1.0.0", "action": "включение", "actor_id": 1}]
 
     staging = Staging()
+    class Subscriptions:
+        running = False
+
+        def status(self):
+            return [{"name": "catalog", "version": "1.0.0", "state": "запущена", "processed": 2}] if self.running else []
+
+        def start(self, name, version):
+            assert (name, version) == ("catalog", "1.0.0")
+            self.running = True
+
+        def stop(self, name, version):
+            assert (name, version) == ("catalog", "1.0.0")
+            self.running = False
+
+        def close(self):
+            self.running = False
+
+    subscriptions = Subscriptions()
     original = dashboard_demo.создать_сервер
     def create(*args, **kwargs):
         kwargs["хранилище_модулей"] = lambda: staging
+        kwargs["подписки_модулей"] = subscriptions
         return original(*args, **kwargs)
     monkeypatch.setattr(dashboard_demo, "создать_сервер", create)
     server = создать_демо_сервер(порт=0)
@@ -6382,6 +6401,18 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             expect(page.locator("#статус-подготовленных-модулей")).to_contain_text("Состояние сохранено")
             expect(page.locator("#подготовленные-модули").get_by_role("button", name="Отключить")).to_be_visible()
             assert staging.calls == [("catalog", "1.0.0", True)]
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button", name="Запустить подписку").click()
+            expect(page.get_by_role("button", name="Остановить подписку")).to_be_visible()
+            assert subscriptions.running
+            screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+            if screenshot_root:
+                directory = Path(screenshot_root)
+                directory.mkdir(parents=True, exist_ok=True)
+                page.locator("#список-подписок-модулей").screenshot(path=str(directory / "plugin-subscription.png"))
+            page.get_by_role("button", name="Остановить подписку").click()
+            expect(page.locator("#статус-подписок-модулей")).to_contain_text("не запущены")
+            assert not subscriptions.running
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator("#подготовленные-модули").get_by_role("button", name="Обработать события ядра").click()
             expect(page.locator("#журнал-подготовленных-модулей")).to_contain_text("требуется проверка")

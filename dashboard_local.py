@@ -36,6 +36,7 @@ from services.listing_draft_journal import read_listing_drafts, save_listing_dra
 from services.listing_rules import ListingRuleStore
 from services.listing_backup_panel import ListingBackupPanel
 from services.plugin_staging import PluginStaging
+from services.plugin_subscriptions import PluginSubscriptions
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
@@ -362,6 +363,8 @@ def создать_локальный_сервер(
         Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
         / "SteamCartManager" / "asf-command-history.sqlite3",
     )
+    staging_factory = (lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None
+    subscriptions = PluginSubscriptions(staging_factory) if staging_factory is not None else None
     server = создать_сервер(
         snapshot,
         access_token,
@@ -436,7 +439,8 @@ def создать_локальный_сервер(
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),
-        хранилище_модулей=(lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None,
+        хранилище_модулей=staging_factory,
+        подписки_модулей=subscriptions,
         режим_панели="local_read_only",
         управление_процессом_asf=управление_процессом_asf,
         порт=порт,

@@ -162,11 +162,11 @@ class PluginStaging:
             raise ValueError("Модуль не включён или не имеет права подписки")
         return package, path.parent
 
-    def replay_events(self, name: str, version: str):
+    def replay_events(self, name: str, version: str, *, limit: int = 3):
         from services.plugin_event_replay import replay_events
         if self.trading_db is None:
             raise ValueError("История ядра не подключена")
-        return replay_events(self, name, version, self.trading_db)
+        return replay_events(self, name, version, self.trading_db, limit=limit)
 
     def skip_event(self, name: str, version: str, key: str):
         from services.plugin_event_replay import skip_event

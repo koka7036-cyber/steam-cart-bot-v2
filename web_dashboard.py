@@ -2067,6 +2067,9 @@ _HTML = """<!doctype html>
       <p id="статус-подготовленных-модулей" role="status" aria-live="polite">Список ещё не запрошен.</p>
       <ul id="подготовленные-модули"></ul>
       <pre id="журнал-подготовленных-модулей" hidden></pre>
+      <button id="обновить-подписки-модулей" type="button">Обновить подписки</button>
+      <p id="статус-подписок-модулей" role="status" aria-live="polite">Подписки ещё не запрошены.</p>
+      <ul id="список-подписок-модулей"></ul>
     </section>
     <section class="card">
       <h3>Каталог подключаемых модулей</h3>
@@ -6404,6 +6407,51 @@ asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({под�
 const stagedPluginsButton = document.querySelector('#загрузить-подготовленные-модули');
 const stagedPluginsStatus = document.querySelector('#статус-подготовленных-модулей');
 const stagedPluginsList = document.querySelector('#подготовленные-модули');
+const subscriptionStatus = document.querySelector('#статус-подписок-модулей');
+const subscriptionList = document.querySelector('#список-подписок-модулей');
+let pluginSubscriptions = null;
+async function changePluginSubscription(name, version, action) {
+  const response = await fetch('/api/system/plugin-subscriptions', {method:'POST', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify({name, version, action})});
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+async function refreshPluginSubscriptions() {
+  try {
+    const response = await fetch('/api/system/plugin-subscriptions', {cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}});
+    if (!response.ok) throw new Error();
+    pluginSubscriptions = await response.json();
+    if (!Array.isArray(pluginSubscriptions)) throw new Error();
+    stagedPluginsList.querySelectorAll('[data-subscription-name]').forEach(button => {
+      button.disabled = pluginSubscriptions.some(entry => entry.name === button.dataset.subscriptionName
+        && entry.version === button.dataset.subscriptionVersion && ['запущена', 'останавливается'].includes(entry.state));
+    });
+    subscriptionList.replaceChildren();
+    subscriptionStatus.textContent = pluginSubscriptions.length ? 'Состояние фоновых подписок панели.' : 'Фоновые подписки не запущены.';
+    for (const entry of pluginSubscriptions) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${entry.name} ${entry.version} · ${entry.state} · обработано: ${entry.processed}`;
+      item.append(label);
+      if (entry.state === 'запущена') {
+        const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = 'Остановить подписку';
+        stop.addEventListener('click', async () => {
+          stop.disabled = true;
+          try { await changePluginSubscription(entry.name, entry.version, 'stop'); await refreshPluginSubscriptions(); }
+          catch { subscriptionStatus.textContent = 'Остановка отклонена.'; stop.disabled = false; }
+        });
+        item.append(stop);
+      }
+      subscriptionList.append(item);
+    }
+  } catch {
+    pluginSubscriptions = null; subscriptionList.replaceChildren();
+    subscriptionStatus.textContent = 'Фоновые подписки в этом режиме недоступны.';
+  }
+}
+document.querySelector('#обновить-подписки-модулей').addEventListener('click', refreshPluginSubscriptions);
 async function loadStagedPlugins(change = null) {
   stagedPluginsButton.disabled = true;
   stagedPluginsList.querySelectorAll('button').forEach(button => button.disabled = true);
@@ -6421,6 +6469,7 @@ async function loadStagedPlugins(change = null) {
       stagedPluginsStatus.textContent = 'Хранилище ещё не создано. Импортируйте подписанный пакет командой stage_plugin.py.'; return;
     }
     if (data.доступность !== 'доступна' || !Array.isArray(data.модули)) throw new Error('Список недоступен.');
+    await refreshPluginSubscriptions();
     stagedPluginsStatus.textContent = change ? 'Состояние сохранено. Код не запускается.' : 'Список подготовленных расширений загружен.';
     for (const plugin of data.модули) {
       const item = document.createElement('li');
@@ -6455,6 +6504,19 @@ async function loadStagedPlugins(change = null) {
       });
       controls.append(preview);
       if (plugin.подписка_доступна) {
+        if (pluginSubscriptions !== null) {
+          const start = document.createElement('button'); start.type = 'button'; start.textContent = 'Запустить подписку';
+          start.dataset.subscriptionName = plugin.название; start.dataset.subscriptionVersion = plugin.версия;
+          start.disabled = pluginSubscriptions.some(entry => entry.name === plugin.название && entry.version === plugin.версия
+            && ['запущена', 'останавливается'].includes(entry.state));
+          start.addEventListener('click', async () => {
+            if (!window.confirm('Запустить фоновую обработку событий в этой панели?')) return;
+            start.disabled = true;
+            try { await changePluginSubscription(plugin.название, plugin.версия, 'start'); await refreshPluginSubscriptions(); }
+            catch { subscriptionStatus.textContent = 'Запуск отклонён. Проверьте права и состояние модуля.'; start.disabled = false; }
+          });
+          controls.append(start);
+        }
         const replay = document.createElement('button');
         replay.type = 'button'; replay.textContent = 'Обработать события ядра';
         replay.addEventListener('click', async () => {
@@ -7229,6 +7291,7 @@ def создать_сервер(
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     хранилище_модулей=None,
+    подписки_модулей=None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
@@ -7354,6 +7417,13 @@ def создать_сервер(
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
         block_on_close = False
+
+        def server_close(self):
+            try:
+                if подписки_модулей is not None:
+                    подписки_модулей.close()
+            finally:
+                super().server_close()
 
     class _Обработчик(BaseHTTPRequestHandler):
         server_version = "SteamCartDashboard"
@@ -7739,6 +7809,15 @@ def создать_сервер(
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-subscriptions":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or подписки_модулей is None:
+                    self._ответ(503, "Подписки недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(подписки_модулей.status(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/system/plugin-staging-audit":
                 if not self._авторизован():
@@ -9007,6 +9086,33 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Хранилище недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-subscriptions":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or подписки_модулей is None:
+                    self._ответ(503, "Подписки недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"name", "version", "action"}
+                            or not isinstance(data["name"], str) or not isinstance(data["version"], str)
+                            or data["action"] not in ("start", "stop")):
+                        raise ValueError()
+                    action = подписки_модулей.start if data["action"] == "start" else подписки_модулей.stop
+                    action(data["name"], data["version"])
+                    result = подписки_модулей.status()
+                except (ValueError, TypeError, UnicodeError, RecursionError, OSError):
+                    self._ответ(409, "Действие с подпиской отклонено".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Подписки недоступны".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
