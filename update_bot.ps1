@@ -50,6 +50,7 @@ $ApplicationFiles = @(
     'services/steam_session_file_source.py',
     'services/steam_account_routing.py',
     'services/steam_product_mapping.py',
+    'services/steam_set_product_rules.py',
     'services/steam_mapping_preview.py',
     'services/steam_offer_service.py', 'services/steam_service.py',
     'services/steam_trade_transport.py', 'services/steam_profile_trade_transport.py',

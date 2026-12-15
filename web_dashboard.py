@@ -1446,6 +1446,13 @@ _HTML = """<!doctype html>
           <button id="проверить-карту-товаров-steam" type="button">Проверить локальную карту</button>
           <p id="статус-карты-товаров-steam" role="status" aria-live="polite">Карта ещё не проверялась.</p>
         </section>
+        <section class="card профили-инвентарь">
+          <div class="обзор-заголовок"><h3>Полные наборы Steam</h3><span>Только чтение</span></div>
+          <p>Оценка по классам карточек в локальном кэше и правилам товара. Свежесть, сессия и резерв отдельно не проверяются.</p>
+          <button id="проверить-наборы-steam" type="button">Рассчитать наборы</button>
+          <p id="статус-наборов-steam" role="status" aria-live="polite">Наборы ещё не рассчитаны.</p>
+          <ul id="товары-наборов-steam"></ul>
+        </section>
       </div>
     </section>
     <section class="страница" data-page="раздел-steam-asf-система" hidden>
@@ -5429,6 +5436,42 @@ steamAsfLogButton.addEventListener('click', async () => {
   }
 });
 
+const steamSetsButton = document.querySelector('#проверить-наборы-steam');
+const steamSetsStatus = document.querySelector('#статус-наборов-steam');
+const steamSetsList = document.querySelector('#товары-наборов-steam');
+steamSetsButton.addEventListener('click', async () => {
+  steamSetsButton.disabled = true;
+  steamSetsList.replaceChildren();
+  steamSetsStatus.textContent = 'Рассчитываю наборы…';
+  try {
+    const response = await fetch('/api/steam/set-estimates', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    const labels = {
+      'нет_снимка': 'Локальный снимок отсутствует.',
+      'нет_правил': 'Правила наборов Steam отсутствуют.',
+      'не_подтверждено': 'Снимок или правила не удалось подтвердить.',
+      'готово': 'Расчёт по локальному кэшу завершён.'
+    };
+    if (!Object.hasOwn(labels, data.состояние) || !Array.isArray(data.товары)) throw new Error('invalid');
+    steamSetsStatus.textContent = labels[data.состояние];
+    if (data.состояние === 'готово') {
+      for (const product of data.товары) {
+        const row = document.createElement('li');
+        row.textContent = `${product.название} · Полных наборов: ${product.наборов}`;
+        steamSetsList.append(row);
+      }
+    }
+  } catch {
+    steamSetsList.replaceChildren();
+    steamSetsStatus.textContent = 'Расчёт наборов недоступен.';
+  } finally {
+    steamSetsButton.disabled = false;
+  }
+});
+
 const steamMappingButton = document.querySelector('#проверить-карту-товаров-steam');
 const steamMappingStatus = document.querySelector('#статус-карты-товаров-steam');
 steamMappingButton.addEventListener('click', async () => {
@@ -5756,6 +5799,7 @@ def создать_сервер(
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
+    поставщик_наборов_steam: Callable[[], dict[str, Any]] | None = None,
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
@@ -5821,6 +5865,8 @@ def создать_сервер(
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
     if поставщик_карты_steam is not None and not callable(поставщик_карты_steam):
         raise ValueError("Источник состояния карты Steam должен быть вызываемым")
+    if поставщик_наборов_steam is not None and not callable(поставщик_наборов_steam):
+        raise ValueError("Источник расчёта наборов Steam должен быть вызываемым")
     if поставщик_статуса_asf is not None and not callable(поставщик_статуса_asf):
         raise ValueError("Источник статуса ASF должен быть вызываемым")
     if поставщик_проверки_steamid_asf is not None and not callable(поставщик_проверки_steamid_asf):
@@ -5894,6 +5940,33 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/steam/set-estimates":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                try:
+                    summary = поставщик_наборов_steam() if поставщик_наборов_steam else None
+                    if not isinstance(summary, dict) or summary.get("состояние") not in {
+                        "нет_снимка", "нет_правил", "не_подтверждено", "готово",
+                    }:
+                        raise ValueError("Некорректная сводка")
+                    rows = summary.get("товары")
+                    if not isinstance(rows, list) or len(rows) > 1000:
+                        raise ValueError("Некорректный список")
+                    safe_rows = []
+                    for row in rows:
+                        name, count = row["название"], row["наборов"]
+                        if (not isinstance(name, str) or not name.strip() or len(name) > 200
+                                or type(count) is not int or not 0 <= count <= 1_000_000):
+                            raise ValueError("Некорректный товар")
+                        safe_rows.append({"название": name, "наборов": count})
+                    payload = {"состояние": summary["состояние"], "товары": safe_rows}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
             if path == "/api/steam/product-mapping":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
