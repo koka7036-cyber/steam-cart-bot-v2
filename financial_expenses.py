@@ -17,43 +17,48 @@ _PERIODS = {"all": None, "7d": 7, "30d": 30, "90d": 90}
 _CURRENCY = re.compile(r"[A-Z]{3}", re.ASCII)
 
 
-def load_financial_expenses(path: str | Path) -> dict | None:
-    """Отсутствующий журнал означает неизвестные расходы."""
+def load_financial_document(path: str | Path) -> dict | None:
+    """Прочитать ограниченный локальный финансовый документ без записи."""
     path = Path(path)
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise ValueError("Журнал расходов недоступен") from exc
+        raise ValueError("Финансовый документ недоступен") from exc
     if not stat.S_ISREG(info.st_mode):
-        raise ValueError("Журнал расходов должен быть обычным файлом")
+        raise ValueError("Финансовый документ должен быть обычным файлом")
     try:
         with path.open("rb") as source:
             opened = os.fstat(source.fileno())
             if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info, opened):
-                raise ValueError("Журнал расходов изменился при открытии")
+                raise ValueError("Финансовый документ изменился при открытии")
             data = source.read(MAX_EXPENSE_BYTES + 1)
     except OSError as exc:
-        raise ValueError("Журнал расходов недоступен") from exc
+        raise ValueError("Финансовый документ недоступен") from exc
     if len(data) > MAX_EXPENSE_BYTES:
-        raise ValueError("Журнал расходов превышает лимит")
+        raise ValueError("Финансовый документ превышает лимит")
 
     def unique_keys(pairs):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError("Повторяющийся ключ журнала расходов")
+                raise ValueError("Повторяющийся ключ финансового документа")
             result[key] = value
         return result
 
     try:
         ledger = json.loads(data.decode("utf-8"), object_pairs_hook=unique_keys)
     except (UnicodeError, ValueError, RecursionError) as exc:
-        raise ValueError("Журнал расходов повреждён") from exc
+        raise ValueError("Финансовый документ повреждён") from exc
     if not isinstance(ledger, dict):
-        raise ValueError("Некорректный журнал расходов")
+        raise ValueError("Некорректный финансовый документ")
     return ledger
+
+
+def load_financial_expenses(path: str | Path) -> dict | None:
+    """Отсутствующий журнал означает неизвестные расходы."""
+    return load_financial_document(path)
 
 
 def build_store_expense_summary(ledger: dict | None, period: str = "all", *, now: datetime | None = None) -> dict:

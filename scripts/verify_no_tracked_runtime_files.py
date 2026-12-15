@@ -40,6 +40,7 @@ FORBIDDEN_NAMES = {
     "stock_alert_state.json",
     "financial_records.json",
     "financial_expenses.json",
+    "inventory_valuations.json",
     "market_history.json",
     "plugins.json",
     "supplier_candidates.json",
