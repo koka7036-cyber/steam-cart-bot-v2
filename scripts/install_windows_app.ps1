@@ -1,12 +1,14 @@
 ﻿param(
-    [switch]$PreserveBackups
+    [switch]$PreserveBackups,
+    [switch]$IncludePlayerokSdk
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $root = (Get-Location).Path
-$source = Join-Path $root 'dist\windows\SteamCartManager'
+$buildDirectory = if ($IncludePlayerokSdk) { 'dist\windows-playerok' } else { 'dist\windows' }
+$source = Join-Path $root "$buildDirectory\SteamCartManager"
 $sourceExe = Join-Path $source 'SteamCartManager.exe'
 if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
     throw 'Сначала соберите приложение командой .\scripts\build_windows_app.ps1.'

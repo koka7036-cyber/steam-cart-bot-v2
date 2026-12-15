@@ -5941,6 +5941,9 @@ def test_listing_batch_preview_in_dashboard():
             expect(page.locator("#результат-черновиков li")).to_have_count(2)
             expect(page.locator("#результат-черновиков")).to_contain_text("Сверка снимка")
             expect(page.locator("#статус-черновиков")).to_contain_text("Предпросмотр")
+            page.get_by_role("button", name="Сверить привязки Playerok через API").click()
+            expect(page.locator("#результат-черновиков li").filter(has_text="Playerok")).to_contain_text("Не проверено: цена, валюта, количество")
+            expect(page.locator("#статус-черновиков")).to_contain_text("Привязки Playerok прочитаны по запросу")
             assert not errors
             screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
             if screenshot_root:

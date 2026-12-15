@@ -1701,7 +1701,7 @@ _HTML = """<!doctype html>
         <select id="площадки-черновиков"><option value="FunPay">FunPay</option><option value="Playerok">Playerok</option><option value="both">FunPay и Playerok</option></select>
         <label for="исходная-категория-черновика">Категория товаров в локальном каталоге</label><input id="исходная-категория-черновика" maxlength="256" required>
         <label for="категория-фп-черновика">Категория FunPay</label><input id="категория-фп-черновика" maxlength="256" required>
-        <label for="категория-по-черновика">Категория Playerok</label><input id="категория-по-черновика" maxlength="256" disabled>
+        <label for="категория-по-черновика">Категория Playerok (ID для сверки API)</label><input id="категория-по-черновика" maxlength="256" disabled>
         <label for="единиц-черновика">Единиц склада на лот</label><input id="единиц-черновика" type="number" min="1" max="100000" value="1" required>
         <label for="лотов-черновика">Количество продаж на лоте</label><input id="лотов-черновика" type="number" min="1" max="100000" value="1" required>
         <label for="язык-черновика">Язык шаблона</label><select id="язык-черновика"><option value="ru">Русский</option><option value="en">Английский</option></select>
@@ -1710,6 +1710,8 @@ _HTML = """<!doctype html>
 Способ выдачи: {delivery}</textarea>
         <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из локального каталога.</p>
         <button type="submit">Проверить пакет</button>
+        <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
+        <p>Запрос к Playerok выполняется только по отдельному нажатию. До 12 привязанных лотов, только чтение.</p>
       </form>
       <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
       <ul id="результат-черновиков"></ul>
@@ -2472,8 +2474,9 @@ document.querySelector('#язык-черновика').addEventListener('change'
   const en = ['Category: {category}', 'Delivery: {delivery}'].join(String.fromCharCode(10));
   if ([ru, en].includes(field.value)) field.value = event.target.value === 'ru' ? ru : en;
 });
-listingForm.addEventListener('submit', async event => {
-  event.preventDefault();
+const readPlayerokListings = document.querySelector('#сверить-лоты-playerok');
+async function previewListings(readPlayerok = false) {
+  if (!listingForm.reportValidity()) return;
   const status = document.querySelector('#статус-черновиков');
   const list = document.querySelector('#результат-черновиков');
   const button = listingForm.querySelector('button');
@@ -2489,11 +2492,12 @@ listingForm.addEventListener('submit', async event => {
   })));
   if (!items.length || items.length > 100) { status.textContent = 'Укажите от 1 до 100 строк пакета.'; return; }
   button.disabled = true;
-  status.textContent = 'Проверяю локальный пакет…';
+  readPlayerokListings.disabled = true;
+  status.textContent = readPlayerok ? 'Читаю привязанные лоты Playerok…' : 'Проверяю локальный пакет…';
   try {
     const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
       headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
-      body:JSON.stringify({items})});
+      body:JSON.stringify({items, read_playerok:readPlayerok})});
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
     if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
@@ -2515,17 +2519,24 @@ listingForm.addEventListener('submit', async event => {
         const labels = {title:'название', category:'категория', description:'описание', price:'цена', currency:'валюта', quantity:'количество'};
         const differences = Array.isArray(row.snapshot_check.differences)
           ? row.snapshot_check.differences.map(key => labels[key] || key).join(', ') : '';
+        const unverified = Array.isArray(row.snapshot_check.unverified)
+          ? row.snapshot_check.unverified.map(key => labels[key] || key).join(', ') : '';
         check.textContent = `Сверка снимка · ${row.snapshot_check.state}` +
           (differences ? ` · Отличия: ${differences}` : '') +
+          (unverified ? ` · Не проверено: ${unverified}` : '') +
           (row.snapshot_check.captured_at ? ` · ${row.snapshot_check.captured_at}` : '');
         item.append(check);
       }
       list.append(item);
     }
     status.textContent = `Предпросмотр ${data.revision.slice(0, 12)}. ${data.notice}`;
-  } catch { list.replaceChildren(); status.textContent = 'Проверка недоступна. Проверьте данные, шаблоны и состояние склада.'; }
-  finally { button.disabled = false; }
-});
+  } catch { list.replaceChildren(); status.textContent = readPlayerok
+    ? 'Сверка Playerok недоступна. Проверьте привязки, настройку SDK и доступность площадки.'
+    : 'Проверка недоступна. Проверьте данные, шаблоны и состояние склада.'; }
+  finally { button.disabled = false; readPlayerokListings.disabled = false; }
+}
+listingForm.addEventListener('submit', event => { event.preventDefault(); previewListings(); });
+readPlayerokListings.addEventListener('click', () => previewListings(true));
 document.querySelector('#форма-подбора').addEventListener('submit', async event => {
   event.preventDefault();
   const status = document.querySelector('#статус-подбора');
@@ -6023,6 +6034,7 @@ def создать_сервер(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
+    поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -6082,6 +6094,8 @@ def создать_сервер(
         raise ValueError("Источник базы ответов должен быть вызываемым")
     if поставщик_снимков_лотов is not None and not callable(поставщик_снимков_лотов):
         raise ValueError("Источник снимков лотов должен быть вызываемым")
+    if поставщик_лотов_playerok is not None and not callable(поставщик_лотов_playerok):
+        raise ValueError("Источник лотов Playerok должен быть вызываемым")
     if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
         raise ValueError("Источник складских остатков должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
@@ -7561,7 +7575,8 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if not isinstance(data, dict) or set(data) != {"items"} or not isinstance(data["items"], list):
+                    if (not isinstance(data, dict) or set(data) not in ({"items"}, {"items", "read_playerok"})
+                            or not isinstance(data["items"], list) or type(data.get("read_playerok", False)) is not bool):
                         raise ValueError()
                 except (ValueError, UnicodeError, RecursionError):
                     self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
@@ -7581,7 +7596,22 @@ def создать_сервер(
                     return
                 try:
                     snapshots = поставщик_снимков_лотов() if поставщик_снимков_лотов else None
+                    if data.get("read_playerok", False):
+                        from services.playerok_listing_reader import MAX_BOUND_ITEMS
+                        ids = tuple(dict.fromkeys(row["binding"] for row in result["rows"]
+                                                  if row["platform"] == "Playerok" and row["binding"]))
+                        if not ids or len(ids) > MAX_BOUND_ITEMS:
+                            self._ответ(400, b"Invalid Playerok bindings", "text/plain; charset=utf-8")
+                            return
+                        if поставщик_лотов_playerok is None:
+                            raise RuntimeError()
+                        remote = поставщик_лотов_playerok(ids)
+                        if not isinstance(remote, ListingSnapshot) or remote.platform != "Playerok" or remote.complete:
+                            raise ValueError()
+                        snapshots = tuple(s for s in snapshots or () if s.platform != "Playerok") + (remote,)
                     result = reconcile_listing_preview(result, snapshots)
+                    if data.get("read_playerok", False):
+                        result["notice"] = "Привязки Playerok прочитаны по запросу. Сверка частичная, цена, валюта и количество не подтверждены. Данные не сохранены."
                 except Exception:
                     self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
                     return

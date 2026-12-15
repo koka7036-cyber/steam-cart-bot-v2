@@ -108,7 +108,7 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
     for source in preview["rows"]:
         row = dict(source)
         snapshot = by_platform.get(row["platform"])
-        check = {"state": "нет снимка", "captured_at": None, "differences": [], "candidates": []}
+        check = {"state": "нет снимка", "captured_at": None, "differences": [], "candidates": [], "unverified": []}
         row["snapshot_check"] = check
         if snapshot:
             check["captured_at"] = snapshot.captured_at.isoformat()
@@ -124,8 +124,11 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
                 else:
                     fields = {"title": row["title"], "category": row["category"], "description": row["description"],
                               "price": Decimal(row["price"]), "currency": row["currency"], "quantity": row["lots"]}
-                    check["differences"] = [key for key, value in fields.items() if found[key] != value]
-                    check["state"] = "есть отличия" if check["differences"] else "совпадает со снимком"
+                    check["unverified"] = [key for key in fields if found.get(key) is None]
+                    check["differences"] = [key for key, value in fields.items()
+                                            if found.get(key) is not None and found[key] != value]
+                    check["state"] = ("есть отличия" if check["differences"] else
+                                      "частичное совпадение" if check["unverified"] else "совпадает со снимком")
                     if not snapshot.complete:
                         check["state"] += " · снимок неполный"
             else:
