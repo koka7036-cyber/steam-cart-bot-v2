@@ -31,6 +31,7 @@ from services.asf_installations import read_asf_installations
 from services.asf_update_preview import preview_asf_update
 from services.panel_update_preview import preview_panel_update
 from services.panel_update_download import prepare_panel_update
+from services.listing_observations import load_listing_observations, save_listing_observations
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -367,6 +368,8 @@ def создать_локальный_сервер(
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
         поставщик_лотов_playerok=read_playerok_listings,
+        поставщик_наблюдений_лотов=(lambda keys: load_listing_observations(Path(каталог_проекта), keys)) if каталог_проекта is not None else None,
+        сохранитель_наблюдений_лотов=(lambda snapshot, ids: save_listing_observations(Path(каталог_проекта), snapshot, ids)) if каталог_проекта is not None else None,
         поставщик_лотов_funpay=read_funpay_listings,
         локальный_ии=local_provider_from_environment(),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(

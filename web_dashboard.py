@@ -831,6 +831,7 @@ _HTML = """<!doctype html>
     .профили-инвентарь h3 { margin:0 0 10px; }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
     .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    #метка-сохранения-наблюдений[hidden] { display:none; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
     .faq-preview-form textarea { min-height:7.5rem; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
     .параметр-помощника { display:flex; align-items:center; gap:9px; margin:0; }
@@ -1729,6 +1730,7 @@ _HTML = """<!doctype html>
         <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
         <button type="button" id="сверить-лоты-funpay">Сверить привязки FunPay через сайт</button>
         <p>Запрос к площадке выполняется только по отдельному нажатию. До 12 привязанных лотов, только чтение.</p>
+        <label id="метка-сохранения-наблюдений" hidden><input id="сохранить-наблюдения" type="checkbox"> Сохранить результат следующей сверки в папке проекта</label>
       </form>
       <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
       <ul id="результат-черновиков"></ul>
@@ -2517,10 +2519,13 @@ async function previewListings(readPlayerok = false, readFunpay = false) {
   try {
     const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
       headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
-      body:JSON.stringify({items, read_playerok:readPlayerok, read_funpay:readFunpay})});
+      body:JSON.stringify({items, read_playerok:readPlayerok, read_funpay:readFunpay,
+        save_observations: (readPlayerok || readFunpay) && document.querySelector('#сохранить-наблюдения').checked})});
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
     if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
+    document.querySelector('#метка-сохранения-наблюдений').hidden = !data['можно_сохранить_наблюдения'];
+    if (readPlayerok || readFunpay) document.querySelector('#сохранить-наблюдения').checked = false;
     for (const row of data.rows) {
       const item = document.createElement('li');
       item.textContent = `${row.platform} · ${row.product_id} · ${row.action || 'без действия'} · ${row.title || '—'} · ` +
@@ -6165,6 +6170,8 @@ def создать_сервер(
     поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
     поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
     поставщик_лотов_funpay: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
+    поставщик_наблюдений_лотов=None,
+    сохранитель_наблюдений_лотов=None,
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -7769,9 +7776,11 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay"}
+                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "save_observations"}
                             or not isinstance(data["items"], list)
                             or any(type(data.get(key, False)) is not bool for key in ("read_playerok", "read_funpay"))
+                            or type(data.get("save_observations", False)) is not bool
+                            or (data.get("save_observations") and not (data.get("read_playerok") or data.get("read_funpay")))
                             or (data.get("read_playerok") and data.get("read_funpay"))):
                         raise ValueError()
                 except (ValueError, UnicodeError, RecursionError):
@@ -7792,6 +7801,7 @@ def создать_сервер(
                     return
                 try:
                     snapshots = поставщик_снимков_лотов() if поставщик_снимков_лотов else None
+                    remote, ids = None, ()
                     if data.get("read_playerok", False):
                         from services.playerok_listing_reader import MAX_BOUND_ITEMS
                         ids = tuple(dict.fromkeys(row["binding"] for row in result["rows"]
@@ -7818,11 +7828,22 @@ def создать_сервер(
                         if not isinstance(remote, ListingSnapshot) or remote.platform != "FunPay" or remote.complete:
                             raise ValueError()
                         snapshots = tuple(s for s in snapshots or () if s.platform != "FunPay") + (remote,)
-                    result = reconcile_listing_preview(result, snapshots)
+                    saved = None
+                    if data.get("save_observations", False):
+                        if сохранитель_наблюдений_лотов is None or remote is None:
+                            raise ValueError()
+                        saved = сохранитель_наблюдений_лотов(remote, ids)
+                    keys = tuple((row["platform"], row["binding"]) for row in result["rows"] if row["binding"])
+                    observations = поставщик_наблюдений_лотов(keys) if поставщик_наблюдений_лотов else None
+                    result = reconcile_listing_preview(result, snapshots, observations=observations)
+                    if сохранитель_наблюдений_лотов is not None:
+                        result["можно_сохранить_наблюдения"] = True
                     if data.get("read_playerok", False):
                         result["notice"] = "Привязки Playerok прочитаны по запросу. Сверка частичная, цена, валюта и количество не подтверждены. Данные не сохранены."
                     if data.get("read_funpay", False):
                         result["notice"] = "Привязки FunPay прочитаны по запросу. Сверка частичная, цена, валюта и количество не подтверждены. Данные не сохранены."
+                    if saved is not None:
+                        result["notice"] = f"Сохранено наблюдений в проекте: {saved}. Цена, валюта и количество не подтверждены."
                 except Exception:
                     self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
                     return

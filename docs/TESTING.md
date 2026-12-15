@@ -1,3 +1,7 @@
+## Сохранение наблюдений лотов
+
+`python -m pytest -q tests/test_listing_observations.py tests/test_listing_dashboard.py tests/test_listing_snapshots.py` проверяет явное сохранение, точные ID, выбор свежего снимка, транзакции, параллельную запись и отказ при повреждённой базе. Браузерный сценарий `test_listing_observation_save_requires_explicit_selection` проверяет одноразовый выбор сохранения. Используются временные каталоги и синтетические данные.
+
 ## Каталог товаров Dashboard
 
 Проверка подменяет только `GET /api/catalog` синтетическими карточками, поэтому реальные данные каталога и внешние площадки не затрагиваются. Скриншоты сохраняются в `artifacts/dashboard-preview/product-catalog-review-20261215/`.

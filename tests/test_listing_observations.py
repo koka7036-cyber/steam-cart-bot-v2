@@ -1,0 +1,152 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import sqlite3
+
+import pytest
+
+import services.listing_observations as store
+from listing_snapshots import ListingSnapshot, reconcile_listing_preview
+
+
+@pytest.fixture
+def project(tmp_path):
+    (tmp_path / "listing_snapshots.py").touch()
+    return tmp_path
+
+
+def snapshot(platform="FunPay", identity="123", at=None, **changes):
+    row = {"id": identity, "title": "Карты", "category": "10", "description": "Описание",
+           "price": None, "currency": None, "quantity": None, **changes}
+    return ListingSnapshot(platform, at or datetime.now(timezone.utc), False, (row,))
+
+
+def test_observations_are_explicit_and_scoped(project):
+    keys = (("FunPay", "123"), ("Playerok", "item-1"))
+    assert store.load_listing_observations(project, keys) == {}
+    assert not (project / "var").exists()
+    first = snapshot()
+    second = snapshot("Playerok", "item-1")
+    assert store.save_listing_observations(project, first, ("123",)) == 1
+    assert store.save_listing_observations(project, second, ("item-1",)) == 1
+    assert store.save_listing_observations(project, first, ("123",)) == 0
+    assert store.save_listing_observations(project, snapshot(at=first.captured_at - timedelta(seconds=1)), ("123",)) == 0
+    loaded = store.load_listing_observations(project, keys[:1])
+    assert set(loaded) == {keys[0]}
+    assert loaded[keys[0]] == first
+    assert set(store.load_listing_observations(project, keys)) == set(keys)
+
+
+def test_reconcile_uses_newest_per_id_and_keeps_unknown_fields(project):
+    now = datetime.now(timezone.utc)
+    observed = snapshot(at=now - timedelta(minutes=1))
+    store.save_listing_observations(project, observed, ("123",))
+    observations = store.load_listing_observations(project, (("FunPay", "123"),))
+    manual = ListingSnapshot("FunPay", now - timedelta(hours=1), True, ())
+    row = {"platform": "FunPay", "binding": "123", "title": "Карты", "category": "10",
+           "description": "Описание", "price": "20", "currency": "RUB", "lots": 1}
+    preview = {"rows": [row, {**row, "binding": "456"}]}
+    result = reconcile_listing_preview(preview, (manual,), now=now, observations=observations)
+    check = result["rows"][0]["snapshot_check"]
+    assert check["unverified"] == ["price", "currency", "quantity"]
+    assert check["differences"] == []
+    assert result["rows"][1]["snapshot_check"]["state"] == "лот отсутствует в полном снимке"
+    newer_manual = ListingSnapshot("FunPay", now, True, ())
+    result = reconcile_listing_preview(preview, (newer_manual,), now=now, observations=observations)
+    assert result["rows"][0]["snapshot_check"]["state"] == "лот отсутствует в полном снимке"
+    stale = reconcile_listing_preview(preview, (), now=now + timedelta(days=2), observations=observations)
+    assert "устарел" in stale["rows"][0]["snapshot_check"]["state"]
+
+
+@pytest.mark.parametrize("changes", [{"price": "1"}, {"quantity": 1}, {"currency": "RUB"},
+                                     {"token": "secret"}, {"id": "456"}])
+def test_rejects_unverified_fields_and_unbound_ids(project, changes):
+    with pytest.raises(ValueError):
+        store.save_listing_observations(project, snapshot(**changes), ("123",))
+    assert not (project / "var").exists()
+
+
+def test_rejects_future_complete_and_naive_snapshots(project):
+    item = snapshot()
+    for bad in (ListingSnapshot(item.platform, item.captured_at, True, item.listings),
+                snapshot(at=datetime.now(timezone.utc) + timedelta(hours=1)),
+                snapshot(at=datetime.now())):
+        with pytest.raises(ValueError):
+            store.save_listing_observations(project, bad, ("123",))
+    assert not (project / "var").exists()
+
+
+def test_capacity_failure_rolls_back_whole_batch(project, monkeypatch):
+    monkeypatch.setattr(store, "_LIMIT", 1)
+    store.save_listing_observations(project, snapshot(), ("123",))
+    with pytest.raises(ValueError):
+        store.save_listing_observations(project, snapshot(identity="456"), ("456",))
+    assert set(store.load_listing_observations(project, (("FunPay", "123"), ("FunPay", "456")))) == {("FunPay", "123")}
+
+
+def test_concurrent_updates_keep_newest(project):
+    now = datetime.now(timezone.utc)
+    samples = [snapshot(at=now - timedelta(seconds=i), title=str(i)) for i in range(8)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda item: store.save_listing_observations(project, item, ("123",)), samples))
+    assert store.load_listing_observations(project, (("FunPay", "123"),))[("FunPay", "123")] == samples[0]
+
+
+def test_corrupt_database_is_not_replaced(project):
+    folder = project / "var"
+    folder.mkdir()
+    path = folder / "listing-observations.sqlite3"
+    path.write_bytes(b"not a database")
+    with pytest.raises(sqlite3.DatabaseError):
+        store.load_listing_observations(project, (("FunPay", "123"),))
+    with pytest.raises(sqlite3.DatabaseError):
+        store.save_listing_observations(project, snapshot(), ("123",))
+    assert path.read_bytes() == b"not a database"
+
+
+def test_dashboard_saves_only_after_explicit_read(project, monkeypatch):
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+    import dashboard_demo
+
+    original = dashboard_demo.создать_сервер
+
+    def create_server(*args, **kwargs):
+        kwargs["поставщик_снимков_лотов"] = lambda: ()
+        kwargs["поставщик_наблюдений_лотов"] = lambda keys: store.load_listing_observations(project, keys)
+        kwargs["сохранитель_наблюдений_лотов"] = lambda value, ids: store.save_listing_observations(project, value, ids)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(dashboard_demo, "создать_сервер", create_server)
+    server = dashboard_demo.создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/listings/preview"
+    item = {"product_id": "DEMO-CARD-001", "platform": "FunPay", "category": "demo-fp",
+            "source_category": "Steam", "units_per_lot": 1, "lots": 1, "language": "ru",
+            "title": "{name}", "description": "{category} {delivery}"}
+
+    def request(**flags):
+        data = json.dumps({"items": [item], **flags}).encode()
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {dashboard_demo._ДЕМО_ТОКЕН}"}
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=3) as response:
+            return json.load(response)
+
+    try:
+        assert request()["можно_сохранить_наблюдения"]
+        request(read_funpay=True)
+        assert not (project / "var").exists()
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(save_observations=True)
+        assert error.value.code == 400
+        result = request(read_funpay=True, save_observations=True)
+        assert "Сохранено наблюдений в проекте: 1" in result["notice"]
+        assert (project / "var" / "listing-observations.sqlite3").is_file()
+        saved = request()["rows"][0]["snapshot_check"]
+        assert saved["unverified"] == ["price", "currency", "quantity"]
+        assert "снимок неполный" in saved["state"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

@@ -96,7 +96,7 @@ def load_listing_snapshots(path: str | Path) -> tuple[ListingSnapshot, ...] | No
     return parse_listing_snapshots(json.loads(raw.decode("utf-8"), object_pairs_hook=unique))
 
 
-def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, ...] | None, *, now=None) -> dict:
+def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, ...] | None, *, now=None, observations=None) -> dict:
     """Сопоставить только точный ID. Совпадение названия обозначает возможный дубль."""
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None or (snapshots is not None and any(not isinstance(s, ListingSnapshot) for s in snapshots)):
@@ -108,6 +108,13 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
     for source in preview["rows"]:
         row = dict(source)
         snapshot = by_platform.get(row["platform"])
+        observed = (observations or {}).get((row["platform"], row.get("binding")))
+        if observed is not None:
+            if (not isinstance(observed, ListingSnapshot) or observed.platform != row["platform"]
+                    or observed.complete or len(observed.listings) != 1 or observed.listings[0]["id"] != row.get("binding")):
+                raise ValueError("Некорректное наблюдение привязки")
+            if snapshot is None or observed.captured_at > snapshot.captured_at:
+                snapshot = observed
         check = {"state": "нет снимка", "captured_at": None, "differences": [], "candidates": [], "unverified": []}
         row["snapshot_check"] = check
         if snapshot:
