@@ -5776,7 +5776,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             expect(page.locator("#статус-диаграммы")).to_have_text(
                 "Диаграмма недоступна: числовые значения выходят за допустимый диапазон."
             )
-            assert page.locator("#строки-финансов tr").count() == 8
+            assert page.locator("#строки-финансов tr").count() == 11
             expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
                 "1e10000 RUB"
             )
@@ -5973,12 +5973,14 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
             expect(page.locator("#статус-финансов")).to_have_text(
                 "Отчёт загружен. Цены и финансовые записи не изменялись."
             )
-            expect(page.locator("#строки-финансов tr")).to_have_count(8)
+            expect(page.locator("#строки-финансов tr")).to_have_count(11)
             expect(
                 page.locator("#строки-финансов tr")
                 .filter(has_text="Средний чек")
                 .locator("td")
             ).to_have_text("14,29 RUB")
+            expect(page.locator("#строки-финансов tr").filter(has_text="Чистая прибыль").locator("td")).to_have_text("23.5 RUB")
+            expect(page.locator("#финансы-категории tr td").last).to_have_text("23.5 RUB")
             expect(page.locator("#финансы-товары tr")).to_have_count(1)
             expect(page.locator("#финансы-категории tr")).to_contain_text("ДЕМО: цифровые товары")
             page.locator("#поиск-финансов-категории").fill("нет такой категории")

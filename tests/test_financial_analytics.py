@@ -111,3 +111,42 @@ def test_неподтверждённые_записи_не_учитываютс
     report = построить_финансовый_отчёт([{**row(), "confirmed": False}])
     assert report.заказы == 0
     assert report.прибыль == Decimal("0")
+
+
+def test_net_profit_requires_explicit_adjustments_for_every_confirmed_record():
+    first = {**row(), "category": "Подписки", "refunds": "12", "expenses": "3"}
+    second = {**row("50", "30", "5"), "category": "Подписки", "refunds": "0", "expenses": "2"}
+    report = построить_финансовый_отчёт([first, second])
+    assert report.прибыль == Decimal("45")
+    assert report.возвраты == Decimal("12") and report.расходы == Decimal("5")
+    assert report.чистая_прибыль == Decimal("28")
+    assert report.по_категориям["Подписки"]["net_profit"] == Decimal("28")
+    assert report.статус_корректировок == "готово"
+    for bad in (None, "-1", "NaN", "1e1001"):
+        incomplete = построить_финансовый_отчёт([first, {**second, "expenses": bad}])
+        assert incomplete.прибыль == Decimal("45")
+        assert incomplete.чистая_прибыль is None and incomplete.возвраты is None
+        assert incomplete.статус_корректировок == "нужна_проверка"
+        assert "net_profit" not in incomplete.по_категориям["Подписки"]
+
+
+def test_net_profit_preserves_decimal_precision_and_allows_losses():
+    records = [{**row("3", "1", "0"), "refunds": "3", "expenses": "0.123456789012345678901234567"}]
+    expected = построить_финансовый_отчёт(records)
+    with localcontext() as context:
+        context.prec = 6
+        context.traps[Inexact] = True
+        context.traps[Rounded] = True
+        actual = построить_финансовый_отчёт(records)
+    assert actual == expected
+    assert actual.чистая_прибыль == Decimal("-1.123456789012345678901234567")
+
+
+def test_net_profit_outside_supported_precision_is_withheld():
+    report = построить_финансовый_отчёт([
+        {**row("3", "1", "0"), "refunds": "3", "expenses": "0.1234567890123456789012345678"}
+    ])
+    assert report.прибыль == Decimal("2")
+    assert report.чистая_прибыль is None
+    assert report.статус_корректировок == "нужна_проверка"
+    assert all("net_profit" not in totals for totals in report.по_поставщикам.values())

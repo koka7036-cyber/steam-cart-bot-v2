@@ -40,6 +40,14 @@ def test_financial_advice_requires_confirmed_single_currency():
     assert "цены и прибыль" not in {item.тема for item in report.советы}
 
 
+def test_financial_advice_uses_confirmed_net_loss():
+    record = {"confirmed": True, "revenue": "100", "cost": "60", "commission": "10",
+              "currency": "RUB", "refunds": "25", "expenses": "10"}
+    report = сформировать_отчёт_администратора(собрать_снимок([]), None, финансовые_записи=[record])
+    assert any("чистая прибыль — -5.00 RUB" in text for _, text in report.факты)
+    assert any(item.тема == "цены и прибыль" for item in report.советы)
+
+
 def test_questions_use_only_requested_aggregates_and_never_send_question_to_model():
     snapshot = собрать_снимок([КомпонентСостояния("FunPay", Состояние.ОШИБКА, ошибка="secret")])
     report = сформировать_отчёт_администратора(snapshot, {"журналы": [{"строки": ["HTTP 429 token=secret"]}]},

@@ -1999,3 +1999,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 `tests/test_financial_preview.py` проверяет категории, отсутствие догадок и фильтрацию периода. Браузерный сценарий `test_demo_finance_report_is_readable_on_wide_and_mobile_viewports` проверяет поиск категории, смену периода, сброс и скачивание JSON на синтетических данных. Целевой набор финансовых тестов и сценариев браузера — 53 passed на Python 3.12. Реальные записи не изменялись.
 
 Снимки интерфейса сохранены в `artifacts/dashboard-preview/finance-categories-20261215/`.
+
+## Возвраты и расходы
+
+Тесты `tests/test_financial_analytics.py` и `tests/test_financial_preview.py` проверяют чистую прибыль, группировки, отрицательный результат, точность, неполные поля и валюты. Сценарий `test_demo_finance_report_is_readable_on_wide_and_mobile_viewports` проверяет отображение синтетических корректировок в Chromium.

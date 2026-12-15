@@ -93,14 +93,18 @@ def сформировать_отчёт_администратора(
         if (financial.заказы and not financial.причина_неполноты and financial.прибыль is not None
                 and currencies and len(set(currencies)) == 1 and isinstance(currencies[0], str)
                 and re.fullmatch(r"[A-Z]{3}", currencies[0]) and abs(financial.прибыль.adjusted()) <= 12):
-            facts.append(("финансы", f"Подтверждённых заказов — {financial.заказы}, "
-                          f"чистая прибыль — {financial.прибыль:.2f} {currencies[0]}."))
+            amount = financial.чистая_прибыль if financial.чистая_прибыль is not None else financial.прибыль
+            label = "чистая прибыль" if financial.чистая_прибыль is not None else "прибыль после себестоимости и комиссий"
+            if abs(amount.adjusted()) <= 12:
+                facts.append(("финансы", f"Подтверждённых заказов — {financial.заказы}, "
+                              f"{label} — {amount:.2f} {currencies[0]}."))
+        effective_profit = financial.чистая_прибыль if financial.чистая_прибыль is not None else financial.прибыль
         if financial.заказы and financial.причина_неполноты:
             advice.append(СоветАдминистратору("финансы", 75, "Финансовые записи неполны.",
                                              "Проверить себестоимость и комиссии перед оценкой прибыли."))
-        elif financial.заказы and financial.прибыль is not None and financial.прибыль < 0:
+        elif financial.заказы and effective_profit is not None and effective_profit < 0:
             advice.append(СоветАдминистратору("цены и прибыль", 85, "По подтверждённым записям есть убыток.",
-                                             "Проверить себестоимость, комиссии и минимальную цену в предпросмотре."))
+                                             "Проверить себестоимость, комиссии, возвраты, расходы и минимальную цену в предпросмотре."))
     if каталог is not None:
         from product_model import Product
         if not isinstance(каталог, (tuple, list)) or any(not isinstance(item, Product) for item in каталог):

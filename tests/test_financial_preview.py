@@ -22,6 +22,23 @@ def test_preview_renders_explicit_financial_values():
     assert "Результат: <b>прибыль 30</b>" in text
 
 
+def test_adjustments_are_reported_only_with_complete_single_currency():
+    records = [
+        {**row(), "currency": "RUB", "category": "Подписки", "refunds": "5", "expenses": "2"},
+        {**row("50", "30", "5"), "currency": "RUB", "category": "Подписки", "refunds": "0", "expenses": "3"},
+    ]
+    snapshot = build_financial_dashboard_snapshot(records)
+    assert snapshot["возвраты"] == "5" and snapshot["расходы"] == "5"
+    assert snapshot["чистая_прибыль"] == "35"
+    assert snapshot["группы"]["категории"][0]["чистая_прибыль"] == "35"
+    assert "Чистая прибыль: <b>35</b>" in build_financial_preview(records)
+    incomplete = build_financial_dashboard_snapshot([records[0], {**records[1], "expenses": None}])
+    assert incomplete["чистая_прибыль"] is None
+    assert incomplete["статус_корректировок"] == "нужна_проверка"
+    assert "чистая_прибыль" not in incomplete["группы"]["категории"][0]
+    assert "заблокирован" in build_financial_preview([records[0], {**records[1], "currency": "USD"}])
+
+
 def test_preview_shows_profit_by_product_platform_and_supplier():
     records = [
         {**row("100", "60", "10"), "product": "Пакет A", "platform": "FunPay"},

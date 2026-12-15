@@ -141,6 +141,8 @@ def создать_демо_сервер(*, порт: int = 0):
             "commission": комиссия, "currency": "RUB", "supplier": "ДЕМО",
             "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)",
             "category": "ДЕМО: цифровые товары",
+            "refunds": "1.00" if смещение == 0 else "0",
+            "expenses": "0.50" if смещение == 0 else "0",
             "occurred_at": datetime(
                 (сегодняшняя_дата - timedelta(days=6 - смещение)).year,
                 (сегодняшняя_дата - timedelta(days=6 - смещение)).month,
