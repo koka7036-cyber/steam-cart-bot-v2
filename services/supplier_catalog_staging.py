@@ -74,6 +74,13 @@ class ConfiguredSupplierCatalogs:
             raise ValueError("Баланс поставщика недоступен")
         return LittleFoxПоставщикТолькоЧтение(settings[0]).баланс(currency)
 
+    def history(self, source, kind, page, currency):
+        from supplier_http import LittleFoxПоставщикТолькоЧтение
+        settings = [s for s in self._settings() if s.имя.strip() == source]
+        if len(settings) != 1 or settings[0].adapter_type != "littlefox":
+            raise ValueError("История поставщика недоступна")
+        return LittleFoxПоставщикТолькоЧтение(settings[0]).история(kind, page, currency)
+
 
 def _field(value: object, limit: int) -> str:
     if (not isinstance(value, str) or not value.strip() or len(value) > limit
@@ -176,13 +183,15 @@ def prepare_supplier_product(item: ТоварПоставщика, mapping: dict
 class SupplierCatalogStaging:
     """Не изменяет products.json, торговое ядро, склад и внешние площадки."""
 
-    def __init__(self, project: Path, read_source, read_products, source_names=None, read_balance=None, balance_names=None):
+    def __init__(self, project: Path, read_source, read_products, source_names=None, read_balance=None, balance_names=None,
+                 read_supplier_history=None):
         self.project = project
         self.read_source = read_source
         self.read_products = read_products
         self.source_names = source_names
         self.read_balance = read_balance
         self.balance_names = balance_names
+        self.read_supplier_history = read_supplier_history
 
     def sources(self):
         return self.source_names() if self.source_names is not None else []
@@ -195,6 +204,14 @@ class SupplierCatalogStaging:
         if source not in self.balance_sources() or currency not in ("RUB", "USD") or self.read_balance is None:
             raise ValueError("Баланс поставщика недоступен")
         return self.read_balance(source, currency)
+
+    def supplier_history(self, source, kind, page, currency):
+        source = _field(source, 128)
+        if (source not in self.balance_sources() or kind not in ("orders", "transactions")
+                or type(page) is not int or not 1 <= page <= 1000 or currency not in ("RUB", "USD")
+                or self.read_supplier_history is None):
+            raise ValueError("История поставщика недоступна")
+        return self.read_supplier_history(source, kind, page, currency)
 
     def _path(self, create=False):
         return listing_storage_path(self.project, "supplier-catalog-staging.sqlite3", create=create)
@@ -524,6 +541,19 @@ class DemoSupplierCatalogStaging(SupplierCatalogStaging):
         if source not in self.balance_sources() or currency not in ("RUB", "USD"):
             raise ValueError("Баланс поставщика недоступен")
         return {"currency": currency, "available_minor": 123450, "held_minor": 5000, "requests_per_minute": 60}
+
+    def supplier_history(self, source, kind, page, currency):
+        if (source not in self.balance_sources() or kind not in ("orders", "transactions")
+                or type(page) is not int or not 1 <= page <= 1000 or currency not in ("RUB", "USD")):
+            raise ValueError("История поставщика недоступна")
+        if kind == "orders":
+            items = [{"id": "DEMO-ORDER-1", "product_id": 42, "quantity": 1, "status": "delivered",
+                      "created_at": "2026-12-01T10:00:00Z", "total_minor": 19900, "charged_minor": 19900,
+                      "held_minor": 0, "refunded_minor": 0}]
+        else:
+            items = [{"id": 1042, "type": "purchase", "order_id": "DEMO-ORDER-1",
+                      "created_at": "2026-12-01T10:00:00Z", "amount_minor": -19900}]
+        return {"kind": kind, "page": page, "has_more": False, "currency": currency, "items": items if page == 1 else []}
 
     def records(self):
         with self._lock:
