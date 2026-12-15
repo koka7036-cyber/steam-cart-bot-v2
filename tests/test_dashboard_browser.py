@@ -1292,6 +1292,34 @@ def test_desktop_header_brand_and_mode_badges_do_not_overlap(tmp_path):
         thread.join(timeout=2)
 
 
+def test_compact_desktop_header_keeps_controls_accessible():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1366, "height": 768})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            for width in (1320, 1366, 1440, 1536, 1600, 1628, 1650, 1651, 1750):
+                page.set_viewport_size({"width": width, "height": 900})
+                header = page.locator(".верхняя-панель").bounding_box()
+                brand = page.locator(".бренд-приложения").bounding_box()
+                controls = page.locator(".кнопки-панели").bounding_box()
+                assert header and brand and controls
+                assert brand["x"] + brand["width"] <= controls["x"]
+                assert controls["height"] <= 40, (width, controls)
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                expect(page.get_by_role("button", name="Открыть настройки")).to_be_visible()
+                expect(page.get_by_role("button", name="Открыть уведомления")).to_be_visible()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_mobile_navigation_restores_selected_section_into_view():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -3924,17 +3952,20 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
             page.set_viewport_size({"width": 1628, "height": 887})
             compact_layout = page.evaluate("""() => {
               const header = document.querySelector('.верхняя-панель');
+              const brand = document.querySelector('.бренд-приложения').getBoundingClientRect();
               const controls = document.querySelector('.кнопки-панели').getBoundingClientRect();
               const metrics = document.querySelector('.обзор-метрики');
               return {
                 overflow: document.documentElement.scrollWidth > window.innerWidth,
-                headerRows: getComputedStyle(header).gridTemplateColumns.split(' ').length,
+                brandAndControlsAligned: Math.abs((brand.top + brand.bottom) / 2 - (controls.top + controls.bottom) / 2) <= 2,
+                controlsSingleRow: controls.height <= 40,
                 controlsInsideHeader: controls.right <= header.getBoundingClientRect().right,
                 metricTracks: getComputedStyle(metrics).gridTemplateColumns.split(' ').length,
               };
             }""")
             assert compact_layout["overflow"] is False
-            assert compact_layout["headerRows"] == 1, compact_layout
+            assert compact_layout["brandAndControlsAligned"] is True, compact_layout
+            assert compact_layout["controlsSingleRow"] is True, compact_layout
             assert compact_layout["controlsInsideHeader"] is True, compact_layout
             assert compact_layout["metricTracks"] == 4, compact_layout
             page.screenshot(
