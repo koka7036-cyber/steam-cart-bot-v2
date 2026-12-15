@@ -90,6 +90,17 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     }
     Write-Host 'PASS: новая версия установлена, предыдущая сохранена в var\desktop-app-backups.'
 
+    $preservedInstall = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-PreserveBackups') `
+        -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    $preservedBackups = @(Get-ChildItem -LiteralPath $backupDirectory -Directory | Where-Object { $_.Name -match '^SteamCartManager\.backup-\d{8}-\d{6}-[0-9a-f]{8}$' })
+    if ($preservedInstall.ExitCode -ne 0 -or $preservedBackups.Count -ne 4) {
+        throw 'Режим сохранения всех резервных копий не сработал.'
+    }
+    Write-Host 'PASS: режим сохранения не удаляет старые резервные копии.'
+
     $failedExecutableContent = 'test-install-failed-executable'
     [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), $failedExecutableContent)
     Set-Content -LiteralPath (Join-Path $scriptDirectory 'create_windows_shortcuts.ps1') -Value "throw 'synthetic shortcut failure'" -Encoding utf8
