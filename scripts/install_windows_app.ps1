@@ -4,6 +4,7 @@
     [string]$UpdateArchive,
     [string]$ExpectedSha256,
     [switch]$RequireSignedUpdate,
+    [switch]$VerifyDesktopStartup,
     [switch]$RecoverOnly
 )
 
@@ -86,7 +87,8 @@ try {
     Move-Item -LiteralPath $staging -Destination $target
     $published = $true
     $healthScript = Join-Path $PSScriptRoot 'check_windows_app.ps1'
-    & $healthScript -ProgramPath $targetExe -IncludePlayerokSdk:$IncludePlayerokSdk
+    & $healthScript -ProgramPath $targetExe -IncludePlayerokSdk:$IncludePlayerokSdk `
+        -VerifyDesktopStartup:($VerifyDesktopStartup -or $RequireSignedUpdate) -ProjectRoot $projectRoot
     $shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
     & $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
     if ($journalStarted) { Complete-WindowsInstallJournal -ProjectRoot $projectRoot }

@@ -143,6 +143,8 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--shop-sandbox-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--startup-health-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--health-profile-dir", type=Path, help=argparse.SUPPRESS)
     разборщик.add_argument("--plugin-wasm-check", type=Path, help=argparse.SUPPRESS)
     return разборщик
 
@@ -180,6 +182,15 @@ def _проверить_демо_запуск() -> int:
 def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
+    if аргументы.startup_health_check or аргументы.health_profile_dir is not None:
+        if (not аргументы.startup_health_check or аргументы.health_profile_dir is None
+                or not аргументы.health_profile_dir.is_absolute() or аргументы.local
+                or аргументы.project_dir or аргументы.asf_executable or аргументы.asf_work_dir
+                or аргументы.asf_sha256 or аргументы.asf_instances or аргументы.smoke_check
+                or аргументы.shop_sandbox_check or аргументы.playerok_sdk_check or аргументы.plugin_wasm_check):
+            разборщик.error("Проверка окна требует отдельного абсолютного каталога профиля и запускается только в демо.")
+        from desktop_startup_health import check_desktop_startup
+        return check_desktop_startup(аргументы.health_profile_dir, создать_демо_сервер)
     if аргументы.plugin_wasm_check is not None:
         try:
             import wasmtime
