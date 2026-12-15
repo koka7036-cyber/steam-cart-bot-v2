@@ -231,6 +231,11 @@ def создать_локальный_сервер(
 
         return поставщик_чтения_лотов_playerok(ids, каталог_данных=root)
 
+    def read_funpay_listings(ids: tuple[str, ...]):
+        from services.funpay_listing_reader import читать_лоты_funpay
+
+        return читать_лоты_funpay(ids, каталог_данных=root)
+
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None, order_id: str | None = None):
         return прочитать_заказы_панели(
             trading_db, funpay_orders_path, playerok_orders_path,
@@ -349,6 +354,7 @@ def создать_локальный_сервер(
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
         поставщик_лотов_playerok=read_playerok_listings,
+        поставщик_лотов_funpay=read_funpay_listings,
         локальный_ии=local_provider_from_environment(),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(
             trading_db, лимит=limit

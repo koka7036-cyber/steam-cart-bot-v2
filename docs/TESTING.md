@@ -1913,3 +1913,11 @@ py -3.12 -m pytest -q tests/test_listing_snapshots.py tests/test_listing_dashboa
 ```
 
 Проверяются точные привязки, возможные дубликаты, неполные и устаревшие снимки, ошибки схемы и браузерный вывод. Все снимки синтетические.
+
+## Чтение формы FunPay
+
+```powershell
+py -3.12 -m pytest -q tests/test_funpay_listing_reader.py tests/test_listing_dashboard.py tests/test_dashboard_browser.py::test_listing_batch_preview_in_dashboard
+```
+
+Подставная сессия проверяет GET без перенаправлений, неизменность конфигурации, отказ при неподтверждённом ID и сравнение языковых полей. Реальный аккаунт не используется.
