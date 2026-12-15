@@ -389,8 +389,8 @@ _HTML = """<!doctype html>
         box-shadow: inset 15px 0 11px -13px var(--акцент), 1px 0 0 var(--граница);
       }
     }
-    .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
-    .финансовая-диаграмма svg { display: block; width: 100%; min-width: 680px; height: auto; }
+    .финансовая-диаграмма { max-width: 100%; overflow: hidden; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
+    .финансовая-диаграмма svg { display: block; width: 100%; min-width: 0; height: auto; }
     .финансовая-диаграмма text { fill: var(--цвет-текста-графика); font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
     .финансовая-диаграмма .ось-прибыли { stroke: var(--цвет-сетки-графика); stroke-width: 1.5; stroke-dasharray: 4 4; }
     .финансовая-диаграмма .полоса-фона { fill: var(--цвет-полосы-графика); }
@@ -4026,12 +4026,16 @@ for (const [dimension, group] of Object.entries(financeGroups)) {
 }
 
 let financeCurrency = '';
+let financeChartPlatforms = [];
+let financeChartCurrency = '';
 const clearFinance = () => {
   financeSummary.replaceChildren();
   financeChart.replaceChildren();
   financeChartStatus.textContent = 'Диаграмма появится после загрузки отчёта.';
   financeGroupsTruncated = false;
   financeCurrency = '';
+  financeChartPlatforms = [];
+  financeChartCurrency = '';
   for (const group of Object.values(financeGroups)) {
     group.rows = [];
     group.page = 1;
@@ -4046,6 +4050,8 @@ const clearFinance = () => {
 
 function renderFinanceProfitChart(platforms, currency) {
   financeChart.replaceChildren();
+  financeChartPlatforms = Array.isArray(platforms) ? platforms.slice(0, 10) : [];
+  financeChartCurrency = currency;
   if (!Array.isArray(platforms) || platforms.length === 0) {
     financeChartStatus.textContent = 'Нет подтверждённых площадок для диаграммы.';
     return;
@@ -4072,11 +4078,13 @@ function renderFinanceProfitChart(platforms, currency) {
   const svgNamespace = 'http://www.w3.org/2000/svg';
   const createSvgElement = name => document.createElementNS(svgNamespace, name);
   const svg = createSvgElement('svg');
-  const rowHeight = 42;
-  const chartWidth = 820;
-  const plotLeft = 252;
-  const plotWidth = 360;
-  const valueLeft = 628;
+  const chartWidth = Math.max(320, financeChart.clientWidth || 820);
+  const compact = chartWidth < 620;
+  const desktopScale = compact ? 1 : chartWidth / 820;
+  const rowHeight = compact ? 50 : 42;
+  const plotLeft = compact ? 8 : 252 * desktopScale;
+  const plotWidth = compact ? chartWidth - 16 : 360 * desktopScale;
+  const valueLeft = compact ? chartWidth - 8 : 628 * desktopScale;
   const chartHeight = 20 + rows.length * rowHeight;
   const safeSpan = span || 1;
   const zeroX = plotLeft + (-minimum / safeSpan) * plotWidth;
@@ -4100,8 +4108,12 @@ function renderFinanceProfitChart(platforms, currency) {
 
     const label = createSvgElement('text');
     label.setAttribute('x', '8');
-    label.setAttribute('y', String(y + 17));
-    label.textContent = row.name.length > 30 ? `${row.name.slice(0, 29)}…` : row.name;
+    label.setAttribute('y', String(y + (compact ? 14 : 17)));
+    label.textContent = compact
+      ? (row.name.length > Math.max(8, Math.floor(chartWidth * 0.045))
+        ? `${row.name.slice(0, Math.max(7, Math.floor(chartWidth * 0.045) - 1))}…`
+        : row.name)
+      : (row.name.length > 30 ? `${row.name.slice(0, 29)}…` : row.name);
     const labelTitle = createSvgElement('title');
     labelTitle.textContent = row.name;
     label.append(labelTitle);
@@ -4109,7 +4121,7 @@ function renderFinanceProfitChart(platforms, currency) {
     const track = createSvgElement('rect');
     track.setAttribute('class', 'полоса-фона');
     track.setAttribute('x', String(plotLeft));
-    track.setAttribute('y', String(y + 2));
+    track.setAttribute('y', String(y + (compact ? 24 : 2)));
     track.setAttribute('width', String(plotWidth));
     track.setAttribute('height', '16');
     track.setAttribute('rx', '4');
@@ -4121,7 +4133,7 @@ function renderFinanceProfitChart(platforms, currency) {
       : row.profit < 0 ? 'отрицательная-прибыль' : 'нулевая-прибыль';
     bar.setAttribute('class', `столбец-прибыли ${profitClass}`);
     bar.setAttribute('x', String(row.profit < 0 ? zeroX - barWidth : zeroX));
-    bar.setAttribute('y', String(y + 2));
+    bar.setAttribute('y', String(y + (compact ? 24 : 2)));
     bar.setAttribute('width', String(barWidth));
     bar.setAttribute('height', '16');
     bar.setAttribute('rx', '4');
@@ -4129,7 +4141,8 @@ function renderFinanceProfitChart(platforms, currency) {
     const amount = createSvgElement('text');
     amount.setAttribute('class', 'значение-прибыли');
     amount.setAttribute('x', String(valueLeft));
-    amount.setAttribute('y', String(y + 17));
+    amount.setAttribute('y', String(y + (compact ? 14 : 17)));
+    if (compact) amount.setAttribute('text-anchor', 'end');
     amount.textContent = `${row.rawProfit} ${currency}`;
 
     group.append(label, track, bar, amount);
@@ -4140,6 +4153,16 @@ function renderFinanceProfitChart(platforms, currency) {
     ? `Показаны первые ${rows.length} из ${platforms.length} площадок.`
     : `Показано площадок: ${rows.length}.`;
 }
+
+let financeChartResizeTimer;
+window.addEventListener('resize', () => {
+  if (!financeChartPlatforms.length) return;
+  clearTimeout(financeChartResizeTimer);
+  financeChartResizeTimer = setTimeout(
+    () => renderFinanceProfitChart(financeChartPlatforms, financeChartCurrency),
+    120
+  );
+});
 
 financeButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
