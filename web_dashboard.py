@@ -1350,6 +1350,21 @@ _HTML = """<!doctype html>
         </div>
         <ul id="компоненты" aria-label="Состояние компонентов"></ul>
       </section>
+      <section class="card система-секция" aria-labelledby="заголовок-копий-лотов">
+        <h3 id="заголовок-копий-лотов">Резервные копии подготовки лотов</h3>
+        <p>Копируются проектные правила, наблюдения, каталоги и журналы. Проверка восстановления создаёт новый каталог. Рабочие данные не заменяются.</p>
+        <label for="пароль-копий-лотов">Парольная фраза копии</label>
+        <input id="пароль-копий-лотов" type="password" autocomplete="off" maxlength="1024" placeholder="Не менее 32 символов">
+        <label for="список-копий-лотов">Резервная копия</label>
+        <select id="список-копий-лотов"><option value="">Копий пока нет</option></select>
+        <div class="действия-импорта">
+          <button id="обновить-копии-лотов" type="button">Обновить список</button>
+          <button id="создать-копию-лотов" type="button">Создать копию</button>
+          <button id="проверить-копию-лотов" type="button">Проверить копию</button>
+          <button id="восстановить-копию-лотов" type="button">Проверить восстановление</button>
+        </div>
+        <p id="статус-копий-лотов" role="status" aria-live="polite">Список ещё не загружен.</p>
+      </section>
       <section class="card система-секция" aria-labelledby="заголовок-обновления-панели">
         <h3 id="заголовок-обновления-панели">Обновления панели</h3>
         <p>Проверка опубликованных пакетов Windows в репозитории проекта. Установка автоматически не запускается.</p>
@@ -2158,6 +2173,55 @@ _HTML = """<!doctype html>
 _JS = """'use strict';
 const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
+const backupPassword = document.querySelector('#пароль-копий-лотов');
+const backupSelect = document.querySelector('#список-копий-лотов');
+const backupStatus = document.querySelector('#статус-копий-лотов');
+const backupButtons = ['обновить-копии-лотов', 'создать-копию-лотов', 'проверить-копию-лотов', 'восстановить-копию-лотов']
+  .map(id => document.getElementById(id));
+async function listingBackupRequest(action) {
+  const identity = backupSelect.value;
+  if ((action === 'verify' || action === 'restore') && !identity) {
+    backupStatus.textContent = 'Выберите резервную копию.'; return;
+  }
+  if (action !== 'list' && backupPassword.value.length < 32) {
+    backupStatus.textContent = 'Введите парольную фразу длиной не менее 32 символов.'; return;
+  }
+  const body = {action};
+  if (action !== 'list') {
+    body.phrase = backupPassword.value;
+    backupPassword.value = '';
+    if (action !== 'create') body.id = identity;
+  }
+  backupButtons.forEach(button => { button.disabled = true; });
+  backupStatus.textContent = 'Выполняю операцию…';
+  try {
+    const response = await fetch('/api/system/listing-backups', {method:'POST', cache:'no-store',
+      headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!response.ok) throw new Error('unavailable');
+    const result = await response.json();
+    if (action === 'list') {
+      backupSelect.replaceChildren(...(result.entries.length ? result.entries.map(entry => new Option(
+        entry.created_at + ' · ' + entry.id.slice(0, 8), entry.id)) : [new Option('Копий пока нет', '')]));
+      if ([...backupSelect.options].some(option => option.value === identity)) backupSelect.value = identity;
+      backupStatus.textContent = `Копий найдено · ${result.entries.length}.`;
+    } else {
+      backupStatus.textContent = (result.demo ? 'Демо · ' : '') + (action === 'create' ? 'Копия создана и проверена.'
+        : action === 'verify' ? 'Целостность копии подтверждена.' : 'Восстановление проверено · ' + result.destination);
+      if (action === 'create') {
+        const list = await fetch('/api/system/listing-backups', {method:'POST', cache:'no-store',
+          headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'}, body:JSON.stringify({action:'list'})});
+        if (list.ok) {
+          const data = await list.json();
+          backupSelect.replaceChildren(...data.entries.map(entry => new Option(entry.created_at + ' · ' + entry.id.slice(0, 8), entry.id)));
+          backupSelect.value = result.id;
+        }
+      }
+    }
+  } catch { backupStatus.textContent = 'Операция не выполнена. Проверьте парольную фразу и доступность хранилища.'; }
+  finally { backupButtons.forEach(button => { button.disabled = false; }); }
+}
+['list', 'create', 'verify', 'restore'].forEach((action, index) =>
+  backupButtons[index].addEventListener('click', () => listingBackupRequest(action)));
 const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
@@ -7011,6 +7075,7 @@ def создать_сервер(
     сохранитель_черновиков=None,
     хранилище_правил_лотов=None,
     хранилище_поставщиков=None,
+    резервирование_лотов=None,
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -8569,6 +8634,34 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/system/listing-backups":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or резервирование_лотов is None:
+                    self._ответ(503, b"Backup service unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length)
+                            or not 1 <= int(length) <= 8192):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    action = data.get("action")
+                    if action == "list" and set(data) == {"action"}:
+                        result = {"entries": резервирование_лотов.list()}
+                    elif ((action == "create" and set(data) == {"action", "phrase"})
+                          or (action in ("verify", "restore") and set(data) == {"action", "phrase", "id"})):
+                        result = резервирование_лотов.execute(action, data["phrase"], data.get("id"))
+                    else:
+                        raise ValueError()
+                except Exception:
+                    self._ответ(400, "Операция резервирования не выполнена".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/api/suppliers/staging":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
