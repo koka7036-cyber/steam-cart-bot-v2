@@ -781,6 +781,7 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
         "products.json": "[]",
         "financial_records.json": '{"synthetic-profit":12}',
         "steam_accounts.json": '{"test-profile":{}}',
+        "steam_product_map.json": '{"version":1,"unit_to_product":{}}',
         "steam_account_metadata.json": '{"version":1,"accounts":{"test-profile":{"группа":"Фарминг","роль":"Основной"}}}',
         "steam_session.json": '{"steamLoginSecure":"synthetic-session-secret"}',
     }
@@ -830,7 +831,7 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
             assert database.with_name(database.name + "-wal").stat().st_size > 32
             assert reader.execute("SELECT COUNT(*) FROM inventory_units").fetchone() == (0,)
         restored = tmp_path / "restored"
-        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 13
+        assert backup.restore_backup(archive, restored, PASSPHRASE)["files"] == 14
         for name, content in optional_files.items():
             assert (restored / name).read_text(encoding="utf-8") == content
         assert b"synthetic-session-secret" not in archive.read_bytes()

@@ -2938,6 +2938,8 @@ def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
             )
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             assert inventory_requests == [{"профиль": "demo-primary"}]
+            page.locator("#проверить-карту-товаров-steam").click()
+            expect(page.locator("#статус-карты-товаров-steam")).to_contain_text("Привязано: 3")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(
