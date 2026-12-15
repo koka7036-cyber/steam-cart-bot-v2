@@ -25,6 +25,7 @@ from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
+from services.buyer_faq_staging import FaqConflict
 from admin_assistant import (
     ответ_администратору, сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью,
 )
@@ -856,6 +857,10 @@ _HTML = """<!doctype html>
     .ручные-поля-лотов[hidden], #ручной-режим-лотов[hidden] { display:none; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
     .faq-preview-form textarea { min-height:7.5rem; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
+    #faq-stage-fields { min-width:0; border:0; padding:0; }
+    #faq-stage-fields .параметр-помощника { display:flex; align-items:center; gap:9px; }
+    #faq-stage-fields button { justify-self:start; }
+    #faq-stage-fields textarea { min-height:4rem; }
     .параметр-помощника { display:flex; align-items:center; gap:9px; margin:0; }
     .параметр-помощника input[type="checkbox"] { width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #проверить-помощника { justify-self:start; }
@@ -1905,6 +1910,34 @@ _HTML = """<!doctype html>
         </form>
         <p id="faq-preview-status" role="status" aria-live="polite">Черновик ещё не создавался.</p>
         <p id="faq-preview-answer" class="faq-preview-answer"></p>
+      </section>
+      <section class="card" aria-labelledby="faq-staging-title">
+        <h3 id="faq-staging-title">Подготовка базы ответов</h3>
+        <p>Записи сохраняются в отдельный черновик проекта. Рабочая база не изменяется. Экспорт можно проверить и перенести вручную.</p>
+        <button id="faq-stage-load" type="button">Загрузить черновик</button>
+        <fieldset id="faq-stage-fields" disabled class="faq-preview-form">
+          <label for="faq-stage-list">Запись</label>
+          <select id="faq-stage-list"><option value="">Новая запись</option></select>
+          <label for="faq-stage-id">ID записи</label>
+          <input id="faq-stage-id" maxlength="128">
+          <label for="faq-stage-product">ID товара из каталога</label>
+          <input id="faq-stage-product" maxlength="256">
+          <label for="faq-stage-ru-q">Варианты вопроса на русском, по одному в строке</label>
+          <textarea id="faq-stage-ru-q" maxlength="32000"></textarea>
+          <label for="faq-stage-ru-a">Ответ на русском</label>
+          <textarea id="faq-stage-ru-a" maxlength="1000"></textarea>
+          <label for="faq-stage-en-q">Варианты вопроса на английском, по одному в строке</label>
+          <textarea id="faq-stage-en-q" maxlength="32000"></textarea>
+          <label for="faq-stage-en-a">Ответ на английском</label>
+          <textarea id="faq-stage-en-a" maxlength="1000"></textarea>
+          <label class="параметр-помощника"><input id="faq-stage-approved" type="checkbox"> Я проверил текст и разрешаю включить его в экспорт</label>
+          <button id="faq-stage-save" type="button">Сохранить запись в черновик</button>
+          <button id="faq-stage-delete" type="button">Удалить выбранную запись</button>
+          <button id="faq-stage-export" type="button">Показать JSON для экспорта</button>
+          <label for="faq-stage-json">Проверенный JSON</label>
+          <textarea id="faq-stage-json" readonly></textarea>
+        </fieldset>
+        <p id="faq-stage-status" role="status" aria-live="polite">Черновик ещё не загружен.</p>
       </section>
     </section>
     <section class="страница" data-page="раздел-склад" hidden>
@@ -3255,6 +3288,91 @@ const faqPreviewForm = document.querySelector('#faq-preview-form');
 const faqPreviewProduct = document.querySelector('#faq-preview-product');
 const faqPreviewQuestion = document.querySelector('#faq-preview-question');
 const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
+const faqStage = Object.fromEntries(['load','fields','list','id','product','ru-q','ru-a','en-q','en-a',
+  'approved','save','delete','export','json','status'].map(key => [key, document.querySelector('#faq-stage-' + key)]));
+let faqStageDocument = null;
+let faqStageRevision = null;
+let faqStageBusy = false;
+function fillFaqStage(id) {
+  const entry = faqStageDocument?.entries.find(item => item.id === id);
+  faqStage.id.value = entry?.id || '';
+  faqStage.product.value = entry?.product_id || faqPreviewProduct.value || '';
+  for (const language of ['ru', 'en']) {
+    faqStage[language + '-q'].value = (entry?.questions[language] || []).join(String.fromCharCode(10));
+    faqStage[language + '-a'].value = entry?.answers[language] || '';
+  }
+  faqStage.approved.checked = false;
+  faqStage.delete.disabled = !entry;
+  faqStage.json.value = '';
+}
+function renderFaqStage(data, selected = '') {
+  if (!data?.document || !Array.isArray(data.document.entries) || !/^[a-f0-9]{64}$/.test(data.revision))
+    throw new Error('Некорректный ответ');
+  faqStageDocument = data.document;
+  faqStageRevision = data.revision;
+  faqStage.list.replaceChildren(new Option('Новая запись', ''),
+    ...data.document.entries.map(item => new Option(item.id + ' · ' + item.product_id, item.id)));
+  faqStage.list.value = selected;
+  fillFaqStage(faqStage.list.value);
+}
+async function requestFaqStage(payload, selected = '') {
+  if (faqStageBusy) return;
+  faqStageBusy = true;
+  faqStage.load.disabled = true;
+  faqStage.fields.disabled = true;
+  try {
+    const response = await fetch('/api/catalog/faq-staging', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify(payload)});
+    if (!response.ok) throw new Error(response.status === 409
+      ? 'Черновик изменился. Загрузите его заново.'
+      : 'Не удалось сохранить или проверить данные. Проверьте поля и загрузите черновик заново.');
+    renderFaqStage(await response.json(), selected);
+    faqStage.status.textContent = payload.action === 'status' ? 'Черновик загружен.' : 'Черновик обновлён. Рабочая база не изменена.';
+  } catch (error) {
+    faqStageRevision = null;
+    faqStage.status.textContent = error.message || 'Черновик недоступен.';
+  } finally {
+    faqStageBusy = false;
+    faqStage.load.disabled = false;
+    faqStage.fields.disabled = !faqStageRevision;
+  }
+}
+faqStage.load.addEventListener('click', () => requestFaqStage({action:'status'}));
+faqStage.list.addEventListener('change', () => fillFaqStage(faqStage.list.value));
+faqStage.fields.addEventListener('input', event => {
+  if (event.target !== faqStage.approved) faqStage.approved.checked = false;
+  faqStage.json.value = '';
+});
+faqStage.save.addEventListener('click', () => {
+  if (!faqStage.approved.checked) { faqStage.status.textContent = 'Подтвердите проверку текста.'; return; }
+  const questions = {}, answers = {};
+  for (const language of ['ru', 'en']) {
+    const lines = faqStage[language + '-q'].value.split(String.fromCharCode(10)).map(s => s.trim()).filter(Boolean);
+    const answer = faqStage[language + '-a'].value.trim();
+    if (!!lines.length !== !!answer) { faqStage.status.textContent = 'Для каждого языка нужны вопросы и ответ.'; return; }
+    if (answer) { questions[language] = lines; answers[language] = answer; }
+  }
+  const entry = {id:faqStage.id.value.trim(), product_id:faqStage.product.value.trim(), approved:true, questions, answers};
+  if (faqStage.list.value && faqStage.list.value !== entry.id) {
+    faqStage.status.textContent = 'Для изменения ID создайте новую запись.'; return;
+  }
+  if (!faqStage.list.value && faqStageDocument.entries.some(item => item.id === entry.id)) {
+    faqStage.status.textContent = 'Такой ID уже существует. Выберите запись для изменения.'; return;
+  }
+  requestFaqStage({action:'upsert', entry, revision:faqStageRevision}, entry.id);
+});
+faqStage.delete.addEventListener('click', () => {
+  const id = faqStage.list.value;
+  if (id && window.confirm('Удалить выбранную запись из черновика?'))
+    requestFaqStage({action:'delete', id, revision:faqStageRevision});
+});
+faqStage.export.addEventListener('click', () => {
+  if (faqStageDocument && faqStageRevision) {
+    faqStage.json.value = JSON.stringify(faqStageDocument, null, 2);
+    faqStage.status.textContent = 'JSON содержит сохранённые записи черновика.';
+  }
+});
 const faqPreviewStatus = document.querySelector('#faq-preview-status');
 const faqPreviewAnswer = document.querySelector('#faq-preview-answer');
 const listingForm = document.querySelector('#форма-черновиков-лотов');
@@ -7567,6 +7685,7 @@ def создать_сервер(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
+    хранилище_faq=None,
     поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
     поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
     поставщик_лотов_funpay: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
@@ -9484,6 +9603,7 @@ def создать_сервер(
                 "/api/steam/asf-farming-status",
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
+                "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
                 "/api/admin/question",
                 "/api/listings/preview",
@@ -9497,6 +9617,33 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/catalog/faq-staging":
+                if хранилище_faq is None or поставщик_каталога is None:
+                    self._ответ(503, "Подготовка FAQ недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json" or
+                            not re.fullmatch(r"[0-9]{1,6}", length) or not 1 <= int(length) <= 131072):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    products = поставщик_каталога()
+                    if not isinstance(products, (list, tuple)) or any(not isinstance(p, Product) for p in products):
+                        raise ValueError()
+                    ids = tuple(p.product_id for p in products)
+                    baseline = поставщик_базы_ответов(ids) if поставщик_базы_ответов else None
+                    result = хранилище_faq.operate(data, ids, baseline)
+                except FaqConflict:
+                    self._ответ(409, "Черновик изменился. Загрузите его заново.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректные данные FAQ".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище FAQ недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/admin/question":
                 try:
