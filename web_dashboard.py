@@ -1800,11 +1800,17 @@ _HTML = """<!doctype html>
         <label for="единиц-черновика">Единиц склада на лот</label><input id="единиц-черновика" type="number" min="1" max="100000" value="1" required>
         <label for="лотов-черновика">Количество продаж на лоте</label><input id="лотов-черновика" type="number" min="1" max="100000" value="1" required>
         <label for="язык-черновика">Язык шаблона</label><select id="язык-черновика"><option value="ru">Русский</option><option value="en">Английский</option></select>
+        <details>
+          <summary>Отдельные цены площадок</summary>
+          <p>Для одного товара можно задать цены черновиков в валюте каталога. Пустое поле использует цену каталога. Реальные цены не меняются.</p>
+          <label for="цена-funpay-черновика">Цена FunPay</label><input id="цена-funpay-черновика" inputmode="decimal" maxlength="24">
+          <label for="цена-playerok-черновика">Цена Playerok</label><input id="цена-playerok-черновика" inputmode="decimal" maxlength="24">
+        </details>
         <div class="ручные-поля-лотов" id="ручные-шаблоны-лотов">
         <label for="название-черновика">Шаблон названия</label><input id="название-черновика" value="{name}" maxlength="256" required>
         <label for="описание-черновика">Шаблон описания</label><textarea id="описание-черновика" maxlength="2000" required>Категория: {category}
 Способ выдачи: {delivery}</textarea>
-        <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из локального каталога.</p>
+        <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из каталога или из полей цен черновика.</p>
         </div>
         <button type="submit">Проверить пакет</button>
         <button type="button" id="подготовить-по-правилам" hidden>Подготовить пакет по правилам категорий</button>
@@ -2874,6 +2880,15 @@ function renderStagedProducts(records) {
       const language = document.createElement('select');
       language.setAttribute('aria-label', 'Язык текста');
       language.add(new Option('Русский', 'ru')); language.add(new Option('Английский', 'en'));
+      const priceFields = {};
+      const priceGroup = document.createElement('div');
+      for (const name of ['FunPay', 'Playerok']) {
+        const label = document.createElement('label');
+        label.textContent = 'Цена черновика ' + name + ' (' + p.currency + ', необязательно)';
+        const field = document.createElement('input');
+        field.inputMode = 'decimal'; field.maxLength = 24; field.placeholder = p.sale_price;
+        priceFields[name] = field; label.append(field); priceGroup.append(label);
+      }
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = 'Проверить тексты лотов';
@@ -2885,19 +2900,25 @@ function renderStagedProducts(records) {
       historyButton.type = 'button'; historyButton.textContent = 'История предварительных лотов';
       const history = document.createElement('pre');
       let pending = null;
-      for (const field of [platform, units, lots, language])
+      for (const field of [platform, units, lots, language, ...Object.values(priceFields)])
         field.addEventListener('input', () => { pending = null; save.disabled = true; output.textContent = 'Повторите предпросмотр.'; });
       button.addEventListener('click', async () => {
         if (!units.reportValidity() || !lots.reportValidity()) return;
         button.disabled = true;
         pending = null; save.disabled = true;
         const selected = platform.value, count = units.value, quantity = lots.value, lang = language.value;
-        const unchanged = () => selected === platform.value && count === units.value && quantity === lots.value && lang === language.value;
+        const rawPrices = Object.fromEntries(Object.entries(priceFields).map(([name, field]) => [name, field.value.trim()]));
+        if (selected !== 'both' && Object.entries(rawPrices).some(([name, value]) => name !== selected && value)) {
+          button.disabled = false; output.textContent = 'Очистите цену невыбранной площадки.'; return;
+        }
+        const prices = Object.fromEntries(Object.entries(rawPrices).filter(([, value]) => value).map(([name, value]) => [name, value.replace(',', '.')]));
+        const unchanged = () => selected === platform.value && count === units.value && quantity === lots.value && lang === language.value
+          && Object.entries(priceFields).every(([name, field]) => field.value.trim() === rawPrices[name]);
         output.textContent = 'Проверяю локальные шаблоны…';
         try {
           const data = await stagingApi({action:'listing_preview', product_id:p.product_id, revision:record.revision,
             options:{platforms:selected === 'both' ? ['FunPay', 'Playerok'] : [selected],
-              units_per_lot:Number(count), lots:Number(quantity), language:lang}});
+              units_per_lot:Number(count), lots:Number(quantity), language:lang, ...(Object.keys(prices).length ? {prices} : {})}});
           if (!unchanged()) return;
           pending = {revision:data.revision, options:data.options};
           save.disabled = false;
@@ -2927,7 +2948,7 @@ function renderStagedProducts(records) {
             : 'Предварительных лотов пока нет.';
         } catch (error) { history.textContent = error.message || 'История недоступна.'; }
       });
-      details.append(summary, platform, units, lots, language, button, save, output, historyButton, history);
+      details.append(summary, platform, units, lots, language, priceGroup, button, save, output, historyButton, history);
       row.append(details);
     }
     if (record.supplier_metadata?.category_name || record.supplier_metadata?.category_id || record.supplier_metadata?.description) {
@@ -3321,12 +3342,22 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
   list.replaceChildren();
   const ids = value('товары-черновиков').split(',').map(x => x.trim()).filter(Boolean);
   const platforms = batchListingPlatform.value === 'both' ? ['FunPay', 'Playerok'] : [batchListingPlatform.value];
-  const items = mappedItems || ids.flatMap(product_id => platforms.map(platform => ({product_id, platform,
+  let items = mappedItems || ids.flatMap(product_id => platforms.map(platform => ({product_id, platform,
     category: platform === 'FunPay' ? listingFp.value.trim() : listingPo.value.trim(),
     source_category: value('исходная-категория-черновика'),
     units_per_lot: Number(value('единиц-черновика')), lots: Number(value('лотов-черновика')),
     language: value('язык-черновика'), title: value('название-черновика'), description: value('описание-черновика')
   })));
+  const prices = {FunPay:value('цена-funpay-черновика'), Playerok:value('цена-playerok-черновика')};
+  if (Object.values(prices).some(Boolean)) {
+    if (Object.entries(prices).some(([platform, price]) => price && !platforms.includes(platform))) {
+      status.textContent = 'Очистите цену невыбранной площадки.'; return;
+    }
+    if (new Set(items.map(item => item.product_id)).size !== 1) {
+      status.textContent = 'Отдельные цены задаются для одного товара. Очистите поля для массового пакета.'; return;
+    }
+    items = items.map(item => prices[item.platform] ? {...item, price:prices[item.platform].replace(',', '.')} : item);
+  }
   if (!items.length || items.length > 100) { status.textContent = 'Укажите от 1 до 100 строк пакета.'; return; }
   button.disabled = true;
   readPlayerokListings.disabled = true;

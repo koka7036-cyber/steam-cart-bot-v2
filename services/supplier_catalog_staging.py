@@ -360,7 +360,7 @@ class SupplierCatalogStaging:
 
     def listing_preview(self, product_id, revision, rules, options):
         """Подготовить текст лотов без складского остатка и публикации."""
-        from listing_preview import build_listing_preview
+        from listing_preview import build_listing_preview, listing_price
         from services.listing_rules import prepare_mapped_listings
         from services.supplier_listing_drafts import draft_revision
 
@@ -368,10 +368,21 @@ class SupplierCatalogStaging:
         records = [r for r in self.records() if r["product"]["product_id"] == product_id]
         if len(records) != 1 or records[0]["archived"] or records[0]["revision"] != revision:
             raise StagingConflict("Подготовленный товар изменился. Обновите список")
-        if not isinstance(options, dict) or set(options) != {"platforms", "units_per_lot", "lots", "language"}:
+        required = {"platforms", "units_per_lot", "lots", "language"}
+        if not isinstance(options, dict) or set(options) not in (required, required | {"prices"}):
             raise ValueError("Некорректные параметры предпросмотра")
+        prices = options.get("prices", {})
+        if not isinstance(prices, dict) or any(p not in ("FunPay", "Playerok") for p in prices):
+            raise ValueError("Некорректные цены площадок")
+        for price in prices.values():
+            listing_price(price)
         product = Product(**records[0]["product"])
-        items = prepare_mapped_listings([product], rules, {**options, "product_ids": [product_id]})
+        items = prepare_mapped_listings([product], rules, {**{k: options[k] for k in required}, "product_ids": [product_id]})
+        if set(prices) - set(options["platforms"]):
+            raise ValueError("Цена задана для невыбранной площадки")
+        for item in items:
+            if item["platform"] in prices:
+                item["price"] = prices[item["platform"]]
         result = build_listing_preview([product], [], items)
         snapshot = {"product_id": product_id, "product_revision": revision, "options": options,
                     "rows": result["rows"], "dry_run": True,
