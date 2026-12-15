@@ -60,6 +60,7 @@ from services.sqlite_trading_read_model import (
 )
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
+from services.funpay_candidate_preview import прочитать_кандидата_funpay
 from runtime.process_guards import acquire_store_snapshot_guard
 
 
@@ -401,6 +402,9 @@ def создать_локальный_сервер(
         поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(trading_db, source, before),
+        поставщик_кандидата_funpay=lambda number: прочитать_кандидата_funpay(
+            root, number, load_catalog(products_path)
+        ),
         хранилище_faq=BuyerFaqStaging(каталог_проекта) if каталог_проекта is not None else None,
         поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
         поставщик_лотов_playerok=read_playerok_listings,

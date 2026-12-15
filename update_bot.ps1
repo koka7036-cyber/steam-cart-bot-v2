@@ -42,7 +42,7 @@ $ApplicationFiles = @(
     'services/listing_rules.py', 'services/listing_storage.py', 'services/buyer_faq_staging.py',
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/playerok_chat_reader.py', 'services/playerok_listing_reader.py', 'services/sqlite_trading_store.py',
-    'services/sqlite_trading_read_model.py', 'services/dashboard_order_read_model.py',
+    'services/sqlite_trading_read_model.py', 'services/dashboard_order_read_model.py', 'services/funpay_candidate_preview.py',
     'services/supplier_azure_key_vault.py',
     'services/sqlite_task_queue.py', 'services/trading_recovery.py',
     'services/playerok_inbox_consumer.py',
