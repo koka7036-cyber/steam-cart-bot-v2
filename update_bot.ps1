@@ -39,7 +39,7 @@ $ApplicationFiles = @(
     'services/__init__.py', 'services/plugin_staging.py', 'services/plugin_event_replay.py', 'services/plugin_subscriptions.py', 'services/plugin_wasm_runner.py', 'services/plugin_wasm_worker.py', 'services/funpay_order_service.py', 'services/funpay_service.py', 'services/funpay_listing_reader.py',
     'services/listing_draft_journal.py', 'services/listing_observations.py', 'services/listing_backup.py',
     'services/listing_backup_panel.py',
-    'services/listing_rules.py', 'services/listing_storage.py',
+    'services/listing_rules.py', 'services/listing_storage.py', 'services/buyer_faq_staging.py',
     'services/marketplace_order_adapter.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/playerok_chat_reader.py', 'services/playerok_listing_reader.py', 'services/sqlite_trading_store.py',
     'services/sqlite_trading_read_model.py', 'services/dashboard_order_read_model.py',
