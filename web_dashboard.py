@@ -1130,6 +1130,7 @@ _HTML = """<!doctype html>
     .строка-пакета-импорта input { width:100%; min-width:0; }
     .строка-пакета-импорта label { grid-column:auto; display:grid; gap:4px; margin:0; font-size:.82rem; }
     #предпросмотр-пакета-импорта { white-space:pre-wrap; overflow-wrap:anywhere; }
+    #описание-источника-импорта { white-space:pre-wrap; overflow-wrap:anywhere; }
     .подготовленный-товар { padding:10px 0; border-bottom:1px solid var(--граница); overflow-wrap:anywhere; }
     .действия-подготовленного { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
     .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
@@ -2062,6 +2063,11 @@ _HTML = """<!doctype html>
           <button id="сохранить-импорт" type="button" disabled>Сохранить в подготовленный каталог</button>
         </div>
       </form>
+      <details>
+        <summary>Сведения о выбранном товаре поставщика</summary>
+        <p id="категория-источника-импорта">Категория не указана.</p>
+        <pre id="описание-источника-импорта">Описание не указано.</pre>
+      </details>
       <details class="пакет-импорта">
         <summary>Пакетная подготовка товаров</summary>
         <p>Прочитайте каталог выше, выберите до 100 товаров и заполните сопоставление для каждого. Пакет сохраняется целиком после проверки.</p>
@@ -2631,6 +2637,14 @@ function stagingMapping() {
   return Object.fromEntries(Object.entries(stagingFields).map(([key, selector]) =>
     [key, document.querySelector(selector).value.trim()]));
 }
+function renderSupplierMetadata() {
+  const item = stagingItems.find(i => i.id === stagingItem.value);
+  const category = item?.category_name || item?.category_id;
+  document.querySelector('#категория-источника-импорта').textContent = category
+    ? 'Категория · ' + (item.category_name || 'без названия') + (item.category_id ? ' · ID ' + item.category_id : '')
+    : 'Категория не указана.';
+  document.querySelector('#описание-источника-импорта').textContent = item?.description || 'Описание не указано.';
+}
 function renderStagedProducts(records) {
   const list = document.querySelector('#подготовленные-товары');
   const operations = {create: 'Создан', initial: 'Начальный снимок', edit: 'Изменён', archive: 'В архиве', restore: 'Восстановлен'};
@@ -2671,6 +2685,18 @@ function renderStagedProducts(records) {
     });
     actions.append(archive, historyButton);
     row.append(actions);
+    if (record.supplier_metadata?.category_name || record.supplier_metadata?.category_id || record.supplier_metadata?.description) {
+      const sourceDetails = document.createElement('details');
+      const sourceTitle = document.createElement('summary');
+      sourceTitle.textContent = 'Сведения поставщика при импорте';
+      const sourceText = document.createElement('pre');
+      sourceText.className = 'история-подготовленного';
+      const meta = record.supplier_metadata;
+      sourceText.textContent = ['Категория · ' + (meta.category_name || 'не указана') +
+        (meta.category_id ? ' · ID ' + meta.category_id : ''), meta.description || 'Описание не указано.'].join(String.fromCharCode(10));
+      sourceDetails.append(sourceTitle, sourceText);
+      row.append(sourceDetails);
+    }
     if (!record.archived) {
       const details = document.createElement('details');
       const summary = document.createElement('summary');
@@ -2715,6 +2741,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     stagingItems = [];
     stagingItem.replaceChildren();
     resetBatchCatalog();
+    renderSupplierMetadata();
     document.querySelector('#валюта-импорта').value = '';
     renderStagedProducts(data.records);
     stagingStatus.textContent = data.sources.length ? 'Выберите поставщика и прочитайте каталог.' : 'Поставщики не настроены в окружении приложения.';
@@ -2725,6 +2752,7 @@ stagingSource.addEventListener('change', () => {
   stagingItems = [];
   stagingItem.replaceChildren();
   resetBatchCatalog();
+  renderSupplierMetadata();
   document.querySelector('#валюта-импорта').value = '';
   stagingStatus.textContent = 'Прочитайте каталог выбранного поставщика.';
 });
@@ -2733,6 +2761,7 @@ document.querySelector('#читать-каталог-поставщика').addE
   stagingItems = [];
   stagingItem.replaceChildren();
   resetBatchCatalog();
+  renderSupplierMetadata();
   const request = stagingRequest;
   if (!stagingSource.value) { stagingStatus.textContent = 'Сначала загрузите настройки поставщиков.'; return; }
   stagingStatus.textContent = 'Читаю каталог поставщика…';
@@ -2742,6 +2771,7 @@ document.querySelector('#читать-каталог-поставщика').addE
     stagingItems = data.items;
     resetBatchCatalog();
     stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
+    renderSupplierMetadata();
     document.querySelector('#валюта-импорта').value = stagingItems[0]?.currency || '';
     stagingStatus.textContent = 'Получено товаров · ' + stagingItems.length;
   } catch (error) { stagingStatus.textContent = error.message || 'Не удалось прочитать каталог.'; }
@@ -2749,6 +2779,7 @@ document.querySelector('#читать-каталог-поставщика').addE
 stagingItem.addEventListener('change', () => {
   resetStagingPreview();
   document.querySelector('#валюта-импорта').value = stagingItems.find(i => i.id === stagingItem.value)?.currency || '';
+  renderSupplierMetadata();
 });
 stagingForm.addEventListener('input', resetStagingPreview);
 stagingForm.addEventListener('submit', async event => {
@@ -2790,7 +2821,8 @@ stagingSave.addEventListener('click', async () => {
 document.querySelector('#экспорт-импорта').addEventListener('click', async () => {
   try {
     const data = await stagingApi({action: 'export'});
-    stagingStatus.textContent = 'Снимок сохранён · ' + data.path + ' · товаров ' + data.count;
+    stagingStatus.textContent = 'Снимок сохранён · ' + data.path + ' · товаров ' + data.count
+      + (data.metadata_path ? ' · сведения ' + data.metadata_path : '');
   } catch (error) { stagingStatus.textContent = error.message || 'Не удалось создать снимок.'; }
 });
 function renderSupplierComparison(value) {

@@ -66,6 +66,37 @@ def test_changed_supplier_and_local_catalog_block_save(setup_store):
     assert store.list() == []
 
 
+def test_changed_supplier_description_invalidates_preview(setup_store):
+    store, items, _, _ = setup_store
+    items[0] = replace(items[0], категория_id="3", категория_название="Подписки", описание="Первое описание")
+    assert store.catalog("Поставщик")[0]["description"] == "Первое описание"
+    preview = store.preview("Поставщик", "external-1", mapping())
+    assert preview["supplier_metadata"]["category_id"] == "3"
+    items[0] = replace(items[0], описание="Новое описание")
+    with pytest.raises(StagingConflict):
+        store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    assert store.list() == []
+
+
+def test_supplier_metadata_survives_save_edit_and_export(setup_store):
+    import json
+    store, items, _, _ = setup_store
+    items[0] = replace(items[0], категория_id="3", категория_название="Подписки", описание="Описание\nСтрока")
+    preview = store.preview("Поставщик", "external-1", mapping())
+    store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    record = store.records()[0]
+    metadata = record["supplier_metadata"]
+    assert metadata == preview["supplier_metadata"]
+    updated = store.change("local-1", "edit", {
+        "category": "Категория", "sale_price": "120", "delivery_method": "manual", "risk_level": "low"
+    }, record["revision"])
+    assert updated["supplier_metadata"] == metadata
+    assert store.history("local-1")[0]["supplier_metadata"] == metadata
+    snapshot = store.export()
+    data = json.loads((store.project / snapshot["metadata_path"]).read_text(encoding="utf-8"))
+    assert data == {"version": 1, "products": {"local-1": metadata}}
+
+
 @pytest.mark.parametrize("changes", [
     {"currency": "USD"}, {"sale_price": "NaN"}, {"sale_price": "0"},
     {"product_id": "bad\x00id"}, {"category": ""}, {"quantity": 10},

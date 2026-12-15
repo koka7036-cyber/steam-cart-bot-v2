@@ -110,6 +110,28 @@ def test_littlefox_catalog_maps_confirmed_read_only_schema_and_auth():
     assert response.closed
 
 
+def test_littlefox_catalog_preserves_public_category_and_plain_description():
+    raw = {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB",
+           "stock": 12, "stock_unlimited": False, "category": {"id": 3, "name": "Подписки"},
+           "description": "Первая строка\nВторая строка", "description_html": "<strong>ignored</strong>"}
+    item = LittleFoxCatalogAdapter().normalize_item("LittleFox", raw)
+    assert (item.категория_id, item.категория_название) == ("3", "Подписки")
+    assert item.описание == raw["description"]
+    assert "ignored" not in item.описание
+
+
+@pytest.mark.parametrize("metadata", [
+    {"category": "unexpected"}, {"category": {"id": True}},
+    {"category": {"name": 123}}, {"description": "x" * 8193},
+    {"description": "bad" + chr(0)},
+])
+def test_littlefox_rejects_malformed_public_metadata(metadata):
+    raw = {"id": 42, "name": "Товар", "price": "199", "currency": "RUB",
+           "stock": 1, "stock_unlimited": False, **metadata}
+    with pytest.raises(ValueError):
+        LittleFoxCatalogAdapter().normalize_item("LittleFox", raw)
+
+
 def test_littlefox_catalog_preserves_documented_wholesale_tiers():
     payload = {"ok": True, "data": {"items": [
         {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB", "stock": 12,
