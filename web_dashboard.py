@@ -1130,6 +1130,11 @@ _HTML = """<!doctype html>
     .строка-пакета-импорта input { width:100%; min-width:0; }
     .строка-пакета-импорта label { grid-column:auto; display:grid; gap:4px; margin:0; font-size:.82rem; }
     #предпросмотр-пакета-импорта { white-space:pre-wrap; overflow-wrap:anywhere; }
+    .подготовленный-товар { padding:10px 0; border-bottom:1px solid var(--граница); overflow-wrap:anywhere; }
+    .действия-подготовленного { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+    .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
+    .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
+    .история-подготовленного { white-space:pre-wrap; overflow-wrap:anywhere; }
     #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-вторичный); }
     @media (max-width:760px) {
       #форма-импорта-поставщика { grid-template-columns:minmax(0,1fr); }
@@ -2601,7 +2606,7 @@ batchSave.addEventListener('click', async () => {
   try {
     const result = await stagingApi(data);
     const status = await stagingApi({action: 'status'});
-    renderStagedProducts(status.products);
+    renderStagedProducts(status.records);
     batchStatus.textContent = 'Пакет сохранён · товаров ' + result.items.length;
   } catch (error) { batchStatus.textContent = error.message || 'Не удалось подтвердить сохранение. Обновите список.'; }
 });
@@ -2626,11 +2631,76 @@ function stagingMapping() {
   return Object.fromEntries(Object.entries(stagingFields).map(([key, selector]) =>
     [key, document.querySelector(selector).value.trim()]));
 }
-function renderStagedProducts(products) {
+function renderStagedProducts(records) {
   const list = document.querySelector('#подготовленные-товары');
-  list.replaceChildren(...products.map(p => {
+  const operations = {create: 'Создан', initial: 'Начальный снимок', edit: 'Изменён', archive: 'В архиве', restore: 'Восстановлен'};
+  list.replaceChildren(...records.map(record => {
+    const p = record.product;
     const row = document.createElement('li');
-    row.textContent = p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency;
+    row.className = 'подготовленный-товар';
+    const title = document.createElement('strong');
+    title.textContent = p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency
+      + (record.archived ? ' · Архив' : '');
+    row.append(title);
+    const actions = document.createElement('div');
+    actions.className = 'действия-подготовленного';
+    const history = document.createElement('pre');
+    history.className = 'история-подготовленного';
+    async function change(operation, changes = null) {
+      try {
+        await stagingApi({action: 'change', product_id: p.product_id, operation, changes, revision: record.revision});
+        const status = await stagingApi({action: 'status'});
+        renderStagedProducts(status.records);
+        stagingStatus.textContent = 'Подготовленный товар обновлён.';
+      } catch (error) { stagingStatus.textContent = error.message || 'Обновление не удалось. Загрузите список заново.'; }
+    }
+    const archive = document.createElement('button');
+    archive.type = 'button';
+    archive.textContent = record.archived ? 'Восстановить' : 'В архив';
+    archive.addEventListener('click', () => change(record.archived ? 'restore' : 'archive'));
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.textContent = 'История';
+    historyButton.addEventListener('click', async () => {
+      try {
+        const data = await stagingApi({action: 'history', product_id: p.product_id});
+        history.textContent = data.history.map(h => (operations[h.operation] || h.operation) + ' · '
+          + (h.at || 'время неизвестно') + ' · ' + h.product.sale_price + ' ' + h.product.currency
+          + ' · ' + h.product.category).join(String.fromCharCode(10));
+      } catch (error) { history.textContent = error.message || 'История недоступна.'; }
+    });
+    actions.append(archive, historyButton);
+    row.append(actions);
+    if (!record.archived) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Изменить подготовленный товар';
+      const form = document.createElement('form');
+      form.className = 'форма-правки-товара';
+      for (const [key, name] of [['category', 'Категория'], ['sale_price', 'Цена продажи'],
+        ['delivery_method', 'Способ выдачи'], ['risk_level', 'Уровень риска']]) {
+        const label = document.createElement('label');
+        label.textContent = name;
+        const input = document.createElement('input');
+        input.required = true;
+        input.value = p[key];
+        input.dataset.field = key;
+        label.append(input);
+        form.append(label);
+      }
+      const save = document.createElement('button');
+      save.type = 'submit';
+      save.textContent = 'Сохранить изменения';
+      form.append(save);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const changes = Object.fromEntries([...form.querySelectorAll('input')].map(i => [i.dataset.field, i.value.trim()]));
+        change('edit', changes);
+      });
+      details.append(summary, form);
+      row.append(details);
+    }
+    row.append(history);
     return row;
   }));
 }
@@ -2646,7 +2716,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     stagingItem.replaceChildren();
     resetBatchCatalog();
     document.querySelector('#валюта-импорта').value = '';
-    renderStagedProducts(data.products);
+    renderStagedProducts(data.records);
     stagingStatus.textContent = data.sources.length ? 'Выберите поставщика и прочитайте каталог.' : 'Поставщики не настроены в окружении приложения.';
   } catch (error) { stagingStatus.textContent = error.message || 'Не удалось загрузить каталог.'; }
 });
@@ -2713,7 +2783,7 @@ stagingSave.addEventListener('click', async () => {
   try {
     await stagingApi(data);
     const status = await stagingApi({action: 'status'});
-    renderStagedProducts(status.products);
+    renderStagedProducts(status.records);
     stagingStatus.textContent = 'Товар сохранён в подготовленный каталог.';
   } catch (error) { stagingStatus.textContent = error.message || 'Не удалось подтвердить сохранение. Обновите список.'; }
 });
@@ -8298,7 +8368,9 @@ def создать_сервер(
                         raise ValueError()
                     action = data.get("action")
                     if action == "status" and set(data) == {"action"}:
-                        result = {"sources": хранилище_поставщиков.sources(), "products": хранилище_поставщиков.list()}
+                        records = хранилище_поставщиков.records()
+                        result = {"sources": хранилище_поставщиков.sources(), "records": records,
+                                  "products": [r["product"] for r in records if not r["archived"]]}
                     elif action == "export" and set(data) == {"action"}:
                         result = хранилище_поставщиков.export()
                     elif action == "catalog" and set(data) == {"action", "source"}:
@@ -8312,6 +8384,11 @@ def создать_сервер(
                         result = хранилище_поставщиков.preview_batch(data["source"], data["entries"])
                     elif action == "save_batch" and set(data) == {"action", "source", "entries", "revision"}:
                         result = хранилище_поставщиков.save_batch(data["source"], data["entries"], data["revision"])
+                    elif action == "history" and set(data) == {"action", "product_id"}:
+                        result = {"history": хранилище_поставщиков.history(data["product_id"])}
+                    elif action == "change" and set(data) == {"action", "product_id", "operation", "changes", "revision"}:
+                        result = хранилище_поставщиков.change(
+                            data["product_id"], data["operation"], data["changes"], data["revision"])
                     else:
                         raise ValueError()
                 except StagingConflict as exc:

@@ -222,3 +222,55 @@ def test_demo_batch_is_isolated(setup_store):
     assert len(demo.list()) == 2
     assert DemoSupplierCatalogStaging(items).list() == []
     assert not (setup_store[0].project / "var").exists()
+
+
+@pytest.mark.parametrize("demo", [False, True])
+def test_staged_edit_archive_restore_and_history(setup_store, demo):
+    store, items, _, _ = setup_store
+    if demo:
+        store = DemoSupplierCatalogStaging(items)
+    preview = store.preview("Поставщик", "external-1", mapping())
+    store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    original = store.records()[0]
+    changes = {"category": "Новая категория", "sale_price": "120",
+               "delivery_method": "manual", "risk_level": "low"}
+    edited = store.change("local-1", "edit", changes, original["revision"])
+    assert edited["product"]["sale_price"] == "120"
+    assert edited["product"]["purchase_price"] == "70" and edited["product"]["quantity"] == 0
+    with pytest.raises(StagingConflict):
+        store.change("local-1", "archive", None, original["revision"])
+    archived = store.change("local-1", "archive", None, edited["revision"])
+    assert store.list() == [] and store.records()[0]["archived"]
+    with pytest.raises(StagingConflict):
+        store.preview("Поставщик", "external-1", mapping())
+    restored = store.change("local-1", "restore", None, archived["revision"])
+    assert store.list() == [restored["product"]]
+    assert [event["operation"] for event in store.history("local-1")] == ["restore", "archive", "edit", "create"]
+    with pytest.raises(ValueError):
+        store.change("local-1", "edit", {**changes, "quantity": 1}, restored["revision"])
+
+
+def test_version_one_catalog_migrates_on_write(setup_store):
+    import json
+    import sqlite3
+    store, _, _, _ = setup_store
+    preview = store.preview("Поставщик", "external-1", mapping())
+    path = store._path(create=True)
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE products (id TEXT PRIMARY KEY, source TEXT NOT NULL, "
+                   "external_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(source,external_id))")
+        db.execute("INSERT INTO products VALUES (?,?,?,?)", (
+            "local-1", "Поставщик", "external-1", json.dumps(preview["product"])))
+        db.execute("PRAGMA user_version=1")
+    record = store.records()[0]
+    assert store.history("local-1")[0]["at"] is None
+    store.change("local-1", "archive", None, record["revision"])
+    assert [h["operation"] for h in store.history("local-1")] == ["archive", "initial"]
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+    backups = list(path.parent.glob("supplier-catalog-v1-backup-*.sqlite3"))
+    assert len(backups) == 1
+    with sqlite3.connect(backups[0]) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("SELECT id FROM products").fetchone()[0] == "local-1"
