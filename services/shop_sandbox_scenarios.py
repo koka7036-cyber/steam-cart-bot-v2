@@ -14,7 +14,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 9
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 10
 
 
 def _require(condition, message):
@@ -25,7 +25,9 @@ def _require(condition, message):
 def _event(platform, identity, kind="paid", state=СостояниеЗаказа.ОПЛАЧЕН, product="demo-product"):
     order = Заказ(platform, identity, product, 1, state, f"order:{platform}:{identity}")
     event_id = f"{identity}:{kind}"
-    return СобытиеЗаказа(ТорговоеСобытие(platform, event_id, kind, event_id, identity), order)
+    return СобытиеЗаказа(
+        ТорговоеСобытие(platform, event_id, kind, f"{platform}:{event_id}", identity), order,
+    )
 
 
 def _проверить_отказ_оплаты():
@@ -88,6 +90,41 @@ def _проверить_перезапуск_очереди():
                      "Событие не обработано после перезапуска")
             _require(not shop.очередь.завершить(claim) and restored.проверить_целостность().здорово,
                      "Старая аренда принята или нарушена целостность")
+
+
+def _проверить_восстановление_двух_площадок():
+    now = [100.0]
+    platforms = ("FunPay", "Playerok")
+    with closing(connect(":memory:")) as backup:
+        with SQLiteТорговоеХранилище(":memory:", clock=lambda: now[0]) as store:
+            store.добавить_единицы("demo-product", ["multi-unit-1", "multi-unit-2"])
+            claims = {}
+            for platform in platforms:
+                event = _event(platform, "shared-id")
+                store.создать(event.заказ, 1)
+                shop = ЛокальныйМагазин(store, ЛокальнаяПлощадка(), ЛокальнаяВыдача(), namespace=platform)
+                _require(shop.очередь.поставить(event.событие), "События площадок смешались")
+                (claims[platform],) = shop.очередь.забрать(1)
+            with closing(store._подключиться()) as source:
+                source.backup(backup)
+        now[0] = 161.0
+        with SQLiteТорговоеХранилище(":memory:", clock=lambda: now[0]) as restored:
+            with closing(restored._подключиться()) as target:
+                backup.backup(target)
+            report = МенеджерВосстановленияТорговогоЯдра(
+                restored, пространства=platforms,
+            ).восстановить_перед_запуском(старый_процесс_остановлен=True)
+            _require(report.истёкших_событий == (("FunPay", 1), ("Playerok", 1)),
+                     "Не восстановлены обе очереди")
+            for platform in platforms:
+                delivery = ЛокальнаяВыдача()
+                shop = ЛокальныйМагазин(restored, ЛокальнаяПлощадка(), delivery, namespace=platform)
+                _require(shop.обработать_следующее() == "delivered" and delivery.вызовы == 1,
+                         "Заказ площадки не обработан после восстановления")
+                _require(not shop.очередь.завершить(claims[platform]), "Старая аренда принята")
+                _require(shop.обработать_следующее() == "очередь_пуста", "Заказ обработан повторно")
+            _require(not restored.свободные_единицы("demo-product")
+                     and restored.проверить_целостность().здорово, "Нарушена целостность общего склада")
 
 
 def _проверить_возврат_после_выдачи():
@@ -164,6 +201,8 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
     steps.append("Таймаут поставщика не изменил склад. Локальный цифровой товар обработан без ASF.")
     _проверить_перезапуск_очереди()
     steps.append("Очередь восстановлена из копии. Старая аренда отклонена, выдача выполнена один раз.")
+    _проверить_восстановление_двух_площадок()
+    steps.append("Очереди FunPay и Playerok восстановлены с одинаковыми ID. Общий склад остался целым.")
     _проверить_возврат_после_выдачи()
     steps.append("Возврат после выдачи направлен на проверку. Использованный товар остался заблокирован.")
 
