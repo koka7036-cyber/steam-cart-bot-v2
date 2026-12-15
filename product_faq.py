@@ -15,12 +15,12 @@ class ProductFaqPreview:
 
 
 _INTENTS = {
-    "price": ("цен", "стоим", "сколько стоит", "price"),
+    "price": ("цен", "стоим", "сколько стоит", "price", "how much does it cost"),
     "delivery": (
         "выдач", "достав", "получить товар", "получить заказ",
-        "получение товара", "получение заказа", "delivery",
+        "получение товара", "получение заказа", "delivery", "how do i receive the item", "how do i receive the order",
     ),
-    "identity": ("что за товар", "какой товар", "название", "category"),
+    "identity": ("что за товар", "какой товар", "название", "category", "product name"),
 }
 _UNVERIFIED_STOCK_TERMS = ("налич", "остат", "доступ", "в наличии", "stock")
 _UNVERIFIED_TOPIC_TERMS = (
@@ -50,7 +50,7 @@ def _contains_word_prefix(text: str, term: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(term)}", text) is not None
 
 
-def preview_product_faq(product: Product, question: str) -> ProductFaqPreview:
+def preview_product_faq(product: Product, question: str, language: str = "ru") -> ProductFaqPreview:
     """Return a source-grounded draft, or require operator review.
 
     Catalog quantity is intentionally not treated as confirmed marketplace stock.
@@ -58,6 +58,8 @@ def preview_product_faq(product: Product, question: str) -> ProductFaqPreview:
     """
     if not isinstance(product, Product):
         raise ValueError("product must be a validated catalog product")
+    if language not in ("ru", "en"):
+        raise ValueError("unsupported answer language")
     if not isinstance(question, str) or not question.strip():
         raise ValueError("question must be a non-empty string")
     if len(question) > MAX_FAQ_QUESTION_LENGTH:
@@ -94,6 +96,14 @@ def preview_product_faq(product: Product, question: str) -> ProductFaqPreview:
         return ProductFaqPreview(None, True, "no_unique_catalog_answer")
 
     intent = intents[0]
+    if language == "en":
+        if intent == "price":
+            answer = f"The local catalog lists the price as {product.sale_price} {product.currency}."
+        elif intent == "delivery":
+            answer = f"The local catalog lists the delivery method as: {product.delivery_method}."
+        else:
+            answer = f"The local catalog lists: {product.name} (category: {product.category})."
+        return ProductFaqPreview(answer, False, "catalog_field")
     if intent == "price":
         answer = f"В локальном каталоге указана цена: {product.sale_price} {product.currency}."
     elif intent == "delivery":
