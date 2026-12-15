@@ -5943,6 +5943,47 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
         thread.join(timeout=2)
 
 
+def test_finance_sales_trend_uses_selected_period_and_clears_stale_data():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            group = page.locator('[data-nav-group="финансы-модули"] .группа-переключатель')
+            if group.get_attribute("aria-expanded") == "false":
+                group.click()
+            page.get_by_role("link", name="Финансы", exact=True).click()
+            page.locator("#период-финансов").select_option("7d")
+            page.get_by_role("button", name="Загрузить отчёт").click()
+            trend = page.locator("#финансы-динамика")
+            expect(trend.locator("svg")).to_have_attribute("aria-label", "Выручка и прибыль по дням (RUB)")
+            expect(trend.locator(".столбец-выручки")).to_have_count(7)
+            trend.get_by_text("Подробности по дням").click()
+            expect(trend.locator("tbody tr")).to_have_count(7)
+            expect(trend.locator("thead")).to_contain_text("Заказов")
+            screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+            if screenshot_root:
+                directory = Path(screenshot_root)
+                directory.mkdir(parents=True, exist_ok=True)
+                trend.evaluate("el => { el.scrollIntoView({block: 'start'}); window.scrollBy(0, -150); }")
+                page.screenshot(path=str(directory / "finance-sales-trend.png"))
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert trend.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+            page.locator("#период-финансов").select_option("all")
+            expect(trend.locator("svg")).to_have_count(0)
+            page.get_by_role("button", name="Загрузить отчёт").click()
+            expect(page.locator("#статус-финансов")).to_contain_text("Отчёт загружен")
+            expect(trend.locator("svg")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
