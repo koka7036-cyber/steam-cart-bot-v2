@@ -89,7 +89,7 @@ jobs:
         shell: pwsh
         run: |
           py -3.12 -m pip install -r requirements-runtime-lock.txt pytest==9.2.0
-          py -3.12 -m pytest -q tests/test_runtime_backup_windows.py tests/test_asf_windows_host.py tests/test_asf_instance_config.py
+          py -3.12 -m pytest -q tests/test_runtime_backup_windows.py tests/test_asf_windows_host.py tests/test_asf_instance_config.py tests/test_windows_update_bridge.py
       - name: Upload Windows demo build
         uses: actions/upload-artifact@v7
         with:
@@ -138,7 +138,7 @@ jobs:
         shell: pwsh
         run: |
           $files = @('update_bot.ps1', 'run_bot.ps1', 'configure_playerok.ps1', 'install_autostart.ps1', 'toggle_autostart_task.ps1', 'scripts/create_windows_icon.ps1', 'scripts/build_windows_app.ps1', 'scripts/create_windows_shortcuts.ps1', 'scripts/install_windows_app.ps1', 'tests/test_update_bot_credential_manager.ps1', 'tests/test_update_bot_integrity.ps1', 'tests/test_create_windows_shortcuts.ps1', 'tests/test_install_windows_app.ps1')
-          $files += 'scripts/check_windows_app.ps1'
+          $files += 'scripts/check_windows_app.ps1', 'scripts/install_staged_windows_update.ps1'
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null

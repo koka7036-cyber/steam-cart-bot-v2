@@ -1315,6 +1315,7 @@ _HTML = """<!doctype html>
         <p>Проверка опубликованных пакетов Windows в репозитории проекта. Установка автоматически не запускается.</p>
         <button id="проверить-обновление-панели" type="button">Проверить обновления</button>
         <button id="подготовить-обновление-панели" type="button" hidden>Подготовить пакет</button>
+        <button id="установить-обновление-панели" type="button" hidden>Установить и закрыть панель</button>
         <p id="статус-обновления-панели" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
       </section>
 
@@ -5453,11 +5454,14 @@ asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({под�
 const panelUpdateButton = document.querySelector('#проверить-обновление-панели');
 const panelUpdateStatus = document.querySelector('#статус-обновления-панели');
 const panelPrepareButton = document.querySelector('#подготовить-обновление-панели');
+const panelInstallButton = document.querySelector('#установить-обновление-панели');
+panelInstallButton.hidden = true;
 let panelUpdateSelection = null;
 panelPrepareButton.hidden = true;
 panelUpdateButton.addEventListener('click', async () => {
   panelUpdateButton.disabled = true;
   panelPrepareButton.hidden = true;
+  panelInstallButton.hidden = true;
   panelUpdateSelection = null;
   panelUpdateStatus.textContent = 'Проверяю сведения о пакетах…';
   try {
@@ -5497,6 +5501,7 @@ panelPrepareButton.addEventListener('click', async () => {
     if (!response.ok) throw new Error('Подготовка не удалась');
     const data = await response.json();
     panelUpdateStatus.textContent = 'Пакет проверен и сохранён в проекте: ' + data.каталог + '. Установка не запускалась.';
+    panelInstallButton.hidden = !window.pywebview?.api?.install_prepared_update;
     panelUpdateSelection = null;
     panelPrepareButton.hidden = true;
   } catch {
@@ -5506,6 +5511,22 @@ panelPrepareButton.addEventListener('click', async () => {
   } finally {
     panelPrepareButton.disabled = false;
     panelUpdateButton.disabled = false;
+  }
+});
+panelInstallButton.addEventListener('click', async () => {
+  if (!window.pywebview?.api?.install_prepared_update) return;
+  panelInstallButton.disabled = true;
+  try {
+    const result = await window.pywebview.api.install_prepared_update();
+    if (result?.ok) {
+      panelUpdateStatus.textContent = 'Панель закрывается. Результат установки будет записан в папке пакета.';
+    } else {
+      panelUpdateStatus.textContent = 'Установка отменена или недоступна.';
+    }
+  } catch {
+    panelUpdateStatus.textContent = 'Не удалось запустить установщик.';
+  } finally {
+    panelInstallButton.disabled = false;
   }
 });
 const asfUpdateVersion = document.querySelector('#версия-для-обновления-asf');

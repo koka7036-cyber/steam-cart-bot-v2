@@ -59,6 +59,7 @@ def создать_локальный_сервер(
     токен: str | None = None,
     управление_процессом_asf=None,
     каталог_проекта: str | Path | None = None,
+    зарегистрировать_пакет=None,
 ):
     """Use only documented read-only data files; never import or start bot runtime."""
     root = Path(каталог_данных).expanduser().resolve(strict=True)
@@ -337,6 +338,14 @@ def создать_локальный_сервер(
             сводка_очереди=queue_summary,
         )
 
+    def подготовить_пакет_панели(version, sha):
+        результат = prepare_panel_update(
+            Path(каталог_проекта), "playerok" if find_spec("PyPlayerokAPI") else "standard", version, sha,
+        )
+        if зарегистрировать_пакет is not None:
+            зарегистрировать_пакет(результат)
+        return результат
+
     command_center = AsfCommandCenter(
         load_steam_accounts,
         {"status": read_asf_status, "farming": read_asf_farming_status,
@@ -397,7 +406,7 @@ def создать_локальный_сервер(
         поставщик_установок_asf=read_asf_installations,
         поставщик_обновления_панели=lambda: preview_panel_update("playerok" if find_spec("PyPlayerokAPI") else "standard"),
         подготовщик_обновления_панели=(
-            (lambda version, sha: prepare_panel_update(Path(каталог_проекта), "playerok" if find_spec("PyPlayerokAPI") else "standard", version, sha))
+            (lambda version, sha: подготовить_пакет_панели(version, sha))
             if каталог_проекта is not None else None
         ),
         поставщик_предпросмотра_asf=preview_asf_update,
