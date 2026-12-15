@@ -374,6 +374,7 @@ def создать_локальный_сервер(
             trading_db, platform, order_id, лимит=limit
         ),
         поставщик_каталога=lambda: load_catalog(products_path),
+        поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
         поставщик_лотов_playerok=read_playerok_listings,

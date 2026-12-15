@@ -36,7 +36,7 @@ from catalog_audit import append_catalog_event, load_catalog_events
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer
 from local_ai import local_provider_from_environment
-from admin_assistant import сформировать_отчёт_администратора
+from admin_assistant import ответ_администратору, сформировать_отчёт_администратора
 from supplier_preview import build_supplier_catalog_preview, build_supplier_import_preview
 from supplier_health import (
     компонент_состояния_поставщика,
@@ -5794,7 +5794,7 @@ def suppliers_status_cmd(message):
 def ai_consultant_cmd(message):
     """Read-only рекомендации для администратора; торговых действий не выполняет."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if not isinstance(db, dict):
+    if not isinstance(db, dict) or type(db.get("admin_id")) is not int or db["admin_id"] <= 0:
         return
     if (
         not message.chat
@@ -5814,6 +5814,36 @@ def ai_consultant_cmd(message):
         КомпонентСостояния("внешние API", Состояние.НЕИЗВЕСТНО),
     ]
     snapshot = собрать_снимок(components)
+    question = (getattr(message, "text", "") or "").split(maxsplit=1)
+    if len(question) == 2:
+        from dashboard_logs import read_local_logs
+        def optional(provider):
+            try:
+                return provider()
+            except Exception:
+                return None
+        report = сформировать_отчёт_администратора(
+            snapshot, optional(lambda: read_local_logs(DATA_DIR)),
+            финансовые_записи=optional(lambda: load_financial_records(FINANCIAL_RECORDS_FILE)),
+            каталог=optional(lambda: load_catalog(PRODUCTS_FILE) if Path(PRODUCTS_FILE).is_file() else None),
+        )
+        try:
+            result = ответ_администратору(question[1], report, optional(local_provider_from_environment))
+            lines = ["<b>Ответ помощника</b>", html.escape(result["сообщение"])]
+            lines.extend(html.escape(f'{item["тема"]} · {item["текст"]}') for item in result["факты"])
+            lines.extend(html.escape(f'{item["тема"]} · {item["наблюдение"]} {item["действие"]}')
+                         for item in result["советы"])
+            kept = []
+            for line in lines:
+                if sum(len(part) + 1 for part in kept) + len(line) > 3700:
+                    kept.append("Остальные сведения доступны в панели.")
+                    break
+                kept.append(line)
+            text = "\n".join(kept)
+        except ValueError:
+            text = "Формат: /ai вопрос. Длина вопроса до 500 символов."
+        bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+        return
     answer = проанализировать(snapshot)
     lines = ["🧠 <b>Read-only рекомендации</b>", f"Общий статус: <code>{html.escape(собрать_снимок(components).состояние.value)}</code>"]
     lines.extend(f"• {html.escape(item.текст)}" for item in answer.рекомендации)

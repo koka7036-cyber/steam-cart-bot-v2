@@ -70,6 +70,23 @@ def test_local_model_is_unavailable_without_opt_in(monkeypatch):
             assert error.value.code == 503
 
 
+def test_admin_questions_are_authenticated_bounded_and_read_only(monkeypatch):
+    with demo_server(monkeypatch) as base:
+        body = {"вопрос": "Что с очередью?", "источник": "rules"}
+        result = request(base, "/api/admin/question", body)
+        assert result["темы"] == ["очередь"]
+        assert all(item["тема"] == "очередь" for item in result["факты"])
+        for data, authorized, status in (
+            (body, False, 401),
+            ({**body, "вопрос": "x" * 501}, True, 400),
+            ({**body, "источник": "local_ai"}, True, 503),
+            ({**body, "extra": True}, True, 400),
+        ):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                request(base, "/api/admin/question", data, authorized=authorized)
+            assert error.value.code == status
+
+
 def test_local_knowledge_is_read_only_and_invalid_file_fails_closed(tmp_path, monkeypatch):
     from decimal import Decimal
     from dashboard_local import создать_локальный_сервер
