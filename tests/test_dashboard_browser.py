@@ -5960,3 +5960,33 @@ def test_listing_batch_preview_in_dashboard():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_demo_shop_scenarios_run_only_on_request():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append(request.url)
+                    if "/api/demo/shop-scenarios" in request.url else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Система", exact=True).click()
+            assert requests == []
+            page.get_by_role("button", name="Запустить проверки магазина").click()
+            expect(page.locator("#статус-сценариев-магазина")).to_contain_text("Проверки пройдены")
+            expect(page.locator("#шаги-сценариев-магазина li")).to_have_count(5)
+            assert len(requests) == 1
+            screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+            if screenshot_root:
+                directory = Path(screenshot_root)
+                directory.mkdir(parents=True, exist_ok=True)
+                page.locator("#демо-магазин-сценарии").screenshot(path=str(directory / "shop-scenarios.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

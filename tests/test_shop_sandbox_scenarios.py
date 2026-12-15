@@ -1,0 +1,53 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+import socket
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
+from dashboard_local import создать_локальный_сервер
+from services.shop_sandbox_scenarios import выполнить_сценарии_магазина
+
+
+def test_scenarios_are_isolated_and_repeatable(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def deny_network(*args, **kwargs):
+        raise AssertionError("Сеть запрещена в тестовом магазине")
+
+    monkeypatch.setattr(socket, "create_connection", deny_network)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: выполнить_сценарии_магазина(), range(2)))
+    assert results[0] == results[1] and len(results[0]) == 5
+    assert "Неопределённая выдача" in results[0][-1]
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("demo", [True, False])
+def test_scenario_route_requires_auth_and_demo(tmp_path, demo):
+    if demo:
+        server, token = создать_демо_сервер(порт=0), _ДЕМО_ТОКЕН
+    else:
+        server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-shop-scenario-token-00000001")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/demo/shop-scenarios"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=5)
+        assert error.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        if demo:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                assert len(json.load(response)["шаги"]) == 5
+        else:
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=5)
+            assert error.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

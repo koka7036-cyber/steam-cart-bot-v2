@@ -1273,6 +1273,13 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-система" hidden>
     <h2 id="раздел-система">Система</h2>
+      <section class="card" id="демо-магазин-сценарии" hidden>
+        <div class="обзор-заголовок"><h3>Тестовый магазин</h3><span>Изолированное демо</span></div>
+        <p>Проверяет события площадок, общий склад, повтор, отмену, возврат и восстановление SQLite в памяти.</p>
+        <button id="запустить-сценарии-магазина" type="button">Запустить проверки магазина</button>
+        <p id="статус-сценариев-магазина" role="status" aria-live="polite">Проверки ещё не запускались.</p>
+        <ol id="шаги-сценариев-магазина"></ol>
+      </section>
     <div class="card система-карточка">
       <div class="система-шапка">
         <div>
@@ -5642,6 +5649,35 @@ steamAsfLogButton.addEventListener('click', async () => {
 });
 
 const steamSetsButton = document.querySelector('#проверить-наборы-steam');
+const shopSandbox = document.querySelector('#демо-магазин-сценарии');
+shopSandbox.hidden = !demoAutoLoad;
+document.querySelector('#запустить-сценарии-магазина').addEventListener('click', async event => {
+  if (!demoAutoLoad) return;
+  const button = event.currentTarget;
+  const status = document.querySelector('#статус-сценариев-магазина');
+  const steps = document.querySelector('#шаги-сценариев-магазина');
+  button.disabled = true;
+  steps.replaceChildren();
+  status.textContent = 'Проверяю изолированный магазин…';
+  try {
+    const response = await fetch('/api/demo/shop-scenarios', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (!Array.isArray(data.шаги) || data.шаги.length !== 5 ||
+      !data.шаги.every(step => typeof step === 'string' && step.length <= 250)) throw new Error('invalid');
+    for (const step of data.шаги) {
+      const item = document.createElement('li');
+      item.textContent = step;
+      steps.append(item);
+    }
+    status.textContent = 'Проверки пройдены. Реальные операции не выполнялись.';
+  } catch {
+    steps.replaceChildren();
+    status.textContent = 'Проверки магазина завершились с ошибкой.';
+  } finally { button.disabled = false; }
+});
 const steamSetsStatus = document.querySelector('#статус-наборов-steam');
 const steamSetsList = document.querySelector('#товары-наборов-steam');
 const steamSetsReconciliation = document.querySelector('#сверка-наборов-steam');
@@ -6233,6 +6269,22 @@ def создать_сервер(
                     self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/demo/shop-scenarios":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "demo" or urlsplit(self.path).query:
+                    self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.shop_sandbox_scenarios import выполнить_сценарии_магазина
+                    payload = {"шаги": выполнить_сценарии_магазина()}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
                 return
             if path == "/api/demo/steam-stock-scenario":
                 if not self._авторизован():
