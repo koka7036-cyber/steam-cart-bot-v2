@@ -3,35 +3,26 @@
     [switch]$IncludePlayerokSdk,
     [string]$UpdateArchive,
     [string]$ExpectedSha256,
-    [switch]$RequireSignedUpdate
+    [switch]$RequireSignedUpdate,
+    [switch]$RecoverOnly
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $root = (Get-Location).Path
+. (Join-Path $PSScriptRoot 'windows_install_journal.ps1')
+$userSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$installMutex = New-Object System.Threading.Mutex($false, "Local\SteamCartManagerInstall-$userSid")
+$installLocked = $false
+try {
+    try { $installLocked = $installMutex.WaitOne(0) }
+    catch [System.Threading.AbandonedMutexException] { $installLocked = $true }
+    if (-not $installLocked) { throw 'Другая установка Steam Cart Manager уже выполняется.' }
 if ([bool]$UpdateArchive -ne [bool]$ExpectedSha256) {
     throw 'Для пакета обновления нужны путь и доверенная контрольная сумма SHA-256.'
 }
 if ($RequireSignedUpdate -and -not $UpdateArchive) { throw 'Для проверки подписи нужен пакет обновления.' }
-$buildDirectory = if ($IncludePlayerokSdk) { 'dist\windows-playerok' } else { 'dist\windows' }
-$source = Join-Path $root "$buildDirectory\SteamCartManager"
-if ($UpdateArchive) {
-    if ($ExpectedSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Ожидается SHA-256 в нижнем регистре.' }
-    $archivePath = (Resolve-Path -LiteralPath $UpdateArchive -ErrorAction Stop).Path
-    $stagingRoot = Join-Path $root 'var\update-staging'
-    $source = Join-Path $stagingRoot ([guid]::NewGuid().ToString('N'))
-    $edition = if ($IncludePlayerokSdk) { 'playerok' } else { 'standard' }
-    $signatureArguments = if ($RequireSignedUpdate) { @('--require-signature') } else { @() }
-    & py -3.12 (Join-Path $PSScriptRoot 'windows_update_package.py') stage `
-        --package $archivePath --sha256 $ExpectedSha256 --destination $source --edition $edition @signatureArguments
-    if ($LASTEXITCODE -ne 0) { throw 'Пакет обновления не прошёл проверку.' }
-}
-$sourceExe = Join-Path $source 'SteamCartManager.exe'
-if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
-    throw 'Сначала соберите приложение командой .\scripts\build_windows_app.ps1.'
-}
-
 $programs = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs'))
 $target = [System.IO.Path]::GetFullPath((Join-Path $programs 'SteamCartManager'))
 $projectRoot = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
@@ -54,6 +45,27 @@ foreach ($running in @(Get-Process -Name SteamCartManager -ErrorAction SilentlyC
         throw 'Закройте установленное окно Steam Cart Manager перед обновлением.'
     }
 }
+$recovered = Recover-WindowsInstallJournal -ProjectRoot $projectRoot -TargetPath $target
+if ($recovered) { Write-Host 'Прерванная установка восстановлена из резервной копии.' }
+if ($RecoverOnly) { return }
+$buildDirectory = if ($IncludePlayerokSdk) { 'dist\windows-playerok' } else { 'dist\windows' }
+$source = Join-Path $root "$buildDirectory\SteamCartManager"
+if ($UpdateArchive) {
+    if ($ExpectedSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Ожидается SHA-256 в нижнем регистре.' }
+    $archivePath = (Resolve-Path -LiteralPath $UpdateArchive -ErrorAction Stop).Path
+    $stagingRoot = Join-Path $root 'var\update-staging'
+    $source = Join-Path $stagingRoot ([guid]::NewGuid().ToString('N'))
+    $edition = if ($IncludePlayerokSdk) { 'playerok' } else { 'standard' }
+    $signatureArguments = if ($RequireSignedUpdate) { @('--require-signature') } else { @() }
+    & py -3.12 (Join-Path $PSScriptRoot 'windows_update_package.py') stage `
+        --package $archivePath --sha256 $ExpectedSha256 --destination $source --edition $edition @signatureArguments
+    if ($LASTEXITCODE -ne 0) { throw 'Пакет обновления не прошёл проверку.' }
+}
+$sourceExe = Join-Path $source 'SteamCartManager.exe'
+if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
+    throw 'Сначала соберите приложение командой .\scripts\build_windows_app.ps1.'
+}
+
 $staging = Join-Path $programs '.SteamCartManager-new'
 if (Test-Path -LiteralPath $staging) {
     throw "Остался временный каталог установки $staging. Проверьте его перед повторной установкой."
@@ -61,31 +73,37 @@ if (Test-Path -LiteralPath $staging) {
 Copy-Item -LiteralPath $source -Destination $staging -Recurse
 
 $backup = $null
-if (Test-Path -LiteralPath $target) {
-    New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
-    $backup = Join-Path $backupDirectory "SteamCartManager.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
-    Move-Item -LiteralPath $target -Destination $backup
-}
+$journalStarted = $false
 $published = $false
 try {
+    if (Test-Path -LiteralPath $target) {
+        New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
+        $backup = Join-Path $backupDirectory "SteamCartManager.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        Initialize-WindowsInstallJournal -ProjectRoot $projectRoot -TargetPath $target -BackupPath $backup -StagingPath $staging
+        $journalStarted = $true
+        Backup-WindowsInstallJournal -ProjectRoot $projectRoot -TargetPath $target
+    }
     Move-Item -LiteralPath $staging -Destination $target
     $published = $true
     $healthScript = Join-Path $PSScriptRoot 'check_windows_app.ps1'
     & $healthScript -ProgramPath $targetExe -IncludePlayerokSdk:$IncludePlayerokSdk
     $shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
     & $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
+    if ($journalStarted) { Complete-WindowsInstallJournal -ProjectRoot $projectRoot }
 }
 catch {
-    if ($published) {
+    $failure = $_
+    if ($journalStarted) {
+        try { $null = Recover-WindowsInstallJournal -ProjectRoot $projectRoot -TargetPath $target }
+        catch { Write-Warning "Автоматическое восстановление остановлено. Сохраните журнал и копии: $($_.Exception.Message)" }
+    }
+    elseif ($published) {
         New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
         $failed = Join-Path $backupDirectory "SteamCartManager.failed-$([guid]::NewGuid().ToString('N'))"
         Move-Item -LiteralPath $target -Destination $failed
         Write-Warning "Неудачная сборка перемещена в папку проекта: $failed"
     }
-    if ($backup -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $target)) {
-        Move-Item -LiteralPath $backup -Destination $target
-    }
-    throw
+    throw $failure
 }
 
 # После успешной установки оставляем три последние копии для ручного отката.
@@ -129,3 +147,8 @@ if (-not $PreserveBackups -and (Test-Path -LiteralPath $backupDirectory -PathTyp
 Write-Host "Steam Cart Manager установлен для текущего пользователя: $target"
 Write-Host "Ярлыки сохранены в папке проекта: $(Join-Path $root 'var\desktop-shortcuts')"
 if ($backup) { Write-Host "Предыдущая копия сохранена в папке проекта: $backup" }
+}
+finally {
+    if ($installLocked) { $installMutex.ReleaseMutex() }
+    $installMutex.Dispose()
+}

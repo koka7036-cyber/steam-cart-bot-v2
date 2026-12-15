@@ -34,6 +34,7 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $foreignBackup 'keep.txt'), 'не удалять')
 
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\install_windows_app.ps1') -Destination $scriptDirectory
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\windows_install_journal.ps1') -Destination $scriptDirectory
     @'
 param([string]$ProgramPath, [switch]$IncludePlayerokSdk)
 if ([System.IO.File]::ReadAllText($ProgramPath) -eq 'test-install-failed-health') {
@@ -141,6 +142,21 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     $failedCopies = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'SteamCartManager.failed-*')
     if ($failedCopies.Count -ne 2) { throw 'Неудачная сборка не сохранена для диагностики.' }
     Write-Host 'PASS: после ошибки проверки запуска восстановлена предыдущая установка.'
+
+    . (Join-Path $scriptDirectory 'windows_install_journal.ps1')
+    $staging = Join-Path $testLocalAppData 'Programs\.SteamCartManager-new'
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    [IO.File]::WriteAllText((Join-Path $staging 'SteamCartManager.exe'), 'interrupted-new-version')
+    $interruptedBackup = Join-Path $backupDirectory 'SteamCartManager.backup-20261216-120000-abcdef12'
+    Initialize-WindowsInstallJournal -ProjectRoot (Join-Path $testRoot 'project') -TargetPath $oldInstallation -BackupPath $interruptedBackup -StagingPath $staging
+    Backup-WindowsInstallJournal -ProjectRoot (Join-Path $testRoot 'project') -TargetPath $oldInstallation
+    [IO.Directory]::Move($staging, $oldInstallation)
+    $recovery = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-RecoverOnly') -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    if ($recovery.ExitCode -ne 0 -or [IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent -or
+        (Test-Path -LiteralPath (Join-Path $testRoot 'project/var/windows-install-journal.json'))) {
+        throw 'Установщик не восстановил прерванную замену.'
+    }
+    Write-Host 'PASS: прерванная замена восстановлена через установщик.'
 }
 finally {
     $env:LOCALAPPDATA = $originalLocalAppData

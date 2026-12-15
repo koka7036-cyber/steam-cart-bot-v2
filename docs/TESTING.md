@@ -2024,3 +2024,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 
 `python -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop.py tests/test_local_shop_supplier.py` проверяет изоляцию и повторяемость сценариев. Браузерный сценарий `test_demo_shop_scenarios_run_only_on_request` проверяет ручной запуск и девять результатов. `SteamCartManager.exe --shop-sandbox-check` выполняет тот же набор без GUI. Используются только SQLite в памяти и синтетические адаптеры.
 Связанный набор сценариев, ядра, поставщика, desktop и браузера дал 48 passed. Pyflakes и git diff --check прошли.
+
+## Журнал установки Windows
+
+`tests/test_windows_install_journal.ps1` проверяет прерывания до и после замены, частичную копию, совпадающий EXE с разными ресурсами и запрет ссылочных путей. `tests/test_install_windows_app.ps1` проверяет восстановление через установщик на временном профиле. Оба сценария выполняются в Windows PowerShell 5.1 и PowerShell 7. Локальные проверки прошли. Сверка дерева реальной сборки и установленной панели показала совпадение 243 файлов.
