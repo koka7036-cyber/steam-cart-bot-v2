@@ -37,6 +37,7 @@ from services.sqlite_trading_read_model import (
 from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugin_field, valid_asf_instance_version
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
+from scripts import update_signatures
 
 
 _TOKEN_MIN_LENGTH = 32
@@ -6415,7 +6416,8 @@ panelUpdateButton.addEventListener('click', async () => {
       panelUpdateStatus.textContent = 'Не удалось получить сведения GitHub. Попробуйте позже.';
     } else {
       const labels = {'доступно': 'Доступно обновление', 'актуально': 'Версия актуальна', 'новее релиза': 'Панель новее релиза'};
-      panelUpdateStatus.textContent = (labels[data.состояние] || 'Состояние не подтверждено') + '. Установлено ' + data.установлено + ', пакет ' + data.версия + '. SHA-256: ' + data.sha256 + '.';
+      panelUpdateStatus.textContent = (labels[data.состояние] || 'Состояние не подтверждено') + '. Установлено ' + data.установлено + ', пакет ' + data.версия + '. SHA-256: ' + data.sha256 + '.' +
+        (data.состояние === 'доступно' && data.подпись_настроена === false ? ' Подготовка отключена до настройки доверенного ключа издателя.' : '');
     }
   } catch {
     panelUpdateStatus.textContent = 'Не удалось проверить обновления панели.';
@@ -7613,7 +7615,9 @@ def создать_сервер(
                     if поставщик_обновления_панели is None:
                         raise ValueError("Проверка недоступна")
                     payload = dict(поставщик_обновления_панели())
-                    payload["можно_подготовить"] = подготовщик_обновления_панели is not None and payload.get("состояние") == "доступно"
+                    payload["подпись_настроена"] = bool(update_signatures.TRUSTED_UPDATE_KEYS)
+                    payload["можно_подготовить"] = (подготовщик_обновления_панели is not None
+                                                   and payload["подпись_настроена"] and payload.get("состояние") == "доступно")
                     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Проверка обновлений недоступна".encode("utf-8"), "text/plain; charset=utf-8")

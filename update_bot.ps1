@@ -35,6 +35,7 @@ $ApplicationFiles = @(
     'risk_control.py', 'runtime_backup.py', 'runtime/__init__.py', 'runtime/health_service.py',
     'runtime/process_guards.py', 'runtime/store_operation_gate.py',
     'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
+    'scripts/update_signatures.py',
     'services/__init__.py', 'services/funpay_order_service.py', 'services/funpay_service.py', 'services/funpay_listing_reader.py',
     'services/listing_draft_journal.py', 'services/listing_observations.py', 'services/listing_backup.py',
     'services/listing_backup_panel.py',

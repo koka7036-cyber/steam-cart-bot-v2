@@ -2,7 +2,8 @@
     [switch]$PreserveBackups,
     [switch]$IncludePlayerokSdk,
     [string]$UpdateArchive,
-    [string]$ExpectedSha256
+    [string]$ExpectedSha256,
+    [switch]$RequireSignedUpdate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,7 @@ $root = (Get-Location).Path
 if ([bool]$UpdateArchive -ne [bool]$ExpectedSha256) {
     throw 'Для пакета обновления нужны путь и доверенная контрольная сумма SHA-256.'
 }
+if ($RequireSignedUpdate -and -not $UpdateArchive) { throw 'Для проверки подписи нужен пакет обновления.' }
 $buildDirectory = if ($IncludePlayerokSdk) { 'dist\windows-playerok' } else { 'dist\windows' }
 $source = Join-Path $root "$buildDirectory\SteamCartManager"
 if ($UpdateArchive) {
@@ -20,8 +22,9 @@ if ($UpdateArchive) {
     $stagingRoot = Join-Path $root 'var\update-staging'
     $source = Join-Path $stagingRoot ([guid]::NewGuid().ToString('N'))
     $edition = if ($IncludePlayerokSdk) { 'playerok' } else { 'standard' }
+    $signatureArguments = if ($RequireSignedUpdate) { @('--require-signature') } else { @() }
     & py -3.12 (Join-Path $PSScriptRoot 'windows_update_package.py') stage `
-        --package $archivePath --sha256 $ExpectedSha256 --destination $source --edition $edition
+        --package $archivePath --sha256 $ExpectedSha256 --destination $source --edition $edition @signatureArguments
     if ($LASTEXITCODE -ne 0) { throw 'Пакет обновления не прошёл проверку.' }
 }
 $sourceExe = Join-Path $source 'SteamCartManager.exe'

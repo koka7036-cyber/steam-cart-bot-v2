@@ -7,8 +7,10 @@ import urllib.error
 import urllib.request
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from scripts.windows_update_package import pack
+from scripts import update_signatures
 from services.panel_update_download import _cdn_url, _download, prepare_panel_update
 from services.panel_update_preview import PanelAsset
 from system_status import собрать_снимок
@@ -16,7 +18,14 @@ from web_dashboard import создать_сервер
 
 
 @pytest.fixture
-def release_bundle(tmp_path):
+def signing_key(monkeypatch):
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(update_signatures, "TRUSTED_UPDATE_KEYS", (update_signatures.public_bytes(key),))
+    return key
+
+
+@pytest.fixture
+def release_bundle(tmp_path, signing_key):
     root = tmp_path / "project"
     (root / "scripts").mkdir(parents=True)
     (root / "services").mkdir()
@@ -26,7 +35,7 @@ def release_bundle(tmp_path):
     source.mkdir()
     (source / "SteamCartManager.exe").write_bytes(b"synthetic executable")
     archive = tmp_path / "bundle.zip"
-    checksum = pack(source, archive, "3.0.1", "playerok")
+    checksum = pack(source, archive, "3.0.1", "playerok", signing_key=signing_key)
     releases = [{"tag_name": "scm-v3.0.1", "draft": False, "prerelease": False,
                  "assets": [{"name": "SteamCartManager-3.0.1-playerok.zip", "id": 123,
                              "size": archive.stat().st_size, "state": "uploaded",
@@ -57,13 +66,13 @@ def test_changed_release_or_corrupt_archive_never_published(release_bundle):
     assert not list((root / "var/update-staging").iterdir())
 
 
-def test_manifest_version_must_match_release(release_bundle, tmp_path):
+def test_manifest_version_must_match_release(release_bundle, tmp_path, signing_key):
     root, archive, checksum, releases = release_bundle
     source = tmp_path / "different-build"
     source.mkdir()
     (source / "SteamCartManager.exe").write_bytes(b"synthetic executable")
     other = tmp_path / "other.zip"
-    checksum = pack(source, other, "3.0.2", "playerok")
+    checksum = pack(source, other, "3.0.2", "playerok", signing_key=signing_key)
     releases[0]["assets"][0]["digest"] = "sha256:" + checksum
     with pytest.raises(ValueError, match="Версия внутри пакета"):
         prepare_panel_update(root, "playerok", "3.0.1", checksum, fetch_releases=lambda: releases,

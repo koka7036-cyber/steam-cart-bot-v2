@@ -14,6 +14,7 @@ from uuid import uuid4
 import requests
 
 from scripts.windows_update_package import stage
+from scripts import update_signatures
 from services.panel_update_preview import PANEL_VERSION, NoCredentials, PanelAsset, fetch_panel_releases, select_panel_asset
 
 _ASSET_URL = "https://api.github.com/repos/koka7036-cyber/steam-cart-bot-v2/releases/assets/"
@@ -74,6 +75,8 @@ def _plain_directory(path: Path) -> None:
 def prepare_panel_update(project: Path, edition: str, version: str, sha256: str,
                          *, fetch_releases=fetch_panel_releases, download=_download) -> dict[str, str]:
     """Повторно сверяет релиз, проверяет архив и сохраняет его внутри проекта."""
+    if not update_signatures.TRUSTED_UPDATE_KEYS:
+        raise ValueError("Доверенный ключ издателя не настроен")
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", version):
         raise ValueError("Некорректная версия")
     if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
@@ -96,7 +99,7 @@ def prepare_panel_update(project: Path, edition: str, version: str, sha256: str,
         try:
             archive = temporary / asset.name
             download(asset, archive)
-            prepared_version = stage(archive, sha256, temporary / "app", edition)
+            prepared_version = stage(archive, sha256, temporary / "app", edition, require_signature=True)
             if prepared_version != version:
                 raise ValueError("Версия внутри пакета не совпадает с релизом")
             destination = staging / uuid4().hex
