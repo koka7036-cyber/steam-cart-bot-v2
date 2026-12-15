@@ -248,7 +248,7 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert 'id="период-обзора"' in page
     assert 'id="обзор-период-статус"' in page
     assert 'id="обзор-динамика"' in page
-    assert "fetch('/api/finance'" in script
+    assert "fetch(period === 'all' ? '/api/finance'" in script
     assert "financeCell.textContent = value" in script
     assert "Рыночные снимки" in page
     assert 'id="показать-рынок"' in page
@@ -1177,6 +1177,7 @@ def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_re
         "средний_чек": "150",
         "группы": {
             "товары": [{"название": "Товар A", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+            "категории": [{"название": "не указан", "заказов": 2, "выручка": "300", "прибыль": "110"}],
             "площадки": [{"название": "FunPay", "заказов": 2, "выручка": "300", "прибыль": "110"}],
             "поставщики": [{"название": "Поставщик", "заказов": 2, "выручка": "300", "прибыль": "110"}],
         },
@@ -1228,7 +1229,7 @@ def test_finance_endpoint_hides_totals_when_currency_or_financial_values_are_amb
     assert payload["валюта"] is None
     assert payload["выручка"] is None
     assert payload["прибыль"] is None
-    assert payload["группы"] == {"товары": [], "площадки": [], "поставщики": []}
+    assert payload["группы"] == {"товары": [], "категории": [], "площадки": [], "поставщики": []}
     assert payload["причина"]
 
 

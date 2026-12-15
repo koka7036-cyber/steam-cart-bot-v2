@@ -33,6 +33,7 @@ class ФинансовыйОтчёт:
     причина_неполноты: str | None
     по_товарам: dict[str, dict[str, Decimal | int]] | None = None
     по_площадкам: dict[str, dict[str, Decimal | int]] | None = None
+    по_категориям: dict[str, dict[str, Decimal | int]] | None = None
 
 
 def _dimension_label(value: object) -> str:
@@ -57,9 +58,9 @@ def построить_финансовый_отчёт(записи: list[dict] 
     if not rows:
         return ФинансовыйОтчёт(
             0, Decimal("0"), Decimal("0"), Decimal("0"), Decimal("0"),
-            None, None, {}, None, {}, {},
+            None, None, {}, None, {}, {}, {},
         )
-    parsed_rows: list[tuple[Decimal, Decimal, Decimal, str, str, str]] = []
+    parsed_rows: list[tuple[Decimal, Decimal, Decimal, str, str, str, str]] = []
     incomplete = False
     for row in rows:
         parsed = {
@@ -72,9 +73,10 @@ def построить_финансовый_отчёт(записи: list[dict] 
         supplier = _dimension_label(row.get("supplier"))
         product = _dimension_label(row.get("product"))
         platform = _dimension_label(row.get("platform"))
+        category = _dimension_label(row.get("category"))
         parsed_rows.append((
             parsed["revenue"], parsed["cost"], parsed["commission"],
-            supplier, product, platform,
+            supplier, product, platform, category,
         ))  # type: ignore[arg-type]
 
     precision = (
@@ -86,15 +88,15 @@ def построить_финансовый_отчёт(записи: list[dict] 
     def new_totals() -> dict[str, Decimal | int]:
         return {"orders": 0, "revenue": Decimal("0"), "profit": Decimal("0")}
 
-    totals_by_dimension = [defaultdict(new_totals) for _ in range(3)]
+    totals_by_dimension = [defaultdict(new_totals) for _ in range(4)]
     with localcontext() as context:
         context.prec = max(context.prec, precision)
         revenue = sum((values[0] for values in parsed_rows), Decimal("0"))
         cost = sum((values[1] for values in parsed_rows), Decimal("0"))
         commission = sum((values[2] for values in parsed_rows), Decimal("0"))
-        for row_revenue, row_cost, row_commission, supplier, product, platform in parsed_rows:
+        for row_revenue, row_cost, row_commission, supplier, product, platform, category in parsed_rows:
             for totals, label in zip(
-                totals_by_dimension, (supplier, product, platform), strict=True,
+                totals_by_dimension, (supplier, product, platform, category), strict=True,
             ):
                 item = totals[label]
                 item["orders"] = int(item["orders"]) + 1
@@ -126,7 +128,7 @@ def построить_финансовый_отчёт(записи: list[dict] 
         for totals in dimension.values()
         for value in (totals["revenue"], totals["profit"])
     ))
-    supplier_totals, product_totals, platform_totals = (
+    supplier_totals, product_totals, platform_totals, category_totals = (
         dict(dimension) for dimension in totals_by_dimension
     )
     if incomplete or len(parsed_rows) != len(rows) or any(
@@ -135,7 +137,7 @@ def построить_финансовый_отчёт(записи: list[dict] 
         return ФинансовыйОтчёт(
             len(rows), None, None, None, None, None, None,
             supplier_totals, "неполные_или_недопустимые_финансовые_поля",
-            product_totals, platform_totals,
+            product_totals, platform_totals, category_totals,
         )
 
     with localcontext() as context:
@@ -151,5 +153,5 @@ def построить_финансовый_отчёт(записи: list[dict] 
         average = revenue / Decimal(len(rows))
     return ФинансовыйОтчёт(
         len(rows), revenue, cost, commission, profit, margin, average,
-        supplier_totals, None, product_totals, platform_totals,
+        supplier_totals, None, product_totals, platform_totals, category_totals,
     )

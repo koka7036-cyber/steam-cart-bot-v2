@@ -1993,3 +1993,9 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Вопросы помощнику администратора
 
 Тесты `tests/test_admin_assistant.py` и `tests/test_store_assistants_dashboard.py` проверяют выбор темы, отсутствие секретов в ответе и входе модели, неполные данные, авторизацию и ограничения запроса. Браузерный сценарий `test_store_assistants_show_approved_answers_and_local_diagnostics` проверяет форму в разделе «Система» на синтетических данных. Для сохранения снимков задайте `DASHBOARD_SCREENSHOT_DIR` внутри проекта.
+
+## Финансовые категории и экспорт
+
+`tests/test_financial_preview.py` проверяет категории, отсутствие догадок и фильтрацию периода. Браузерный сценарий `test_demo_finance_report_is_readable_on_wide_and_mobile_viewports` проверяет поиск категории, смену периода, сброс и скачивание JSON на синтетических данных. Целевой набор финансовых тестов и сценариев браузера — 53 passed на Python 3.12. Реальные записи не изменялись.
+
+Снимки интерфейса сохранены в `artifacts/dashboard-preview/finance-categories-20261215/`.

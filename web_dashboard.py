@@ -1278,7 +1278,7 @@ _HTML = """<!doctype html>
       </div>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
         <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
-        <article class="обзор-метрика"><span>Чистая прибыль</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
+        <article class="обзор-метрика"><span>Прибыль после комиссий</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
         <article class="обзор-метрика"><span>Заказы в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только локальные заказы</small></article>
         <article class="обзор-метрика"><span>Заказы требуют проверки</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только локальные заказы</small></article>
         <article class="обзор-метрика"><span>Выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только локальные заказы</small></article>
@@ -2017,9 +2017,24 @@ _HTML = """<!doctype html>
     <h2 id="раздел-финансы">Финансы</h2>
     <div class="card">
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
+      <label for="период-финансов">Период отчёта</label>
+      <select id="период-финансов">
+        <option value="all">Всё время</option>
+        <option value="7d">Последние 7 дней</option>
+        <option value="30d">Последние 30 дней</option>
+        <option value="90d">Последние 90 дней</option>
+      </select>
       <button id="загрузить-финансы" type="button">Загрузить отчёт</button>
+      <button id="экспорт-финансов" type="button" disabled>Экспорт отчёта JSON</button>
+      <div id="блок-экспорта-финансов" hidden>
+        <p>Экспорт содержит показанные агрегаты. При ограничении групп первые 100 строк включены в отчёт.</p>
+        <label for="json-экспорта-финансов">Данные отчёта для копирования</label>
+        <textarea id="json-экспорта-финансов" rows="8" readonly></textarea>
+        <button id="скачать-финансы" type="button">Скачать JSON</button>
+      </div>
       <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
-      <h3>Чистая прибыль по площадкам</h3>
+      <p>Прибыль рассчитана как выручка за вычетом себестоимости и комиссий. Отдельные возвраты и прочие расходы не учтены.</p>
+      <h3>Прибыль по площадкам</h3>
       <p id="статус-диаграммы" role="status" aria-live="polite">Диаграмма появится после загрузки отчёта.</p>
       <div id="финансовая-диаграмма" class="финансовая-диаграмма"></div>
       <div class="таблица-прокрутка">
@@ -2036,6 +2051,14 @@ _HTML = """<!doctype html>
       <button id="следующая-страница-финансов-товары" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-товары" role="status" aria-live="polite"></p>
       <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
+      <h3>По категориям</h3>
+      <label for="поиск-финансов-категории">Поиск по названию категории (не более 100 групп)</label>
+      <input id="поиск-финансов-категории" type="search" maxlength="256" placeholder="Введите категорию">
+      <button id="предыдущая-страница-финансов-категории" type="button" disabled>Назад</button>
+      <span id="страница-финансов-категории">Страница 1 из 1</span>
+      <button id="следующая-страница-финансов-категории" type="button" disabled>Вперёд</button>
+      <p id="статус-финансов-категории" role="status" aria-live="polite"></p>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Категория</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-категории"></tbody></table></div>
       <h3>По площадкам</h3>
       <label for="поиск-финансов-площадки">Поиск по названию площадки (не более 100 групп)</label>
       <input id="поиск-финансов-площадки" type="search" maxlength="256" placeholder="Введите площадку">
@@ -5163,6 +5186,27 @@ const financeStatus = document.querySelector('#статус-финансов');
 const financeSummary = document.querySelector('#строки-финансов');
 const financeChart = document.querySelector('#финансовая-диаграмма');
 const financeChartStatus = document.querySelector('#статус-диаграммы');
+const financePeriod = document.querySelector('#период-финансов');
+const financeExport = document.querySelector('#экспорт-финансов');
+const financeExportBlock = document.querySelector('#блок-экспорта-финансов');
+const financeExportText = document.querySelector('#json-экспорта-финансов');
+let financeExportData = null;
+let financeRequestVersion = 0;
+financeExport.addEventListener('click', () => {
+  if (!financeExportData) return;
+  financeExportText.value = JSON.stringify(financeExportData, null, 2);
+  financeExportBlock.hidden = false;
+});
+document.querySelector('#скачать-финансы').addEventListener('click', () => {
+  if (!financeExportData) return;
+  const blob = new Blob([JSON.stringify(financeExportData, null, 2)], {type: 'application/json;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'steam-cart-finance.json';
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 const financeGroups = {
   товары: {
     body: document.querySelector('#финансы-товары'),
@@ -5171,6 +5215,15 @@ const financeGroups = {
     pageLabel: document.querySelector('#страница-финансов-товары'),
     previous: document.querySelector('#предыдущая-страница-финансов-товары'),
     next: document.querySelector('#следующая-страница-финансов-товары'),
+    rows: [], page: 1
+  },
+  категории: {
+    body: document.querySelector('#финансы-категории'),
+    search: document.querySelector('#поиск-финансов-категории'),
+    status: document.querySelector('#статус-финансов-категории'),
+    pageLabel: document.querySelector('#страница-финансов-категории'),
+    previous: document.querySelector('#предыдущая-страница-финансов-категории'),
+    next: document.querySelector('#следующая-страница-финансов-категории'),
     rows: [], page: 1
   },
   площадки: {
@@ -5228,7 +5281,7 @@ function renderFinanceGroups(groups, currency, truncated) {
   financeCurrency = currency;
   for (const dimension of Object.keys(financeGroups)) {
     const group = financeGroups[dimension];
-    group.rows = groups[dimension];
+    group.rows = Array.isArray(groups[dimension]) ? groups[dimension] : [];
     group.page = 1;
     renderFinanceGroup(dimension);
   }
@@ -5272,6 +5325,11 @@ let financeCurrency = '';
 let financeChartPlatforms = [];
 let financeChartCurrency = '';
 const clearFinance = () => {
+  financeRequestVersion += 1;
+  financeExportData = null;
+  financeExport.disabled = true;
+  financeExportBlock.hidden = true;
+  financeExportText.value = '';
   financeSummary.replaceChildren();
   financeChart.replaceChildren();
   financeChartStatus.textContent = 'Диаграмма появится после загрузки отчёта.';
@@ -5290,6 +5348,10 @@ const clearFinance = () => {
     group.next.disabled = true;
   }
 };
+financePeriod.addEventListener('change', () => {
+  clearFinance();
+  financeStatus.textContent = 'Период изменён. Загрузите отчёт.';
+});
 
 function renderFinanceProfitChart(platforms, currency) {
   financeChart.replaceChildren();
@@ -5333,7 +5395,7 @@ function renderFinanceProfitChart(platforms, currency) {
   const zeroX = plotLeft + (-minimum / safeSpan) * plotWidth;
   svg.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'Чистая прибыль по площадкам');
+  svg.setAttribute('aria-label', 'Прибыль по площадкам');
 
   const axis = createSvgElement('line');
   axis.setAttribute('class', 'ось-прибыли');
@@ -5411,11 +5473,14 @@ financeButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   financeStatus.textContent = 'Загружаю финансовый отчёт…';
   clearFinance();
+  const requestVersion = financeRequestVersion;
   try {
-    const response = await fetch('/api/finance', {
+    const period = financePeriod.value;
+    const response = await fetch(period === 'all' ? '/api/finance' : '/api/finance?period=' + encodeURIComponent(period), {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (requestVersion !== financeRequestVersion) return;
     if (!response.ok) {
       financeStatus.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
@@ -5423,6 +5488,7 @@ financeButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (requestVersion !== financeRequestVersion) return;
     if (data.статус === 'пусто') {
       financeStatus.textContent = 'Нет подтверждённых финансовых записей.';
       renderFinanceProfitChart([], '');
@@ -5453,11 +5519,14 @@ financeButton.addEventListener('click', async () => {
       financeSummary.append(row);
     }
     renderFinanceGroups(data.группы, data.валюта, data.группы_обрезаны);
+    financeExportData = data;
+    financeExport.disabled = false;
     renderFinanceProfitChart(data.группы.площадки, data.валюта);
     financeStatus.textContent = data.группы_обрезаны
       ? 'Отчёт загружен; некоторые группировки ограничены первыми 100 строками.'
       : 'Отчёт загружен. Цены и финансовые записи не изменялись.';
   } catch {
+    if (requestVersion !== financeRequestVersion) return;
     clearFinance();
     financeStatus.textContent = 'Не удалось получить финансовый отчёт.';
   }
