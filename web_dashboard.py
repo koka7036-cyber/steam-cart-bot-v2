@@ -834,6 +834,8 @@ _HTML = """<!doctype html>
     #метка-сохранения-наблюдений { display:flex; align-items:center; gap:9px; }
     #метка-сохранения-наблюдений input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #метка-сохранения-наблюдений[hidden] { display:none; }
+    #действия-журнала-лотов[hidden] { display:none; }
+    #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
     .faq-preview-form textarea { min-height:7.5rem; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
     .параметр-помощника { display:flex; align-items:center; gap:9px; margin:0; }
@@ -1736,6 +1738,12 @@ _HTML = """<!doctype html>
       </form>
       <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
       <ul id="результат-черновиков"></ul>
+      <div id="действия-журнала-лотов" hidden>
+        <button type="button" id="сохранить-черновик-лотов" disabled>Сохранить проверенный пакет</button>
+        <button type="button" id="показать-журнал-лотов">История пакетов</button>
+        <p id="статус-журнала-лотов" role="status" aria-live="polite"></p>
+        <div id="журнал-черновиков"></div>
+      </div>
     </section>
     <div class="card">
       <p>Локальные привязки товаров. Состояние лотов и связь с заказами на площадках здесь не проверяются.</p>
@@ -2497,8 +2505,23 @@ document.querySelector('#язык-черновика').addEventListener('change'
 });
 const readPlayerokListings = document.querySelector('#сверить-лоты-playerok');
 const readFunpayListings = document.querySelector('#сверить-лоты-funpay');
+const draftActions = document.querySelector('#действия-журнала-лотов');
+const saveDraft = document.querySelector('#сохранить-черновик-лотов');
+const draftStatus = document.querySelector('#статус-журнала-лотов');
+const draftHistory = document.querySelector('#журнал-черновиков');
+let listingGeneration = 0, pendingListingDraft = null;
+function invalidateListingDraft() {
+  listingGeneration++;
+  pendingListingDraft = null;
+  saveDraft.disabled = true;
+}
+listingForm.addEventListener('input', invalidateListingDraft);
+listingForm.addEventListener('change', invalidateListingDraft);
 async function previewListings(readPlayerok = false, readFunpay = false) {
   if (!listingForm.reportValidity()) return;
+  const generation = listingGeneration;
+  pendingListingDraft = null;
+  saveDraft.disabled = true;
   const status = document.querySelector('#статус-черновиков');
   const list = document.querySelector('#результат-черновиков');
   const button = listingForm.querySelector('button');
@@ -2528,6 +2551,11 @@ async function previewListings(readPlayerok = false, readFunpay = false) {
     if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
     document.querySelector('#метка-сохранения-наблюдений').hidden = !data['можно_сохранить_наблюдения'];
     if (readPlayerok || readFunpay) document.querySelector('#сохранить-наблюдения').checked = false;
+    draftActions.hidden = typeof data.plan_revision !== 'string';
+    if (!draftActions.hidden && generation === listingGeneration && data.rows.every(row => row.ready)) {
+      pendingListingDraft = {items, revision:data.plan_revision};
+      saveDraft.disabled = false;
+    }
     for (const row of data.rows) {
       const item = document.createElement('li');
       item.textContent = `${row.platform} · ${row.product_id} · ${row.action || 'без действия'} · ${row.title || '—'} · ` +
@@ -2563,6 +2591,67 @@ async function previewListings(readPlayerok = false, readFunpay = false) {
     : 'Проверка недоступна. Проверьте данные, шаблоны и состояние склада.'; }
   finally { button.disabled = false; readPlayerokListings.disabled = false; readFunpayListings.disabled = false; }
 }
+saveDraft.addEventListener('click', async () => {
+  if (!pendingListingDraft) return;
+  const pending = pendingListingDraft;
+  saveDraft.disabled = true;
+  try {
+    const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
+      headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({items:pending.items, save_draft_revision:pending.revision})});
+    if (response.status === 409) {
+      pendingListingDraft = null;
+      draftStatus.textContent = 'Пакет изменился или больше не проходит проверку. Проверьте его заново.';
+      return;
+    }
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    draftStatus.textContent = data.saved_draft.created
+      ? `Пакет сохранён в журнале, запись №${data.saved_draft.id}.`
+      : `Пакет уже сохранён, запись №${data.saved_draft.id}.`;
+  } catch { draftStatus.textContent = 'Не удалось сохранить пакет. Проверьте журнал и повторите проверку.'; }
+  finally { if (pendingListingDraft === pending) saveDraft.disabled = false; }
+});
+async function fetchListingDraft(id = null) {
+  const response = await fetch('/api/listings/drafts' + (id === null ? '' : '/' + id), {
+    headers:{Authorization:`Bearer ${tokenInput.value.trim()}`}, cache:'no-store'});
+  if (!response.ok) throw new Error('unavailable');
+  return (await response.json()).entries;
+}
+document.querySelector('#показать-журнал-лотов').addEventListener('click', async () => {
+  draftHistory.replaceChildren();
+  try {
+    const entries = await fetchListingDraft();
+    draftStatus.textContent = entries.length ? 'Последние записи журнала.' : 'Журнал пока пуст.';
+    for (const entry of entries) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = `№${entry.id} · ${entry.created_at} · ${entry.revision.slice(0, 12)}`;
+      const body = document.createElement('pre');
+      details.append(summary, body);
+      details.addEventListener('toggle', async () => {
+        if (!details.open || body.textContent) return;
+        try {
+          const [record] = await fetchListingDraft(entry.id);
+          const newline = String.fromCharCode(10);
+          const labels = {title:'название', description:'описание', category:'категория', price:'цена',
+            currency:'валюта', lots:'число продаж', units_per_lot:'единиц на продажу', binding:'привязка',
+            language:'язык', action:'действие', issues:'замечания', ready:'готовность'};
+          const changes = record.changes.map(change =>
+            `${change.platform} · ${change.product_id} · ${change.action}` +
+            (change.fields.length ? ': ' + change.fields.map(field => labels[field] || field).join(', ') : '')
+          ).join(newline);
+          const rows = record.rows.map(row =>
+            [`${row.platform} · ${row.product_id} · ${row.action}`, row.title, row.description,
+             `Категория: ${row.category} · ${row.price} ${row.currency} · продаж: ${row.lots} · единиц: ${row.units_per_lot}`].join(newline)
+          ).join(newline + newline);
+          body.textContent = 'Изменения относительно предыдущей записи' + newline + changes + newline + newline + rows;
+        } catch { body.textContent = 'Не удалось прочитать запись.'; }
+      });
+      draftHistory.append(details);
+    }
+  } catch { draftStatus.textContent = 'Журнал недоступен.'; }
+});
 listingForm.addEventListener('submit', event => { event.preventDefault(); previewListings(); });
 readPlayerokListings.addEventListener('click', () => previewListings(true));
 readFunpayListings.addEventListener('click', () => previewListings(false, true));
@@ -6174,6 +6263,8 @@ def создать_сервер(
     поставщик_лотов_funpay: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
     поставщик_наблюдений_лотов=None,
     сохранитель_наблюдений_лотов=None,
+    поставщик_журнала_черновиков=None,
+    сохранитель_черновиков=None,
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -6336,6 +6427,28 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            draft_route = re.fullmatch(r"/api/listings/drafts(?:/([1-9][0-9]{0,3}))?", path)
+            if draft_route:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or (draft_route[1] and int(draft_route[1]) > 1000):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                if поставщик_журнала_черновиков is None:
+                    self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    entries = поставщик_журнала_черновиков(int(draft_route[1]) if draft_route[1] else None)
+                    if draft_route[1] and not entries:
+                        self._ответ(404, b"Draft not found", "text/plain; charset=utf-8")
+                        return
+                    body = json.dumps({"entries": entries}, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             if path == "/api/admin/diagnostics":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -6479,6 +6592,8 @@ def создать_сервер(
                 return
             if path == "/":
                 page = _HTML
+                if поставщик_журнала_черновиков is not None and сохранитель_черновиков is not None:
+                    page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
                 if управление_процессом_asf is not None and режим_панели in {"local_read_only", "demo"}:
                     registry_listing = getattr(управление_процессом_asf, "список_экземпляров", None)
                     try:
@@ -7778,11 +7893,15 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "save_observations"}
+                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "save_observations", "save_draft_revision"}
                             or not isinstance(data["items"], list)
                             or any(type(data.get(key, False)) is not bool for key in ("read_playerok", "read_funpay"))
                             or type(data.get("save_observations", False)) is not bool
                             or (data.get("save_observations") and not (data.get("read_playerok") or data.get("read_funpay")))
+                            or ("save_draft_revision" in data and (
+                                not isinstance(data["save_draft_revision"], str)
+                                or not re.fullmatch(r"[0-9a-f]{64}", data["save_draft_revision"])
+                                or data.get("read_playerok") or data.get("read_funpay") or data.get("save_observations")))
                             or (data.get("read_playerok") and data.get("read_funpay"))):
                         raise ValueError()
                 except (ValueError, UnicodeError, RecursionError):
@@ -7801,6 +7920,14 @@ def создать_сервер(
                 except (ValueError, TypeError, RecursionError):
                     self._ответ(400, b"Invalid listing preview", "text/plain; charset=utf-8")
                     return
+                local_plan = result
+                if "save_draft_revision" in data:
+                    if сохранитель_черновиков is None:
+                        self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                        return
+                    if data["save_draft_revision"] != local_plan["revision"] or not all(row["ready"] for row in local_plan["rows"]):
+                        self._ответ(409, b"Draft preview changed or invalid", "text/plain; charset=utf-8")
+                        return
                 try:
                     snapshots = поставщик_снимков_лотов() if поставщик_снимков_лотов else None
                     remote, ids = None, ()
@@ -7851,6 +7978,14 @@ def создать_сервер(
                 except Exception:
                     self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
                     return
+                if сохранитель_черновиков is not None:
+                    result["plan_revision"] = local_plan["revision"]
+                if "save_draft_revision" in data:
+                    try:
+                        result["saved_draft"] = сохранитель_черновиков(local_plan, data["save_draft_revision"])
+                    except Exception:
+                        self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                        return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/ai-recommend":
