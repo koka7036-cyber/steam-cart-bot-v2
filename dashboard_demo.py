@@ -18,6 +18,7 @@ from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLif
 from services.asf_command_center import AsfCommandCenter
 from services.supplier_catalog_staging import DemoSupplierCatalogStaging
 from services.listing_rules import DemoListingRuleStore
+from services.listing_backup_panel import DemoListingBackupPanel
 from supplier_model import ТоварПоставщика
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
@@ -271,6 +272,7 @@ def создать_демо_сервер(*, порт: int = 0):
         )[:limit],
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+        резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_лотов=DemoListingRuleStore({
             "source_category": "Подписки", "platform": platform, "category": "ДЕМО: Подписки",
             "templates": {"ru": {"title": "{name}", "description": "Категория: {category}. Выдача: {delivery}."},

@@ -328,6 +328,8 @@ py -3.12 runtime_backup.py verify --backup 'D:\backup\store.scbkp' --require-sto
 
 # Резервные копии подготовки лотов
 
+В разделе «Система» доступны создание копии, проверка и проверочное восстановление. Панель запрашивает парольную фразу для каждой операции и очищает поле после отправки. Копии сохраняются в `var/listing-backups/`, проверочные восстановления — в `var/listing-restore-checks/`. Демо имитирует операции в памяти.
+
 Проектные базы правил, наблюдений, журналов и подготовленного каталога копируются отдельно от данных торгового магазина. Утилита создаёт зашифрованный архив, проверяет целостность SQLite и содержимое записей. Изменения баз во время копирования приводят к отказу. Экспортированные JSON-снимки и ярлыки в архив не входят.
 
 Из корня проекта в PowerShell используйте `py -3.12 -m services.listing_backup create --project . --output .\var\listing-backups\manual.scb`. Парольная фраза вводится скрыто. Для проверки используйте `py -3.12 -m services.listing_backup verify --backup .\var\listing-backups\manual.scb`. Для восстановления в новый каталог выполните `py -3.12 -m services.listing_backup restore --backup .\var\listing-backups\manual.scb --destination .\var\listing-restore-check --restore-confirmed`.

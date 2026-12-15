@@ -20,6 +20,34 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_listing_backup_panel_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Система", exact=True).click()
+            phrase = page.locator("#пароль-копий-лотов")
+            phrase.fill("test-only-passphrase-32-characters-long")
+            page.get_by_role("button", name="Создать копию", exact=True).click()
+            expect(page.locator("#статус-копий-лотов")).to_contain_text("Копия создана")
+            expect(phrase).to_have_value("")
+            phrase.fill("test-only-passphrase-32-characters-long")
+            page.get_by_role("button", name="Проверить копию", exact=True).click()
+            expect(page.locator("#статус-копий-лотов")).to_contain_text("Целостность")
+            phrase.fill("test-only-passphrase-32-characters-long")
+            page.get_by_role("button", name="Проверить восстановление", exact=True).click()
+            expect(page.locator("#статус-копий-лотов")).to_contain_text("в памяти")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
 def test_supplier_batch_staging_demo_workflow():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
