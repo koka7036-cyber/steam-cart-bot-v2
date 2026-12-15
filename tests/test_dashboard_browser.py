@@ -6319,6 +6319,9 @@ def test_demo_panel_update_preview_is_offline():
 
 def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
     import dashboard_demo
+    from scripts import update_signatures
+
+    monkeypatch.setattr(update_signatures, "TRUSTED_UPDATE_KEYS", (b"synthetic",))
 
     original = dashboard_demo.создать_сервер
     calls = []

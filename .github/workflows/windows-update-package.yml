@@ -53,15 +53,19 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ inputs.version }}
           EDITION: ${{ inputs.edition }}
+          SCM_UPDATE_SIGNING_KEY: ${{ secrets.SCM_UPDATE_SIGNING_KEY }}
         run: |
           $build = if ($env:EDITION -eq 'playerok') { 'dist/windows-playerok' } else { 'dist/windows' }
+          $python = if ($env:EDITION -eq 'playerok') { '.venv-desktop-playerok/Scripts/python.exe' } else { '.venv-desktop/Scripts/python.exe' }
           $folder = 'var/update-artifacts'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
           $archive = "$folder/SteamCartManager-$($env:PACKAGE_VERSION)-$($env:EDITION).zip"
-          python scripts/windows_update_package.py pack --source "$build/SteamCartManager" --output $archive --version $env:PACKAGE_VERSION --edition $env:EDITION
+          $sign = if ($env:SCM_UPDATE_SIGNING_KEY) { @('--signing-key-env', 'SCM_UPDATE_SIGNING_KEY') } else { @() }
+          & $python scripts/windows_update_package.py pack --source "$build/SteamCartManager" --output $archive --version $env:PACKAGE_VERSION --edition $env:EDITION @sign
           if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать пакет' }
           $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          python scripts/windows_update_package.py stage --package $archive --sha256 $sha --destination var/update-validation/prepared --edition $env:EDITION
+          $verify = if ($env:SCM_UPDATE_SIGNING_KEY) { @('--require-signature') } else { @() }
+          & $python scripts/windows_update_package.py stage --package $archive --sha256 $sha --destination var/update-validation/prepared --edition $env:EDITION @verify
           if ($LASTEXITCODE -ne 0) { throw 'Пакет не прошёл проверку' }
           Set-Content -LiteralPath "$archive.sha256" -Value $sha -Encoding ascii
       - name: Сохранить пакет и контрольную сумму

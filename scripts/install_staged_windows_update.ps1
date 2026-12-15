@@ -38,7 +38,7 @@ try {
         throw 'Панель не закрылась за 90 секунд. Установка отменена.'
     }
     & (Join-Path $PSScriptRoot 'install_windows_app.ps1') -UpdateArchive $archive `
-        -ExpectedSha256 $ExpectedSha256 -IncludePlayerokSdk:$IncludePlayerokSdk -PreserveBackups
+        -ExpectedSha256 $ExpectedSha256 -IncludePlayerokSdk:$IncludePlayerokSdk -PreserveBackups -RequireSignedUpdate
     Write-Host 'Установка завершена. Панель можно открыть снова.'
     exit 0
 }
