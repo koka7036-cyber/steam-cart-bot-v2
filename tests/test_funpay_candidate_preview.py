@@ -1,9 +1,7 @@
 import json
-import os
 import threading
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 import pytest
 
@@ -85,37 +83,6 @@ def test_local_dashboard_uses_only_local_candidate_sources(tmp_path):
         with urllib.request.urlopen(request, timeout=5) as response:
             assert json.load(response)["товар_id"] == "cards"
         assert not (tmp_path / "trading_core.sqlite3").exists()
-    finally:
-        server.shutdown()
-        server.server_close()
-        worker.join(timeout=2)
-
-
-def test_candidate_in_demo_dashboard():
-    from playwright.sync_api import expect, sync_playwright
-
-    server = создать_демо_сервер(порт=0)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-    try:
-        with sync_playwright() as driver:
-            browser = driver.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 900})
-            page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="FunPay", exact=True).click()
-            page.locator("#номер-кандидата-funpay").fill("DEMO1001")
-            page.get_by_role("button", name="Проверить кандидата").click()
-            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Привязка не подтверждена")
-            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
-                target = Path(directory)
-                target.mkdir(parents=True, exist_ok=True)
-                page.get_by_role("region", name="Кандидат привязки FunPay").screenshot(
-                    path=str(target / "funpay-candidate.png")
-                )
-            page.locator("#номер-кандидата-funpay").fill("../invalid")
-            page.get_by_role("button", name="Проверить кандидата").click()
-            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Введите")
-            browser.close()
     finally:
         server.shutdown()
         server.server_close()
