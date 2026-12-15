@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 import html
 from html.parser import HTMLParser
 import json
@@ -17,7 +18,7 @@ from listing_snapshots import ListingSnapshot
 
 MAX_BOUND_ITEMS = 12
 _MAX_PAGE = 1024 * 1024
-_FIELDS = {"node_id", "offer_id", "fields[summary][ru]", "fields[summary][en]",
+_FIELDS = {"node_id", "offer_id", "price", "amount", "fields[summary][ru]", "fields[summary][en]",
            "fields[desc][ru]", "fields[desc][en]"}
 
 
@@ -32,6 +33,11 @@ class _EditorParser(HTMLParser):
         self.textarea = None
         self.select = None
         self.offer = None
+        self.auto_delivery = False
+        self.feedback_depth = 0
+        self.feedback_text = ""
+        self.currencies = set()
+        self.invalid_numbers = set()
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -40,6 +46,21 @@ class _EditorParser(HTMLParser):
             self.inside = True
             self.offer = attrs.get("data-offer")
         if not self.inside:
+            return
+        if self.feedback_depth:
+            if tag == "span":
+                self.feedback_depth += 1
+        elif tag == "span" and "form-control-feedback" in (attrs.get("class") or "").split():
+            self.feedback_depth = 1
+            self.feedback_text = ""
+        if tag == "input" and attrs.get("name") == "auto_delivery":
+            self.auto_delivery |= ("checked" in attrs if attrs.get("type") == "checkbox"
+                                   else attrs.get("value") in ("on", "1"))
+            return
+        if attrs.get("name") in {"price", "amount"} and (
+            tag != "input" or "disabled" in attrs or (attrs.get("type") or "text") not in {"text", "number"}
+        ):
+            self.invalid_numbers.add(attrs["name"])
             return
         if tag == "option" and self.select and "selected" in attrs:
             if self.values[self.select] is not None:
@@ -60,10 +81,20 @@ class _EditorParser(HTMLParser):
             self.select = name
 
     def handle_data(self, data):
+        if self.inside and self.feedback_depth:
+            self.feedback_text += data
         if self.inside and self.textarea:
             self.values[self.textarea] += data
 
     def handle_endtag(self, tag):
+        if tag == "span" and self.feedback_depth:
+            self.feedback_depth -= 1
+            if not self.feedback_depth:
+                token = self.feedback_text.strip().upper()
+                currency = {"₽": "RUB", "RUB": "RUB", "РУБ.": "RUB", "USD": "USD",
+                            "€": "EUR", "EUR": "EUR"}.get(token)
+                if currency:
+                    self.currencies.add(currency)
         if tag == "textarea":
             self.textarea = None
         if tag == "select":
@@ -102,8 +133,19 @@ def parse_funpay_editor(page: str, identity: str) -> dict:
         if title and len(title) > 256 or description and len(description) > 2000:
             raise ValueError("Поля FunPay превышают допустимый размер")
         localized[language] = {"title": title or None, "description": description}
+    price = currency = quantity = None
+    raw_price = parser.values.get("price")
+    if ("price" not in parser.invalid_numbers and isinstance(raw_price, str)
+            and re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,4})?", raw_price)
+            and len(parser.currencies) == 1 and Decimal(raw_price) > 0):
+        price, currency = Decimal(raw_price), next(iter(parser.currencies))
+    raw_amount = parser.values.get("amount")
+    # При встроенной автовыдаче количество может зависеть от секретных товаров.
+    if ("amount" not in parser.invalid_numbers and not parser.auto_delivery
+            and isinstance(raw_amount, str) and re.fullmatch(r"[0-9]{1,9}", raw_amount)):
+        quantity = int(raw_amount)
     return {"id": identity, "title": localized["ru"]["title"] or localized["en"]["title"] or "",
-            "category": category, "localized": localized, "price": None, "currency": None, "quantity": None}
+            "category": category, "localized": localized, "price": price, "currency": currency, "quantity": quantity}
 
 
 def _read_key(path: Path) -> str:
