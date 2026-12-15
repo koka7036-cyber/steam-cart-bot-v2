@@ -130,3 +130,38 @@ def test_replay_reads_real_core_audit_without_changing_it(tmp_path):
     assert result['результат']['type'] == 'inventory.reserved'
     assert 'private' not in json.dumps(result)
     assert history.read_bytes() == before
+
+
+def test_background_subscription_processes_and_resumes(tmp_path, monkeypatch):
+    import time
+    from threading import Event
+    from services.plugin_subscriptions import PluginSubscriptions
+
+    staging, history = setup(tmp_path)
+    service = PluginSubscriptions(lambda: staging, interval=1)
+    try:
+        assert service.status() == []
+        service.start('example', '1.0.0')
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and service.status()[0]['processed'] < 4:
+            time.sleep(.02)
+        assert service.status()[0]['processed'] == 4
+    finally:
+        service.close()
+    reopened = PluginStaging(tmp_path, trading_db=history)
+    polled = Event()
+    replay = reopened.replay_events
+    def observe(*args, **kwargs):
+        result = replay(*args, **kwargs)
+        polled.set()
+        return result
+    monkeypatch.setattr(reopened, 'replay_events', observe)
+    restarted = PluginSubscriptions(lambda: reopened, interval=1)
+    try:
+        restarted.start('example', '1.0.0')
+        assert polled.wait(3)
+        assert restarted.status()[0]['processed'] == 0
+    finally:
+        restarted.close()
+    with sqlite3.connect(tmp_path / 'var/plugin-staging/plugin-events.sqlite3') as db:
+        assert db.execute('SELECT count(*) FROM receipts').fetchone()[0] == 4

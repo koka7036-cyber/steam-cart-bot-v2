@@ -44,7 +44,9 @@ def _open_receipts(folder: Path):
     return db
 
 
-def replay_events(staging, name: str, version: str, trading_db: Path) -> dict:
+def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: int = _LIMIT) -> dict:
+    if type(limit) is not int or not 1 <= limit <= _LIMIT:
+        raise ValueError("Некорректный размер пакета событий")
     initial_package, folder = staging._verified_package(name, version, subscription=True)
     package_hash = sha256(initial_package).hexdigest()
     plugin_id = f"{name}:{package_hash}"
@@ -58,7 +60,7 @@ def replay_events(staging, name: str, version: str, trading_db: Path) -> dict:
     last_result = None
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as history, closing(_open_receipts(folder)) as receipts:
         history.execute("PRAGMA query_only=ON")
-        for _ in range(_LIMIT):
+        for _ in range(limit):
             receipts.execute("BEGIN IMMEDIATE")
             try:
                 last = receipts.execute(
