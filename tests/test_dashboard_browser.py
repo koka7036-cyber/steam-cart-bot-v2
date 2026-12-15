@@ -6188,6 +6188,42 @@ def test_listing_batch_preview_in_dashboard():
         worker.join(timeout=2)
 
 
+def test_playerok_listing_attention_is_visible_in_dashboard():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+
+            def preview_with_blocked_status(route):
+                response = route.fetch()
+                data = response.json()
+                data["rows"][0]["snapshot_check"].update({
+                    "playerok_status": "Заблокирован",
+                    "playerok_attention": "Проверьте причину блокировки на Playerok.",
+                })
+                route.fulfill(response=response, json=data)
+
+            page.route("**/api/listings/preview", preview_with_blocked_status)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.locator("#товары-черновиков").fill("DEMO-CARD-001")
+            page.locator("#площадки-черновиков").select_option("Playerok")
+            page.locator("#исходная-категория-черновика").fill("Steam")
+            page.locator("#категория-по-черновика").fill("demo-po")
+            page.get_by_role("button", name="Проверить пакет").click()
+            result = page.locator("#результат-черновиков")
+            expect(result).to_contain_text("Статус Playerok: Заблокирован")
+            expect(result).to_contain_text("Проверьте причину блокировки на Playerok.")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 def test_listing_observation_save_requires_explicit_selection(monkeypatch, tmp_path):
     import dashboard_demo
     from services.listing_observations import load_listing_observations, save_listing_observations

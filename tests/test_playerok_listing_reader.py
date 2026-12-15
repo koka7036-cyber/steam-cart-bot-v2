@@ -33,6 +33,11 @@ def test_observed_status_is_informational_and_requires_named_value(status, expec
     check = reconcile_listing_preview({"rows": [row]}, (snapshot,))["rows"][0]["snapshot_check"]
     assert check.get("playerok_status") == expected
     assert check["unverified"] == ["price", "currency", "quantity"]
+    if status == ItemStatuses.BLOCKED:
+        assert "причину блокировки" in check["playerok_attention"]
+        assert "статус требует внимания" in check["state"]
+    else:
+        assert "playerok_attention" not in check
 
 
 class FakeClient:

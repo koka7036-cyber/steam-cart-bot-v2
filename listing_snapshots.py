@@ -13,7 +13,7 @@ import stat
 
 from decimal_limits import is_within_monetary_range
 from listing_preview import _normalized, _text
-from playerok_listing_status import STATUS_LABELS
+from playerok_listing_status import STATUS_GUIDANCE, STATUS_LABELS
 
 _PLATFORMS = {"FunPay", "Playerok"}
 _MAX_AGE = timedelta(hours=24)
@@ -138,6 +138,8 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
                     status = found.get("playerok_status")
                     if row["platform"] == "Playerok" and isinstance(status, str) and status in STATUS_LABELS:
                         check["playerok_status"] = STATUS_LABELS[status]
+                        if status in STATUS_GUIDANCE:
+                            check["playerok_attention"] = STATUS_GUIDANCE[status]
                     localized = found.get("localized")
                     comparison = found
                     if isinstance(localized, dict):
@@ -149,6 +151,8 @@ def reconcile_listing_preview(preview: dict, snapshots: tuple[ListingSnapshot, .
                                             if comparison.get(key) is not None and comparison[key] != value]
                     check["state"] = ("есть отличия" if check["differences"] else
                                       "частичное совпадение" if check["unverified"] else "совпадает со снимком")
+                    if check.get("playerok_attention"):
+                        check["state"] += " · статус требует внимания"
                     if not snapshot.complete:
                         check["state"] += " · снимок неполный"
             else:
