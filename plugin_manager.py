@@ -214,7 +214,7 @@ class МенеджерМодулей:
                 for node in graph:
                     visit(node, set(), visited)
                 current = db.execute(
-                    "SELECT active_version FROM plugin_current WHERE name=?", (item.название,),
+                    "SELECT active_version,enabled FROM plugin_current WHERE name=?", (item.название,),
                 ).fetchone()
                 if current is None and update:
                     raise ОшибкаМодуля("нельзя обновить неустановленный модуль")
@@ -228,6 +228,10 @@ class МенеджерМодулей:
                             db.execute("ROLLBACK")
                             return
                     raise ОшибкаМодуля("модуль уже установлен; используйте обновление")
+                if current is not None and current["enabled"]:
+                    active = {r[0] for r in db.execute("SELECT name FROM plugin_current WHERE enabled=1")}
+                    if set(item.зависимости) - active:
+                        raise ОшибкаМодуля("сначала включите зависимости новой версии")
                 existing = db.execute(
                     "SELECT package_sha256 FROM plugin_versions WHERE name=? AND version=?",
                     (item.название, item.версия),
@@ -264,15 +268,41 @@ class МенеджерМодулей:
     def обновить(self, manifest: МанифестМодуля, package: bytes, *, actor_id: int) -> None:
         self._store(manifest, package, actor_id, update=True)
 
-    def _change_state(self, name: str, actor_id: int, enabled: bool) -> None:
+    def _change_state(self, name: str, actor_id: int, enabled: bool, expected_version: str | None = None) -> None:
         action = "включение" if enabled else "отключение"
         self._authorize_action(actor_id, action, name)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                row = db.execute("SELECT active_version FROM plugin_current WHERE name=?", (name,)).fetchone()
+                row = db.execute(
+                    "SELECT c.active_version,c.enabled,v.manifest_json,v.package,v.package_sha256 "
+                    "FROM plugin_current c LEFT JOIN plugin_versions v ON v.name=c.name AND v.version=c.active_version "
+                    "WHERE c.name=?", (name,),
+                ).fetchone()
                 if row is None:
                     raise ОшибкаМодуля("модуль не установлен")
+                if expected_version is not None and row["active_version"] != expected_version:
+                    raise ОшибкаМодуля("версия модуля изменилась; обновите список")
+                if enabled:
+                    if row["manifest_json"] is None or row["package"] is None:
+                        raise ОшибкаМодуля("сохранённый пакет не найден")
+                    manifest = self._manifest_from_json(row["manifest_json"])
+                    package = bytes(row["package"])
+                    if (manifest.название != name or manifest.версия != row["active_version"]
+                            or not package or len(package) > МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА
+                            or sha256(package).hexdigest() != row["package_sha256"]
+                            or row["package_sha256"] != manifest.контрольная_сумма.lower()):
+                        raise ОшибкаМодуля("сохранённый пакет не прошёл проверку целостности")
+                    active = {r[0] for r in db.execute("SELECT name FROM plugin_current WHERE enabled=1")}
+                    if set(manifest.зависимости) - active:
+                        raise ОшибкаМодуля("сначала включите зависимости модуля")
+                else:
+                    for dependent in db.execute(
+                        "SELECT v.manifest_json FROM plugin_current c JOIN plugin_versions v "
+                        "ON v.name=c.name AND v.version=c.active_version WHERE c.enabled=1 AND c.name<>?", (name,),
+                    ):
+                        if name in self._manifest_from_json(dependent[0]).зависимости:
+                            raise ОшибкаМодуля("сначала отключите зависимые модули")
                 db.execute(
                     "UPDATE plugin_current SET enabled=?,updated_at=? WHERE name=?",
                     (int(enabled), float(self._clock()), name),
@@ -284,11 +314,11 @@ class МенеджерМодулей:
                     db.execute("ROLLBACK")
                 raise
 
-    def включить(self, name: str, *, actor_id: int) -> None:
-        self._change_state(name, actor_id, True)
+    def включить(self, name: str, *, actor_id: int, expected_version: str | None = None) -> None:
+        self._change_state(name, actor_id, True, expected_version)
 
-    def отключить(self, name: str, *, actor_id: int) -> None:
-        self._change_state(name, actor_id, False)
+    def отключить(self, name: str, *, actor_id: int, expected_version: str | None = None) -> None:
+        self._change_state(name, actor_id, False, expected_version)
 
     def откатить(self, name: str, *, actor_id: int) -> str:
         self._authorize_action(actor_id, "откат", name)
