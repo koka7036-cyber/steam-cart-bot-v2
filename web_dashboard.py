@@ -2299,6 +2299,22 @@ let queueReviewCursor = null;
 let queueReviewGeneration = 0;
 const queueReviewTypes = {paid:'Оплата', deal_paid:'Оплата', cancelled:'Отмена', refunded:'Возврат',
   reconcile_order:'Сверка заказа', sync:'Синхронизация', unknown:'Неизвестный тип'};
+const playerokReviewTypes = {initial_sync:'Начальная синхронизация', item_paid:'Оплата товара',
+  new_deal:'Новая сделка', new_message:'Новое сообщение', item_sent:'Товар отправлен',
+  deal_confirmed:'Сделка подтверждена', deal_confirmed_automatically:'Автоподтверждение сделки',
+  deal_rolled_back:'Откат сделки', deal_has_problem:'Проблема сделки',
+  deal_problem_resolved:'Проблема решена', deal_status_changed:'Изменение статуса сделки'};
+const playerokReviewStatuses = {paid:'Оплачено', pending:'Ожидает', sent:'Отправлено',
+  confirmed:'Подтверждено', rolled_back:'Возврат', problem:'Проблема',
+  problem_resolved:'Проблема решена', unknown:'Статус неизвестен'};
+function formatQueueReviewType(value) {
+  if (typeof value !== 'string') return null;
+  if (Object.hasOwn(queueReviewTypes, value)) return queueReviewTypes[value];
+  const parts = value.split(':');
+  if (parts.length !== 2 || !Object.hasOwn(playerokReviewTypes, parts[0]) ||
+      !Object.hasOwn(playerokReviewStatuses, parts[1])) return null;
+  return playerokReviewTypes[parts[0]] + ' · ' + playerokReviewStatuses[parts[1]];
+}
 async function loadQueueReview(before = null) {
   const generation = ++queueReviewGeneration;
   const source = queueReview.source.value;
@@ -2317,9 +2333,9 @@ async function loadQueueReview(before = null) {
     for (const item of data.события) {
       if (!Number.isSafeInteger(item.номер) || item.номер < 1 || !Number.isSafeInteger(item.попытки) ||
           item.попытки < 0 || !(item.заказ === null || typeof item.заказ === 'string') ||
-          !Object.hasOwn(queueReviewTypes, item.тип)) throw new Error('Формат очереди не подтверждён.');
+          !formatQueueReviewType(item.тип)) throw new Error('Формат очереди не подтверждён.');
       const row = document.createElement('tr');
-      for (const value of [item.номер, item.заказ || 'Не указан', queueReviewTypes[item.тип], item.попытки]) {
+      for (const value of [item.номер, item.заказ || 'Не указан', formatQueueReviewType(item.тип), item.попытки]) {
         const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
       }
       queueReview.rows.append(row);

@@ -19,6 +19,16 @@ _СТАТУСЫ = {
 }
 
 
+def безопасный_тип_playerok(value: object) -> str | None:
+    """Вернуть только канонический тип и статус, известные адаптеру."""
+    if not isinstance(value, str) or len(value) > 80 or value.count(":") != 1:
+        return None
+    kind, status = value.split(":")
+    if kind != kind.upper().lower() or kind.upper() not in _ТИПЫ_СОБЫТИЙ or status not in _СТАТУСЫ:
+        return None
+    return value
+
+
 def нормализовать_playerok_событие(event: Any) -> ТорговоеСобытие | None:
     """Создать минимальное событие inbox; payload и сообщения не сохраняются."""
     if not isinstance(event, Mapping):

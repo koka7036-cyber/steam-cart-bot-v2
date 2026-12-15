@@ -52,6 +52,24 @@ def test_review_queue_rejects_unconfirmed_database(tmp_path):
     assert path.read_bytes() == b"not a database"
 
 
+def test_review_queue_recognizes_normalized_playerok_events_without_exposing_payload(tmp_path):
+    from services.playerok_event_adapter import нормализовать_playerok_событие
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-42", "event_type": "DEAL_ROLLED_BACK", "status": "rolled_back",
+        "item_id": "private-item", "sets": 5,
+    })
+    assert store.принять_событие(event)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE marketplace_events SET state='manual_review'")
+        db.execute("INSERT INTO marketplace_events(source,event_id,event_type,idempotency_key,order_id,state) "
+                   "VALUES('Playerok','other','item_paid:secret-token','other-key','deal-43','manual_review')")
+    result = read_model.прочитать_события_на_проверке(path, "Playerok")
+    assert [row["тип"] for row in result["события"]] == ["unknown", "deal_rolled_back:rolled_back"]
+    assert "private-item" not in repr(result) and "secret-token" not in repr(result)
+
+
 def _заказ(platform, order_id, product_id, state, quantity=1):
     return Заказ(
         platform, order_id, product_id, quantity, state, f"idempotency:{platform}:{order_id}",
