@@ -3465,6 +3465,7 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
         const unverified = Array.isArray(row.snapshot_check.unverified)
           ? row.snapshot_check.unverified.map(key => labels[key] || key).join(', ') : '';
         check.textContent = `Сверка снимка · ${row.snapshot_check.state}` +
+          (row.snapshot_check.playerok_status ? ` · Статус Playerok: ${row.snapshot_check.playerok_status}` : '') +
           (differences ? ` · Отличия: ${differences}` : '') +
           (unverified ? ` · Не проверено: ${unverified}` : '') +
           (row.snapshot_check.captured_at ? ` · ${row.snapshot_check.captured_at}` : '');

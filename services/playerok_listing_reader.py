@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from listing_snapshots import ListingSnapshot
+from playerok_listing_status import observed_playerok_status
 from services.playerok_chat_reader import PlayerokChatReader, создать_sdk_клиент_playerok
 
 MAX_BOUND_ITEMS = 12
@@ -38,8 +39,12 @@ class PlayerokListingReader(PlayerokChatReader):
                         or not isinstance(description, str) or len(description) > 2000
                         or not isinstance(category, str) or not category.strip() or len(category) > 256):
                     raise ValueError("SDK вернул неполные сведения о лоте Playerok")
-                rows.append({"id": identity, "title": title.strip(), "description": description,
-                             "category": category, "price": None, "currency": None, "quantity": None})
+                row = {"id": identity, "title": title.strip(), "description": description,
+                       "category": category, "price": None, "currency": None, "quantity": None}
+                status = observed_playerok_status(getattr(item, "status", None))
+                if status is not None:
+                    row["playerok_status"] = status
+                rows.append(row)
             return rows
 
         rows = self._выполнить(read)
