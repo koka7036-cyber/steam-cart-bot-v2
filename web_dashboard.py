@@ -412,6 +412,10 @@ _HTML = """<!doctype html>
       background:var(--фон-карточки); color:var(--текст-вторичный); font-size:.78rem; line-height:1.35;
     }
     .подсказка-таблиц[hidden] { display:none; }
+    .визуально-скрыто {
+      position:absolute!important; width:1px; height:1px; padding:0; margin:-1px;
+      overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+    }
     .панель-фильтров-заказов {
       display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr);
       align-items:end; gap:14px; margin:18px 0 12px;
@@ -1190,7 +1194,7 @@ _HTML = """<!doctype html>
           <option value="30d">Последние 30 дней</option>
           <option value="90d">Последние 90 дней</option>
         </select>
-        <span id="обзор-период-статус" role="status" aria-live="polite">Период не выбран.</span>
+        <span id="обзор-период-статус" class="визуально-скрыто" role="status" aria-live="polite">Период не выбран.</span>
       </div>
       </div>
       <div id="метка-синтетических-данных" class="метка-синтетических-данных" hidden>

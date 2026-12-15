@@ -3772,6 +3772,16 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-период-статус")).to_have_text(
                 "Период: последние 7 дней."
             )
+            expect(page.locator("#обзор-период-статус")).to_have_attribute(
+                "aria-live", "polite"
+            )
+            period_status_box = page.locator("#обзор-период-статус").bounding_box()
+            assert period_status_box is not None
+            assert period_status_box["width"] <= 1
+            assert period_status_box["height"] <= 1
+            expect(page.locator("#обзор-период-статус")).to_have_css(
+                "position", "absolute"
+            )
             expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
             assert any("/api/finance?period=7d" in url for url in requests)
