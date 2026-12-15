@@ -110,6 +110,24 @@ def test_windows_build_script_waits_for_explicit_smoke_exit_code():
     assert "$smokeCheck.ExitCode -ne 0" in source
 
 
+def test_playerok_sdk_check_imports_without_starting_services(desktop_app, monkeypatch):
+    calls = []
+
+    def load(name):
+        calls.append(name)
+        if name == "PyPlayerokAPI.account":
+            return type("Account", (), {"AccountClient": object})
+        if name == "PyPlayerokAPI.models.item":
+            return type("Item", (), {"MyItem": object})
+        return object()
+
+    monkeypatch.setattr(desktop_app.importlib, "import_module", load)
+    assert desktop_app.main(["--playerok-sdk-check"]) == 0
+    assert calls == ["PyPlayerokAPI.account", "PyPlayerokAPI.models.item", "PyPlayerokAPI.transport"]
+    monkeypatch.setattr(desktop_app.importlib, "import_module", lambda _: (_ for _ in ()).throw(ImportError()))
+    assert desktop_app.main(["--playerok-sdk-check"]) == 1
+
+
 def test_smoke_check_serves_demo_without_local_runtime_or_gui(desktop_app, monkeypatch):
     original_import = builtins.__import__
 

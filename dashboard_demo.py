@@ -11,7 +11,7 @@ import secrets
 
 from dashboard_logs import synthetic_demo_logs
 from buyer_consultant import BuyerKnowledge
-from listing_snapshots import parse_listing_snapshots
+from listing_snapshots import ListingSnapshot, parse_listing_snapshots
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
@@ -231,6 +231,11 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO-FP-1001" else ()
         ),
         поставщик_каталога=lambda: (продукт,),
+        поставщик_лотов_playerok=lambda ids: ListingSnapshot(
+            "Playerok", datetime.now(timezone.utc), False,
+            tuple({"id": identity, "title": продукт.name, "category": "demo-po",
+                   "description": "ДЕМО: описание", "price": None, "currency": None, "quantity": None}
+                  for identity in ids if identity == "demo-item-001")),
         поставщик_снимков_лотов=lambda: parse_listing_snapshots({"version": 1, "platforms": [
             {"platform": platform, "captured_at": datetime.now(timezone.utc).isoformat(), "complete": True,
              "listings": [{"id": identity, "title": продукт.name, "category": category,

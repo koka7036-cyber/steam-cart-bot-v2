@@ -137,6 +137,7 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
     разборщик.add_argument("--asf-instances", type=Path, help="явная конфигурация нескольких локальных экземпляров ASF")
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
     return разборщик
 
 
@@ -179,6 +180,14 @@ def main(argv: list[str] | None = None) -> int:
         разборщик.error(
             "Для управления ASF укажите --local и либо --asf-instances, либо все три параметра одиночного экземпляра."
         )
+    if аргументы.playerok_sdk_check:
+        try:
+            account = importlib.import_module("PyPlayerokAPI.account")
+            item = importlib.import_module("PyPlayerokAPI.models.item")
+            importlib.import_module("PyPlayerokAPI.transport")
+            return 0 if hasattr(account, "AccountClient") and hasattr(item, "MyItem") else 1
+        except Exception:
+            return 1
     if аргументы.smoke_check:
         return _проверить_демо_запуск()
     сервер = None
