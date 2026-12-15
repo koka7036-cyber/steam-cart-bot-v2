@@ -1314,6 +1314,7 @@ _HTML = """<!doctype html>
         <h3 id="заголовок-обновления-панели">Обновления панели</h3>
         <p>Проверка опубликованных пакетов Windows в репозитории проекта. Установка автоматически не запускается.</p>
         <button id="проверить-обновление-панели" type="button">Проверить обновления</button>
+        <button id="подготовить-обновление-панели" type="button" hidden>Подготовить пакет</button>
         <p id="статус-обновления-панели" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
       </section>
 
@@ -5451,8 +5452,13 @@ asfProcessPrepare.addEventListener('click', () => sendAsfProcessRequest({дей�
 asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({подтверждение: asfProcessToken}));
 const panelUpdateButton = document.querySelector('#проверить-обновление-панели');
 const panelUpdateStatus = document.querySelector('#статус-обновления-панели');
+const panelPrepareButton = document.querySelector('#подготовить-обновление-панели');
+let panelUpdateSelection = null;
+panelPrepareButton.hidden = true;
 panelUpdateButton.addEventListener('click', async () => {
   panelUpdateButton.disabled = true;
+  panelPrepareButton.hidden = true;
+  panelUpdateSelection = null;
   panelUpdateStatus.textContent = 'Проверяю сведения о пакетах…';
   try {
     const response = await fetch('/api/system/panel-update-preview', {
@@ -5460,6 +5466,10 @@ panelUpdateButton.addEventListener('click', async () => {
     });
     if (!response.ok) throw new Error('Проверка недоступна');
     const data = await response.json();
+    if (data.можно_подготовить && data.состояние === 'доступно') {
+      panelUpdateSelection = {version: data.версия, sha256: data.sha256};
+      panelPrepareButton.hidden = false;
+    }
     if (data.состояние === 'нет пакета') {
       panelUpdateStatus.textContent = 'Для этой редакции опубликованных пакетов не найдено. Версия панели ' + data.установлено + '.';
     } else if (data.состояние === 'недоступно') {
@@ -5471,6 +5481,30 @@ panelUpdateButton.addEventListener('click', async () => {
   } catch {
     panelUpdateStatus.textContent = 'Не удалось проверить обновления панели.';
   } finally {
+    panelUpdateButton.disabled = false;
+  }
+});
+panelPrepareButton.addEventListener('click', async () => {
+  if (!panelUpdateSelection) return;
+  panelPrepareButton.disabled = true;
+  panelUpdateButton.disabled = true;
+  panelUpdateStatus.textContent = 'Загружаю и проверяю пакет…';
+  try {
+    const response = await fetch('/api/system/panel-update-prepare', {
+      method: 'POST', headers: {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'},
+      body: JSON.stringify(panelUpdateSelection), cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Подготовка не удалась');
+    const data = await response.json();
+    panelUpdateStatus.textContent = 'Пакет проверен и сохранён в проекте: ' + data.каталог + '. Установка не запускалась.';
+    panelUpdateSelection = null;
+    panelPrepareButton.hidden = true;
+  } catch {
+    panelUpdateStatus.textContent = 'Не удалось подготовить пакет. Проверьте обновления и повторите попытку.';
+    panelUpdateSelection = null;
+    panelPrepareButton.hidden = true;
+  } finally {
+    panelPrepareButton.disabled = false;
     panelUpdateButton.disabled = false;
   }
 });
@@ -6129,6 +6163,7 @@ def создать_сервер(
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_обновления_панели: Callable[[], dict[str, str | None]] | None = None,
+    подготовщик_обновления_панели: Callable[[str, str], dict[str, str]] | None = None,
     поставщик_предпросмотра_asf: Callable[[str], dict[str, str | None]] | None = None,
     управление_процессом_asf: Callable[[dict[str, str]], dict[str, str]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
@@ -6573,7 +6608,8 @@ def создать_сервер(
                 try:
                     if поставщик_обновления_панели is None:
                         raise ValueError("Проверка недоступна")
-                    payload = поставщик_обновления_панели()
+                    payload = dict(поставщик_обновления_панели())
+                    payload["можно_подготовить"] = подготовщик_обновления_панели is not None and payload.get("состояние") == "доступно"
                     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Проверка обновлений недоступна".encode("utf-8"), "text/plain; charset=utf-8")
@@ -7625,6 +7661,32 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/system/panel-update-prepare":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or подготовщик_обновления_панели is None:
+                    self._ответ(503, "Подготовка недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"version", "sha256"}
+                            or not isinstance(data["version"], str) or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", data["version"])
+                            or not isinstance(data["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", data["sha256"])):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректный запрос".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = подготовщик_обновления_панели(data["version"], data["sha256"])
+                except Exception:
+                    self._ответ(503, "Не удалось подготовить пакет".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path in {"/api/steam/asf-command-preview", "/api/steam/asf-command-execute"}:
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")

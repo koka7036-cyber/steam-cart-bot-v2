@@ -1938,3 +1938,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Просмотр обновлений панели
 
 `py -3.12 -m pytest -q tests/test_panel_update_preview.py` проверяет выбор релиза, отказ при неполных метаданных и защиту локального API. Браузерный тест `test_demo_panel_update_preview_is_offline` в `tests/test_dashboard_browser.py` проверяет кнопку и отсутствие внешних запросов в демо. Скриншот находится в `artifacts/dashboard-preview/panel-update-preview.png`.
+
+## Загрузка пакета панели
+
+`py -3.12 -m pytest -q tests/test_panel_update_download.py tests/test_panel_update_preview.py` проверяет подготовку, контрольные суммы, перенаправления, авторизацию и отказ при изменении релиза. Браузерный тест `test_panel_update_prepares_only_after_explicit_click` использует синтетический пакет и проверяет явное подтверждение.

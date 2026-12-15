@@ -33,7 +33,7 @@ $definitions = @(
     },
     @{
         Name = 'Steam Cart Manager - Local Data.lnk'
-        Arguments = '--local --data-dir "' + $DataDirectory + '"'
+        Arguments = '--local --data-dir "' + $DataDirectory + '" --project-dir "' + $projectRootPath + '"'
         Description = 'Локальная панель Steam Cart Manager; только чтение.'
     }
 )
