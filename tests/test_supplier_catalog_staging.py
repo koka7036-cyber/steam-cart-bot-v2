@@ -51,6 +51,13 @@ def test_staged_listing_preview_is_read_only_and_requires_current_revision(setup
     assert result["dry_run"] and result["rows"][0]["title"] == "Подписка"
     assert not result["rows"][0]["ready"] and "остаток" in result["rows"][0]["issues"][0]
     assert store.records() == [record] and local == [] and len(calls) == before_calls
+    assert store.listing_journal.list("local-1") == []
+    saved = store.save_listing_preview("local-1", record["revision"], rules, options, result["revision"])
+    assert saved["created"] and store.listing_journal.list("local-1")[0]["snapshot"]["rows"] == result["rows"]
+    assert not store.save_listing_preview("local-1", record["revision"], rules, options, result["revision"])["created"]
+    with pytest.raises(StagingConflict):
+        store.save_listing_preview("local-1", record["revision"], rules, {**options, "lots": 2}, result["revision"])
+    assert len(calls) == before_calls and local == []
     with pytest.raises(MissingListingRules):
         store.listing_preview("local-1", record["revision"], rules, {**options, "platforms": ["Playerok"]})
     with pytest.raises(StagingConflict):
@@ -58,6 +65,27 @@ def test_staged_listing_preview_is_read_only_and_requires_current_revision(setup
     store.change("local-1", "archive", None, record["revision"])
     with pytest.raises(StagingConflict):
         store.listing_preview("local-1", record["revision"], rules, options)
+
+
+def test_supplier_listing_journal_rejects_tampering_and_keeps_demo_in_memory(setup_store):
+    import sqlite3
+    from services.supplier_listing_drafts import SupplierListingDraftJournal, draft_revision
+
+    store, _, _, _ = setup_store
+    snapshot = {"product_id": "p", "product_revision": "a" * 64, "options": {}, "dry_run": True,
+                "notice": "Тест", "rows": [{"product_id": "p", "ready": False, "binding": None}]}
+    journal = SupplierListingDraftJournal(store.project)
+    journal.save(snapshot, draft_revision(snapshot))
+    path = store.project / "var" / "supplier-listing-drafts.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE drafts SET payload='{}'")
+    with pytest.raises(ValueError):
+        journal.list("p")
+    memory = SupplierListingDraftJournal(None)
+    memory.save(snapshot, draft_revision(snapshot))
+    assert len(memory.list("p")) == 1
+    with pytest.raises(ValueError):
+        memory.save({**snapshot, "rows": [{"product_id": "p", "ready": True, "binding": None}]}, "a" * 64)
 
 
 def test_preview_save_export_isolated(setup_store):

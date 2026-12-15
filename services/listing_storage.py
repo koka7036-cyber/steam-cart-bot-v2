@@ -2,7 +2,7 @@
 from pathlib import Path
 import stat
 
-_FILES = {"listing-observations.sqlite3", "listing-draft-journal.sqlite3", "listing-rules.sqlite3", "supplier-catalog-staging.sqlite3"}
+_FILES = {"listing-observations.sqlite3", "listing-draft-journal.sqlite3", "listing-rules.sqlite3", "supplier-catalog-staging.sqlite3", "supplier-listing-drafts.sqlite3"}
 
 
 def _plain(path: Path, directory: bool = False) -> None:

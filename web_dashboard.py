@@ -2815,11 +2815,18 @@ function renderStagedProducts(records) {
       button.textContent = 'Проверить тексты лотов';
       const output = document.createElement('pre');
       output.setAttribute('role', 'status');
+      const save = document.createElement('button');
+      save.type = 'button'; save.textContent = 'Сохранить предварительные лоты'; save.disabled = true;
+      const historyButton = document.createElement('button');
+      historyButton.type = 'button'; historyButton.textContent = 'История предварительных лотов';
+      const history = document.createElement('pre');
+      let pending = null;
       for (const field of [platform, units, lots, language])
-        field.addEventListener('input', () => { output.textContent = 'Повторите предпросмотр.'; });
+        field.addEventListener('input', () => { pending = null; save.disabled = true; output.textContent = 'Повторите предпросмотр.'; });
       button.addEventListener('click', async () => {
         if (!units.reportValidity() || !lots.reportValidity()) return;
         button.disabled = true;
+        pending = null; save.disabled = true;
         const selected = platform.value, count = units.value, quantity = lots.value, lang = language.value;
         const unchanged = () => selected === platform.value && count === units.value && quantity === lots.value && lang === language.value;
         output.textContent = 'Проверяю локальные шаблоны…';
@@ -2828,13 +2835,35 @@ function renderStagedProducts(records) {
             options:{platforms:selected === 'both' ? ['FunPay', 'Playerok'] : [selected],
               units_per_lot:Number(count), lots:Number(quantity), language:lang}});
           if (!unchanged()) return;
+          pending = {revision:data.revision, options:data.options};
+          save.disabled = false;
           output.textContent = data.rows.map(r => [r.platform + ' · ' + r.category, r.title, r.description,
             r.price + ' ' + r.currency, r.issues.join(' ')].join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
             + String.fromCharCode(10) + data.notice;
         } catch (error) { if (unchanged()) output.textContent = error.message || 'Предпросмотр недоступен.'; }
         finally { button.disabled = false; }
       });
-      details.append(summary, platform, units, lots, language, button, output);
+      save.addEventListener('click', async () => {
+        if (!pending) return;
+        const plan = pending;
+        save.disabled = true;
+        try {
+          const result = await stagingApi({action:'listing_save', product_id:p.product_id, revision:record.revision,
+            options:plan.options, plan_revision:plan.revision});
+          if (pending === plan) output.textContent = `Предварительные лоты сохранены · запись №${result.id}. Публикация недоступна.`;
+        } catch (error) { if (pending === plan) output.textContent = error.message || 'Сохранение недоступно.'; }
+        finally { if (pending === plan) save.disabled = false; }
+      });
+      historyButton.addEventListener('click', async () => {
+        try {
+          const result = await stagingApi({action:'listing_history', product_id:p.product_id});
+          history.textContent = result.entries.length ? result.entries.map(entry => `№${entry.id} · ${entry.created_at}`
+            + String.fromCharCode(10) + entry.snapshot.rows.map(r => [r.platform, r.title, r.description,
+              r.price + ' ' + r.currency].join(' · ')).join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
+            : 'Предварительных лотов пока нет.';
+        } catch (error) { history.textContent = error.message || 'История недоступна.'; }
+      });
+      details.append(summary, platform, units, lots, language, button, save, output, historyButton, history);
       row.append(details);
     }
     if (record.supplier_metadata?.category_name || record.supplier_metadata?.category_id || record.supplier_metadata?.description) {
@@ -8589,6 +8618,14 @@ def создать_сервер(
                             raise RuntimeError()
                         result = хранилище_поставщиков.listing_preview(
                             data["product_id"], data["revision"], хранилище_правил_лотов.list(), data["options"])
+                    elif action == "listing_save" and set(data) == {"action", "product_id", "revision", "options", "plan_revision"}:
+                        if хранилище_правил_лотов is None:
+                            raise RuntimeError()
+                        result = хранилище_поставщиков.save_listing_preview(
+                            data["product_id"], data["revision"], хранилище_правил_лотов.list(),
+                            data["options"], data["plan_revision"])
+                    elif action == "listing_history" and set(data) == {"action", "product_id"}:
+                        result = {"entries": хранилище_поставщиков.listing_journal.list(data["product_id"])}
                     else:
                         raise ValueError()
                 except MissingListingRules as exc:
