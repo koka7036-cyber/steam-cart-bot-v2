@@ -1310,6 +1310,13 @@ _HTML = """<!doctype html>
         </div>
         <ul id="компоненты" aria-label="Состояние компонентов"></ul>
       </section>
+      <section class="card система-секция" aria-labelledby="заголовок-обновления-панели">
+        <h3 id="заголовок-обновления-панели">Обновления панели</h3>
+        <p>Проверка опубликованных пакетов Windows в репозитории проекта. Установка автоматически не запускается.</p>
+        <button id="проверить-обновление-панели" type="button">Проверить обновления</button>
+        <p id="статус-обновления-панели" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+      </section>
+
       <section class="card система-секция" aria-labelledby="заголовок-помощника">
         <h3 id="заголовок-помощника">Помощник администратора</h3>
         <p>Локальный отчёт по состоянию служб и признакам ошибок в журналах. Действия не выполняются.</p>
@@ -5442,6 +5449,31 @@ const sendAsfProcessRequest = async (payload) => {
 };
 asfProcessPrepare.addEventListener('click', () => sendAsfProcessRequest({действие: asfProcessAction.value}));
 asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({подтверждение: asfProcessToken}));
+const panelUpdateButton = document.querySelector('#проверить-обновление-панели');
+const panelUpdateStatus = document.querySelector('#статус-обновления-панели');
+panelUpdateButton.addEventListener('click', async () => {
+  panelUpdateButton.disabled = true;
+  panelUpdateStatus.textContent = 'Проверяю сведения о пакетах…';
+  try {
+    const response = await fetch('/api/system/panel-update-preview', {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка недоступна');
+    const data = await response.json();
+    if (data.состояние === 'нет пакета') {
+      panelUpdateStatus.textContent = 'Для этой редакции опубликованных пакетов не найдено. Версия панели ' + data.установлено + '.';
+    } else if (data.состояние === 'недоступно') {
+      panelUpdateStatus.textContent = 'Не удалось получить сведения GitHub. Попробуйте позже.';
+    } else {
+      const labels = {'доступно': 'Доступно обновление', 'актуально': 'Версия актуальна', 'новее релиза': 'Панель новее релиза'};
+      panelUpdateStatus.textContent = (labels[data.состояние] || 'Состояние не подтверждено') + '. Установлено ' + data.установлено + ', пакет ' + data.версия + '. SHA-256: ' + data.sha256 + '.';
+    }
+  } catch {
+    panelUpdateStatus.textContent = 'Не удалось проверить обновления панели.';
+  } finally {
+    panelUpdateButton.disabled = false;
+  }
+});
 const asfUpdateVersion = document.querySelector('#версия-для-обновления-asf');
 const asfUpdateButton = document.querySelector('#предпросмотр-обновления-asf');
 const asfUpdateStatus = document.querySelector('#сводка-обновления-asf');
@@ -6096,6 +6128,7 @@ def создать_сервер(
     поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_обновления_панели: Callable[[], dict[str, str | None]] | None = None,
     поставщик_предпросмотра_asf: Callable[[str], dict[str, str | None]] | None = None,
     управление_процессом_asf: Callable[[dict[str, str]], dict[str, str]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
@@ -6527,6 +6560,23 @@ def создать_сервер(
                         raise ValueError("Ответ Playerok слишком большой")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/panel-update-preview":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_обновления_панели is None:
+                        raise ValueError("Проверка недоступна")
+                    payload = поставщик_обновления_панели()
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Проверка обновлений недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

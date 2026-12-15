@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 from pathlib import Path
+from importlib.util import find_spec
 from types import MappingProxyType
 
 from financial_preview import load_financial_records
@@ -28,6 +29,7 @@ from services.asf_command_center import AsfCommandCenter
 from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
 from services.asf_installations import read_asf_installations
 from services.asf_update_preview import preview_asf_update
+from services.panel_update_preview import preview_panel_update
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -391,6 +393,7 @@ def создать_локальный_сервер(
         поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установок_asf=read_asf_installations,
+        поставщик_обновления_панели=lambda: preview_panel_update("playerok" if find_spec("PyPlayerokAPI") else "standard"),
         поставщик_предпросмотра_asf=preview_asf_update,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,

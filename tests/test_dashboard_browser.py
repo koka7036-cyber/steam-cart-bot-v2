@@ -5990,3 +5990,27 @@ def test_demo_shop_scenarios_run_only_on_request():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_demo_panel_update_preview_is_offline():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            external = []
+            page.on("request", lambda request: external.append(request.url)
+                    if urlsplit(request.url).hostname not in ("127.0.0.1", "localhost") else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Система", exact=True).click()
+            page.get_by_role("button", name="Проверить обновления").click()
+            expect(page.locator("#статус-обновления-панели")).to_contain_text("опубликованных пакетов")
+            expect(page.get_by_role("heading", name="Помощник администратора")).to_be_visible()
+            assert not external
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

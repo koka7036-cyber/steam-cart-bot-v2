@@ -1934,3 +1934,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Пакеты обновления Windows
 
 `py -3.12 -m pytest -q tests/test_windows_update_package.py` проверяет упаковку, контрольные суммы, редакции, опасные пути, ссылки и отказ без частичной публикации. На Windows тест запускает установщик с временным LOCALAPPDATA и синтетическими исполняемыми файлами, проверяя отказ и откат. Отдельный workflow собирает настоящий пакет и проверяет его распаковку.
+
+## Просмотр обновлений панели
+
+`py -3.12 -m pytest -q tests/test_panel_update_preview.py` проверяет выбор релиза, отказ при неполных метаданных и защиту локального API. Браузерный тест `test_demo_panel_update_preview_is_offline` в `tests/test_dashboard_browser.py` проверяет кнопку и отсутствие внешних запросов в демо. Скриншот находится в `artifacts/dashboard-preview/panel-update-preview.png`.
