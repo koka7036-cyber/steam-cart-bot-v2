@@ -30,6 +30,12 @@ if (-not $backupDirectory.StartsWith($projectPrefix, [System.StringComparison]::
 if (-not (Test-Path -LiteralPath $programs -PathType Container)) {
     New-Item -ItemType Directory -Path $programs | Out-Null
 }
+$targetExe = Join-Path $target 'SteamCartManager.exe'
+foreach ($running in @(Get-Process -Name SteamCartManager -ErrorAction SilentlyContinue)) {
+    if (-not $running.Path -or [string]::Equals($running.Path, $targetExe, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Закройте установленное окно Steam Cart Manager перед обновлением.'
+    }
+}
 $staging = Join-Path $programs '.SteamCartManager-new'
 if (Test-Path -LiteralPath $staging) {
     throw "Остался временный каталог установки $staging. Проверьте его перед повторной установкой."
@@ -46,6 +52,8 @@ $published = $false
 try {
     Move-Item -LiteralPath $staging -Destination $target
     $published = $true
+    $healthScript = Join-Path $PSScriptRoot 'check_windows_app.ps1'
+    & $healthScript -ProgramPath $targetExe -IncludePlayerokSdk:$IncludePlayerokSdk
     $shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
     & $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
 }
