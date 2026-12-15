@@ -38,8 +38,9 @@ def verify_plugin_signature(manifest, signature: bytes, public_key: bytes) -> bo
 
 
 class PluginStaging:
-    def __init__(self, project: Path):
+    def __init__(self, project: Path, *, trading_db: Path | None = None):
         self.root = project.resolve(strict=True)
+        self.trading_db = Path(trading_db) if trading_db is not None else None
         if not (self.root / "plugin_manager.py").is_file():
             raise ValueError("Каталог проекта не подтверждён")
 
@@ -88,7 +89,10 @@ class PluginStaging:
                 except (TypeError, ValueError, AttributeError):
                     pass
                 modules.append({"название": name, "версия": version, "включён": enabled == 1,
-                                "целостность": "проверена" if valid else "повреждена", "код_исполняется": False})
+                                "целостность": "проверена" if valid else "повреждена", "код_исполняется": False,
+                                "подписка_доступна": bool(self.trading_db is not None and self.trading_db.is_file()
+                                                         and valid and enabled == 1 and isinstance(manifest.get("права"), list)
+                                                         and "events.subscribe" in manifest["права"] )})
         return {"доступность": "доступна", "модули": modules, "скрыто": total - len(modules)}
 
     def _manager(self, name, version, actor_id, actions):
@@ -124,6 +128,10 @@ class PluginStaging:
     def preview(self, name: str, version: str) -> dict:
         """Проверяет только выбранную версию в проектном хранилище."""
         from services.plugin_wasm_runner import run_plugin_preview
+        package, workspace = self._verified_package(name, version)
+        return run_plugin_preview(package, workspace)
+
+    def _verified_package(self, name: str, version: str, *, subscription=False):
         from services.plugin_wasm_worker import MAX_MODULE
 
         if (not isinstance(name, str) or not _NAME.fullmatch(name)
@@ -136,20 +144,35 @@ class PluginStaging:
             if db.execute("PRAGMA user_version").fetchone()[0] != 1:
                 raise ValueError("Неподдерживаемая версия хранилища")
             row = db.execute(
-                "SELECT v.manifest_json,v.package_sha256,CASE WHEN length(v.package)<=? THEN v.package END "
+                "SELECT v.manifest_json,v.package_sha256,CASE WHEN length(v.package)<=? THEN v.package END,c.enabled "
                 "FROM plugin_current c JOIN plugin_versions v ON v.name=c.name AND v.version=c.active_version "
                 "WHERE c.name=? AND c.active_version=?", (MAX_MODULE, name, version),
             ).fetchone()
         if row is None:
             raise ValueError("Версия модуля не найдена")
-        raw, checksum, package = row
+        raw, checksum, package, enabled = row
         manifest = json.loads(raw)
         declared_hash = manifest.get("контрольная_сумма") if isinstance(manifest, dict) else None
         if (not isinstance(manifest, dict) or manifest.get("название") != name or manifest.get("версия") != version
                 or not isinstance(package, bytes) or sha256(package).hexdigest() != checksum
                 or not isinstance(declared_hash, str) or declared_hash.lower() != checksum):
             raise ValueError("Целостность модуля не подтверждена")
-        return run_plugin_preview(package, path.parent)
+        if subscription and (enabled != 1 or not isinstance(manifest.get("права"), list)
+                             or "events.subscribe" not in manifest["права"]):
+            raise ValueError("Модуль не включён или не имеет права подписки")
+        return package, path.parent
+
+    def replay_events(self, name: str, version: str):
+        from services.plugin_event_replay import replay_events
+        if self.trading_db is None:
+            raise ValueError("История ядра не подключена")
+        return replay_events(self, name, version, self.trading_db)
+
+    def skip_event(self, name: str, version: str, key: str):
+        from services.plugin_event_replay import skip_event
+        if self.trading_db is None:
+            raise ValueError("История ядра не подключена")
+        skip_event(self, name, version, self.trading_db, key)
 
     def recover(self, name: str, version: str, action: str, *, actor_id: int = LOCAL_OPERATOR):
         if action not in {"rollback", "remove"}:

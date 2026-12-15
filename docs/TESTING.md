@@ -1,3 +1,9 @@
+## Обработка истории расширениями
+
+`python -m pytest -q tests/test_plugin_event_replay.py` проверяет ограничение пакета, повтор после перезапуска, права, отсутствие исходных идентификаторов, остановку при ошибке и явный пропуск. Браузерный сценарий `test_staged_plugin_toggle_requires_explicit_confirmation` проверяет подтверждение обработки и пропуска. Используются синтетические данные.
+
+Связанный набор предпросмотра, обработки истории, хранилища, браузера и обновления дал **43 passed**. Снимок карточки сохранён в `artifacts/dashboard-preview/plugin-events-20261215/plugin-events.png`.
+
 ## Изолированный предпросмотр расширений
 
 `python -m pytest -q tests/test_plugin_wasm_preview.py tests/test_plugin_staging.py tests/test_panel_status_commands.py` проверяет синтетические модули, подпись, целостность, ограничения и права администратора. Браузерный сценарий `test_staged_plugin_toggle_requires_explicit_confirmation` проверяет явный запуск предпросмотра в панели. Windows-сборка запускает `--plugin-wasm-check` для проверки упакованного Wasmtime.

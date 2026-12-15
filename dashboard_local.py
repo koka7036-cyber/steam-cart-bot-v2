@@ -436,7 +436,7 @@ def создать_локальный_сервер(
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),
-        хранилище_модулей=(lambda: PluginStaging(Path(каталог_проекта))) if каталог_проекта is not None else None,
+        хранилище_модулей=(lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None,
         режим_панели="local_read_only",
         управление_процессом_asf=управление_процессом_asf,
         порт=порт,
