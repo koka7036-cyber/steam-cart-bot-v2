@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
+from services.supplier_catalog_staging import StagingConflict
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_period_snapshot
@@ -1116,6 +1117,16 @@ _HTML = """<!doctype html>
       .аналитика-источники { grid-template-columns:minmax(0,1fr); }
       .аналитика-источники > .карточка-источника-аналитики:last-child:nth-child(odd) { grid-column:auto; width:auto; }
     }
+    #форма-импорта-поставщика { display:grid; grid-template-columns:minmax(120px, .7fr) minmax(0,2fr); gap:8px 14px; align-items:center; margin:14px 0; }
+    #форма-импорта-поставщика label { grid-column:1; margin:0; color:var(--текст-вторичный); font-size:.85rem; }
+    #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:2; }
+    #форма-импорта-поставщика input, #форма-импорта-поставщика select, #источник-импорта { min-width:0; width:100%; }
+    .действия-импорта { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+    #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-вторичный); }
+    @media (max-width:760px) {
+      #форма-импорта-поставщика { grid-template-columns:minmax(0,1fr); }
+      #форма-импорта-поставщика label, #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:1; }
+    }
   </style>
 </head>
 <body>
@@ -2017,6 +2028,31 @@ _HTML = """<!doctype html>
       <button id="показать-сравнение" type="button">Показать сравнение</button>
       <div id="сравнение-поставщиков" class="результат-сравнения-поставщиков" role="status" aria-live="polite">Сравнение ещё не загружено.</div>
     </div>
+    <div class="card">
+      <h3>Подготовка каталога поставщика</h3>
+      <p>Товары сохраняются в отдельный каталог проекта с нулевым локальным остатком. Рабочий каталог и закупки не изменяются.</p>
+      <button id="загрузить-поставщиков" type="button">Загрузить настройки и подготовленные товары</button>
+      <label for="источник-импорта">Поставщик</label>
+      <select id="источник-импорта"></select>
+      <button id="читать-каталог-поставщика" type="button">Прочитать каталог поставщика</button>
+      <form id="форма-импорта-поставщика">
+        <label for="товар-импорта">Товар поставщика</label><select id="товар-импорта" required></select>
+        <label for="id-импорта">Локальный ID</label><input id="id-импорта" required maxlength="128">
+        <label for="категория-импорта">Категория</label><input id="категория-импорта" required maxlength="128">
+        <label for="цена-импорта">Цена продажи</label><input id="цена-импорта" required inputmode="decimal">
+        <label for="валюта-импорта">Валюта поставщика</label><input id="валюта-импорта" required maxlength="12" readonly>
+        <label for="выдача-импорта">Способ выдачи</label><input id="выдача-импорта" required maxlength="80">
+        <label for="риск-импорта">Уровень риска</label><input id="риск-импорта" required maxlength="80">
+        <div class="действия-импорта">
+          <button type="submit">Проверить сопоставление</button>
+          <button id="сохранить-импорт" type="button" disabled>Сохранить в подготовленный каталог</button>
+        </div>
+      </form>
+      <p id="статус-импорта" role="status" aria-live="polite">Подготовка ещё не загружена.</p>
+      <pre id="предпросмотр-импорта"></pre>
+      <ul id="подготовленные-товары"></ul>
+      <button id="экспорт-импорта" type="button">Создать снимок каталога</button>
+    </div>
     </section>
     <section class="страница" data-page="раздел-настройки" hidden>
     <h2 id="раздел-настройки">Настройки</h2>
@@ -2433,6 +2469,131 @@ refreshButton.addEventListener('click', () => {
 window.addEventListener('hashchange', () => activateDashboardPage(pageFromLocation()));
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
+const stagingForm = document.querySelector('#форма-импорта-поставщика');
+const stagingSource = document.querySelector('#источник-импорта');
+const stagingItem = document.querySelector('#товар-импорта');
+const stagingStatus = document.querySelector('#статус-импорта');
+const stagingPreview = document.querySelector('#предпросмотр-импорта');
+const stagingSave = document.querySelector('#сохранить-импорт');
+const stagingFields = {
+  product_id: '#id-импорта', category: '#категория-импорта', sale_price: '#цена-импорта',
+  currency: '#валюта-импорта', delivery_method: '#выдача-импорта', risk_level: '#риск-импорта'
+};
+let stagingItems = [];
+let stagingRevision = null;
+let stagingRequest = 0;
+function resetStagingPreview() {
+  stagingRequest++;
+  stagingRevision = null;
+  stagingSave.disabled = true;
+  stagingPreview.textContent = '';
+}
+async function stagingApi(data) {
+  const response = await fetch('/api/suppliers/staging', {
+    method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenInput.value.trim()},
+    body: JSON.stringify(data), cache: 'no-store'
+  });
+  if (!response.ok) {
+    const message = response.status === 401 ? 'Требуется действующий токен.' : await response.text();
+    throw new Error(message);
+  }
+  return response.json();
+}
+function stagingMapping() {
+  return Object.fromEntries(Object.entries(stagingFields).map(([key, selector]) =>
+    [key, document.querySelector(selector).value.trim()]));
+}
+function renderStagedProducts(products) {
+  const list = document.querySelector('#подготовленные-товары');
+  list.replaceChildren(...products.map(p => {
+    const row = document.createElement('li');
+    row.textContent = p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency;
+    return row;
+  }));
+}
+document.querySelector('#загрузить-поставщиков').addEventListener('click', async () => {
+  resetStagingPreview();
+  const request = stagingRequest;
+  stagingStatus.textContent = 'Загружаю настройки…';
+  try {
+    const data = await stagingApi({action: 'status'});
+    if (request !== stagingRequest) return;
+    stagingSource.replaceChildren(...data.sources.map(s => new Option(s, s)));
+    stagingItems = [];
+    stagingItem.replaceChildren();
+    document.querySelector('#валюта-импорта').value = '';
+    renderStagedProducts(data.products);
+    stagingStatus.textContent = data.sources.length ? 'Выберите поставщика и прочитайте каталог.' : 'Поставщики не настроены в окружении приложения.';
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось загрузить каталог.'; }
+});
+stagingSource.addEventListener('change', () => {
+  resetStagingPreview();
+  stagingItems = [];
+  stagingItem.replaceChildren();
+  document.querySelector('#валюта-импорта').value = '';
+  stagingStatus.textContent = 'Прочитайте каталог выбранного поставщика.';
+});
+document.querySelector('#читать-каталог-поставщика').addEventListener('click', async () => {
+  resetStagingPreview();
+  const request = stagingRequest;
+  if (!stagingSource.value) { stagingStatus.textContent = 'Сначала загрузите настройки поставщиков.'; return; }
+  stagingStatus.textContent = 'Читаю каталог поставщика…';
+  try {
+    const data = await stagingApi({action: 'catalog', source: stagingSource.value});
+    if (request !== stagingRequest) return;
+    stagingItems = data.items;
+    stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
+    document.querySelector('#валюта-импорта').value = stagingItems[0]?.currency || '';
+    stagingStatus.textContent = 'Получено товаров · ' + stagingItems.length;
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось прочитать каталог.'; }
+});
+stagingItem.addEventListener('change', () => {
+  resetStagingPreview();
+  document.querySelector('#валюта-импорта').value = stagingItems.find(i => i.id === stagingItem.value)?.currency || '';
+});
+stagingForm.addEventListener('input', resetStagingPreview);
+stagingForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  resetStagingPreview();
+  const request = stagingRequest;
+  if (!stagingSource.value || !stagingItem.value) { stagingStatus.textContent = 'Выберите товар поставщика.'; return; }
+  stagingStatus.textContent = 'Проверяю сопоставление…';
+  try {
+    const data = await stagingApi({action: 'preview', source: stagingSource.value, external_id: stagingItem.value, mapping: stagingMapping()});
+    if (request !== stagingRequest) return;
+    stagingRevision = data.revision;
+    const p = data.product;
+    stagingPreview.textContent = [
+      'Товар · ' + p.name, 'Локальный ID · ' + p.product_id, 'Категория · ' + p.category,
+      'Источник · ' + p.source + ' / ' + p.source_product_id,
+      'Себестоимость · ' + p.purchase_price + ' ' + p.currency,
+      'Цена продажи · ' + p.sale_price + ' ' + p.currency,
+      'Остаток у поставщика · ' + (data.supplier_available ?? 'не указан'),
+      'Локальный остаток · ' + p.quantity, 'Выдача · ' + p.delivery_method, 'Риск · ' + p.risk_level
+    ].join(String.fromCharCode(10));
+    stagingSave.disabled = false;
+    stagingStatus.textContent = 'Проверьте данные перед сохранением.';
+  } catch (error) { stagingStatus.textContent = error.message || 'Проверка не удалась.'; }
+});
+stagingSave.addEventListener('click', async () => {
+  if (!stagingRevision) return;
+  const data = {action: 'save', source: stagingSource.value, external_id: stagingItem.value,
+    mapping: stagingMapping(), revision: stagingRevision};
+  resetStagingPreview();
+  stagingStatus.textContent = 'Сохраняю подготовленный товар…';
+  try {
+    await stagingApi(data);
+    const status = await stagingApi({action: 'status'});
+    renderStagedProducts(status.products);
+    stagingStatus.textContent = 'Товар сохранён в подготовленный каталог.';
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось подтвердить сохранение. Обновите список.'; }
+});
+document.querySelector('#экспорт-импорта').addEventListener('click', async () => {
+  try {
+    const data = await stagingApi({action: 'export'});
+    stagingStatus.textContent = 'Снимок сохранён · ' + data.path + ' · товаров ' + data.count;
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось создать снимок.'; }
+});
 function renderSupplierComparison(value) {
   comparison.replaceChildren();
   const lines = typeof value === 'string' ? value.split(/\\r?\\n/) : [];
@@ -6432,6 +6593,7 @@ def создать_сервер(
     поставщик_журнала_черновиков=None,
     сохранитель_черновиков=None,
     хранилище_правил_лотов=None,
+    хранилище_поставщиков=None,
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -7990,6 +8152,46 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/suppliers/staging":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_поставщиков is None:
+                    self._ответ(503, "Подготовка каталога недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 8192):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    action = data.get("action")
+                    if action == "status" and set(data) == {"action"}:
+                        result = {"sources": хранилище_поставщиков.sources(), "products": хранилище_поставщиков.list()}
+                    elif action == "export" and set(data) == {"action"}:
+                        result = хранилище_поставщиков.export()
+                    elif action == "catalog" and set(data) == {"action", "source"}:
+                        result = {"items": хранилище_поставщиков.catalog(data["source"])}
+                    elif action == "preview" and set(data) == {"action", "source", "external_id", "mapping"}:
+                        result = хранилище_поставщиков.preview(data["source"], data["external_id"], data["mapping"])
+                    elif action == "save" and set(data) == {"action", "source", "external_id", "mapping", "revision"}:
+                        result = хранилище_поставщиков.save(
+                            data["source"], data["external_id"], data["mapping"], data["revision"])
+                    else:
+                        raise ValueError()
+                except StagingConflict as exc:
+                    self._ответ(409, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте параметры и сопоставление товара".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Каталог поставщика или локальное хранилище недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path in {"/api/listings/rules", "/api/listings/prepare"}:
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")

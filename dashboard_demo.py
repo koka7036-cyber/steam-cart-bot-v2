@@ -16,6 +16,8 @@ from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.asf_command_center import AsfCommandCenter
+from services.supplier_catalog_staging import DemoSupplierCatalogStaging
+from supplier_model import ТоварПоставщика
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -268,6 +270,10 @@ def создать_демо_сервер(*, порт: int = 0):
         )[:limit],
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+        хранилище_поставщиков=DemoSupplierCatalogStaging((
+            ТоварПоставщика("ДЕМО: поставщик", "demo-subscription", "ДЕМО: Подписка", Decimal("70"), "RUB", 4),
+            ТоварПоставщика("ДЕМО: поставщик", "demo-key", "ДЕМО: Цифровой ключ", Decimal("120"), "RUB", None),
+        )),
         поставщик_манифестов=lambda: _ДЕМО_МАНИФЕСТЫ,
         поставщик_журналов=synthetic_demo_logs,
         поставщик_аккаунтов_steam=lambda: {

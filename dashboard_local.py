@@ -34,6 +34,7 @@ from services.panel_update_download import prepare_panel_update
 from services.listing_observations import load_listing_observations, save_listing_observations
 from services.listing_draft_journal import read_listing_drafts, save_listing_draft
 from services.listing_rules import ListingRuleStore
+from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -79,6 +80,7 @@ def создать_локальный_сервер(
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
+    supplier_sources = ConfiguredSupplierCatalogs()
 
     def read_buyer_knowledge(product_ids):
         path = root / "buyer_faq.json"
@@ -375,6 +377,9 @@ def создать_локальный_сервер(
         поставщик_журнала_черновиков=(lambda identity: read_listing_drafts(Path(каталог_проекта), identity)) if каталог_проекта is not None else None,
         сохранитель_черновиков=(lambda preview, revision: save_listing_draft(Path(каталог_проекта), preview, revision)) if каталог_проекта is not None else None,
         хранилище_правил_лотов=ListingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
+        хранилище_поставщиков=SupplierCatalogStaging(
+            Path(каталог_проекта), supplier_sources.read, lambda: load_catalog(products_path), supplier_sources.names
+        ) if каталог_проекта is not None else None,
         поставщик_лотов_funpay=read_funpay_listings,
         локальный_ии=local_provider_from_environment(),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(

@@ -20,6 +20,38 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_supplier_staging_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
+            expect(page.locator("#источник-импорта option")).to_have_count(1)
+            page.get_by_role("button", name="Прочитать каталог поставщика").click()
+            expect(page.locator("#товар-импорта option")).to_have_count(2)
+            page.locator("#id-импорта").fill("local-1")
+            page.locator("#категория-импорта").fill("Подписки")
+            page.locator("#цена-импорта").fill("100")
+            page.locator("#выдача-импорта").fill("manual")
+            page.locator("#риск-импорта").fill("low")
+            page.get_by_role("button", name="Проверить сопоставление").click()
+            expect(page.locator("#предпросмотр-импорта")).to_contain_text("Локальный остаток · 0")
+            page.get_by_role("button", name="Сохранить в подготовленный каталог").click()
+            expect(page.locator("#подготовленные-товары")).to_contain_text("local-1")
+            page.get_by_role("button", name="Создать снимок каталога").click()
+            expect(page.locator("#статус-импорта")).to_contain_text("Демо, снимок в памяти")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
 def test_demo_asf_command_center_preview_execute_and_history():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
