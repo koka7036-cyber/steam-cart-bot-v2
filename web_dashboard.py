@@ -822,6 +822,7 @@ _HTML = """<!doctype html>
     .профили-dotnet button { justify-self:start; }
     #панель-процесса-asf[hidden] { display:none; }
     .профили-инвентарь { margin-top:14px; }
+    #демо-сценарий-склада-steam[hidden] { display:none; }
     .профили-инвентарь h3 { margin:0 0 10px; }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
     .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
@@ -1454,6 +1455,13 @@ _HTML = """<!doctype html>
           <ul id="товары-наборов-steam"></ul>
           <p id="сверка-наборов-steam" role="status" aria-live="polite">Сверка с ядром ещё не выполнена.</p>
           <p>Сверка сравнивает кэш с ядром. Старые журналы и актуальность Steam отдельно не проверяются.</p>
+        </section>
+        <section class="card профили-инвентарь" id="демо-сценарий-склада-steam" hidden>
+          <div class="обзор-заголовок"><h3>Проверка склада Steam</h3><span>Изолированное демо</span></div>
+          <p>Проверяет резерв, повтор события, отмену и восстановление на временном складе в памяти.</p>
+          <button id="запустить-сценарий-склада-steam" type="button">Запустить сценарий</button>
+          <p id="статус-сценария-склада-steam" role="status" aria-live="polite">Сценарий ещё не запускался.</p>
+          <ol id="шаги-сценария-склада-steam"></ol>
         </section>
       </div>
     </section>
@@ -5442,6 +5450,35 @@ const steamSetsButton = document.querySelector('#проверить-наборы
 const steamSetsStatus = document.querySelector('#статус-наборов-steam');
 const steamSetsList = document.querySelector('#товары-наборов-steam');
 const steamSetsReconciliation = document.querySelector('#сверка-наборов-steam');
+const steamStockSandbox = document.querySelector('#демо-сценарий-склада-steam');
+steamStockSandbox.hidden = !demoAutoLoad;
+document.querySelector('#запустить-сценарий-склада-steam').addEventListener('click', async event => {
+  if (!demoAutoLoad) return;
+  const button = event.currentTarget;
+  const status = document.querySelector('#статус-сценария-склада-steam');
+  const steps = document.querySelector('#шаги-сценария-склада-steam');
+  button.disabled = true;
+  steps.replaceChildren();
+  status.textContent = 'Проверяю изолированный склад…';
+  try {
+    const response = await fetch('/api/demo/steam-stock-scenario', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (!Array.isArray(data.шаги) || data.шаги.length !== 4 ||
+      !data.шаги.every(step => typeof step === 'string' && step.length <= 250)) throw new Error('invalid');
+    for (const step of data.шаги) {
+      const item = document.createElement('li');
+      item.textContent = step;
+      steps.append(item);
+    }
+    status.textContent = 'Изолированный сценарий пройден. Реальные операции не выполнялись.';
+  } catch {
+    steps.replaceChildren();
+    status.textContent = 'Изолированный сценарий завершился с ошибкой.';
+  } finally { button.disabled = false; }
+});
 steamSetsButton.addEventListener('click', async () => {
   steamSetsButton.disabled = true;
   steamSetsList.replaceChildren();
@@ -5957,6 +5994,22 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/demo/steam-stock-scenario":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "demo" or urlsplit(self.path).query:
+                    self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.steam_stock_sandbox import выполнить_сценарий_склада_steam
+                    payload = {"шаги": выполнить_сценарий_склада_steam()}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
             if path == "/api/steam/set-estimates":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")

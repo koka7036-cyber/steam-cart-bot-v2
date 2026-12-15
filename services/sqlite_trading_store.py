@@ -183,7 +183,13 @@ class SQLiteТорговоеХранилище:
         timeout: float = 10.0,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self.путь = Path(путь).expanduser().resolve()
+        self._memory_uri = None
+        self._memory_anchor = None
+        if str(путь) == ":memory:":
+            self.путь = Path(":memory:")
+            self._memory_uri = f"file:steam-cart-{uuid4().hex}?mode=memory&cache=shared"
+        else:
+            self.путь = Path(путь).expanduser().resolve()
         if (
             isinstance(timeout, bool)
             or not isinstance(timeout, (int, float))
@@ -197,14 +203,36 @@ class SQLiteТорговоеХранилище:
             raise ValueError("Часы SQLite должны быть вызываемыми")
         self._clock = clock
         self._schema_ready = False
-        self.путь.parent.mkdir(parents=True, exist_ok=True)
-        self._применить_миграции()
+        if self._memory_uri:
+            self._memory_anchor = sqlite3.connect(self._memory_uri, uri=True, isolation_level=None)
+        else:
+            self.путь.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._применить_миграции()
+        except Exception:
+            self.закрыть()
+            raise
+
+    def закрыть(self) -> None:
+        """Освободить память изолированного хранилища после сценария."""
+        if self._memory_anchor is not None:
+            self._memory_anchor.close()
+            self._memory_anchor = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.закрыть()
 
     def _подключиться(self) -> sqlite3.Connection:
+        if self._memory_uri and self._memory_anchor is None:
+            raise ОшибкаТорговогоХранилища("Изолированное хранилище закрыто")
         connection = sqlite3.connect(
-            self.путь,
+            self._memory_uri or self.путь,
             timeout=self.timeout,
             isolation_level=None,
+            uri=bool(self._memory_uri),
         )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
