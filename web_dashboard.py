@@ -23,7 +23,9 @@ from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
-from admin_assistant import сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью
+from admin_assistant import (
+    ответ_администратору, сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью,
+)
 from local_ai import SelectionProvider
 from listing_preview import build_listing_preview
 from listing_snapshots import ListingSnapshot, reconcile_listing_preview
@@ -1387,6 +1389,13 @@ _HTML = """<!doctype html>
         <button id="проверить-помощника" type="button">Сформировать отчёт</button>
         <p id="статус-помощника" role="status" aria-live="polite">Отчёт ещё не сформирован.</p>
         <ul id="советы-помощника"></ul>
+        <form id="вопрос-помощнику">
+          <label for="текст-вопроса-помощнику">Вопрос по состоянию магазина</label>
+          <input id="текст-вопроса-помощнику" type="text" maxlength="500" required placeholder="Например, что с ценами и прибылью?">
+          <button type="submit">Получить ответ</button>
+        </form>
+        <p id="статус-вопроса-помощнику" role="status" aria-live="polite">Доступны вопросы о службах, журналах, очереди, финансах, ценах и каталоге.</p>
+        <ul id="ответ-помощника"></ul>
       </section>
       <p id="обновлено" class="система-обновлено"></p>
     </div>
@@ -4734,6 +4743,31 @@ faqPreviewForm.addEventListener('submit', async event => {
 });
 
 const adminReportButton = document.querySelector('#проверить-помощника');
+document.querySelector('#вопрос-помощнику').addEventListener('submit', async event => {
+  event.preventDefault();
+  const status = document.querySelector('#статус-вопроса-помощнику');
+  const list = document.querySelector('#ответ-помощника');
+  const button = event.currentTarget.querySelector('button');
+  const question = document.querySelector('#текст-вопроса-помощнику').value.trim();
+  if (!question) return;
+  button.disabled = true; list.replaceChildren(); status.textContent = 'Проверяю локальные данные…';
+  try {
+    const response = await fetch('/api/admin/question', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({вопрос:question, источник:document.querySelector('#ии-помощник').checked ? 'local_ai' : 'rules'})});
+    if (!response.ok) throw new Error();
+    const answer = await response.json();
+    if (typeof answer.сообщение !== 'string' || !Array.isArray(answer.факты) || !Array.isArray(answer.советы)) throw new Error();
+    for (const fact of answer.факты) {
+      const item = document.createElement('li'); item.textContent = `${fact.тема} · ${fact.текст}`; list.append(item);
+    }
+    for (const advice of answer.советы) {
+      const item = document.createElement('li'); item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`; list.append(item);
+    }
+    status.textContent = answer.сообщение;
+  } catch { list.replaceChildren(); status.textContent = 'Ответ недоступен. Проверьте источники данных и настройки локальной модели.'; }
+  finally { button.disabled = false; }
+});
 adminReportButton.addEventListener('click', async () => {
   const status = document.querySelector('#статус-помощника');
   const list = document.querySelector('#советы-помощника');
@@ -7297,6 +7331,7 @@ def создать_сервер(
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_каталога_помощника=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
     поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
@@ -7414,6 +7449,18 @@ def создать_сервер(
     if поставщик_плагинов_asf is not None and not callable(поставщик_плагинов_asf):
         raise ValueError("Источник списка плагинов ASF должен быть вызываемым")
 
+    def собрать_отчёт_помощника():
+        def optional(provider):
+            try:
+                return provider() if provider else None
+            except Exception:
+                return None
+        return сформировать_отчёт_администратора(
+            поставщик_снимка(), optional(поставщик_журналов),
+            финансовые_записи=optional(поставщик_финансовых_записей),
+            каталог=optional(поставщик_каталога_помощника or поставщик_каталога),
+        )
+
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
         block_on_close = False
@@ -7525,15 +7572,7 @@ def создать_сервер(
                     self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
                     return
                 try:
-                    try:
-                        logs = поставщик_журналов() if поставщик_журналов else None
-                    except Exception:
-                        logs = None
-                    finance = поставщик_финансовых_записей() if поставщик_финансовых_записей else None
-                    catalog = поставщик_каталога() if поставщик_каталога else None
-                    report = сформировать_отчёт_администратора(
-                        поставщик_снимка(), logs, финансовые_записи=finance, каталог=catalog,
-                    )
+                    report = собрать_отчёт_помощника()
                     if query:
                         report = уточнить_отчёт_локальной_моделью(report, локальный_ии)
                     payload = {"журналы_доступны": report.журналы_доступны, "советы": [
@@ -9182,6 +9221,7 @@ def создать_сервер(
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
                 "/api/catalog/ai-recommend",
+                "/api/admin/question",
                 "/api/listings/preview",
                 "/api/system/asf-process-demo",
                 "/api/system/asf-process",
@@ -9193,6 +9233,30 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/admin/question":
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 4096:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"вопрос", "источник"}
+                            or not isinstance(data["вопрос"], str) or not 1 <= len(data["вопрос"].strip()) <= 500
+                            or not data["вопрос"].strip().isprintable() or data["источник"] not in ("rules", "local_ai")):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректный вопрос".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if data["источник"] == "local_ai" and локальный_ии is None:
+                    self._ответ(503, "Локальная модель не настроена".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = ответ_администратору(data["вопрос"], собрать_отчёт_помощника(),
+                                                 локальный_ии if data["источник"] == "local_ai" else None)
+                except Exception:
+                    self._ответ(503, "Источники отчёта недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/listings/preview":
                 if поставщик_каталога is None or поставщик_остатков_склада is None:

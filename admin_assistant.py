@@ -1,7 +1,7 @@
 """Read-only диагностика администратора по состоянию и ограниченным журналам."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 from collections.abc import Callable
 
@@ -20,6 +20,7 @@ class СоветАдминистратору:
 class ОтчётАдминистратора:
     советы: tuple[СоветАдминистратору, ...]
     журналы_доступны: bool
+    факты: tuple[tuple[str, str], ...] = ()
 
 
 _ПРАВИЛА = (
@@ -47,7 +48,20 @@ def сформировать_отчёт_администратора(
     if not isinstance(snapshot, СнимокСостояния):
         raise ValueError("Нужен подтверждённый снимок состояния")
     advice = []
+    facts = []
     states = [item.состояние for item in snapshot.компоненты]
+    if states:
+        facts.append(("службы", f"Служб в снимке — {len(states)}, с ошибкой — {states.count(Состояние.ОШИБКА)}, "
+                      f"без подтверждённого состояния — {states.count(Состояние.НЕИЗВЕСТНО)}."))
+        for component in snapshot.компоненты:
+            name = component.имя.casefold()
+            for label in ("FunPay", "Playerok", "Steam", "ASF", "Telegram"):
+                if label.casefold() in name:
+                    facts.append(("службы", f"{label} · состояние — {component.состояние.value}."))
+    if snapshot.сводка_очереди is not None:
+        queue = snapshot.сводка_очереди
+        facts.append(("очередь", f"Готово — {queue.готово}, отложено — {queue.отложено}, "
+                      f"в работе — {queue.обрабатывается}, на проверке — {queue.ручная_проверка}."))
     for state, priority, observation in (
         (Состояние.ОШИБКА, 100, "Компонентов с ошибкой"),
         (Состояние.НЕИЗВЕСТНО, 70, "Компонентов без подтверждённого состояния"),
@@ -76,6 +90,11 @@ def сформировать_отчёт_администратора(
                                              "Проверить валюты перед сравнением прибыли."))
             финансовые_записи = ()
         financial = построить_финансовый_отчёт(финансовые_записи)
+        if (financial.заказы and not financial.причина_неполноты and financial.прибыль is not None
+                and currencies and len(set(currencies)) == 1 and isinstance(currencies[0], str)
+                and re.fullmatch(r"[A-Z]{3}", currencies[0]) and abs(financial.прибыль.adjusted()) <= 12):
+            facts.append(("финансы", f"Подтверждённых заказов — {financial.заказы}, "
+                          f"чистая прибыль — {financial.прибыль:.2f} {currencies[0]}."))
         if financial.заказы and financial.причина_неполноты:
             advice.append(СоветАдминистратору("финансы", 75, "Финансовые записи неполны.",
                                              "Проверить себестоимость и комиссии перед оценкой прибыли."))
@@ -89,6 +108,14 @@ def сформировать_отчёт_администратора(
         if not каталог:
             advice.append(СоветАдминистратору("ассортимент", 50, "Локальный каталог пуст.",
                                              "Проверить заполнение каталога товаров."))
+        facts.append(("каталог", f"Товаров в локальном каталоге — {len(каталог)}."))
+        below_cost = sum(1 for item in каталог if item.purchase_price > 0 and item.sale_price < item.purchase_price)
+        unknown_cost = sum(1 for item in каталог if item.purchase_price == 0)
+        facts.append(("цены", f"Цена ниже закупочной у {below_cost} товаров. "
+                      f"Нулевая закупочная цена у {unknown_cost} товаров. Комиссии в сравнении не учтены."))
+        if below_cost:
+            advice.append(СоветАдминистратору("цены и прибыль", 75, f"Цена ниже закупочной у {below_cost} товаров.",
+                                             "Проверить цены и комиссии в предпросмотре ценообразования."))
     if logs is not None and (not isinstance(logs, dict) or not isinstance(logs.get("журналы"), list)):
         raise ValueError("Формат журналов не подтверждён")
     available = bool(logs and logs["журналы"])
@@ -116,6 +143,9 @@ def сформировать_отчёт_администратора(
     if unknown:
         advice.append(СоветАдминистратору("другие ошибки", 75, f"Нераспознанных строк ошибок — {unknown}.",
                                          "Проверить журнал вручную в разделе «Журналы»."))
+    if available:
+        facts.append(("журналы", f"Распознанных признаков ошибок — {sum(counts)}, "
+                      f"прочих строк ошибок — {unknown}. Проверены последние строки доступных журналов."))
     ordered = tuple(sorted(advice, key=lambda x: -x.приоритет))
     if сортировщик is not None:
         # Провайдер получает только готовые безопасные советы и может менять их порядок.
@@ -126,7 +156,7 @@ def сформировать_отчёт_администратора(
                 ordered = tuple(ordered[i] for i in indexes)
         except Exception:
             pass
-    return ОтчётАдминистратора(ordered, available)
+    return ОтчётАдминистратора(ordered, available, tuple(facts))
 
 
 def уточнить_отчёт_локальной_моделью(report: ОтчётАдминистратора, provider) -> ОтчётАдминистратора:
@@ -143,6 +173,44 @@ def уточнить_отчёт_локальной_моделью(report: Отч
         index = int(selected)
         items = list(report.советы)
         items.insert(0, items.pop(index))
-        return ОтчётАдминистратора(tuple(items), report.журналы_доступны)
+        return replace(report, советы=tuple(items))
     except Exception:
         return report
+
+
+_ТЕМЫ_ВОПРОСА = {
+    "службы": (r"funpay|playerok|steam|\basf\b|telegram|интеграц|служб|сервис|подключени|integration|service",
+               {"состояние служб"}),
+    "журналы": (r"журнал|лог(?:и|ов|ах|а|е)?\b|ошиб|сбо[йяи]|таймаут|\blogs?\b|errors?|timeout",
+                {"авторизация", "лимит запросов", "таймаут", "хранилище", "сетевая связь", "другие ошибки"}),
+    "очередь": (r"очеред|задач|queue|tasks?\b", {"очередь"}),
+    "финансы": (r"финанс|прибыл|выруч|комисси|profit|revenue|finance", {"финансы", "цены и прибыль"}),
+    "цены": (r"цен[аыуеой]|ценообраз|pricing|prices?\b", {"цены и прибыль"}),
+    "каталог": (r"каталог|ассортимент|товар|catalog|assortment|products?\b", {"ассортимент"}),
+}
+
+
+def ответ_администратору(вопрос: str, report: ОтчётАдминистратора, provider=None) -> dict:
+    """Ответить по проверенным агрегатам. Исходный вопрос модели не передаётся."""
+    if (not isinstance(вопрос, str) or not 1 <= len(вопрос.strip()) <= 500
+            or not вопрос.strip().isprintable()):
+        raise ValueError("Укажите вопрос длиной до 500 символов")
+    question = вопрос.casefold()
+    topics = [topic for topic, (pattern, _) in _ТЕМЫ_ВОПРОСА.items() if re.search(pattern, question, re.I)]
+    if not topics and re.search(r"состояни|сводк|отч[её]т|магазин|status|report|store", question):
+        topics = list(_ТЕМЫ_ВОПРОСА)
+    if not topics:
+        return {"темы": [], "факты": [], "советы": [],
+                "сообщение": "Уточните тему вопроса. Доступны службы, журналы, очередь, финансы, цены и каталог."}
+    advice_topics = set().union(*(_ТЕМЫ_ВОПРОСА[topic][1] for topic in topics))
+    selected = replace(report, советы=tuple(item for item in report.советы if item.тема in advice_topics))
+    if provider is not None:
+        selected = уточнить_отчёт_локальной_моделью(selected, provider)
+    facts = [{"тема": topic, "текст": text} for topic, text in report.факты if topic in topics]
+    missing = [topic for topic in topics if not any(f["тема"] == topic for f in facts)]
+    message = "Ответ составлен по локальным снимкам. Действия не выполнялись."
+    if missing:
+        message += " Недостаточно подтверждённых данных по темам: " + ", ".join(missing) + "."
+    return {"темы": topics, "факты": facts, "советы": [
+        {"тема": item.тема, "наблюдение": item.наблюдение, "действие": item.действие}
+        for item in selected.советы], "сообщение": message}

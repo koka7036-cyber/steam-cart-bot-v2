@@ -6026,6 +6026,10 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
             page.get_by_role("link", name="Система", exact=True).click()
             page.locator("#проверить-помощника").click()
             expect(page.locator("#статус-помощника")).to_contain_text("Отчёт сформирован")
+            page.locator("#текст-вопроса-помощнику").fill("Что с очередью?")
+            page.locator("#вопрос-помощнику button").click()
+            expect(page.locator("#статус-вопроса-помощнику")).to_contain_text("Действия не выполнялись")
+            expect(page.locator("#ответ-помощника")).to_contain_text("очередь")
             screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
             if screenshot_root:
                 directory = Path(screenshot_root)

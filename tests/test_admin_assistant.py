@@ -1,4 +1,6 @@
-from admin_assistant import сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью
+import pytest
+
+from admin_assistant import ответ_администратору, сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью
 from system_status import КомпонентСостояния, СводкаОчереди, Состояние, собрать_снимок
 
 
@@ -36,3 +38,31 @@ def test_financial_advice_requires_confirmed_single_currency():
     report = сформировать_отчёт_администратора(snapshot, None, финансовые_записи=[row, {**row, "currency": "USD"}])
     assert "финансы" in {item.тема for item in report.советы}
     assert "цены и прибыль" not in {item.тема for item in report.советы}
+
+
+def test_questions_use_only_requested_aggregates_and_never_send_question_to_model():
+    snapshot = собрать_снимок([КомпонентСостояния("FunPay", Состояние.ОШИБКА, ошибка="secret")])
+    report = сформировать_отчёт_администратора(snapshot, {"журналы": [{"строки": ["HTTP 429 token=secret"]}]},
+        финансовые_записи=[{"confirmed": True, "revenue": "10", "cost": "12", "commission": "1", "currency": "RUB"}])
+    calls = []
+
+    class Provider:
+        def select(self, *args):
+            calls.append(args)
+            return args[2][0][0]
+
+    answer = ответ_администратору("Какая прибыль? secret", report, Provider())
+    assert answer["темы"] == ["финансы"]
+    assert "RUB" in repr(answer) and "secret" not in repr(answer)
+    assert "secret" not in repr(calls)
+    assert all(f["тема"] == "финансы" for f in answer["факты"])
+    assert "службы" not in repr(answer)
+
+
+def test_questions_report_missing_data_and_reject_invalid_input():
+    report = сформировать_отчёт_администратора(собрать_снимок([]), None)
+    assert "Недостаточно" in ответ_администратору("Что в очереди?", report)["сообщение"]
+    assert not ответ_администратору("Расскажи анекдот", report)["темы"]
+    for question in ("", "x" * 501, "a\x00b", None):
+        with pytest.raises(ValueError):
+            ответ_администратору(question, report)

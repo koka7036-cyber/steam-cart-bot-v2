@@ -51,7 +51,7 @@ def build_admin_help_text() -> str:
         "/automation_status — предохранитель автоматизации",
         "/watchdog_status — heartbeat и watchdog",
         "/status — сводная диагностика магазина",
-        "/ai — read-only рекомендации",
+        "/ai — рекомендации, /ai вопрос — ответ по локальным данным",
         "/notify_test — проверить уведомление",
         "/fp — панель FunPay",
         "/fp_status — статус FunPay",
