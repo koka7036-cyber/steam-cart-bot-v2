@@ -7368,7 +7368,7 @@ document.querySelector('#запустить-сценарии-магазина').
     });
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
-    if (!Array.isArray(data.шаги) || data.шаги.length !== 9 ||
+    if (!Array.isArray(data.шаги) || data.шаги.length !== 10 ||
       !data.шаги.every(step => typeof step === 'string' && step.length <= 250)) throw new Error('invalid');
     for (const step of data.шаги) {
       const item = document.createElement('li');
