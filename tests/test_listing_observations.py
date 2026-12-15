@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import sqlite3
 
 import pytest
@@ -57,7 +58,20 @@ def test_reconcile_uses_newest_per_id_and_keeps_unknown_fields(project):
     assert "устарел" in stale["rows"][0]["snapshot_check"]["state"]
 
 
-@pytest.mark.parametrize("changes", [{"price": "1"}, {"quantity": 1}, {"currency": "RUB"},
+def test_funpay_price_and_quantity_survive_storage_and_reconcile(project):
+    observed = snapshot(price=Decimal("20.50"), currency="RUB", quantity=3)
+    store.save_listing_observations(project, observed, ("123",))
+    loaded = store.load_listing_observations(project, (("FunPay", "123"),))
+    assert loaded[("FunPay", "123")] == observed
+    row = {"platform": "FunPay", "binding": "123", "title": "Карты", "category": "10",
+           "description": "Описание", "price": "20.50", "currency": "RUB", "lots": 3}
+    check = reconcile_listing_preview({"rows": [row]}, (), observations=loaded)["rows"][0]["snapshot_check"]
+    assert check["unverified"] == [] and check["differences"] == []
+    with pytest.raises(ValueError):
+        store.save_listing_observations(project, snapshot("Playerok", "item", price="20", currency="RUB"), ("item",))
+
+
+@pytest.mark.parametrize("changes", [{"price": "1"}, {"quantity": True}, {"quantity": -1}, {"currency": "RUB"},
                                      {"token": "secret"}, {"id": "456"}])
 def test_rejects_unverified_fields_and_unbound_ids(project, changes):
     with pytest.raises(ValueError):

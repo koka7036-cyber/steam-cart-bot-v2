@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import json
 from pathlib import Path
 import re
@@ -36,12 +37,23 @@ def _row(platform: str, value: object) -> dict:
         raise ValueError("Неизвестные поля наблюдения")
     identity = _text(value["id"], 128)
     pattern = r"[1-9][0-9]{0,14}" if platform == "FunPay" else r"[A-Za-z0-9_-]{1,128}"
-    if not re.fullmatch(pattern, identity) or any(value[k] is not None for k in ("price", "currency", "quantity")):
+    if not re.fullmatch(pattern, identity):
         raise ValueError("ID или непроверенные поля наблюдения некорректны")
+    price, currency, quantity = (value[k] for k in ("price", "currency", "quantity"))
+    if platform != "FunPay" and any(v is not None for v in (price, currency, quantity)):
+        raise ValueError("Поля наблюдения площадки не подтверждены")
+    if price is not None or currency is not None:
+        if (not isinstance(price, (str, Decimal))
+                or not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,4})?", str(price))
+                or Decimal(price) <= 0 or not isinstance(currency, str) or currency not in {"RUB", "USD", "EUR"}):
+            raise ValueError("Некорректная цена или валюта наблюдения")
+        price = Decimal(price)
+    if quantity is not None and (type(quantity) is not int or not 0 <= quantity <= 999999999):
+        raise ValueError("Некорректное количество наблюдения")
     result = {"id": identity, "title": _text(value["title"], 256),
               "category": _text(value["category"], 256),
               "description": _text(value["description"], 2000, nullable=True, empty=True),
-              "price": None, "currency": None, "quantity": None}
+              "price": price, "currency": currency, "quantity": quantity}
     if "localized" in value:
         localized = value["localized"]
         if not isinstance(localized, dict) or set(localized) != {"ru", "en"}:
@@ -97,7 +109,9 @@ def save_listing_observations(project: Path, snapshot: ListingSnapshot, allowed_
             cursor = db.execute("INSERT INTO observations VALUES (?,?,?,?) ON CONFLICT(platform,id) DO UPDATE SET "
                                 "captured_at=excluded.captured_at,payload=excluded.payload "
                                 "WHERE excluded.captured_at > observations.captured_at",
-                                (snapshot.platform, identity, captured, json.dumps(row, ensure_ascii=False)))
+                                (snapshot.platform, identity, captured, json.dumps(
+                                    {**row, "price": str(row["price"]) if row["price"] is not None else None}
+                                    if row is not None else None, ensure_ascii=False)))
             updated += cursor.rowcount
         if db.execute("SELECT count(*) FROM observations WHERE platform=?", (snapshot.platform,)).fetchone()[0] > _LIMIT:
             raise ValueError("Хранилище наблюдений заполнено")
