@@ -1,0 +1,123 @@
+from dataclasses import replace
+import json
+
+import pytest
+
+from services.marketplace_order_adapter import проецировать_funpay_заказ
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.steam_account_inventory import (
+    SteamAccountInventorySnapshot, SteamInventoryCard, сформировать_кэш_инвентаря,
+)
+from services.steam_account_routing import SteamAccountReservationRouter
+from services.steam_asset_identity import сформировать_идентификатор_единицы
+from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
+from services.steam_profile_trade_transport import SteamProfileTradeTransport
+from services.steam_recipient_evidence import подтвердить_получателя_funpay
+from services.steam_session_registry import SteamSessionRegistry
+from services.steam_trade_adapter import SteamTradeAdapter
+from services.trading_core import СостояниеВыдачи, СостояниеЗаказа
+
+
+SENDER = "76561198000000001"
+BUYER = "76561197960265851"
+
+
+def _record():
+    return {
+        "key": "fp-order-ABCD1234", "funpay_order_number": "ABCD1234", "sets_total": 1,
+        "status": "awaiting_input", "expected_steam_partner_id": "123",
+        "expected_recipient_verification": {
+            "source": "admin_independent_attestation", "expected_partner_id": "123",
+            "verified_by": 7, "verified_at": 100,
+        },
+    }
+
+
+def _order(record):
+    return проецировать_funpay_заказ(record, товар_id="steam-set").заказ
+
+
+@pytest.mark.parametrize("change", [
+    {"key": "fp-order-OTHER123"}, {"funpay_order_number": "OTHER123"},
+    {"funpay_refunded": True}, {"steam_trade_offer_id": "123"},
+    {"manual_review_reason": "recipient_unverified"}, {"payment_terms_mismatch": True},
+    {"expected_recipient_verification": None},
+    {"expected_recipient_verification": {"source": "buyer_url", "expected_partner_id": "123",
+                                       "verified_by": 7, "verified_at": 100}},
+    {"expected_recipient_verification": {"source": "admin_independent_attestation",
+                                       "expected_partner_id": "123", "verified_by": True, "verified_at": 100}},
+    {"expected_recipient_verification": {"source": "admin_independent_attestation",
+                                       "expected_partner_id": "123", "verified_by": 7, "verified_at": 201}},
+])
+def test_recipient_evidence_rejects_mismatched_or_untrusted_records(change):
+    record = _record()
+    order = _order(record)
+    record.update(change)
+    with pytest.raises(ValueError):
+        подтвердить_получателя_funpay(order, record, "123", сейчас=200)
+
+
+def test_recipient_evidence_requires_matching_buyer():
+    record = _record()
+    with pytest.raises(ValueError, match="аттестация"):
+        подтвердить_получателя_funpay(_order(record), record, "999", сейчас=200)
+
+
+def test_recipient_evidence_rejects_changed_order_terms():
+    record = _record()
+    order = _order(record)
+    record["sets_total"] = 2
+    with pytest.raises(ValueError, match="не соответствует"):
+        подтвердить_получателя_funpay(order, record, "123", сейчас=200)
+    with pytest.raises(ValueError, match="не соответствует"):
+        подтвердить_получателя_funpay(replace(order, ключ_идемпотентности="other"),
+                                      _record(), "123", сейчас=200)
+
+
+def test_fake_profile_delivery_unknown_survives_restart_without_retry(tmp_path):
+    record = _record()
+    order = _order(record)
+    recipient = подтвердить_получателя_funpay(order, record, "123", сейчас=200)
+    assert recipient.steamid64 == BUYER
+    assets = tuple(str(i) for i in range(100, 105))
+    units = tuple(сформировать_идентификатор_единицы(SENDER, asset) for asset in assets)
+    snapshot = SteamAccountInventorySnapshot(SENDER, tuple(
+        SteamInventoryCard(unit, asset, "Игра", "Карточка") for unit, asset in zip(units, assets)
+    ))
+    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    sessions.register(SENDER, f"{SENDER}||synthetic-cookie")
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("steam-set", units)
+    adapter = SteamInventoryReservationAdapter(store)
+    router = SteamAccountReservationRouter(adapter, sessions, clock=lambda: 100)
+    route = router.зарезервировать_наборы(
+        order, "reserve-1", (SENDER,),
+        {SENDER: сформировать_кэш_инвентаря(snapshot, 100)}, dict.fromkeys(units, "steam-set"),
+    )
+    assert route.steamid64 == SENDER
+    assert adapter.asset_ids_для_резерва(route.reservation, SENDER) == assets
+    attempt, permitted = store.начать_выдачу(order, "reserve-1", "delivery-key-1")
+    assert permitted
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise TimeoutError("synthetic timeout")
+
+    transport = SteamProfileTradeTransport(fake_post, sessions)
+    data = {"sessionid": "a" * 24, "partner": recipient.steamid64,
+            "trade_offer_create_params": json.dumps({"trade_offer_access_token": "fake"})}
+    headers = {"Referer": "https://steamcommunity.com/tradeoffer/new/?partner=123&token=fake"}
+    result = SteamTradeAdapter(transport).create_offer_for_account(
+        steamid64=route.steamid64, expected_recipient_steamid64=recipient.steamid64,
+        data=data, headers=headers,
+    )
+    assert result.исход == "unknown" and len(calls) == 1
+    assert calls[0][1]["cookies"]["steamLoginSecure"] == f"{SENDER}||synthetic-cookie"
+    store.зафиксировать_результат_выдачи(replace(attempt, состояние=СостояниеВыдачи.НЕИЗВЕСТНО))
+    recovered = SQLiteТорговоеХранилище(path)
+    repeat, permitted = recovered.начать_выдачу(order, "reserve-1", "delivery-key-1")
+    assert not permitted and repeat.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert recovered.получить_заказ("FunPay", order.идентификатор).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
+    assert recovered.свободные_единицы("steam-set") == ()
