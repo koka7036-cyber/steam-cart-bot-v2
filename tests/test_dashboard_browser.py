@@ -6326,7 +6326,11 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
 
         def snapshot(self):
             return {"доступность": "доступна", "модули": [{"название": "catalog", "версия": "1.0.0",
-                     "включён": self.enabled}], "скрыто": 0}
+                     "включён": self.enabled, "целостность": "проверена"}], "скрыто": 0}
+
+        def preview(self, name, version):
+            self.calls.append((name, version, "preview"))
+            return {"message": "Проверено"}
 
         def change_state(self, name, version, enabled):
             self.calls.append((name, version, enabled))
@@ -6359,6 +6363,10 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             enable = page.locator("#подготовленные-модули").get_by_role("button", name="Включить")
             expect(enable).to_be_visible()
             assert not staging.calls
+            page.locator("#подготовленные-модули").get_by_role("button", name="Проверить в изоляции").click()
+            expect(page.locator("#журнал-подготовленных-модулей")).to_contain_text("Проверено")
+            assert staging.calls == [("catalog", "1.0.0", "preview")]
+            staging.calls.clear()
             page.once("dialog", lambda dialog: dialog.dismiss())
             enable.click()
             assert not staging.calls

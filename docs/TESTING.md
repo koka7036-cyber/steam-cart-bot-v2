@@ -1,3 +1,7 @@
+## Изолированный предпросмотр расширений
+
+`python -m pytest -q tests/test_plugin_wasm_preview.py tests/test_plugin_staging.py tests/test_panel_status_commands.py` проверяет синтетические модули, подпись, целостность, ограничения и права администратора. Браузерный сценарий `test_staged_plugin_toggle_requires_explicit_confirmation` проверяет явный запуск предпросмотра в панели. Windows-сборка запускает `--plugin-wasm-check` для проверки упакованного Wasmtime.
+
 ## Правила подготовки лотов
 
 `python -m pytest -q tests/test_listing_rules.py` проверяет сопоставления, оба языка, безопасные шаблоны, конфликт версий, удаление и авторизацию API. Браузерный сценарий `test_listing_category_rules_prepare_and_save` проверяет создание правила и сохранение подготовленного пакета. Сценарий журнала также проверяет отбрасывание устаревшего ответа предпросмотра.

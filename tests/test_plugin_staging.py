@@ -153,6 +153,12 @@ def test_staging_http_requires_auth_and_rejects_bad_requests(staging):
         with request({"name": "catalog", "version": "1.0.0", "enabled": True}) as response:
             assert json.load(response)["модули"][0]["включён"] is True
         with pytest.raises(urllib.error.HTTPError) as error:
+            request({"name": "catalog", "version": "1.0.0", "action": "preview"}, False)
+        assert error.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request({"name": "catalog", "version": "1.0.0", "action": "preview"})
+        assert error.value.code == 409
+        with pytest.raises(urllib.error.HTTPError) as error:
             request({"name": "catalog", "version": "2.0.0", "action": "remove"})
         assert error.value.code == 409
         audit_url = url + "-audit"

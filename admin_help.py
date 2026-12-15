@@ -45,6 +45,7 @@ def build_admin_help_text() -> str:
         "/plugin_plan_set имя версия on|off CONFIRM — изменить состояние проектного плана",
         "/plugin_plan_action имя версия rollback|remove CONFIRM — откатить или удалить версии из плана",
         "/plugin_plan_audit — журнал проектного плана",
+        "/plugin_plan_preview имя версия CONFIRM — проверить WebAssembly в изоляции",
         "",
         "<b>Контроль и диагностика</b>",
         "/automation_status — предохранитель автоматизации",

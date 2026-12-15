@@ -121,6 +121,36 @@ class PluginStaging:
         change(name, actor_id=actor_id, expected_version=version)
         return self._after_change()
 
+    def preview(self, name: str, version: str) -> dict:
+        """Проверяет только выбранную версию в проектном хранилище."""
+        from services.plugin_wasm_runner import run_plugin_preview
+        from services.plugin_wasm_worker import MAX_MODULE
+
+        if (not isinstance(name, str) or not _NAME.fullmatch(name)
+                or not isinstance(version, str) or not _VERSION.fullmatch(version)):
+            raise ValueError("Некорректное имя или версия модуля")
+        path = self._path()
+        if not path.is_file():
+            raise ValueError("Хранилище подготовки отсутствует")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                raise ValueError("Неподдерживаемая версия хранилища")
+            row = db.execute(
+                "SELECT v.manifest_json,v.package_sha256,CASE WHEN length(v.package)<=? THEN v.package END "
+                "FROM plugin_current c JOIN plugin_versions v ON v.name=c.name AND v.version=c.active_version "
+                "WHERE c.name=? AND c.active_version=?", (MAX_MODULE, name, version),
+            ).fetchone()
+        if row is None:
+            raise ValueError("Версия модуля не найдена")
+        raw, checksum, package = row
+        manifest = json.loads(raw)
+        declared_hash = manifest.get("контрольная_сумма") if isinstance(manifest, dict) else None
+        if (not isinstance(manifest, dict) or manifest.get("название") != name or manifest.get("версия") != version
+                or not isinstance(package, bytes) or sha256(package).hexdigest() != checksum
+                or not isinstance(declared_hash, str) or declared_hash.lower() != checksum):
+            raise ValueError("Целостность модуля не подтверждена")
+        return run_plugin_preview(package, path.parent)
+
     def recover(self, name: str, version: str, action: str, *, actor_id: int = LOCAL_OPERATOR):
         if action not in {"rollback", "remove"}:
             raise ValueError("Неизвестное действие")

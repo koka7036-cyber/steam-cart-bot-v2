@@ -5586,6 +5586,22 @@ def plugin_plan_action_cmd(message):
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
+@bot.message_handler(commands=["plugin_plan_preview"])
+def plugin_plan_preview_cmd(message):
+    if not _plugin_plan_admin(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 4 or parts[3] != "CONFIRM":
+        text = "Формат: /plugin_plan_preview имя версия CONFIRM"
+    else:
+        try:
+            _plugin_plan_storage().preview(parts[1], parts[2])
+            text = "✅ Изолированная проверка на синтетическом событии завершена. Рабочие данные не изменены."
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            text = "⚠️ Модуль отклонён или проверка не завершена. Проверьте версию и формат WebAssembly."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
 @bot.message_handler(commands=["plugin_plan_audit"])
 def plugin_plan_audit_cmd(message):
     if not _plugin_plan_admin(message):

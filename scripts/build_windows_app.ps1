@@ -42,6 +42,7 @@ if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) {
     --add-data "$icon;assets" `
     --hidden-import webview.platforms.edgechromium `
     --hidden-import webview.platforms.winforms `
+    --collect-all wasmtime `
     @sdkFlags `
     --distpath (Join-Path $root $output) `
     --workpath (Join-Path $root 'build\pyinstaller') `
@@ -71,6 +72,16 @@ if (-not $shopCheck.WaitForExit(60000)) {
 }
 $shopCheck.Refresh()
 if ($shopCheck.ExitCode -ne 0) { throw 'Тестовый магазин недоступен в собранном приложении.' }
+
+$previewDirectory = Join-Path $root 'var'
+New-Item -ItemType Directory -Path $previewDirectory -Force | Out-Null
+$wasmCheck = Start-Process -FilePath $executable -ArgumentList @('--plugin-wasm-check', ('"' + $previewDirectory + '"')) -PassThru -WindowStyle Hidden
+if (-not $wasmCheck.WaitForExit(60000)) {
+    Stop-Process -Id $wasmCheck.Id -Force -ErrorAction SilentlyContinue
+    throw 'Проверка изоляции расширений не завершилась за 60 секунд.'
+}
+$wasmCheck.Refresh()
+if ($wasmCheck.ExitCode -ne 0) { throw 'Изолированный WebAssembly недоступен в собранном приложении.' }
 
 if ($IncludePlayerokSdk) {
     $sdkCheck = Start-Process -FilePath $executable -ArgumentList '--playerok-sdk-check' -PassThru -WindowStyle Hidden

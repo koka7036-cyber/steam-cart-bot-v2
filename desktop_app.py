@@ -143,6 +143,7 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--shop-sandbox-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--plugin-wasm-check", type=Path, help=argparse.SUPPRESS)
     return разборщик
 
 
@@ -179,6 +180,17 @@ def _проверить_демо_запуск() -> int:
 def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
+    if аргументы.plugin_wasm_check is not None:
+        try:
+            import wasmtime
+            from services.plugin_wasm_runner import run_plugin_preview
+            module = wasmtime.wat2wasm('''(module (memory (export "memory") 1)
+                (data (i32.const 0) "{}")
+                (func (export "alloc") (param i32) (result i32) i32.const 1024)
+                (func (export "handle") (param i32 i32) (result i64) i64.const 2))''')
+            return 0 if run_plugin_preview(bytes(module), аргументы.plugin_wasm_check) == {} else 1
+        except Exception:
+            return 1
     регистрация_asf = (аргументы.asf_executable, аргументы.asf_work_dir, аргументы.asf_sha256)
     if (
         any(регистрация_asf) and (not all(регистрация_asf) or not аргументы.local or аргументы.smoke_check)
@@ -351,4 +363,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--plugin-wasm-worker":
+        from services.plugin_wasm_worker import worker_main
+        raise SystemExit(worker_main(sys.argv[2]) if len(sys.argv) == 3 else 1)
     raise SystemExit(main())
