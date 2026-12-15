@@ -1302,7 +1302,7 @@ def test_compact_desktop_header_keeps_controls_accessible():
             page = browser.new_page(viewport={"width": 1366, "height": 768})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            for width in (1320, 1366, 1440, 1536, 1750):
+            for width in (1320, 1366, 1440, 1536, 1600, 1628, 1650, 1651, 1750):
                 page.set_viewport_size({"width": width, "height": 900})
                 header = page.locator(".верхняя-панель").bounding_box()
                 brand = page.locator(".бренд-приложения").bounding_box()

@@ -888,7 +888,7 @@ _HTML = """<!doctype html>
       .кнопка-поиска kbd { display:none; }
       .кнопки-панели button, #форма-доступа > summary { min-width:36px; padding-inline:9px; }
     }
-    @media (min-width: 1320px) and (max-width: 1535px) {
+    @media (min-width: 1320px) and (max-width: 1650px) {
       body:not([data-sidebar="collapsed"]) .название-приложения {
         position:absolute; width:1px; height:1px; padding:0; margin:-1px;
         overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
