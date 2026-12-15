@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+import threading
 
 from listing_preview import _text, validate_listing_template
 from product_model import Product
@@ -110,6 +111,39 @@ class ListingRuleStore:
                 raise ValueError("Достигнут лимит правил")
             db.execute("INSERT INTO rules VALUES (?,?,?,?) ON CONFLICT(source,platform) DO UPDATE SET "
                        "payload=excluded.payload,revision=excluded.revision", (*key, payload, revision))
+        return {"rule": rule, "revision": revision}
+
+
+class DemoListingRuleStore:
+    """Правила демонстрации существуют только в памяти сервера."""
+
+    def __init__(self, rules=()):
+        self._lock = threading.RLock()
+        self._rules = {}
+        for rule in rules:
+            self.change(rule, None)
+
+    def list(self):
+        with self._lock:
+            return [{"rule": json.loads(payload), "revision": revision}
+                    for payload, revision in self._rules.values()]
+
+    def change(self, rule, expected, *, delete=False):
+        rule = validate_rule(rule)
+        if type(delete) is not bool or (delete and expected is None):
+            raise ValueError("Некорректное действие")
+        key = (rule["source_category"], rule["platform"])
+        payload, revision = _encoded(rule)
+        with self._lock:
+            current = self._rules.get(key)
+            if (current[1] if current else None) != expected:
+                raise RuleConflict("Правило изменилось. Загрузите его заново.")
+            if delete:
+                del self._rules[key]
+                return {"deleted": True}
+            if not current and len(self._rules) >= 500:
+                raise ValueError("Достигнут лимит правил")
+            self._rules[key] = (payload, revision)
         return {"rule": rule, "revision": revision}
 
 

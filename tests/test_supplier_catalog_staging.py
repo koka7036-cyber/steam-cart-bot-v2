@@ -33,6 +33,33 @@ def mapping(**changes):
             "currency": "RUB", "delivery_method": "manual", "risk_level": "low", **changes}
 
 
+def test_staged_listing_preview_is_read_only_and_requires_current_revision(setup_store):
+    from services.listing_rules import DemoListingRuleStore, MissingListingRules
+
+    store, _, local, calls = setup_store
+    preview = store.preview("Поставщик", "external-1", mapping())
+    store.save("Поставщик", "external-1", mapping(), preview["revision"])
+    record = store.records()[0]
+    rules = DemoListingRuleStore([{
+        "source_category": "Подписки", "platform": "FunPay", "category": "Подписки площадки",
+        "templates": {"ru": {"title": "{name}", "description": "Выдача: {delivery}"},
+                      "en": {"title": "{name}", "description": "Delivery: {delivery}"}}
+    }]).list()
+    options = {"platforms": ["FunPay"], "units_per_lot": 1, "lots": 1, "language": "ru"}
+    before_calls = len(calls)
+    result = store.listing_preview("local-1", record["revision"], rules, options)
+    assert result["dry_run"] and result["rows"][0]["title"] == "Подписка"
+    assert not result["rows"][0]["ready"] and "остаток" in result["rows"][0]["issues"][0]
+    assert store.records() == [record] and local == [] and len(calls) == before_calls
+    with pytest.raises(MissingListingRules):
+        store.listing_preview("local-1", record["revision"], rules, {**options, "platforms": ["Playerok"]})
+    with pytest.raises(StagingConflict):
+        store.listing_preview("local-1", "0" * 64, rules, options)
+    store.change("local-1", "archive", None, record["revision"])
+    with pytest.raises(StagingConflict):
+        store.listing_preview("local-1", record["revision"], rules, options)
+
+
 def test_preview_save_export_isolated(setup_store):
     store, items, local, calls = setup_store
     assert store.sources() == ["Поставщик"] and store.list() == [] and calls == []

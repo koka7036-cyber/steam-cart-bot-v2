@@ -2794,6 +2794,49 @@ function renderStagedProducts(records) {
     });
     actions.append(archive, historyButton);
     row.append(actions);
+    if (!record.archived) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Предпросмотр лотов поставщика';
+      const platform = document.createElement('select');
+      platform.setAttribute('aria-label', 'Площадка предпросмотра');
+      for (const [label, value] of [['Обе площадки', 'both'], ['FunPay', 'FunPay'], ['Playerok', 'Playerok']])
+        platform.add(new Option(label, value));
+      const units = document.createElement('input'), lots = document.createElement('input');
+      for (const [field, label] of [[units, 'Единиц на лот'], [lots, 'Количество лотов']]) {
+        field.type = 'number'; field.min = '1'; field.max = '100000'; field.value = '1';
+        field.setAttribute('aria-label', label);
+      }
+      const language = document.createElement('select');
+      language.setAttribute('aria-label', 'Язык текста');
+      language.add(new Option('Русский', 'ru')); language.add(new Option('Английский', 'en'));
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Проверить тексты лотов';
+      const output = document.createElement('pre');
+      output.setAttribute('role', 'status');
+      for (const field of [platform, units, lots, language])
+        field.addEventListener('input', () => { output.textContent = 'Повторите предпросмотр.'; });
+      button.addEventListener('click', async () => {
+        if (!units.reportValidity() || !lots.reportValidity()) return;
+        button.disabled = true;
+        const selected = platform.value, count = units.value, quantity = lots.value, lang = language.value;
+        const unchanged = () => selected === platform.value && count === units.value && quantity === lots.value && lang === language.value;
+        output.textContent = 'Проверяю локальные шаблоны…';
+        try {
+          const data = await stagingApi({action:'listing_preview', product_id:p.product_id, revision:record.revision,
+            options:{platforms:selected === 'both' ? ['FunPay', 'Playerok'] : [selected],
+              units_per_lot:Number(count), lots:Number(quantity), language:lang}});
+          if (!unchanged()) return;
+          output.textContent = data.rows.map(r => [r.platform + ' · ' + r.category, r.title, r.description,
+            r.price + ' ' + r.currency, r.issues.join(' ')].join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
+            + String.fromCharCode(10) + data.notice;
+        } catch (error) { if (unchanged()) output.textContent = error.message || 'Предпросмотр недоступен.'; }
+        finally { button.disabled = false; }
+      });
+      details.append(summary, platform, units, lots, language, button, output);
+      row.append(details);
+    }
     if (record.supplier_metadata?.category_name || record.supplier_metadata?.category_id || record.supplier_metadata?.description) {
       const sourceDetails = document.createElement('details');
       const sourceTitle = document.createElement('summary');
@@ -8541,8 +8584,18 @@ def создать_сервер(
                     elif action == "change" and set(data) == {"action", "product_id", "operation", "changes", "revision"}:
                         result = хранилище_поставщиков.change(
                             data["product_id"], data["operation"], data["changes"], data["revision"])
+                    elif action == "listing_preview" and set(data) == {"action", "product_id", "revision", "options"}:
+                        if хранилище_правил_лотов is None:
+                            raise RuntimeError()
+                        result = хранилище_поставщиков.listing_preview(
+                            data["product_id"], data["revision"], хранилище_правил_лотов.list(), data["options"])
                     else:
                         raise ValueError()
+                except MissingListingRules as exc:
+                    message = "Создайте правила лотов для категорий: " + ", ".join(
+                        item["source_category"] + " / " + item["platform"] for item in exc.missing)
+                    self._ответ(409, message.encode("utf-8"), "text/plain; charset=utf-8")
+                    return
                 except StagingConflict as exc:
                     self._ответ(409, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
                     return
