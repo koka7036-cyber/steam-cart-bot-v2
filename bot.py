@@ -27,6 +27,7 @@ from funpay_risk import (
 )
 from runtime_paths import resolve_runtime_paths
 from runtime.process_guards import acquire_store_data_lock
+from runtime.emergency_stop import остановка_активна, включить_аварийную_остановку
 from runtime.store_operation_gate import StoreOperationGate
 from steam_asf import получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf, получить_статус_бота_asf
 from log_redaction import RedactingFormatter, redact_text, register_secret
@@ -3476,6 +3477,8 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
 
 def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     """Create one Steam trade offer only for a live persistent reservation."""
+    if остановка_активна(DATA_DIR):
+        return "failed", "Аварийная остановка блокирует отправку Steam.", None
     authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
     if not authorized:
         return "failed", authorization_error, None
@@ -3560,6 +3563,8 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
                 if not authorized:
                     return "failed", authorization_error, None
+                if остановка_активна(DATA_DIR):
+                    return "failed", "Аварийная остановка блокирует отправку Steam.", None
                 offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                     data=form_data, cookies=cookies, headers=headers
                 )
@@ -3568,6 +3573,8 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
             authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
             if not authorized:
                 return "failed", authorization_error, None
+            if остановка_активна(DATA_DIR):
+                return "failed", "Аварийная остановка блокирует отправку Steam.", None
             offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                 data=form_data, cookies=cookies, headers=headers
             )
@@ -3579,6 +3586,10 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     if offer_result.исход != "created":
         return offer_result.исход, offer_result.сообщение, offer_result.offer_id
     offer_id = offer_result.offer_id
+    if остановка_активна(DATA_DIR):
+        return "created_unconfirmed", (
+            f"Предложение Steam #{offer_id} создано. Аварийная остановка блокирует подтверждение ASF."
+        ), offer_id
     try:
         time.sleep(2)
         confirmation_ok, _confirmation_message = подтвердить_2фа_asf(asf_bot_name)
@@ -5465,6 +5476,12 @@ def automation_status_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
         return
+    if остановка_активна(DATA_DIR):
+        bot.send_message(
+            message.chat.id, "Аварийная остановка активна. Отправки Steam и подтверждения ASF заблокированы.",
+            reply_markup=build_admin_keyboard(),
+        )
+        return
     try:
         cache = load_json(CACHE_FILE, {})
         if cache:
@@ -5477,6 +5494,25 @@ def automation_status_cmd(message):
     except (TypeError, ValueError, ArithmeticError):
         text = "🛑 <b>Предохранитель автоматизации</b>\nСтатус: <code>пауза</code>\nПричина: <code>критическая_ошибка</code>"
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["automation_stop"])
+def automation_stop_cmd(message):
+    """Остановить новые отправки Steam и подтверждения ASF до ручного снятия."""
+    db = load_json(DB_FILE, {"admin_id": None})
+    if (not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id")
+            or not message.from_user or message.from_user.id != db.get("admin_id")):
+        return
+    try:
+        включить_аварийную_остановку(DATA_DIR)
+    except OSError:
+        bot.send_message(message.chat.id, "Не удалось записать аварийную остановку. Проверьте доступ к каталогу магазина.")
+        return
+    bot.send_message(
+        message.chat.id,
+        "Аварийная остановка включена. Новые отправки Steam и подтверждения ASF заблокированы. "
+        "Уже начатый запрос мог завершиться. Проверьте незавершённые предложения вручную.",
+    )
 
 @bot.message_handler(commands=["supplier_compare"])
 def supplier_compare_cmd(message):

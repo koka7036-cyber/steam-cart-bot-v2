@@ -245,6 +245,7 @@ def создать_демо_сервер(*, порт: int = 0):
         ),
         поставщик_каталога=lambda: (продукт,),
         поставщик_кандидата_funpay=кандидат_funpay,
+        поставщик_остановки=lambda: False,
         поставщик_лотов_funpay=lambda ids: ListingSnapshot(
             "FunPay", datetime.now(timezone.utc), False,
             tuple({"id": identity, "title": продукт.name, "category": "demo-fp", "description": None,

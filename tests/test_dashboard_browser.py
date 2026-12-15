@@ -3930,7 +3930,14 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(automation.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
             )
-            expect(automation.get_by_role("button")).to_have_count(0)
+            expect(automation.get_by_role("button")).to_have_count(1)
+            with page.expect_request("**/api/automation/stop-status") as stop_request:
+                automation.get_by_role("button", name="Проверить предохранитель").click()
+            request = stop_request.value
+            assert request.method == "GET"
+            expect(automation.locator("#статус-остановки")).to_contain_text(
+                "Предохранитель не активен"
+            )
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
 
@@ -6818,6 +6825,24 @@ def test_funpay_candidate_demo_is_read_only():
             page.get_by_role("button", name="Проверить кандидата").click()
             expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Введите")
             assert len(requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+def test_automation_stop_status_in_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            page.get_by_role("button", name="Проверить предохранитель").click()
+            expect(page.locator("#статус-остановки")).to_contain_text("Предохранитель не активен")
             browser.close()
     finally:
         server.shutdown()

@@ -2269,6 +2269,12 @@ _HTML = """<!doctype html>
       <p>Здесь показаны только подтверждённые безопасные настройки панели и доступные режимы. Страница не запускает выдачу, публикацию цен, создание лотов или фоновые задачи.</p>
       <p id="пояснение-состояния-автоматизации" role="status" aria-live="polite">Сверяю безопасные настройки режима…</p>
     </section>
+    <div class="card">
+      <h3>Аварийная остановка отправок Steam</h3>
+      <p>Проверка локального предохранителя отправок и подтверждений ASF. Уже начатый запрос мог завершиться.</p>
+      <button id="проверить-остановку" type="button">Проверить предохранитель</button>
+      <p id="статус-остановки" role="status" aria-live="polite">Состояние не проверено.</p>
+    </div>
     <div class="автоматизация-сетка" aria-label="Состояния автоматизации">
       <article class="card автоматизация-карточка"><span>Автовыдача</span><strong id="статус-автовыдачи" data-state="unknown">Не подтверждено</strong><small>Изменения заказа и передача товара из этой страницы недоступны.</small></article>
       <article class="card автоматизация-карточка"><span>Расчёт ценообразования</span><strong id="статус-предпросмотра-цен" data-state="info">Ручной пробный расчёт</strong><small>Сценарий запускается только вручную в разделе «Цены»; цены автоматически не меняются.</small></article>
@@ -4810,6 +4816,21 @@ function openFilteredOrders(platform, state) {
 }
 document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
 document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
+document.querySelector('#проверить-остановку').addEventListener('click', async () => {
+  const status = document.querySelector('#статус-остановки');
+  try {
+    const response = await fetch('/api/automation/stop-status', {
+      headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (typeof data.активна !== 'boolean') throw new Error('invalid');
+    status.textContent = data.активна ? 'Остановка активна или источник недоступен. Отправки заблокированы.' :
+      'Предохранитель не активен. Остальные проверки выдачи сохраняются.';
+  } catch (_) {
+    status.textContent = 'Состояние предохранителя не подтверждено.';
+  }
+});
 document.querySelector('#проверить-кандидата-funpay').addEventListener('click', async () => {
   const input = document.querySelector('#номер-кандидата-funpay');
   const status = document.querySelector('#статус-кандидата-funpay');
@@ -7835,6 +7856,7 @@ def создать_сервер(
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
     поставщик_кандидата_funpay=None,
+    поставщик_остановки=None,
     хранилище_faq=None,
     поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
     поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
@@ -7911,6 +7933,8 @@ def создать_сервер(
         raise ValueError("Источник событий проверки должен быть вызываемым")
     if поставщик_кандидата_funpay is not None and not callable(поставщик_кандидата_funpay):
         raise ValueError("Источник кандидата FunPay должен быть вызываемым")
+    if поставщик_остановки is not None and not callable(поставщик_остановки):
+        raise ValueError("Источник аварийной остановки должен быть вызываемым")
     if поставщик_снимков_лотов is not None and not callable(поставщик_снимков_лотов):
         raise ValueError("Источник снимков лотов должен быть вызываемым")
     if поставщик_лотов_playerok is not None and not callable(поставщик_лотов_playerok):
@@ -8038,6 +8062,23 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/automation/stop-status":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                try:
+                    active = поставщик_остановки() if поставщик_остановки else None
+                    if type(active) is not bool:
+                        raise ValueError()
+                except Exception:
+                    self._ответ(503, "Состояние недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                body = json.dumps({"активна": active}, ensure_ascii=False).encode("utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
             candidate_route = re.fullmatch(r"/api/funpay/candidate/([A-Z0-9]{4,24})", path)
             if candidate_route:
                 if not self._авторизован():

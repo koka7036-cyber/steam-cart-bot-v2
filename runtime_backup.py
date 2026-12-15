@@ -31,6 +31,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from backup_verification import archive_signature, write_verification_record
+from runtime.emergency_stop import STOP_CONTENT, STOP_MARKER
 from runtime.process_guards import STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME
 
 
@@ -63,6 +64,7 @@ _STORE_DATA_FILES = (
     "plugin_manager.sqlite3",
 )
 _OPTIONAL_STORE_DATA_FILES = (
+    STOP_MARKER,
     "bot_heartbeat.json",
     "catalog_audit.jsonl",
     "financial_records.json",
@@ -953,6 +955,8 @@ def _reject_duplicate_json_keys(pairs):
 
 def _validate_backup_member(relative: str, data: bytes) -> None:
     name = relative.casefold()
+    if name == STOP_MARKER and data != STOP_CONTENT:
+        raise RuntimeBackupError("Маркер аварийной остановки повреждён")
     if name.startswith("var/"):
         from services.listing_backup import _MEMBERS, _validate
         if name in _MEMBERS:

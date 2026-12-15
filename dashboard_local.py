@@ -62,6 +62,7 @@ from system_status import КомпонентСостояния, Состояни
 from web_dashboard import создать_сервер
 from services.funpay_candidate_preview import прочитать_кандидата_funpay
 from runtime.process_guards import acquire_store_snapshot_guard
+from runtime.emergency_stop import остановка_активна
 
 
 def создать_локальный_сервер(
@@ -402,6 +403,7 @@ def создать_локальный_сервер(
         поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(trading_db, source, before),
+        поставщик_остановки=lambda: остановка_активна(root),
         поставщик_кандидата_funpay=lambda number: прочитать_кандидата_funpay(
             root, number, load_catalog(products_path)
         ),

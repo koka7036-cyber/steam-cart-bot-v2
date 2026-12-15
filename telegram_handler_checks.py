@@ -10,7 +10,7 @@ REQUIRED_COMMANDS = frozenset({
     "replenishment_preview", "demand_preview", "financial_preview", "market_preview",
     "suppliers", "supplier_catalog", "supplier_compare", "purchase_preview", "plugins", "plugin_plan", "plugin_plan_set",
     "plugin_plan_action", "plugin_plan_audit", "plugin_plan_preview",
-    "automation_status", "watchdog_status", "status", "ai", "notify_test", "fp", "fp_status",
+    "automation_status", "automation_stop", "watchdog_status", "status", "ai", "notify_test", "fp", "fp_status",
     "fporders", "asf_status", "catalog_wizard", "catalog_quantity_set", "catalog_audit", "catalog_price_set",
     "faq_preview", "fpreceiver", "catalog_funpay_bind", "catalog_funpay_preview",
 })
