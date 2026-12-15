@@ -4506,12 +4506,18 @@ def test_dashboard_colors_follow_selected_theme(tmp_path):
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.locator("#финансовая-диаграмма").evaluate(
-                "element => element.innerHTML = '<svg><text id=\"пример-текста\"></text>' + "
-                "'<line id=\"пример-оси\" class=\"ось-прибыли\"></line>' + "
-                "'<rect id=\"пример-полосы\" class=\"полоса-фона\"></rect>' + "
-                "'<rect id=\"пример-прибыли\" class=\"положительная-прибыль\"></rect>' + "
-                "'<rect id=\"пример-убытка\" class=\"отрицательная-прибыль\"></rect></svg>'"
+            page.evaluate(
+                """() => {
+                  const fixture = document.createElement('div');
+                  fixture.id = 'тестовая-диаграмма-темы';
+                  fixture.className = 'финансовая-диаграмма';
+                  fixture.innerHTML = '<svg><text id="пример-текста"></text>' +
+                    '<line id="пример-оси" class="ось-прибыли"></line>' +
+                    '<rect id="пример-полосы" class="полоса-фона"></rect>' +
+                    '<rect id="пример-прибыли" class="положительная-прибыль"></rect>' +
+                    '<rect id="пример-убытка" class="отрицательная-прибыль"></rect></svg>';
+                  document.body.append(fixture);
+                }"""
             )
             screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
@@ -4521,9 +4527,14 @@ def test_dashboard_colors_follow_selected_theme(tmp_path):
                     page.get_by_role("button", name="Светлая тема").click()
                 colors = page.evaluate(
                     """() => {
-                      const color = selector => getComputedStyle(document.querySelector(selector)).color;
-                      const background = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
-                      const border = selector => getComputedStyle(document.querySelector(selector)).borderTopColor;
+                      const element = selector => {
+                        const match = document.querySelector(selector);
+                        if (!match) throw new Error(`Не найден элемент проверки темы: ${selector}`);
+                        return match;
+                      };
+                      const color = selector => getComputedStyle(element(selector)).color;
+                      const background = selector => getComputedStyle(element(selector)).backgroundColor;
+                      const border = selector => getComputedStyle(element(selector)).borderTopColor;
                       const tokenColor = (name, property = 'color') => {
                         const probe = document.createElement('span');
                         probe.style[property] = `var(${name})`;
@@ -4534,24 +4545,24 @@ def test_dashboard_colors_follow_selected_theme(tmp_path):
                       };
                       return {
                         actualLabel: color('label[for="поиск-финансов-товары"]'),
-                        primary: getComputedStyle(document.body).color,
+                        primary: getComputedStyle(element('body')).color,
                         inputBorder: border('#поиск-финансов-товары'),
                         tokenBorder: tokenColor('--граница', 'borderColor'),
-                        placeholder: getComputedStyle(document.querySelector('#поиск-финансов-товары'), '::placeholder').color,
+                        placeholder: getComputedStyle(element('#поиск-финансов-товары'), '::placeholder').color,
                         tokenSecondary: tokenColor('--текст-вторичный'),
                         header: color('th'),
                         tokenPrimary: tokenColor('--текст-основной'),
-                        chartBackground: background('.финансовая-диаграмма'),
+                        chartBackground: background('#тестовая-диаграмма-темы'),
                         cardBackground: tokenColor('--фон-карточки', 'backgroundColor'),
-                        chartText: getComputedStyle(document.querySelector('#пример-текста')).fill,
+                        chartText: getComputedStyle(element('#пример-текста')).fill,
                         chartTextToken: tokenColor('--цвет-текста-графика', 'fill'),
-                        chartAxis: getComputedStyle(document.querySelector('#пример-оси')).stroke,
+                        chartAxis: getComputedStyle(element('#пример-оси')).stroke,
                         gridToken: tokenColor('--цвет-сетки-графика', 'stroke'),
-                        chartStripe: getComputedStyle(document.querySelector('#пример-полосы')).fill,
+                        chartStripe: getComputedStyle(element('#пример-полосы')).fill,
                         stripeToken: tokenColor('--цвет-полосы-графика', 'fill'),
-                        profitBar: getComputedStyle(document.querySelector('#пример-прибыли')).fill,
+                        profitBar: getComputedStyle(element('#пример-прибыли')).fill,
                         profitToken: tokenColor('--цвет-прибыли', 'fill'),
-                        lossBar: getComputedStyle(document.querySelector('#пример-убытка')).fill,
+                        lossBar: getComputedStyle(element('#пример-убытка')).fill,
                         lossToken: tokenColor('--цвет-убытка', 'fill'),
                       };
                     }"""
@@ -5486,6 +5497,79 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
                 path=str(screenshot_dir / "dashboard-demo-suppliers-390.png"),
                 full_page=True,
             )
+            assert all(method == "GET" for method, _path in requests)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            requests = []
+            page.on(
+                "request",
+                lambda request: requests.append((request.method, urlsplit(request.url).path)),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            finance_group = page.locator(
+                '[data-nav-group="финансы-модули"] .группа-переключатель'
+            )
+            if finance_group.get_attribute("aria-expanded") == "false":
+                finance_group.click()
+            page.get_by_role("link", name="Финансы", exact=True).click()
+            finance = page.locator('[data-page="раздел-финансы"]')
+            expect(finance).to_be_visible()
+
+            requests.clear()
+            page.get_by_role("button", name="Загрузить отчёт").click()
+            expect(page.locator("#статус-финансов")).to_have_text(
+                "Отчёт загружен. Цены и финансовые записи не изменялись."
+            )
+            expect(page.locator("#строки-финансов tr")).to_have_count(8)
+            expect(
+                page.locator("#строки-финансов tr")
+                .filter(has_text="Средний чек")
+                .locator("td")
+            ).to_have_text("14,29 RUB")
+            expect(page.locator("#финансы-товары tr")).to_have_count(1)
+            expect(page.locator("#финансы-площадки tr")).to_have_count(1)
+            expect(page.locator("#финансы-поставщики tr")).to_have_count(1)
+            expect(page.locator("#финансовая-диаграмма svg")).to_have_attribute(
+                "aria-label", "Чистая прибыль по площадкам"
+            )
+            assert requests == [("GET", "/api/finance")]
+
+            for width, height in ((1920, 1080), (2560, 1440), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_function(
+                    """() => {
+                      const container = document.querySelector('#финансовая-диаграмма');
+                      const svg = container?.querySelector('svg');
+                      return svg && Math.abs(svg.viewBox.baseVal.width - container.clientWidth) < 1;
+                    }"""
+                )
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                chart = page.locator("#финансовая-диаграмма")
+                assert chart.evaluate("element => element.scrollWidth <= element.clientWidth")
+                chart_box = chart.bounding_box()
+                amount_box = page.locator("#финансовая-диаграмма .значение-прибыли").bounding_box()
+                assert chart_box is not None and amount_box is not None
+                assert amount_box["x"] >= chart_box["x"]
+                assert amount_box["x"] + amount_box["width"] <= chart_box["x"] + chart_box["width"]
+                page.screenshot(
+                    path=str(screenshot_dir / f"dashboard-demo-finance-{width}.png"),
+                    full_page=True,
+                )
             assert all(method == "GET" for method, _path in requests)
             browser.close()
     finally:
