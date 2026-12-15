@@ -72,6 +72,7 @@ def _render_group_lines(title: str, groups: dict[str, dict[str, Decimal | int]] 
         lines.append(
             f"• {html.escape(display_label)}: прибыль {_money(totals['profit'])}; "
             f"выручка {_money(totals['revenue'])}; заказов {totals['orders']}"
+            + (f"; чистая прибыль {_money(totals['net_profit'])}" if "net_profit" in totals else "")
         )
     if len(ordered) > MAX_FINANCIAL_GROUP_ROWS:
         lines.append(f"Показаны {MAX_FINANCIAL_GROUP_ROWS} из {len(ordered)} групп.")
@@ -82,6 +83,12 @@ def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
     """Render a report without estimating missing financial values."""
     if not isinstance(records, (tuple, list)) or len(records) > MAX_FINANCIAL_RECORDS:
         return "⚠️ Финансовый отчёт заблокирован: объём записей превышает безопасный лимит."
+    confirmed = [row for row in records if isinstance(row, dict) and row.get("confirmed") is True]
+    if any("currency" in row or "refunds" in row or "expenses" in row for row in confirmed):
+        currencies = [row.get("currency") for row in confirmed]
+        if (any(not isinstance(code, str) or not _CURRENCY_CODE_RE.fullmatch(code) for code in currencies)
+                or len(set(currencies)) != 1):
+            return "⚠️ Финансовый отчёт заблокирован: требуется одна подтверждённая валюта во всех записях."
     report = построить_финансовый_отчёт(records)
     lines = ["💼 <b>Финансовый отчёт</b>", f"Подтверждённых записей: <b>{report.заказы}</b>"]
     if report.заказы == 0:
@@ -103,6 +110,14 @@ def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
             f"Маржа: <b>{'—' if report.маржа is None else f'{report.маржа * 100:.2f}%'} </b>",
             f"Средний чек: <b>{_money(report.средний_чек)}</b>",
         ])
+        if report.чистая_прибыль is not None:
+            lines.extend([
+                f"Возвраты: <b>{_money(report.возвраты)}</b>",
+                f"Прочие расходы: <b>{_money(report.расходы)}</b>",
+                f"Чистая прибыль: <b>{_money(report.чистая_прибыль)}</b>",
+            ])
+        else:
+            lines.append("Чистая прибыль не подтверждена. Нужны возвраты и расходы по каждой записи.")
         lines.extend(_render_group_lines("Прибыль по товарам", report.по_товарам))
         lines.extend(_render_group_lines("Прибыль по категориям", report.по_категориям))
         lines.extend(_render_group_lines("Прибыль по площадкам", report.по_площадкам))
@@ -181,6 +196,7 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
                 "заказов": int(totals["orders"]),
                 "выручка": format(totals["revenue"], "f"),
                 "прибыль": format(totals["profit"], "f"),
+                **({"чистая_прибыль": format(totals["net_profit"], "f")} if "net_profit" in totals else {}),
             }
             for label, totals in ordered[:MAX_FINANCIAL_DASHBOARD_GROUP_ROWS]
         ]
@@ -199,6 +215,10 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
         "себестоимость": format(report.себестоимость, "f"),
         "комиссии": format(report.комиссии, "f"),
         "прибыль": format(report.прибыль, "f"),
+        "возвраты": None if report.возвраты is None else format(report.возвраты, "f"),
+        "расходы": None if report.расходы is None else format(report.расходы, "f"),
+        "чистая_прибыль": None if report.чистая_прибыль is None else format(report.чистая_прибыль, "f"),
+        "статус_корректировок": report.статус_корректировок,
         "маржа_процентов": margin,
         "средний_чек": None if report.средний_чек is None else format(report.средний_чек, "f"),
         "группы": {

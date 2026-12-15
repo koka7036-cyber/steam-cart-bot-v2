@@ -2033,8 +2033,8 @@ _HTML = """<!doctype html>
         <button id="скачать-финансы" type="button">Скачать JSON</button>
       </div>
       <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
-      <p>Прибыль рассчитана как выручка за вычетом себестоимости и комиссий. Отдельные возвраты и прочие расходы не учтены.</p>
-      <h3>Прибыль по площадкам</h3>
+      <p>Прибыль после комиссий учитывает себестоимость и комиссии. Чистая прибыль дополнительно вычитает явно записанные возвраты и прочие расходы. При неполных данных она не показывается.</p>
+      <h3>Прибыль после комиссий по площадкам</h3>
       <p id="статус-диаграммы" role="status" aria-live="polite">Диаграмма появится после загрузки отчёта.</p>
       <div id="финансовая-диаграмма" class="финансовая-диаграмма"></div>
       <div class="таблица-прокрутка">
@@ -2050,7 +2050,7 @@ _HTML = """<!doctype html>
       <span id="страница-финансов-товары">Страница 1 из 1</span>
       <button id="следующая-страница-финансов-товары" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-товары" role="status" aria-live="polite"></p>
-      <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
       <h3>По категориям</h3>
       <label for="поиск-финансов-категории">Поиск по названию категории (не более 100 групп)</label>
       <input id="поиск-финансов-категории" type="search" maxlength="256" placeholder="Введите категорию">
@@ -2058,7 +2058,7 @@ _HTML = """<!doctype html>
       <span id="страница-финансов-категории">Страница 1 из 1</span>
       <button id="следующая-страница-финансов-категории" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-категории" role="status" aria-live="polite"></p>
-      <div class="таблица-прокрутка"><table><thead><tr><th>Категория</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-категории"></tbody></table></div>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Категория</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-категории"></tbody></table></div>
       <h3>По площадкам</h3>
       <label for="поиск-финансов-площадки">Поиск по названию площадки (не более 100 групп)</label>
       <input id="поиск-финансов-площадки" type="search" maxlength="256" placeholder="Введите площадку">
@@ -2066,7 +2066,7 @@ _HTML = """<!doctype html>
       <span id="страница-финансов-площадки">Страница 1 из 1</span>
       <button id="следующая-страница-финансов-площадки" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-площадки" role="status" aria-live="polite"></p>
-      <div class="таблица-прокрутка"><table><thead><tr><th>Площадка</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-площадки"></tbody></table></div>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Площадка</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-площадки"></tbody></table></div>
       <h3>По поставщикам</h3>
       <label for="поиск-финансов-поставщики">Поиск по названию поставщика (не более 100 групп)</label>
       <input id="поиск-финансов-поставщики" type="search" maxlength="256" placeholder="Введите поставщика">
@@ -2074,7 +2074,7 @@ _HTML = """<!doctype html>
       <span id="страница-финансов-поставщики">Страница 1 из 1</span>
       <button id="следующая-страница-финансов-поставщики" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-поставщики" role="status" aria-live="polite"></p>
-      <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
     </div>
     </section>
     <section class="страница" data-page="раздел-модули" hidden>
@@ -5258,7 +5258,8 @@ function renderFinanceGroup(dimension) {
   group.body.replaceChildren();
   for (const item of filtered.slice(first, first + financeGroupPageSize)) {
     const row = document.createElement('tr');
-    const values = [item.название, String(item.заказов), `${item.выручка} ${financeCurrency}`, `${item.прибыль} ${financeCurrency}`];
+    const values = [item.название, String(item.заказов), `${item.выручка} ${financeCurrency}`,
+      `${item.прибыль} ${financeCurrency}`, item.чистая_прибыль == null ? '—' : `${item.чистая_прибыль} ${financeCurrency}`];
     for (const value of values) {
       const cell = document.createElement('td');
       cell.textContent = value;
@@ -5504,7 +5505,10 @@ financeButton.addEventListener('click', async () => {
       ['Выручка', `${data.выручка} ${data.валюта}`],
       ['Себестоимость', `${data.себестоимость} ${data.валюта}`],
       ['Комиссии', `${data.комиссии} ${data.валюта}`],
-      ['Прибыль', `${data.прибыль} ${data.валюта}`],
+      ['Прибыль после комиссий', `${data.прибыль} ${data.валюта}`],
+      ['Возвраты', data.возвраты == null ? 'Не подтверждены' : `${data.возвраты} ${data.валюта}`],
+      ['Прочие расходы', data.расходы == null ? 'Не подтверждены' : `${data.расходы} ${data.валюта}`],
+      ['Чистая прибыль', data.чистая_прибыль == null ? 'Не подтверждена' : `${data.чистая_прибыль} ${data.валюта}`],
       ['Маржа', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
       ['Средний чек', data.средний_чек === null ? '—' : formatFinanceAmount(data.средний_чек, data.валюта)]
     ];
