@@ -6,7 +6,7 @@ never overwrites an existing runtime directory.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, ExitStack, nullcontext
 from datetime import datetime, timezone
 import errno
 from getpass import GetPassWarning, getpass
@@ -490,6 +490,67 @@ def _copy_sqlite_bytes(source: Path, deadline: float) -> tuple[bytes, int]:
     return snapshot, schema_version
 
 
+def _store_state_signatures(root: Path) -> dict[str, tuple[int, ...]]:
+    """Inventory state files, excluding SQLite sidecars and lock files."""
+    result = {}
+    inspected = 0
+
+    def walk_error(exc: OSError) -> None:
+        raise RuntimeBackupError("каталог данных магазина недоступен") from exc
+
+    try:
+        for directory, directories, names in os.walk(root, followlinks=False, onerror=walk_error):
+            base = Path(directory)
+            inspected += len(directories) + len(names)
+            if inspected > _MAX_FILES:
+                raise RuntimeBackupError("слишком много файлов в каталоге магазина")
+            for name in directories:
+                info = (base / name).lstat()
+                if stat.S_ISLNK(info.st_mode) or (
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    raise RuntimeBackupError("каталог данных магазина содержит ссылку")
+            for name in names:
+                if not name.casefold().endswith((".json", ".jsonl", ".sqlite", ".sqlite3", ".db")):
+                    continue
+                path = base / name
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or (
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    raise RuntimeBackupError("файл данных магазина недоступен")
+                result[path.relative_to(root).as_posix()] = _file_signature(info)
+    except OSError as exc:
+        raise RuntimeBackupError("каталог данных магазина недоступен") from exc
+    return result
+
+
+@contextmanager
+def _observe_store_changes(root: Path):
+    """Reject changes during capture, including commits made to SQLite WAL."""
+    before = _store_state_signatures(root)
+    with ExitStack() as stack:
+        observers = []
+        try:
+            for name in _STORE_DATABASE_TABLES:
+                if name not in before:
+                    continue
+                connection = stack.enter_context(closing(sqlite3.connect(
+                    (root / name).as_uri() + "?mode=ro", uri=True, timeout=0.1,
+                )))
+                connection.execute("PRAGMA query_only = ON")
+                version = connection.execute("PRAGMA data_version").fetchone()[0]
+                observers.append((connection, version))
+            yield
+            if before != _store_state_signatures(root) or any(
+                connection.execute("PRAGMA data_version").fetchone()[0] != version
+                for connection, version in observers
+            ):
+                raise RuntimeBackupError("данные магазина изменились во время копирования")
+        except sqlite3.Error as exc:
+            raise RuntimeBackupError("не удалось проверить состояние SQLite") from exc
+
+
 def create_coordinated_store_backup(
     data_dir: str | Path,
     output_file: str | Path,
@@ -514,7 +575,7 @@ def create_coordinated_store_backup(
 
     files = []
     total = 0
-    with pause_writers():
+    with pause_writers(), _observe_store_changes(source):
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
         funpay_ledger_archives = []

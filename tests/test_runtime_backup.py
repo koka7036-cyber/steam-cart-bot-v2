@@ -24,6 +24,56 @@ PASSPHRASE = "synthetic-test-backup-passphrase-0123456789"
 RECOVERY_PASSPHRASE = "synthetic-independent-recovery-passphrase-0123456789"
 
 
+@pytest.mark.parametrize("change", ["rewrite", "create", "remove"])
+def test_coordinated_backup_rejects_external_json_changes_after_read(tmp_path, monkeypatch, change):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+    read_file = backup._read_stable_file
+
+    def read_then_change(path):
+        data = read_file(path)
+        if path.name == "funpay_orders.json":
+            if change == "rewrite":
+                path.write_text('{"changed":true}', encoding="utf-8")
+            elif change == "create":
+                (source / "products.json").write_text("[]", encoding="utf-8")
+            else:
+                path.unlink()
+        return data
+
+    monkeypatch.setattr(backup, "_read_stable_file", read_then_change)
+    archive = tmp_path / "store.scbkp"
+    with pytest.raises(backup.RuntimeBackupError, match="изменились"):
+        backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+    assert not archive.exists()
+
+
+def test_coordinated_backup_rejects_external_sqlite_wal_commit(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    database = source / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database)
+    copy_sqlite = backup._copy_sqlite_bytes
+    with closing(sqlite3.connect(database)) as writer:
+        assert writer.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
+
+        def copy_then_commit(path, deadline):
+            result = copy_sqlite(path, deadline)
+            store.добавить_единицы("external-product", ("external-unit",))
+            return result
+
+        monkeypatch.setattr(backup, "_copy_sqlite_bytes", copy_then_commit)
+        archive = tmp_path / "store.scbkp"
+        with pytest.raises(backup.RuntimeBackupError, match="изменились"):
+            backup.create_coordinated_store_backup(source, archive, PASSPHRASE, nullcontext)
+        assert not archive.exists()
+
+
 def test_store_backup_covers_every_declared_bot_data_file():
     tree = ast.parse((Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8"))
     declared = set()
