@@ -61,6 +61,24 @@ def test_approved_faq_and_admin_report_are_read_only(monkeypatch):
             assert error.value.code == 401
 
 
+def test_catalog_draft_language_is_validated_and_legacy_requests_still_work(monkeypatch):
+    with demo_server(monkeypatch) as base:
+        body = {"товар_id": "DEMO-CARD-001", "вопрос": "How much does it cost?"}
+        legacy = request(base, "/api/catalog/faq-preview", body)
+        assert legacy["ответ"].startswith("В локальном каталоге")
+        explicit = {**body, "источник": "catalog", "язык": "en"}
+        result = request(base, "/api/catalog/faq-preview", explicit)
+        assert result["ответ"].startswith("The local catalog lists the price")
+        assert result["не_отправлено"] and not result["требуется_оператор"]
+        result = request(base, "/api/catalog/faq-preview", {**explicit, "вопрос": "Is it in stock?"})
+        assert result["ответ"] is None and result["требуется_оператор"]
+        for invalid in ({**explicit, "язык": "de"}, {**explicit, "источник": "unknown"},
+                        {**body, "язык": "en"}, {**explicit, "extra": True}):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                request(base, "/api/catalog/faq-preview", invalid)
+            assert error.value.code == 400
+
+
 def test_local_model_is_unavailable_without_opt_in(monkeypatch):
     with demo_server(monkeypatch) as base:
         for path, data in (("/api/admin/diagnostics?mode=local_ai", None),

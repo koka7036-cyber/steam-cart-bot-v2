@@ -1893,7 +1893,7 @@ _HTML = """<!doctype html>
         <form id="faq-preview-form" class="faq-preview-form">
           <label for="faq-preview-source">Источник ответа</label>
           <select id="faq-preview-source"><option value="catalog">Поля каталога</option><option value="approved">Утверждённая база FAQ</option><option value="local_ai">Локальная модель и утверждённая база FAQ</option></select>
-          <label for="faq-preview-language">Язык утверждённого ответа</label>
+          <label for="faq-preview-language">Язык ответа</label>
           <select id="faq-preview-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
           <label for="faq-preview-product">Товар для черновика ответа</label>
           <select id="faq-preview-product" required disabled>
@@ -4782,9 +4782,8 @@ faqPreviewForm.addEventListener('submit', async event => {
       body: JSON.stringify({
         товар_id: faqPreviewProduct.value,
         вопрос: faqPreviewQuestion.value,
-        ...(document.querySelector('#faq-preview-source').value !== 'catalog' ? {
-          источник: document.querySelector('#faq-preview-source').value, язык: document.querySelector('#faq-preview-language').value
-        } : {})
+        источник: document.querySelector('#faq-preview-source').value,
+        язык: document.querySelector('#faq-preview-language').value
       }),
       cache: 'no-store'
     });
@@ -9812,11 +9811,12 @@ def создать_сервер(
                     request_data = json.loads(self.rfile.read(length).decode("utf-8"))
                     product_id = request_data.get("товар_id") if isinstance(request_data, dict) else None
                     question = request_data.get("вопрос") if isinstance(request_data, dict) else None
-                    approved = isinstance(request_data, dict) and request_data.get("источник") in ("approved", "local_ai")
+                    source = request_data.get("источник") if isinstance(request_data, dict) else None
+                    approved = source in ("approved", "local_ai")
                     if (
                         not isinstance(request_data, dict)
                         or (set(request_data) != {"товар_id", "вопрос"} and not (
-                            approved and set(request_data) == {"товар_id", "вопрос", "источник", "язык"}
+                            source in ("catalog", "approved", "local_ai") and set(request_data) == {"товар_id", "вопрос", "источник", "язык"}
                             and request_data.get("язык") in ("ru", "en")
                         ))
                         or not isinstance(product_id, str)
@@ -9855,7 +9855,7 @@ def создать_сервер(
                         else:
                             preview = preview_buyer_answer(knowledge, product_id, question, request_data["язык"])
                     else:
-                        preview = preview_product_faq(matches[0], question)
+                        preview = preview_product_faq(matches[0], question, request_data.get("язык", "ru"))
                 except Exception:
                     self._ответ(503, "Не удалось безопасно подготовить черновик ответа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
