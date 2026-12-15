@@ -1,0 +1,73 @@
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+from listing_preview import build_listing_preview
+from product_model import Product
+from services.sqlite_trading_read_model import ОстаткиТовараЯдра
+
+
+def product(pid="p1", **kwargs):
+    return Product(pid, "Карточки", f"Товар {pid}", "manual", pid, Decimal("5"), Decimal("10"),
+                   "RUB", 999, "manual", "low", **kwargs)
+
+
+def request(pid="p1", platform="FunPay", **kwargs):
+    return {"product_id": pid, "platform": platform, "category": "category-1", "source_category": "Карточки",
+            "units_per_lot": 1, "lots": 1, "language": "ru", "title": "{name}",
+            "description": "{category} · {delivery} · {price} {currency}", **kwargs}
+
+
+def stock(pid="p1", available=3):
+    return ОстаткиТовараЯдра(pid, available, 0, 0, 0)
+
+
+def test_batch_uses_shared_core_stock_and_exact_bindings():
+    p = product(funpay_lot_id="123", funpay_sets_per_item=1)
+    result = build_listing_preview([p], [stock()], [request(), request(platform="Playerok", lots=2)])
+    assert result["dry_run"] and len(result["revision"]) == 64
+    assert [(r["action"], r["binding"], r["ready"]) for r in result["rows"]] == [
+        ("обновление", "123", True), ("создание", None, True)]
+    assert result["rows"][0]["description"] == "Карточки · manual · 10 RUB"
+    assert result == build_listing_preview([p], [stock()], [request(), request(platform="Playerok", lots=2)])
+    over = build_listing_preview([p], [stock()], [request(lots=2), request(platform="Playerok", lots=2)])
+    assert not any(row["ready"] for row in over["rows"])
+
+
+def test_missing_stock_mapping_and_duplicates_are_blocked():
+    p = product(funpay_lot_id="123", funpay_sets_per_item=1)
+    other = replace(product("p2"), funpay_lot_id="123", funpay_sets_per_item=1)
+    result = build_listing_preview([p, other], [], [request(source_category="Другая"), request(), request("missing")])
+    assert all(not row["ready"] for row in result["rows"])
+    assert any("Привязка" in issue for issue in result["rows"][0]["issues"])
+    assert any("повторяется" in issue for issue in result["rows"][1]["issues"])
+    assert result["rows"][2]["action"] is None
+
+
+@pytest.mark.parametrize("template", ["{name.__class__}", "{name!r}", "{name:>10}", "{missing}", "{"])
+def test_templates_cannot_access_objects_or_execute_formatting(template):
+    with pytest.raises(ValueError):
+        build_listing_preview([product()], [stock()], [request(title=template)])
+
+
+@pytest.mark.parametrize("change", [{"lots": True}, {"units_per_lot": 0}, {"platform": []}, {"language": "xx"}])
+def test_invalid_requests_are_rejected(change):
+    with pytest.raises(ValueError):
+        build_listing_preview([product()], [stock()], [request(**change)])
+
+
+def test_duplicate_stock_and_catalog_are_rejected():
+    with pytest.raises(ValueError):
+        build_listing_preview([product()], [stock(), stock()], [request()])
+    with pytest.raises(ValueError):
+        build_listing_preview([product(), product()], [stock()], [request()])
+
+
+def test_price_below_cost_and_existing_title_are_blocked():
+    p = replace(product(), sale_price=Decimal("4"))
+    other = replace(product("p2"), name=p.name, funpay_lot_id="123", funpay_sets_per_item=1)
+    row = build_listing_preview([p, other], [stock()], [request()])["rows"][0]
+    assert not row["ready"]
+    assert any("себестоимости" in issue for issue in row["issues"])
+    assert any("название" in issue.lower() for issue in row["issues"])
