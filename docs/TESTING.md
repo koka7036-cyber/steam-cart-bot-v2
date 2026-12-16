@@ -2055,4 +2055,12 @@ Post-merge Actions для `main` на `0cfd3051a010af90cc449a42aef674f975d1a686`
 
 ### Русское время снимка и навигация — 16.12.2026
 
-Шесть целевых browser-тестов — **6 passed** на Python 3.12. Проверено русское форматирование UTC-времени, сохранение исходной ISO-строки в `title`, а также группы «Финансы», «Поставщики» и «Модули». Снимок локальной демопанели: `artifacts/dashboard-preview/snapshot-time-localization-20261216/mobile-snapshot-heading/dashboard-overview-service-snapshot-mobile.png`. Полная регрессия и Windows install для этого UI-коммита ещё не выполнялись; тестируемая страница использовала синтетический деморежим.
+Шесть целевых browser-тестов — **6 passed** на Python 3.12. Проверено русское форматирование UTC-времени, сохранение исходной ISO-строки в `title`, а также группы «Финансы», «Поставщики» и «Модули». Снимок локальной демопанели: `artifacts/dashboard-preview/snapshot-time-localization-20261216/mobile-snapshot-heading/dashboard-overview-service-snapshot-mobile.png`.
+
+### Установленная UI-версия — 16.12.2026
+
+`build_windows_app.ps1` завершился успешно: сборка EXE прошла `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`; установка прошла `--smoke-check` и `--shop-sandbox-check`. Хеши собранного и установленного EXE совпали: `66C769FE3B54EA313202EAE48FF62D137ECC498F64CE42CBB0679080EAA8414D`. Резерв предыдущей версии: `var/desktop-app-backups/SteamCartManager.backup-20261216-120848-8d039561`.
+
+После слияния PR #797 post-merge workflow для Python checks (run `49723789490`) и CodeQL (run `49723789570`) завершились успешно.
+
+Изолированный демозапуск установленного приложения проверен headless Chromium на `127.0.0.1`: HTTP 200, 0 JavaScript page errors, 0 внешних HTTP-запросов, нет горизонтального переполнения при 1920×1080 и 2560×1440. Проверены русский UTC timestamp, предупреждение о синтетических данных и группы навигации. Снимки: `artifacts/dashboard-preview/installed-dashboard-20261216/`. Нативная поверхность WebView не оценивалась; приложение после проверки закрыто штатно. Бот, ASF и торговые операции не запускались.
