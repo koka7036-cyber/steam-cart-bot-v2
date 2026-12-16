@@ -866,6 +866,11 @@ _HTML = """<!doctype html>
     .параметр-помощника input[type="checkbox"] { width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #проверить-помощника { justify-self:start; }
     .faq-preview-answer { margin:0; font-weight:650; }
+    .faq-редактор-сетка { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; margin:12px 0 18px; }
+    .faq-редактор-сетка > .card { min-width:0; margin:0; }
+    @media (min-width:1440px) {
+      .faq-редактор-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+    }
     .playerok-inbox-grid { display:grid; grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr); gap:14px; margin-top:14px; }
     .playerok-inbox-pane { min-width:0; border:1px solid var(--граница); border-radius:12px; padding:12px; }
     .playerok-inbox-pane h4 { margin:0 0 10px; }
@@ -1913,6 +1918,7 @@ _HTML = """<!doctype html>
         </div>
         <p id="статус-чатов-playerok" role="status" aria-live="polite">Список чатов ещё не загружался.</p>
       </section>
+      <div class="faq-редактор-сетка">
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
         <p>Введите вопрос вручную или перенесите текст из чата Playerok. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
@@ -1964,6 +1970,7 @@ _HTML = """<!doctype html>
         </fieldset>
         <p id="faq-stage-status" role="status" aria-live="polite">Черновик ещё не загружен.</p>
       </section>
+      </div>
     </section>
     <section class="страница" data-page="раздел-склад" hidden>
     <h2 id="раздел-склад">Остатки склада торгового ядра</h2>
