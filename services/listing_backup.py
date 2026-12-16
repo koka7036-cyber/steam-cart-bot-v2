@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack, closing, contextmanager
+from hashlib import sha256
 import json
+import math
 from pathlib import Path
+import re
 import sqlite3
 
 import runtime_backup as backup
@@ -19,10 +22,159 @@ _SCHEMAS = {
     "supplier-catalog-staging.sqlite3": {1: {"products"}, 2: {"products", "history"}},
     "supplier-listing-drafts.sqlite3": {1: {"drafts"}},
 }
-_MEMBERS = {"var/" + name for name in _SCHEMAS}
+_PLUGIN_EVENTS_MEMBER = "plugin-staging/plugin-events.sqlite3"
+_PLUGIN_REGISTRY_MEMBER = "plugin-staging/plugins.sqlite3"
+_PLUGIN_REGISTRY_TABLES = frozenset({"plugin_current", "plugin_versions", "plugin_audit"})
+_PLUGIN_EVENTS_COLUMNS = (
+    ("plugin", "TEXT", 1, 1),
+    ("version", "TEXT", 1, 2),
+    ("source", "TEXT", 1, 3),
+    ("audit_id", "INTEGER", 1, 4),
+    ("event_key", "TEXT", 1, 0),
+    ("state", "TEXT", 1, 0),
+    ("started", "REAL", 1, 0),
+    ("result_json", "TEXT", 0, 0),
+)
+_MEMBERS = {"var/" + name for name in _SCHEMAS} | {
+    "var/" + _PLUGIN_EVENTS_MEMBER,
+    "var/" + _PLUGIN_REGISTRY_MEMBER,
+}
+
+
+def _validate_plugin_registry(data):
+    backup._validate_sqlite_bytes(data, required=True, required_tables=_PLUGIN_REGISTRY_TABLES)
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(data)
+            db.execute("PRAGMA trusted_schema = OFF")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            tables = {
+                row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            objects = {
+                tuple(row) for row in db.execute(
+                    "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+                )
+            }
+            if (
+                version != 1
+                or tables != _PLUGIN_REGISTRY_TABLES
+                or objects != {("table", name) for name in _PLUGIN_REGISTRY_TABLES}
+            ):
+                raise ValueError("unsupported plugin registry schema")
+            versions = set()
+            from plugin_manager import МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА, МенеджерМодулей
+
+            for name, plugin_version, raw, package, checksum, installed_at in db.execute(
+                "SELECT name,version,manifest_json,package,package_sha256,installed_at FROM plugin_versions"
+            ):
+                if (
+                    not isinstance(name, str)
+                    or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name) is None
+                    or not isinstance(plugin_version, str)
+                    or re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", plugin_version) is None
+                    or not isinstance(package, bytes)
+                    or not package
+                    or len(package) > МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА
+                    or not isinstance(checksum, str)
+                    or sha256(package).hexdigest() != checksum
+                    or isinstance(installed_at, bool)
+                    or not isinstance(installed_at, (int, float))
+                    or not math.isfinite(installed_at)
+                    or installed_at < 0
+                ):
+                    raise ValueError("invalid staged plugin package")
+                manifest = МенеджерМодулей._manifest_from_json(raw)
+                if (
+                    manifest.название != name
+                    or manifest.версия != plugin_version
+                    or manifest.контрольная_сумма.casefold() != checksum
+                    or МенеджерМодулей._manifest_json(manifest) != raw
+                ):
+                    raise ValueError("invalid staged plugin manifest")
+                versions.add((name, plugin_version))
+            current_count = 0
+            for name, plugin_version, enabled, updated_at in db.execute(
+                "SELECT name,active_version,enabled,updated_at FROM plugin_current"
+            ):
+                current_count += 1
+                if (
+                    (name, plugin_version) not in versions
+                    or type(enabled) is not int
+                    or enabled not in (0, 1)
+                    or isinstance(updated_at, bool)
+                    or not isinstance(updated_at, (int, float))
+                    or not math.isfinite(updated_at)
+                    or updated_at < 0
+                ):
+                    raise ValueError("invalid active plugin entry")
+                if current_count > 10_000:
+                    raise ValueError("plugin registry exceeds its row limit")
+            if db.execute("SELECT count(*) FROM plugin_audit").fetchone()[0] > 1_000:
+                raise ValueError("plugin audit exceeds its row limit")
+    except (KeyError, ValueError, TypeError, UnicodeError, sqlite3.Error, OverflowError) as exc:
+        raise backup.RuntimeBackupError("Повреждено хранилище подготовленных плагинов") from exc
+
+
+def _validate_plugin_events(data):
+    backup._validate_sqlite_bytes(data, required=True)
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(data)
+            db.execute("PRAGMA trusted_schema = OFF")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            objects = db.execute(
+                "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+            ).fetchall()
+            columns = tuple(
+                (name, declared_type.upper(), not_null, primary_key)
+                for _position, name, declared_type, not_null, _default, primary_key
+                in db.execute("PRAGMA table_info(receipts)")
+            )
+            if version != 0 or objects != [("table", "receipts")] or columns != _PLUGIN_EVENTS_COLUMNS:
+                raise ValueError("unsupported plugin event ledger schema")
+            rows = db.execute(
+                "SELECT plugin,version,source,audit_id,event_key,state,started,result_json FROM receipts"
+            )
+            for index, row in enumerate(rows, start=1):
+                if index > 50_000:
+                    raise ValueError("plugin event ledger exceeds its row limit")
+                plugin, plugin_version, source, audit_id, event_key, state, started, result_json = row
+                if (
+                    not isinstance(plugin, str)
+                    or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:[0-9a-f]{64}", plugin) is None
+                    or not isinstance(plugin_version, str)
+                    or re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", plugin_version) is None
+                    or not isinstance(source, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", source) is None
+                    or type(audit_id) is not int
+                    or audit_id < 1
+                    or not isinstance(event_key, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", event_key) is None
+                    or state not in {"running", "review", "done", "skipped"}
+                    or isinstance(started, bool)
+                    or not isinstance(started, (int, float))
+                    or not math.isfinite(started)
+                    or started < 0
+                ):
+                    raise ValueError("invalid plugin event receipt")
+                if result_json is not None:
+                    if not isinstance(result_json, str) or len(result_json.encode("utf-8")) > 4096:
+                        raise ValueError("invalid plugin event result")
+                    json.loads(result_json, parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()))
+    except (ValueError, TypeError, UnicodeError, sqlite3.Error, OverflowError) as exc:
+        raise backup.RuntimeBackupError("Повреждено хранилище событий плагинов") from exc
 
 
 def _validate(name, data):
+    if name == _PLUGIN_REGISTRY_MEMBER:
+        _validate_plugin_registry(data)
+        return
+    if name == _PLUGIN_EVENTS_MEMBER:
+        _validate_plugin_events(data)
+        return
     backup._validate_sqlite_bytes(data, required=True)
     with closing(sqlite3.connect(":memory:")) as db:
         db.deserialize(data)
@@ -112,6 +264,24 @@ def _paths(project):
             result[name] = path
         elif any(path.with_name(name + "-" + suffix).exists() for suffix in ("wal", "shm", "journal")):
             raise backup.RuntimeBackupError("Обнаружен журнал SQLite без базы")
+    if (project / "plugin_manager.py").is_file():
+        from services.plugin_staging import PluginStaging, _plain
+
+        registry_path = PluginStaging(project)._path()
+        if registry_path.exists():
+            result[_PLUGIN_REGISTRY_MEMBER] = registry_path
+        elif any(registry_path.with_name(registry_path.name + "-" + suffix).exists()
+                 for suffix in ("wal", "shm", "journal")):
+            raise backup.RuntimeBackupError("Обнаружен журнал хранилища плагинов без базы")
+        event_path = registry_path.parent / "plugin-events.sqlite3"
+        if event_path.exists() or event_path.is_symlink():
+            _plain(event_path)
+            if not event_path.is_file():
+                raise backup.RuntimeBackupError("Хранилище событий плагинов недоступно")
+            result[_PLUGIN_EVENTS_MEMBER] = event_path
+        elif any(event_path.with_name(event_path.name + "-" + suffix).exists()
+                 for suffix in ("wal", "shm", "journal")):
+            raise backup.RuntimeBackupError("Обнаружен журнал хранилища событий без базы")
     return result
 
 
@@ -151,7 +321,8 @@ def create(project: Path, output: Path, passphrase: str):
     if output.is_symlink() or output.exists():
         raise backup.RuntimeBackupError("Файл резервной копии уже существует")
     output = output.resolve()
-    if output.name in _SCHEMAS or any(output.name == name + "-" + suffix for name in _SCHEMAS
+    reserved_names = {*_SCHEMAS, "plugin-events.sqlite3", "plugins.sqlite3"}
+    if output.name in reserved_names or any(output.name == name + "-" + suffix for name in reserved_names
                                        for suffix in ("wal", "shm", "journal")):
         raise backup.RuntimeBackupError("Недопустимое имя резервной копии")
     with capture(project) as files:

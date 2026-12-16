@@ -27,23 +27,33 @@ def store_runtime(tmp_path):
 
 def test_combined_store_backup_restores_project_stores(tmp_path):
     project = project_with_data(tmp_path)
+    receipt = add_plugin_event_receipt(project)
+    add_staged_plugin(project)
     runtime = store_runtime(tmp_path)
     archive = tmp_path / "combined.scbkp"
     result = runtime_backup.create_coordinated_store_backup(
         runtime, archive, PHRASE, nullcontext, project_dir=project,
     )
-    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 6
+    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 8
     restored = tmp_path / "restored"
     runtime_backup.restore_backup(archive, restored, PHRASE)
     (restored / "listing_snapshots.py").touch()
     assert ListingRuleStore(restored).list() == ListingRuleStore(project).list()
     assert SupplierListingDraftJournal(restored).list("p") == SupplierListingDraftJournal(project).list("p")
     assert (restored / "trading_core.sqlite3").is_file()
+    with closing(sqlite3.connect(restored / "var" / "plugin-staging" / "plugin-events.sqlite3")) as db:
+        assert db.execute(
+            "SELECT plugin,version,source,audit_id,event_key,state,started,result_json FROM receipts"
+        ).fetchone() == receipt
+    (restored / "plugin_manager.py").touch()
+    from services.plugin_staging import PluginStaging
+    assert PluginStaging(restored).snapshot()["модули"][0]["целостность"] == "проверена"
     assert b"test-only-passphrase" not in archive.read_bytes()
 
 
 def test_combined_backup_rejects_project_change_during_runtime_capture(tmp_path, monkeypatch):
     project = project_with_data(tmp_path)
+    add_plugin_event_receipt(project)
     runtime = store_runtime(tmp_path)
     original = runtime_backup._read_stable_file
     changed = False
@@ -53,8 +63,10 @@ def test_combined_backup_rejects_project_change_during_runtime_capture(tmp_path,
         data = original(path)
         if not changed and path.parent == runtime:
             changed = True
-            with closing(sqlite3.connect(project / "var" / "listing-rules.sqlite3")) as db, db:
-                db.execute("UPDATE rules SET revision='changed-during-capture'")
+            with closing(sqlite3.connect(
+                project / "var" / "plugin-staging" / "plugin-events.sqlite3"
+            )) as db, db:
+                db.execute("UPDATE receipts SET result_json='{}'")
         return data
 
     monkeypatch.setattr(runtime_backup, "_read_stable_file", read_and_change)
@@ -109,6 +121,45 @@ def project_with_data(tmp_path):
     return project
 
 
+def add_plugin_event_receipt(project, *, state="done", result_json='{"status":"готово"}'):
+    (project / "plugin_manager.py").touch(exist_ok=True)
+    from services.plugin_event_replay import _open_receipts
+
+    staging = project / "var" / "plugin-staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    receipt = (
+        "demo-plugin:" + "a" * 64, "1.2.3", "b" * 64, 17, "c" * 64,
+        state, 123.5, result_json,
+    )
+    with closing(_open_receipts(staging)) as db:
+        db.execute(
+            "INSERT INTO receipts(plugin,version,source,audit_id,event_key,state,started,result_json) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            receipt,
+        )
+    return receipt
+
+
+def add_staged_plugin(project):
+    from hashlib import sha256
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from plugin_registry import МанифестМодуля
+    from services.plugin_staging import PluginStaging, plugin_manifest_message
+
+    (project / "plugin_manager.py").touch(exist_ok=True)
+    package = b"synthetic signed plugin package"
+    manifest = МанифестМодуля(
+        "demo-plugin", "1.2.3", "synthetic test publisher", sha256(package).hexdigest(),
+        лицензия="MIT", совместимая_версия_проекта="3.0.0",
+    )
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    signature = key.sign(plugin_manifest_message(manifest))
+    PluginStaging(project).import_signed(manifest, package, signature, public_key)
+    return manifest, package
+
+
 def test_listing_backup_restore_roundtrip_and_no_overwrite(tmp_path):
     project = project_with_data(tmp_path)
     archive = tmp_path / "backup.scb"
@@ -125,6 +176,87 @@ def test_listing_backup_restore_roundtrip_and_no_overwrite(tmp_path):
         listing_backup.create(project, archive, PHRASE)
     with pytest.raises(runtime_backup.RuntimeBackupError):
         listing_backup.verify(archive, "different-passphrase-32-characters-long")
+
+
+def test_listing_backup_restores_plugin_event_replay_ledger(tmp_path):
+    project = project_with_data(tmp_path)
+    receipt = add_plugin_event_receipt(project)
+
+    archive = tmp_path / "project-with-plugin-receipts.scbkp"
+    result = listing_backup.create(project, archive, PHRASE)
+    members, _manifest = runtime_backup._archive_members(runtime_backup._decrypt_backup(archive, PHRASE))
+    assert result["files"] == 3
+    assert "var/plugin-staging/plugin-events.sqlite3" in {name for name, _data in members}
+    assert "готово".encode("utf-8") not in archive.read_bytes()
+
+    restored = tmp_path / "restored-plugin-ledger"
+    listing_backup.restore(archive, restored, PHRASE)
+    recovered = restored / "var" / "plugin-staging" / "plugin-events.sqlite3"
+    with closing(sqlite3.connect(recovered)) as db:
+        assert db.execute(
+            "SELECT plugin,version,source,audit_id,event_key,state,started,result_json FROM receipts"
+        ).fetchone() == receipt
+
+
+def test_listing_backup_preserves_signed_plugin_registry(tmp_path):
+    project = project_with_data(tmp_path)
+    _manifest, package = add_staged_plugin(project)
+    archive = tmp_path / "staged-plugins.scbkp"
+
+    result = listing_backup.create(project, archive, PHRASE)
+    members, _manifest = runtime_backup._archive_members(runtime_backup._decrypt_backup(archive, PHRASE))
+    assert result["files"] == 3
+    assert "var/plugin-staging/plugins.sqlite3" in {name for name, _data in members}
+    assert package not in archive.read_bytes()
+
+    restored = tmp_path / "restored-staged-plugins"
+    listing_backup.restore(archive, restored, PHRASE)
+    (restored / "plugin_manager.py").touch()
+    from services.plugin_staging import PluginStaging
+    assert PluginStaging(restored).snapshot()["модули"][0]["целостность"] == "проверена"
+
+
+def test_listing_backup_rejects_staged_plugin_package_hash_mismatch(tmp_path):
+    project = project_with_data(tmp_path)
+    add_staged_plugin(project)
+    registry = project / "var" / "plugin-staging" / "plugins.sqlite3"
+    with closing(sqlite3.connect(registry)) as db, db:
+        db.execute("UPDATE plugin_versions SET package=?", (b"modified plugin bytes",))
+
+    archive = tmp_path / "invalid-staged-plugin.scbkp"
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="подготовленных плагинов"):
+        listing_backup.create(project, archive, PHRASE)
+    assert not archive.exists()
+
+
+def test_listing_backup_rejects_custom_plugin_registry_triggers(tmp_path):
+    project = project_with_data(tmp_path)
+    add_staged_plugin(project)
+    registry = project / "var" / "plugin-staging" / "plugins.sqlite3"
+    with closing(sqlite3.connect(registry)) as db, db:
+        db.execute(
+            "CREATE TRIGGER unexpected_plugin_trigger AFTER INSERT ON plugin_current "
+            "BEGIN SELECT 1; END"
+        )
+
+    archive = tmp_path / "unexpected-plugin-trigger.scbkp"
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="подготовленных плагинов"):
+        listing_backup.create(project, archive, PHRASE)
+    assert not archive.exists()
+
+
+@pytest.mark.parametrize(
+    "state,result_json",
+    [("unknown", None), ("done", "not-json")],
+)
+def test_listing_backup_rejects_invalid_plugin_event_receipts(tmp_path, state, result_json):
+    project = project_with_data(tmp_path)
+    add_plugin_event_receipt(project, state=state, result_json=result_json)
+
+    archive = tmp_path / "invalid-plugin-receipts.scbkp"
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="событий плагинов"):
+        listing_backup.create(project, archive, PHRASE)
+    assert not archive.exists()
 
 
 def test_store_backup_restores_faq_draft_and_original_revision(tmp_path):
