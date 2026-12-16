@@ -65,6 +65,10 @@
 
 ## FunPay Cardinal: идентификация лота в заказе
 
+### Повторная сверка актуального upstream — 2026-12-16
+
+`main` репозитория FunPayCardinal проверен на commit [`d813d29a0f2a6ca3476c682945c4070a8aceef50`](https://github.com/sidor0912/FunPayCardinal/commit/d813d29a0f2a6ca3476c682945c4070a8aceef50). В актуальном [`OrderShortcut`](https://github.com/sidor0912/FunPayCardinal/blob/d813d29a0f2a6ca3476c682945c4070a8aceef50/FunPayAPI/types.py#L2724-L2837) есть order ID, описание и HTML виджета, но нет отдельного `lot_id`. В [`setup_event_attributes_handler`](https://github.com/sidor0912/FunPayCardinal/blob/d813d29a0f2a6ca3476c682945c4070a8aceef50/handlers.py#L2658-L2685) `lot_id` по-прежнему берётся из лота профиля после сравнения его составленного описания с `e.order.description`. Это подтверждает эвристическое происхождение поля Cardinal, но не исключает неизвестное поле в raw payload или официальном endpoint. Live-заказы и аккаунт не использовались; локальная маршрутизация остаётся fail-closed, Issue #133 остаётся открытой до официальной схемы или безопасной обезличенной fixture.
+
 ### Проверенные факты
 
 - В upstream [`handlers.py`](https://github.com/sidor0912/FunPayCardinal/blob/ca8faf3c4464b55bbb56aab5c9ab79fc1ee72bf8/handlers.py#L473) обработчик `setup_event_attributes_handler` перебирает лоты профиля, сравнивает составленное описание лота с `e.order.description` и после совпадения присваивает `lot.id` полю `event.lot_id`. Значение вычислено Cardinal из текста и не прочитано из отдельного поля заказа.
