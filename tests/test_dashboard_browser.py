@@ -6632,6 +6632,7 @@ def test_demo_shop_scenarios_run_only_on_request():
                     if "/api/demo/shop-scenarios" in request.url else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Система", exact=True).click()
+            expect(page.locator("#демо-магазин-сценарии")).to_contain_text("Десять проверок")
             assert requests == []
             page.get_by_role("button", name="Запустить проверки магазина").click()
             expect(page.locator("#статус-сценариев-магазина")).to_contain_text("Проверки пройдены")
