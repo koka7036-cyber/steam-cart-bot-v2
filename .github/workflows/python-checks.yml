@@ -99,6 +99,55 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-runtime-backup-export:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Export a synthetic encrypted key bundle
+        shell: pwsh
+        env:
+          SCB_TRANSFER_PHASE: export
+          SCB_TRANSFER_ARTIFACT_DIR: ${{ runner.temp }}\scb-transfer
+        run: |
+          py -3.12 -m pip install -r requirements-runtime-lock.txt pytest==9.2.0
+          py -3.12 -m pytest -q tests/test_runtime_backup_cross_profile.py
+      - name: Transfer encrypted synthetic archive to a separate runner
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-backup-cross-profile-test
+          path: ${{ runner.temp }}/scb-transfer/
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-runtime-backup-import-restore:
+    needs: windows-runtime-backup-export
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Receive synthetic archive from the separate runner
+        uses: actions/download-artifact@v7
+        with:
+          name: runtime-backup-cross-profile-test
+          path: ${{ runner.temp }}/scb-transfer/
+      - name: Import key, verify and restore under a new Windows profile
+        shell: pwsh
+        env:
+          SCB_TRANSFER_PHASE: import
+          SCB_TRANSFER_ARTIFACT_DIR: ${{ runner.temp }}\scb-transfer
+        run: |
+          py -3.12 -m pip install -r requirements-runtime-lock.txt pytest==9.2.0
+          py -3.12 -m pytest -q tests/test_runtime_backup_cross_profile.py
+
   dashboard-browser:
     runs-on: ubuntu-24.04
     steps:
