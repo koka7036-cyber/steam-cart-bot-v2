@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import count
 from pathlib import Path
-import os
 import secrets
 
 from dashboard_logs import synthetic_demo_logs
@@ -73,7 +72,6 @@ def создать_демо_сервер(*, порт: int = 0):
         "demo-primary": {"группа": "ДЕМО: Основные", "asf_bot": "DemoPrimary"},
         "demo-secondary": {"группа": "ДЕМО: Резервные", "asf_bot": "DemoSecondary"},
     }}
-    command_storage = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "SteamCartManager" / "demo-commands"
     command_center = AsfCommandCenter(
         lambda: demo_accounts,
         {
@@ -88,7 +86,7 @@ def создать_демо_сервер(*, порт: int = 0):
                 f"<{binding['asf_bot']}> Бесплатных пакетов в очереди: 2. Активаций использовано: 1/25.",
             ),
         },
-        command_storage / f"history-{secrets.token_hex(12)}.sqlite3",
+        ":memory:",
     )
     продукт = Product(
         product_id="DEMO-CARD-001", category="Steam", name="ДЕМО: набор карточек",
