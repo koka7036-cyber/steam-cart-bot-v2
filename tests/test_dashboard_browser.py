@@ -1550,6 +1550,51 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
         thread.join(timeout=2)
 
 
+def test_buyer_message_forms_use_wide_columns_and_stack_on_narrow_screens(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+
+            layout = page.locator(".faq-редактор-сетка")
+            draft = page.locator("section.card[aria-labelledby='faq-preview-title']")
+            staging = page.locator("section.card[aria-labelledby='faq-staging-title']")
+            expect(layout).to_be_visible()
+            expect(draft).to_be_visible()
+            expect(staging).to_be_visible()
+
+            for width, height in ((1645, 907), (1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                draft_box = draft.bounding_box()
+                staging_box = staging.bounding_box()
+                assert draft_box and staging_box
+                assert abs(draft_box["y"] - staging_box["y"]) <= 2
+                assert draft_box["x"] < staging_box["x"]
+            page.screenshot(path=str(screenshot_dir / "buyer-message-layout-wide.png"), full_page=True)
+
+            for width, height in ((1180, 900), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                draft_box = draft.bounding_box()
+                staging_box = staging.bounding_box()
+                assert draft_box and staging_box
+                assert staging_box["y"] >= draft_box["y"] + draft_box["height"] - 1
+            page.screenshot(path=str(screenshot_dir / "buyer-message-layout-narrow.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_desktop_header_brand_and_mode_badges_do_not_overlap(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
