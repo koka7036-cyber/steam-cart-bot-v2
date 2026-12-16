@@ -3705,6 +3705,10 @@ def test_steam_profile_reload_discards_late_metadata_save_response(tmp_path):
             page.locator("#группа-профиля-steam").fill("Устаревшая группа")
             with page.expect_request(lambda request: "/api/steam/account-metadata" in request.url):
                 page.get_by_role("button", name="Сохранить группу и роль").click()
+            for _ in range(50):
+                if pending:
+                    break
+                page.wait_for_timeout(10)
             assert len(pending) == 1
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
