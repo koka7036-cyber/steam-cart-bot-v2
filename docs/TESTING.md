@@ -2034,3 +2034,9 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 После слияния в `main` (`08d4985e`) post-merge GitHub Actions прошли: `dashboard-browser`, `windows-desktop-build`, Python 3.11/3.12, PowerShell, Playerok SDK и CodeQL. Локально выполнены `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1 -PreserveBackups`; сборка и установленный EXE прошли `--smoke-check`, установленный EXE также прошёл `--shop-sandbox-check`. SHA-256 обеих копий: `847AC18A77BDD076A9CFB555A7A390684272FCD819590014F27C87DCA96B8374`. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261216-093640-c5791c73`; ярлыки — `var/desktop-shortcuts/`.
 
 Новое нативное окно не удалось вывести на передний план: его перекрыл BotForge Panel, активация SCM завершилась ошибкой. Процесс тестового SCM закрыт. Это не считается визуальным PASS; имеющиеся снимки UI относятся к предыдущему установленному окну. Бот, ASF и торговые действия не запускались.
+
+## Клавиатурная прокрутка Steam-профилей
+
+`tests/test_dashboard_browser.py::test_steam_profiles_table_can_be_scrolled_with_keyboard` проверяет доступность области как именованного региона, подсказку и фактическую прокрутку ArrowRight/ArrowLeft. Связанный профиль viewport-проверок профилей: **7 passed, 123 deselected**. `py -3.12 -m py_compile web_dashboard.py` и `git diff --check` прошли. Снимок Chromium: `artifacts/dashboard-preview/profile-keyboard-scroll-20261216/profile-keyboard-scroll/steam-profiles-keyboard-scroll.png`.
+
+Проверены Chromium при 1440×900, существующие medium/wide и мобильный варианты. Нативный WebView этой правкой не проверялся; реальный Steam/ASF не подключался.
