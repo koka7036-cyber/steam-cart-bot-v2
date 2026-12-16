@@ -1,6 +1,8 @@
 ## 2026-12-17 — безопасный статус ASF при неожиданной ошибке транспорта
 
-Read-only клиент ASF теперь возвращает `недоступен` без утечки текста исключения, если транспорт завершился неожиданной ошибкой. Regression test и связанный ASF-профиль: **92 passed**. Полный набор: **3768 passed, 18 skipped, 1 unrelated Windows installer test failed** (`Initialize-WindowsInstallJournal`); см. `docs/CURRENT_STATE.md`. ASF и рабочие настройки не менялись.
+## 2026-12-17 — устойчивый SHA-256 для Windows-установщика
+
+Журнал установки больше не зависит от автоматической загрузки `Get-FileHash`: он использует .NET SHA-256 для EXE и файлов дерева установки. Fixture теста включает helper журналирования. Профиль упаковки/установки — **22 passed**, полный набор — **3768 passed, 18 skipped**, PowerShell install/recovery scripts прошли. Диагностика ASF fail-closed и её профиль — **92 passed**; ASF и рабочие настройки не менялись.
 
 ## 2026-12-17 — интеграционная проверка восстановления Supplier Vault
 

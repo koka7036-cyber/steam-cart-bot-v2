@@ -109,7 +109,12 @@ def test_installer_verifies_package_and_rolls_back(bundle, tmp_path):
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
     repository = Path(__file__).resolve().parents[1]
-    for name in ("install_windows_app.ps1", "windows_update_package.py", "update_signatures.py"):
+    for name in (
+        "install_windows_app.ps1",
+        "windows_install_journal.ps1",
+        "windows_update_package.py",
+        "update_signatures.py",
+    ):
         shutil.copy2(repository / "scripts" / name, scripts / name)
     (scripts / "check_windows_app.ps1").write_text(
         "param([string]$ProgramPath, [switch]$IncludePlayerokSdk)\n"
@@ -145,7 +150,10 @@ def test_installer_verifies_package_and_rolls_back(bundle, tmp_path):
     assert signed_required.returncode != 0
     assert installed.read_bytes() == b"old"
     result = install(checksum)
-    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.returncode == 0, (
+        result.stdout.decode("utf-8", "replace"),
+        result.stderr.decode("utf-8", "replace"),
+    )
     assert installed.read_bytes() == b"synthetic exe"
     bad_source = tmp_path / "bad-build"
     bad_source.mkdir()
