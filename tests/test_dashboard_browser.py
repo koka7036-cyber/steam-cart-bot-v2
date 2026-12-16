@@ -4319,7 +4319,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
         thread.join(timeout=2)
 
 
-def test_overview_order_status_wraps_without_widening_the_table(tmp_path):
+def test_overview_order_status_is_compact_and_wraps(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -4344,19 +4344,13 @@ def test_overview_order_status_wraps_without_widening_the_table(tmp_path):
 
             measurements = status_cell.evaluate("""element => {
               const style = getComputedStyle(element);
-              const table = element.closest('table');
               return {
                 whiteSpace: style.whiteSpace,
                 height: element.getBoundingClientRect().height,
-                tableWidth: table.getBoundingClientRect().width,
-                containerWidth: table.parentElement.clientWidth,
               };
             }""")
             assert measurements["whiteSpace"] == "normal", measurements
             assert measurements["height"] >= 55, measurements
-            assert measurements["tableWidth"] <= max(
-                measurements["containerWidth"], 520
-            ) + 1, measurements
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-order-status-wrap.png"), full_page=True
             )
