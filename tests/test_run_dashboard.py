@@ -110,22 +110,19 @@ def test_local_dashboard_loads_asf_registry_only_when_explicitly_configured(monk
     assert server.closed
 
 
-def test_app_window_opens_edge_in_guest_mode(monkeypatch, capsys):
+def test_app_window_keeps_server_until_edge_window_closes(monkeypatch, tmp_path, capsys):
     server = _FakeServer()
     opened = []
     processes = []
     profile_paths = []
-
-    class _FakeProcess:
-        def __init__(self):
-            self.poll_count = 0
-
-        def poll(self):
-            self.poll_count += 1
-            return None if self.poll_count == 1 else 0
+    windows = iter([{101}, {101, 202}])
+    window_lifecycle = iter([True, False])
 
     monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
     monkeypatch.setattr(run_dashboard, "_найти_edge", lambda: r"C:\Edge\msedge.exe", raising=False)
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path, raising=False)
+    monkeypatch.setattr(run_dashboard, "_список_окон_edge", lambda _edge: next(windows, {101, 202}), raising=False)
+    monkeypatch.setattr(run_dashboard, "_окно_edge_существует", lambda _hwnd: next(window_lifecycle, False), raising=False)
 
     def запуск_edge(args, **kwargs):
         процессы = (args, kwargs)
@@ -133,7 +130,7 @@ def test_app_window_opens_edge_in_guest_mode(monkeypatch, capsys):
         путь_профиля = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--user-data-dir="))
         profile_paths.append(путь_профиля)
         assert Path(путь_профиля).is_dir()
-        return _FakeProcess()
+        return object()
 
     monkeypatch.setattr(run_dashboard.subprocess, "Popen", запуск_edge)
     monkeypatch.setattr(run_dashboard.webbrowser, "open", opened.append)
@@ -151,7 +148,7 @@ def test_app_window_opens_edge_in_guest_mode(monkeypatch, capsys):
     assert profile_paths and not Path(profile_paths[0]).exists()
     assert opened == []
     assert "окне Edge" in output
-    assert server.requests == 1
+    assert server.requests == 2
     assert server.timeout == 0.25
     assert server.closed
 
@@ -168,4 +165,50 @@ def test_app_window_falls_back_to_default_browser_without_edge(monkeypatch, caps
     assert run_dashboard.main() == 0
     assert opened == ["http://127.0.0.1:54321/"]
     assert "обычном браузере" in capsys.readouterr().out
+    assert server.closed
+
+
+def test_edge_profile_cleanup_is_limited_to_generated_project_child(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-test"
+    profile.mkdir()
+    (profile / "profile.txt").write_text("temporary", encoding="utf-8")
+
+    assert run_dashboard._удалить_профиль_edge(profile)
+    assert not profile.exists()
+
+    outside = tmp_path.parent / "outside-profile"
+    outside.mkdir()
+    with pytest.raises(ValueError, match="вне временного каталога проекта"):
+        run_dashboard._удалить_профиль_edge(outside)
+    assert outside.exists()
+
+
+def test_app_window_keeps_profile_when_edge_window_cannot_be_detected(monkeypatch, tmp_path, capsys):
+    server = _FakeServer()
+    opened = []
+    profile_paths = []
+    clock = iter([0.0, 1.0, 16.0])
+
+    monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
+    monkeypatch.setattr(run_dashboard, "_найти_edge", lambda: r"C:\Edge\msedge.exe", raising=False)
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path, raising=False)
+    monkeypatch.setattr(run_dashboard, "_список_окон_edge", lambda _edge: {101}, raising=False)
+    monkeypatch.setattr(run_dashboard.time, "monotonic", lambda: next(clock))
+
+    def запуск_edge(arguments, **_kwargs):
+        profile_paths.append(next(arg.split("=", 1)[1] for arg in arguments if arg.startswith("--user-data-dir=")))
+        return object()
+
+    monkeypatch.setattr(run_dashboard.subprocess, "Popen", запуск_edge)
+    monkeypatch.setattr(run_dashboard.webbrowser, "open", opened.append)
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--app-window", "--port", "0"])
+
+    assert run_dashboard.main() == 0
+    output = capsys.readouterr().out
+    assert "Не удалось определить окно Edge" in output
+    assert len(profile_paths) == 1
+    assert Path(profile_paths[0]).is_dir()
+    assert opened == ["http://127.0.0.1:54321/"]
+    assert server.requests == 1
     assert server.closed
