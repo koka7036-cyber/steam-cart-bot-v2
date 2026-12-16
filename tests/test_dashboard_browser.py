@@ -4467,6 +4467,8 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 assert layout["orders"]["right"] < layout["trend"]["left"]
                 assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
                 assert layout["trend"]["width"] >= layout["mainWidth"] * 0.38
+                if width == 2560:
+                    assert layout["mainWidth"] >= 2100, layout
                 page.evaluate("window.scrollTo(0, 0)")
                 page.screenshot(
                     path=str(screenshot_dir / f"overview-redesign-dark-{width}.png"),

@@ -578,7 +578,7 @@ _HTML = """<!doctype html>
     #счётчик-уведомлений { display:inline-grid; place-items:center; min-width:19px; height:19px; padding:0 5px; border-radius:999px; background:var(--акцент); color:#17191c; font-size:.7rem; font-weight:750; }
     #счётчик-уведомлений[hidden] { display:none; }
     .кнопки-панели svg { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-    .рабочая-область { width:100%; max-width:1780px; margin:0 auto; padding:28px clamp(24px,3vw,52px) 52px; min-width:0; }
+    .рабочая-область { width:100%; max-width:2100px; margin:0 auto; padding:28px clamp(24px,3vw,52px) 52px; min-width:0; }
     .рабочая-область > h1 { margin:6px 0 10px; font-size:clamp(1.85rem,2.5vw,2.3rem); line-height:1.16; letter-spacing:-.035em; }
     .рабочая-область > p { margin:0 0 9px; }
     .рабочая-область > #сообщение {
@@ -682,7 +682,7 @@ _HTML = """<!doctype html>
     .обзор-график-легенда span { display:inline-flex; align-items:center; gap:7px; }
     .обзор-график-легенда i { width:10px; height:10px; border-radius:3px; background:var(--цвет-выручки); }
     .обзор-график-легенда .легенда-прибыли { background:var(--цвет-прибыли); }
-    .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:start; }
+    .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:stretch; }
     .обзор-блок { min-width:0; margin:0; padding:20px; border-radius:var(--радиус-панели); background:color-mix(in srgb,var(--фон-карточки) 96%,var(--текст-основной) 4%); box-shadow:var(--тень-панели); }
     .обзор-заголовок { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
     .обзор-заголовок h3 { margin:0; font-size:1rem; }
