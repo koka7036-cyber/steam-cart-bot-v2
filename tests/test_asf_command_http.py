@@ -7,8 +7,11 @@ from urllib.request import Request, urlopen
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 
 
-def test_demo_command_preview_execute_and_history():
+def test_demo_command_preview_execute_and_history_stays_in_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    demo_storage = tmp_path / "SteamCartManager" / "demo-commands"
     server = создать_демо_сервер(порт=0)
+    assert not demo_storage.exists()
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     base = f"http://127.0.0.1:{server.server_port}"
@@ -62,3 +65,4 @@ def test_demo_command_preview_execute_and_history():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+    assert not demo_storage.exists()
