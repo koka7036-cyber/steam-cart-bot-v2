@@ -26,10 +26,13 @@ def создать_демо_сервер(*, порт: int):
     return create_server(порт=порт)
 
 
-def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None):
+def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None, зарегистрировать_пакет=None):
     from dashboard_local import создать_локальный_сервер as create_server
 
-    return create_server(каталог_данных, порт=порт, управление_процессом_asf=управление_процессом_asf)
+    параметры = {"каталог_проекта": каталог_проекта} if каталог_проекта is not None else {}
+    if зарегистрировать_пакет is not None:
+        параметры["зарегистрировать_пакет"] = зарегистрировать_пакет
+    return create_server(каталог_данных, порт=порт, управление_процессом_asf=управление_процессом_asf, **параметры)
 
 
 def _путь_данных_приложения() -> Path:
@@ -132,10 +135,17 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик = argparse.ArgumentParser(description="Steam Cart Manager для Windows")
     разборщик.add_argument("--local", action="store_true", help="открыть локальные данные только для чтения")
     разборщик.add_argument("--data-dir", default=r"C:\CardBot", help="каталог разрешённых данных магазина")
+    разборщик.add_argument("--project-dir", type=Path, help="каталог проекта для подготовки обновлений")
     разборщик.add_argument("--asf-executable", type=Path, help="явно выбранный локальный ArchiSteamFarm.exe")
     разборщик.add_argument("--asf-work-dir", type=Path, help="рабочий каталог выбранного экземпляра ASF")
     разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
+    разборщик.add_argument("--asf-instances", type=Path, help="явная конфигурация нескольких локальных экземпляров ASF")
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--shop-sandbox-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--startup-health-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--health-profile-dir", type=Path, help=argparse.SUPPRESS)
+    разборщик.add_argument("--plugin-wasm-check", type=Path, help=argparse.SUPPRESS)
     return разборщик
 
 
@@ -143,6 +153,10 @@ def _проверить_демо_запуск() -> int:
     from http.client import HTTPConnection
 
     try:
+        from services.panel_update_download import prepare_panel_update
+        from services.windows_update_bridge import DesktopUpdateBridge
+        if not callable(prepare_panel_update) or not callable(DesktopUpdateBridge):
+            return 1
         with создать_демо_сервер(порт=0) as сервер:
             поток = threading.Thread(target=сервер.serve_forever, daemon=True)
             поток.start()
@@ -168,9 +182,52 @@ def _проверить_демо_запуск() -> int:
 def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
+    if аргументы.startup_health_check or аргументы.health_profile_dir is not None:
+        if (not аргументы.startup_health_check or аргументы.health_profile_dir is None
+                or not аргументы.health_profile_dir.is_absolute() or аргументы.local
+                or аргументы.project_dir or аргументы.asf_executable or аргументы.asf_work_dir
+                or аргументы.asf_sha256 or аргументы.asf_instances or аргументы.smoke_check
+                or аргументы.shop_sandbox_check or аргументы.playerok_sdk_check or аргументы.plugin_wasm_check):
+            разборщик.error("Проверка окна требует отдельного абсолютного каталога профиля и запускается только в демо.")
+        from desktop_startup_health import check_desktop_startup
+        return check_desktop_startup(аргументы.health_profile_dir, создать_демо_сервер)
+    if аргументы.plugin_wasm_check is not None:
+        try:
+            import wasmtime
+            from services.plugin_wasm_runner import run_plugin_preview
+            module = wasmtime.wat2wasm('''(module (memory (export "memory") 1)
+                (data (i32.const 0) "{}")
+                (func (export "alloc") (param i32) (result i32) i32.const 1024)
+                (func (export "handle") (param i32 i32) (result i64) i64.const 2))''')
+            return 0 if run_plugin_preview(bytes(module), аргументы.plugin_wasm_check) == {} else 1
+        except Exception:
+            return 1
     регистрация_asf = (аргументы.asf_executable, аргументы.asf_work_dir, аргументы.asf_sha256)
-    if any(регистрация_asf) and (not all(регистрация_asf) or not аргументы.local or аргументы.smoke_check):
-        разборщик.error("Для управления ASF укажите --local и все три параметра регистрации ASF.")
+    if (
+        any(регистрация_asf) and (not all(регистрация_asf) or not аргументы.local or аргументы.smoke_check)
+    ) or (
+        аргументы.asf_instances is not None
+        and (not аргументы.local or аргументы.smoke_check or any(регистрация_asf))
+    ):
+        разборщик.error(
+            "Для управления ASF укажите --local и либо --asf-instances, либо все три параметра одиночного экземпляра."
+        )
+    if аргументы.shop_sandbox_check:
+        try:
+            from services.shop_sandbox_scenarios import (
+                КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА, выполнить_сценарии_магазина,
+            )
+            return 0 if len(выполнить_сценарии_магазина()) == КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА else 1
+        except Exception:
+            return 1
+    if аргументы.playerok_sdk_check:
+        try:
+            account = importlib.import_module("PyPlayerokAPI.account")
+            item = importlib.import_module("PyPlayerokAPI.models.item")
+            importlib.import_module("PyPlayerokAPI.transport")
+            return 0 if hasattr(account, "AccountClient") and hasattr(item, "MyItem") else 1
+        except Exception:
+            return 1
     if аргументы.smoke_check:
         return _проверить_демо_запуск()
     сервер = None
@@ -188,9 +245,32 @@ def main(argv: list[str] | None = None) -> int:
             ширина, высота, _получить_размер_экрана()
         )
 
+        мост_обновления = None
+        if аргументы.local and аргументы.project_dir is not None:
+            from services.windows_update_bridge import DesktopUpdateBridge, installed_panel
+            if installed_panel():
+                from importlib.util import find_spec
+                мост_обновления = DesktopUpdateBridge(аргументы.project_dir, "playerok" if find_spec("PyPlayerokAPI") else "standard")
+
         if аргументы.local:
             каталог_данных = Path(аргументы.data_dir)
-            if all(регистрация_asf):
+            параметры_проекта = {"каталог_проекта": аргументы.project_dir} if аргументы.project_dir is not None else {}
+            if мост_обновления is not None:
+                параметры_проекта["зарегистрировать_пакет"] = мост_обновления._register
+            if аргументы.asf_instances is not None:
+                from services.asf_instance_config import загрузить_реестр_экземпляров_asf
+
+                каталог_данных = каталог_данных.resolve(strict=True)
+                реестр_asf = загрузить_реестр_экземпляров_asf(
+                    аргументы.asf_instances,
+                    project_dir=Path(__file__).resolve().parent,
+                    data_dir=каталог_данных,
+                )
+                сервер, токен = создать_локальный_сервер(
+                    каталог_данных, порт=0, управление_процессом_asf=реестр_asf, **параметры_проекта,
+                )
+                заголовок = "Steam Cart Manager — управление ASF"
+            elif all(регистрация_asf):
                 from runtime.asf_maintenance import asf_maintenance
                 from services.asf_lifecycle import AsfControlSession, AsfLifecycle
                 from services.asf_windows_host import WindowsAsfProcessHost
@@ -202,11 +282,11 @@ def main(argv: list[str] | None = None) -> int:
                     str(аргументы.asf_work_dir),
                 )
                 сервер, токен = создать_локальный_сервер(
-                    каталог_данных, порт=0, управление_процессом_asf=session,
+                    каталог_данных, порт=0, управление_процессом_asf=session, **параметры_проекта,
                 )
                 заголовок = "Steam Cart Manager — управление ASF"
             else:
-                сервер, токен = создать_локальный_сервер(каталог_данных, порт=0)
+                сервер, токен = создать_локальный_сервер(каталог_данных, порт=0, **параметры_проекта)
                 заголовок = "Steam Cart Manager — только чтение"
         else:
             сервер = создать_демо_сервер(порт=0)
@@ -215,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
 
         путь_иконки = _путь_ресурса("assets/steam_cart_manager.ico")
         адрес = f"http://127.0.0.1:{сервер.server_port}/"
+        параметры_окна = {"js_api": мост_обновления} if мост_обновления is not None else {}
         окно = webview.create_window(
             заголовок,
             адрес,
@@ -227,7 +308,10 @@ def main(argv: list[str] | None = None) -> int:
             zoomable=True,
             text_select=True,
             confirm_close=False,
+            **параметры_окна,
         )
+        if мост_обновления is not None:
+            мост_обновления._bind(окно, адрес)
         размер_окна = [ширина, высота]
         окно.events.resized += lambda новая_ширина, новая_высота: размер_окна.__setitem__(
             slice(None), [новая_ширина, новая_высота]
@@ -292,4 +376,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--plugin-wasm-worker":
+        from services.plugin_wasm_worker import worker_main
+        raise SystemExit(worker_main(sys.argv[2]) if len(sys.argv) == 3 else 1)
     raise SystemExit(main())

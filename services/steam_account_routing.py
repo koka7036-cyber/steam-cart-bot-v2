@@ -15,6 +15,7 @@ from services.steam_asset_identity import (
 from services.steam_inventory_reservation_adapter import (
     КАРТ_НА_НАБОРЕ,
     SteamInventoryReservationAdapter,
+    проверить_размер_набора_steam,
 )
 from services.steam_session_registry import SteamSessionRegistry
 from services.trading_core import Заказ, Резерв
@@ -84,6 +85,8 @@ class SteamAccountReservationRouter:
         порядок_аккаунтов: Iterable[str],
         остатки_по_аккаунтам: Mapping[str, Mapping[str, Any]],
         продукт_по_unit_id: Mapping[str, str],
+        *,
+        карт_на_наборе: int = КАРТ_НА_НАБОРЕ,
     ) -> SteamAccountReservationRoute:
         """Route using ordered accounts, fresh owner caches, and exact product IDs.
 
@@ -97,6 +100,7 @@ class SteamAccountReservationRouter:
             порядок_аккаунтов,
             остатки_по_аккаунтам,
             продукт_по_unit_id,
+            карт_на_наборе=карт_на_наборе,
         )
         selected_assets = tuple(unit_id.rsplit(":", 1)[1] for unit_id in preview.unit_ids)
         reservation = self._reservation_adapter.зарезервировать_наборы_для_сессии(
@@ -105,6 +109,7 @@ class SteamAccountReservationRouter:
             self._session_registry,
             preview.steamid64,
             selected_assets,
+            карт_на_наборе=карт_на_наборе,
         )
         return SteamAccountReservationRoute(preview.steamid64, reservation)
 
@@ -114,6 +119,8 @@ class SteamAccountReservationRouter:
         порядок_аккаунтов: Iterable[str],
         остатки_по_аккаунтам: Mapping[str, Mapping[str, Any]],
         продукт_по_unit_id: Mapping[str, str],
+        *,
+        карт_на_наборе: int = КАРТ_НА_НАБОРЕ,
     ) -> SteamAccountRoutePreview:
         """Return the first eligible account and exact units without reserving them.
 
@@ -163,7 +170,7 @@ class SteamAccountReservationRouter:
         now = self._clock()
         if not _finite_number(now):
             raise ValueError("Текущее время для проверки Steam-снимка задано некорректно")
-        required_count = заказ.количество * КАРТ_НА_НАБОРЕ
+        required_count = заказ.количество * проверить_размер_набора_steam(карт_на_наборе)
 
         for account in accounts:
             cache = остатки_по_аккаунтам.get(account)
@@ -186,7 +193,7 @@ class SteamAccountReservationRouter:
             if not session_registered:
                 continue
 
-            available_units = self._available_units(cache, account)
+            available_units = self.доступные_единицы_снимка(cache, account)
             matching_units = tuple(
                 unit_id
                 for unit_id in available_units
@@ -206,7 +213,9 @@ class SteamAccountReservationRouter:
         )
 
     @staticmethod
-    def _available_units(cache: Mapping[str, Any], account: str) -> tuple[str, ...]:
+    def доступные_единицы_снимка(cache: Mapping[str, Any], account: str) -> tuple[str, ...]:
+        if not isinstance(cache, Mapping) or cache.get("steamid64") != account:
+            raise ValueError("Владелец Steam-снимка не совпадает с аккаунтом")
         games = cache.get("games")
         if not isinstance(games, Mapping):
             raise ValueError("Steam-снимок не содержит проверяемые остатки карточек")

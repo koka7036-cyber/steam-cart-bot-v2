@@ -1,0 +1,28 @@
+"""Проверка путей локальных хранилищ подготовки лотов."""
+from pathlib import Path
+import stat
+
+_FILES = {"listing-observations.sqlite3", "listing-draft-journal.sqlite3", "listing-rules.sqlite3", "supplier-catalog-staging.sqlite3", "supplier-listing-drafts.sqlite3", "buyer-faq-staging.sqlite3"}
+
+
+def _plain(path: Path, directory: bool = False) -> None:
+    info = path.lstat()
+    if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+            or not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))):
+        raise ValueError("Недопустимый путь хранилища лотов")
+
+
+def listing_storage_path(project: Path, filename: str, *, create: bool) -> Path:
+    if filename not in _FILES:
+        raise ValueError("Неизвестное хранилище лотов")
+    root = project.resolve(strict=True)
+    if not (root / "listing_snapshots.py").is_file():
+        raise ValueError("Каталог проекта не подтверждён")
+    folder = root / "var"
+    if create:
+        folder.mkdir(exist_ok=True)
+    _plain(folder, directory=True)
+    path = folder / filename
+    if path.exists() or path.is_symlink():
+        _plain(path)
+    return path

@@ -9,7 +9,7 @@ cffi==2.1.1
 charset-normalizer==3.5.3
 cryptography==50.0.2
 frozenlist==1.8.0
-idna==3.21
+idna==3.22
 jaraco.classes==3.4.0
 jaraco.context==6.1.2
 jaraco.functools==4.6.0
@@ -19,10 +19,11 @@ multidict==7.2.1
 propcache==0.5.4
 pyasn1==0.6.5
 pycparser==3.12
-pyTelegramBotAPI==4.37.1
+pyTelegramBotAPI==4.38.0
 pywin32-ctypes==0.2.3
 requests==2.34.2
 rsa==4.9.1
 typing_extensions==4.16.0
 urllib3==2.8.0
+wasmtime==51.0.0
 yarl==1.25.1

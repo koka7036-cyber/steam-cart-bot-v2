@@ -15,6 +15,7 @@ from typing import BinaryIO
 
 STORE_DATA_LOCK_NAME = ".cardbot-store-data.lock"
 STORE_SNAPSHOT_LOCK_NAME = ".cardbot-store-snapshot.lock"
+BACKUP_KEY_IMPORT_LOCK_NAME = ".steam-cart-runtime-backup-key-import.lock"
 
 
 def _acquire_store_lock(data_dir: str | os.PathLike[str], name: str) -> BinaryIO | None:
@@ -66,6 +67,11 @@ def acquire_store_data_lock(data_dir: str | os.PathLike[str]) -> BinaryIO | None
 def acquire_store_snapshot_guard(data_dir: str | os.PathLike[str]) -> BinaryIO | None:
     """Exclude cooperating metadata writers while a store snapshot is read."""
     return _acquire_store_lock(data_dir, STORE_SNAPSHOT_LOCK_NAME)
+
+
+def acquire_backup_key_import_lock(lock_dir: str | os.PathLike[str]) -> BinaryIO | None:
+    """Serialize no-overwrite backup-key imports across local processes."""
+    return _acquire_store_lock(lock_dir, BACKUP_KEY_IMPORT_LOCK_NAME)
 
 
 def acquire_polling_instance(project_dir: str | os.PathLike[str]):

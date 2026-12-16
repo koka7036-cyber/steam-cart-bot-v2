@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+import sqlite3
 import re
 import html
 import json
@@ -25,6 +27,7 @@ from funpay_risk import (
 )
 from runtime_paths import resolve_runtime_paths
 from runtime.process_guards import acquire_store_data_lock
+from runtime.emergency_stop import остановка_активна, включить_аварийную_остановку
 from runtime.store_operation_gate import StoreOperationGate
 from steam_asf import получить_код_2фа_asf, подтвердить_2фа_asf, проверить_доступность_asf, получить_статус_бота_asf
 from log_redaction import RedactingFormatter, redact_text, register_secret
@@ -32,6 +35,9 @@ from telegram_handler_checks import validate_required_handlers
 from catalog_wizard import CatalogWizardDraft
 from catalog_audit import append_catalog_event, load_catalog_events
 from product_faq import preview_product_faq
+from buyer_consultant import BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer
+from local_ai import local_provider_from_environment
+from admin_assistant import ответ_администратору, сформировать_отчёт_администратора
 from supplier_preview import build_supplier_catalog_preview, build_supplier_import_preview
 from supplier_health import (
     компонент_состояния_поставщика,
@@ -1003,12 +1009,16 @@ from services.funpay_service import (compact_funpay_text, collect_consumed_asset
 from sales_analytics import format_sales_summary, summarize_sales
 from inventory_stock_adapter import stock_from_inventory_cache
 from playerok_orders import (
+    enqueue_pending_notification,
+    list_pending_notifications,
     load_orders as load_playerok_orders,
     mark_trade_url_received,
+    playerok_notification_id,
     save_orders as save_playerok_orders,
     summarize_orders,
     upsert_deal,
 )
+from playerok_notifications import drain_pending_notifications
 from playerok_monitor import PlayerokMonitor
 from system_status import (
     КомпонентСостояния,
@@ -1065,6 +1075,8 @@ from replenishment_preview import build_replenishment_preview
 from demand_preview import build_demand_preview
 from watchdog_status import build_watchdog_status
 from financial_preview import build_financial_preview, load_financial_records
+from financial_expenses import format_store_expense_preview, load_financial_expenses
+from inventory_turnover import build_inventory_turnover, format_inventory_turnover, load_turnover_inputs
 from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
 from market_preview import build_market_dashboard_snapshot, build_market_preview
@@ -1075,6 +1087,7 @@ from plugin_preview import (
     load_plugin_manifests,
 )
 from plugin_manager import прочитать_состояние_модулей
+from services.plugin_staging import PluginStaging
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
@@ -3464,6 +3477,8 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
 
 def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     """Create one Steam trade offer only for a live persistent reservation."""
+    if остановка_активна(DATA_DIR):
+        return "failed", "Аварийная остановка блокирует отправку Steam.", None
     authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
     if not authorized:
         return "failed", authorization_error, None
@@ -3548,6 +3563,8 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
                 if not authorized:
                     return "failed", authorization_error, None
+                if остановка_активна(DATA_DIR):
+                    return "failed", "Аварийная остановка блокирует отправку Steam.", None
                 offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                     data=form_data, cookies=cookies, headers=headers
                 )
@@ -3556,6 +3573,8 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
             authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
             if not authorized:
                 return "failed", authorization_error, None
+            if остановка_активна(DATA_DIR):
+                return "failed", "Аварийная остановка блокирует отправку Steam.", None
             offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
                 data=form_data, cookies=cookies, headers=headers
             )
@@ -3567,6 +3586,10 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     if offer_result.исход != "created":
         return offer_result.исход, offer_result.сообщение, offer_result.offer_id
     offer_id = offer_result.offer_id
+    if остановка_активна(DATA_DIR):
+        return "created_unconfirmed", (
+            f"Предложение Steam #{offer_id} создано. Аварийная остановка блокирует подтверждение ASF."
+        ), offer_id
     try:
         time.sleep(2)
         confirmation_ok, _confirmation_message = подтвердить_2фа_asf(asf_bot_name)
@@ -3787,12 +3810,14 @@ def _get_playerok_monitor_status():
 
 def build_playerok_dashboard_text(show_orders=False):
     state = _get_playerok_monitor_status()
+    pending_notifications = []
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
         if not isinstance(ledger, dict) or not isinstance(ledger.get("orders"), dict):
             raise ValueError("Playerok ledger shape is invalid")
         orders = ledger["orders"]
+        pending_notifications = list_pending_notifications(ledger)
     except Exception as exc:
         logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
         orders = {}
@@ -3800,6 +3825,13 @@ def build_playerok_dashboard_text(show_orders=False):
     else:
         ledger_error = False
     stats = summarize_orders(orders)
+    notifications_pending = sum(
+        item["delivery_state"] == "pending" for item in pending_notifications
+    )
+    notifications_review = sum(
+        item["delivery_state"] in {"sending", "manual_review"}
+        for item in pending_notifications
+    )
     state_labels = {
         "not_configured": "Не настроен",
         "stopped": "Остановлен",
@@ -3843,6 +3875,7 @@ def build_playerok_dashboard_text(show_orders=False):
         f"Отправлено по статусу площадки: <b>{stats['sent']}</b> | Подтверждено: <b>{stats['confirmed']}</b>",
         f"Проблемы: <b>{stats['problem']}</b> | Возвраты: <b>{stats['rolled_back']}</b>",
         f"Ручная проверка: <b>{stats['needs_review']}</b>",
+        f"Уведомления: в очереди <b>{notifications_pending}</b> | требуют проверки <b>{notifications_review}</b>",
         "",
         "🚦 Автовыдача и изменение статусов Playerok: <b>ВЫКЛЮЧЕНЫ</b>",
         "ℹ️ Журнал не сохраняет сами трейд-ссылки или текст сообщений.",
@@ -3916,8 +3949,27 @@ def steam_account_callback(call):
         bot.answer_callback_query(call.id, "Выбор заблокирован", show_alert=True)
 
 
+def drain_playerok_admin_notifications(limit=10):
+    """Deliver persisted Playerok notifications without retrying uncertain sends."""
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    admin_id = db.get("admin_id")
+
+    def send(chat_id, text):
+        bot.send_message(chat_id, text, parse_mode="HTML")
+        return True
+
+    return drain_pending_notifications(
+        PLAYEROK_ORDERS_FILE,
+        order_lock=playerok_orders_lock,
+        current_chat_id=str(admin_id) if admin_id else None,
+        send=send,
+        limit=limit,
+        logger=logging.getLogger(__name__),
+    )
+
+
 def handle_playerok_event(event):
-    """Persist a redacted Playerok event and notify only the configured admin."""
+    """Persist a redacted Playerok event and its administrator notifications."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     admin_id = db.get("admin_id")
 
@@ -3944,6 +3996,7 @@ def handle_playerok_event(event):
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
             orders = ledger["orders"]
+            notification_added = False
             if deal_id:
                 previous_conflicts = {
                     key for key, value in orders.items()
@@ -3978,7 +4031,54 @@ def handle_playerok_event(event):
                             "fulfillment_status", "mapping_conflict", "updated_at",
                         )
                     }
-            if created or changed:
+
+            notifications = []
+            if admin_id:
+                if conflict_deal_id:
+                    notifications.append((
+                        "mapping_conflict",
+                        f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
+                    ))
+                if created and not event.get("is_initial_sync"):
+                    sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
+                    item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
+                    review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
+                    if record and record.get("platform_status") == "problem_resolved":
+                        review += " Спор на площадке закрыт; сделка требует ручной проверки, автовыдача не выполнялась."
+                    notifications.append((
+                        "deal_created",
+                        f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
+                    ))
+                elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+                    notifications.append((
+                        "status_changed",
+                        f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной."
+                        + (" Сделка требует ручной проверки." if record.get("platform_status") == "problem_resolved" else ""),
+                    ))
+                if event.get("has_trade_url") and trade_link_result:
+                    if trade_link_result == "recorded":
+                        notifications.append((
+                            "trade_url_recorded",
+                            f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
+                        ))
+                    elif trade_link_result == "ambiguous":
+                        notifications.append((
+                            "trade_url_ambiguous",
+                            "⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.",
+                        ))
+                    elif trade_link_result == "unmatched":
+                        notifications.append((
+                            "trade_url_unmatched",
+                            "⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.",
+                        ))
+            for kind, text in notifications:
+                notification_added = enqueue_pending_notification(
+                    ledger,
+                    notification_id=playerok_notification_id(event, kind),
+                    chat_id=str(admin_id),
+                    text=text,
+                ) or notification_added
+            if created or changed or notification_added:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
         logging.error("Playerok event processing failed (%s)", type(exc).__name__)
@@ -4031,49 +4131,26 @@ def handle_playerok_event(event):
     try:
         reconciliation = _process_playerok_core_inbox(1)
         if reconciliation.ручная_проверка and admin_id:
-            notify_admin(
-                "⚠️ Событие Playerok не прошло сверку с локальным журналом и каталогом; "
-                "оно переведено в ручную проверку. Используй /playerok_core_preview для диагностики.",
-            )
+            with playerok_orders_lock:
+                ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+                added = enqueue_pending_notification(
+                    ledger,
+                    notification_id=playerok_notification_id(event, "core_manual_review"),
+                    chat_id=str(admin_id),
+                    text=(
+                        "⚠️ Событие Playerok не прошло сверку с локальным журналом и каталогом; "
+                        "оно переведено в ручную проверку. Используй /playerok_core_preview для диагностики."
+                    ),
+                )
+                if added:
+                    save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
         if reconciliation.отложено:
             logging.warning("Событие Playerok отложено: локальный ledger или каталог временно недоступен")
     except Exception as exc:
         # The inbox remains durable in processing and is recovered after restart.
         logging.error("Не удалось выполнить read-only сверку Playerok inbox (%s)", type(exc).__name__)
 
-    if not admin_id:
-        return
-    if conflict_deal_id:
-        notify_admin(
-            f"⚠️ Конфликт лота или количества в сделке Playerok <code>{html.escape(str(conflict_deal_id))}</code>. Требуется ручная проверка.",
-            parse_mode="HTML",
-        )
-    if created and not event.get("is_initial_sync"):
-        sets_text = str(record.get("sets")) if record and record.get("sets") in (1, 5) else "не определено"
-        item_name = html.escape(str(record.get("item_name") or "лот не сопоставлен")) if record else "лот не сопоставлен"
-        review = " Требуется ручная проверка ID лота." if not record or record.get("sets") not in (1, 5) else ""
-        if record and record.get("platform_status") == "problem_resolved":
-            review += " Спор на площадке закрыт; сделка требует ручной проверки, автовыдача не выполнялась."
-        notify_admin(
-            f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
-            parse_mode="HTML",
-        )
-    elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
-        notify_admin(
-            f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной."
-            + (" Сделка требует ручной проверки." if record.get("platform_status") == "problem_resolved" else ""),
-            parse_mode="HTML",
-        )
-    if event.get("has_trade_url") and trade_link_result:
-        if trade_link_result == "recorded":
-            notify_admin(
-                f"📥 В чате Playerok замечена трейд-ссылка.\nСделка: <code>{html.escape(str(record.get('deal_id') if record else 'не сопоставлена'))}</code>. Сама ссылка не сохранялась. Проверь сделку вручную; автовыдача выключена.",
-                parse_mode="HTML",
-            )
-        elif trade_link_result == "ambiguous":
-            notify_admin("⚠️ Трейд-ссылка в Playerok получена в чате с несколькими открытыми сделками. Автоматическое сопоставление запрещено; нужна ручная проверка.")
-        elif trade_link_result == "unmatched":
-            notify_admin("⚠️ В Playerok замечена трейд-ссылка, но подходящая открытая сделка не найдена. Нужна ручная проверка.")
+    drain_playerok_admin_notifications()
 
 
 def _get_playerok_core_store():
@@ -4138,6 +4215,14 @@ def _process_playerok_core_inbox(limit=1):
     return consumer.обработать(limit)
 
 
+def _process_playerok_core_batch(limit):
+    """Drain the read-only core inbox and recover pending admin notifications."""
+    try:
+        return _process_playerok_core_inbox(limit)
+    finally:
+        drain_playerok_admin_notifications()
+
+
 def start_playerok_core_inbox_worker():
     """Запустить локальную read-only сверку, если Playerok уже используется."""
     global _playerok_core_worker_thread
@@ -4157,7 +4242,7 @@ def start_playerok_core_inbox_worker():
     _playerok_core_worker_stop.clear()
     try:
         worker = PlayerokInboxWorker(
-            _store_operation_gate.operation()(_process_playerok_core_inbox),
+            _store_operation_gate.operation()(_process_playerok_core_batch),
             batch_size=10,
             interval_seconds=15,
             logger=logging.getLogger(__name__),
@@ -5391,6 +5476,12 @@ def automation_status_cmd(message):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
         return
+    if остановка_активна(DATA_DIR):
+        bot.send_message(
+            message.chat.id, "Аварийная остановка активна. Отправки Steam и подтверждения ASF заблокированы.",
+            reply_markup=build_admin_keyboard(),
+        )
+        return
     try:
         cache = load_json(CACHE_FILE, {})
         if cache:
@@ -5403,6 +5494,25 @@ def automation_status_cmd(message):
     except (TypeError, ValueError, ArithmeticError):
         text = "🛑 <b>Предохранитель автоматизации</b>\nСтатус: <code>пауза</code>\nПричина: <code>критическая_ошибка</code>"
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["automation_stop"])
+def automation_stop_cmd(message):
+    """Остановить новые отправки Steam и подтверждения ASF до ручного снятия."""
+    db = load_json(DB_FILE, {"admin_id": None})
+    if (not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id")
+            or not message.from_user or message.from_user.id != db.get("admin_id")):
+        return
+    try:
+        включить_аварийную_остановку(DATA_DIR)
+    except OSError:
+        bot.send_message(message.chat.id, "Не удалось записать аварийную остановку. Проверьте доступ к каталогу магазина.")
+        return
+    bot.send_message(
+        message.chat.id,
+        "Аварийная остановка включена. Новые отправки Steam и подтверждения ASF заблокированы. "
+        "Уже начатый запрос мог завершиться. Проверьте незавершённые предложения вручную.",
+    )
 
 @bot.message_handler(commands=["supplier_compare"])
 def supplier_compare_cmd(message):
@@ -5439,6 +5549,117 @@ def plugins_cmd(message):
         reply_markup=build_admin_keyboard(),
         parse_mode="HTML",
     )
+
+def _plugin_plan_admin(message):
+    db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
+    admin = db.get("admin_id")
+    return (type(admin) is int and admin > 0 and message.chat and message.chat.type == "private"
+            and message.chat.id == admin and message.from_user and message.from_user.id == admin)
+
+
+def _plugin_plan_storage():
+    project = os.getenv("SCM_PLUGIN_PROJECT_DIR", "").strip()
+    if not project:
+        raise ValueError("Проектное хранилище не настроено")
+    return PluginStaging(Path(project))
+
+
+@bot.message_handler(commands=["plugin_plan"])
+def plugin_plan_cmd(message):
+    """Показать проектный план расширений только администратору."""
+    if not _plugin_plan_admin(message):
+        return
+    try:
+        state = _plugin_plan_storage().snapshot()
+        if state["доступность"] != "доступна":
+            text = "Проектное хранилище расширений ещё не создано."
+        else:
+            lines = ["🧩 <b>Подготовленные расширения</b>"]
+            for item in state["модули"]:
+                name, version = html.escape(item["название"]), html.escape(item["версия"])
+                line = f"{name} {version} · {'включён в плане' if item['включён'] else 'отключён'}"
+                if sum(map(len, lines)) + len(lines) + len(line) > 3350:
+                    lines.append("Остальные записи скрыты по ограничению размера.")
+                    break
+                lines.append(line)
+            if state.get("скрыто"):
+                lines.append(f"Скрыто записей: {int(state['скрыто'])}")
+            lines.append("Код расширений не запускается.")
+            text = "\n".join(lines)
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+        text = "⚠️ Проектный план недоступен. Проверьте настройку SCM_PLUGIN_PROJECT_DIR и хранилище."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["plugin_plan_set"])
+def plugin_plan_set_cmd(message):
+    """Изменить только проектный план после явного подтверждения."""
+    if not _plugin_plan_admin(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 5 or parts[3] not in {"on", "off"} or parts[4] != "CONFIRM":
+        text = "Формат: /plugin_plan_set имя версия on|off CONFIRM"
+    else:
+        try:
+            _plugin_plan_storage().change_state(parts[1], parts[2], parts[3] == "on", actor_id=message.from_user.id)
+            text = "✅ Проектный план сохранён. Код расширений не запускается."
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            text = "⚠️ Изменение отклонено. Проверьте настройку, версию, целостность и зависимости."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["plugin_plan_action"])
+def plugin_plan_action_cmd(message):
+    if not _plugin_plan_admin(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 5 or parts[3] not in {"rollback", "remove"} or parts[4] != "CONFIRM":
+        text = "Формат: /plugin_plan_action имя версия rollback|remove CONFIRM. Удаление стирает все версии из плана."
+    else:
+        try:
+            _plugin_plan_storage().recover(parts[1], parts[2], parts[3], actor_id=message.from_user.id)
+            text = "✅ Проектный план обновлён. Рабочая база не изменена."
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            text = "⚠️ Действие отклонено. Проверьте версию, сохранённые пакеты и зависимости."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["plugin_plan_preview"])
+def plugin_plan_preview_cmd(message):
+    if not _plugin_plan_admin(message):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 4 or parts[3] != "CONFIRM":
+        text = "Формат: /plugin_plan_preview имя версия CONFIRM"
+    else:
+        try:
+            _plugin_plan_storage().preview(parts[1], parts[2])
+            text = "✅ Изолированная проверка на синтетическом событии завершена. Рабочие данные не изменены."
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            text = "⚠️ Модуль отклонён или проверка не завершена. Проверьте версию и формат WebAssembly."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["plugin_plan_audit"])
+def plugin_plan_audit_cmd(message):
+    if not _plugin_plan_admin(message):
+        return
+    try:
+        rows = _plugin_plan_storage().audit()
+        lines = ["🧩 <b>Журнал проектного плана</b>"]
+        for row in rows:
+            line = f"{html.escape(row['name'])} {html.escape(row['version'])} · {html.escape(row['action'])} · оператор {row['actor_id']}"
+            if sum(map(len, lines)) + len(lines) + len(line) > 3350:
+                lines.append("Остальные записи скрыты по ограничению размера.")
+                break
+            lines.append(line)
+        if not rows:
+            lines.append("Журнал пуст.")
+        text = "\n".join(lines)
+    except (OSError, ValueError, TypeError, sqlite3.Error):
+        text = "⚠️ Журнал проектного плана недоступен."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
 
 @bot.message_handler(commands=["market_preview"])
 def market_preview_cmd(message):
@@ -5495,10 +5716,38 @@ def financial_preview_cmd(message):
     if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
         return
     try:
-        text = build_financial_preview(load_financial_records(FINANCIAL_RECORDS_FILE))
+        records = load_financial_records(FINANCIAL_RECORDS_FILE)
+        text = build_financial_preview(records)
+        try:
+            expenses = load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json")
+        except ValueError:
+            expenses = {}
+        text += "\n" + format_store_expense_preview(records, expenses)
     except (OSError, TypeError, ValueError, ArithmeticError):
         text = "⚠️ Финансовый отчёт заблокирован: журнал отсутствует или повреждён."
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+@bot.message_handler(commands=["inventory_turnover"])
+def inventory_turnover_cmd(message):
+    """Показать агрегаты оборачиваемости только администратору в личном чате."""
+    db = load_json(DB_FILE, {"admin_id": None})
+    admin_id = db.get("admin_id") if isinstance(db, dict) else None
+    if (type(admin_id) is not int or admin_id <= 0 or not message.chat or message.chat.type != "private"
+            or message.chat.id != admin_id or not message.from_user or message.from_user.id != admin_id):
+        return
+    parts = (message.text or "").split()
+    period = parts[1] if len(parts) == 2 else "7d"
+    if len(parts) > 2 or period not in {"7d", "30d", "90d"}:
+        text = "Укажите период в команде /inventory_turnover 7d, 30d или 90d."
+    else:
+        try:
+            inputs = load_turnover_inputs(Path(DATA_DIR))
+            records, valuations = inputs if inputs is not None else ((), None)
+            text = format_inventory_turnover(build_inventory_turnover(records, valuations, period))
+        except (OSError, TypeError, ValueError, ArithmeticError):
+            text = "Данные оборачиваемости требуют проверки."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard())
+
 
 @bot.message_handler(commands=["watchdog_status"])
 def watchdog_status_cmd(message):
@@ -5611,7 +5860,7 @@ def suppliers_status_cmd(message):
 def ai_consultant_cmd(message):
     """Read-only рекомендации для администратора; торговых действий не выполняет."""
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
-    if not isinstance(db, dict):
+    if not isinstance(db, dict) or type(db.get("admin_id")) is not int or db["admin_id"] <= 0:
         return
     if (
         not message.chat
@@ -5630,11 +5879,73 @@ def ai_consultant_cmd(message):
         КомпонентСостояния("заказы", Состояние.НЕИЗВЕСТНО),
         КомпонентСостояния("внешние API", Состояние.НЕИЗВЕСТНО),
     ]
-    answer = проанализировать(собрать_снимок(components))
+    snapshot = собрать_снимок(components)
+    question = (getattr(message, "text", "") or "").split(maxsplit=1)
+    if len(question) == 2:
+        from dashboard_logs import read_local_logs
+        def optional(provider):
+            try:
+                return provider()
+            except Exception:
+                return None
+        report = сформировать_отчёт_администратора(
+            snapshot, optional(lambda: read_local_logs(DATA_DIR)),
+            финансовые_записи=optional(lambda: load_financial_records(FINANCIAL_RECORDS_FILE)),
+            журнал_расходов=optional(lambda: load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json")),
+            каталог=optional(lambda: load_catalog(PRODUCTS_FILE) if Path(PRODUCTS_FILE).is_file() else None),
+        )
+        try:
+            result = ответ_администратору(question[1], report, optional(local_provider_from_environment))
+            lines = ["<b>Ответ помощника</b>", html.escape(result["сообщение"])]
+            lines.extend(html.escape(f'{item["тема"]} · {item["текст"]}') for item in result["факты"])
+            lines.extend(html.escape(f'{item["тема"]} · {item["наблюдение"]} {item["действие"]}')
+                         for item in result["советы"])
+            kept = []
+            for line in lines:
+                if sum(len(part) + 1 for part in kept) + len(line) > 3700:
+                    kept.append("Остальные сведения доступны в панели.")
+                    break
+                kept.append(line)
+            text = "\n".join(kept)
+        except ValueError:
+            text = "Формат: /ai вопрос. Длина вопроса до 500 символов."
+        bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
+        return
+    answer = проанализировать(snapshot)
     lines = ["🧠 <b>Read-only рекомендации</b>", f"Общий статус: <code>{html.escape(собрать_снимок(components).состояние.value)}</code>"]
     lines.extend(f"• {html.escape(item.текст)}" for item in answer.рекомендации)
+    diagnostics = сформировать_отчёт_администратора(snapshot, None)
+    lines.extend(f"• {html.escape(item.наблюдение)} {html.escape(item.действие)}" for item in diagnostics.советы)
     lines.append("ℹ️ Изменения цен, закупки, выдача и финансовые операции не выполнялись.")
     bot.send_message(message.chat.id, "\n".join(lines), reply_markup=build_admin_keyboard(), parse_mode="HTML")
+
+
+@bot.message_handler(commands=["buyer_preview"])
+def buyer_preview_cmd(message):
+    """Проверить ответ по утверждённой базе для администратора."""
+    db = load_json(DB_FILE, {"admin_id": None})
+    if (not isinstance(db, dict) or not message.chat or message.chat.type != "private"
+            or message.chat.id != db.get("admin_id") or not message.from_user
+            or message.from_user.id != db.get("admin_id")):
+        return
+    arguments = str(getattr(message, "text", "") or "").split(maxsplit=3)
+    text = "Формат: /buyer_preview product_id ru|en вопрос"
+    if len(arguments) == 4 and arguments[2] in {"ru", "en"}:
+        try:
+            products = load_catalog(PRODUCTS_FILE)
+            ids = tuple(p.product_id for p in products)
+            if arguments[1] not in ids or ids.count(arguments[1]) != 1:
+                raise ValueError()
+            knowledge = BuyerKnowledge.from_file(os.path.join(DATA_DIR, "buyer_faq.json"), ids)
+            provider = local_provider_from_environment()
+            result = (suggest_buyer_answer(knowledge, arguments[1], arguments[3], arguments[2], provider)
+                      if provider else preview_buyer_answer(knowledge, arguments[1], arguments[3], arguments[2]))
+            text = ("Передайте вопрос оператору. Ответ покупателю не отправлен." if result.handoff_required else
+                    "🧪 <b>Черновик из утверждённой базы</b>\n" + _safe_html_text(result.answer, 1000)
+                    + "\nПокупателю не отправлен.")
+        except Exception:
+            text = "База ответов или локальная модель недоступна. Передайте вопрос оператору."
+    bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
 @bot.message_handler(commands=["faq_preview"])
@@ -8435,6 +8746,7 @@ def run_bot():
                     TRADING_CORE_DB_FILE, лимит=лимит,
                 ),
                 поставщик_финансовых_записей=lambda: load_financial_records(FINANCIAL_RECORDS_FILE),
+                поставщик_расходов_магазина=lambda: load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json"),
                 поставщик_рынка=lambda лимит: build_market_dashboard_snapshot(
                     load_catalog(PRODUCTS_FILE), MARKET_HISTORY_FILE, limit=лимит
                 ),

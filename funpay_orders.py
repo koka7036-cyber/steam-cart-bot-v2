@@ -852,6 +852,7 @@ def collect_consumed_asset_ids_by_steamid(orders: dict, ledger_by_owner=None) ->
 def filter_reserved_assets(cache_data: dict, orders: dict | None = None,
                           vouchers: dict | None = None, consumed_asset_ids=()) -> dict:
     """Return a stock cache with assets belonging to pending/uncertain offers removed."""
+    from services.steam_account_inventory import отфильтровать_классы_кэша_steam
     if not isinstance(cache_data, dict):
         return {}
 
@@ -864,7 +865,7 @@ def filter_reserved_assets(cache_data: dict, orders: dict | None = None,
             if isinstance(cards, dict)
         } if isinstance(games, dict) else {}
         filtered["total_cards"] = 0
-        return filtered
+        return отфильтровать_классы_кэша_steam(filtered)
 
     if orders is not None and not isinstance(orders, (dict, list, tuple)):
         return cache_with_no_available_assets()
@@ -1016,7 +1017,7 @@ def filter_reserved_assets(cache_data: dict, orders: dict | None = None,
     filtered["total_cards"] = sum(
         len(asset_ids) for cards in filtered_games.values() for asset_ids in cards.values()
     )
-    return filtered
+    return отфильтровать_классы_кэша_steam(filtered)
 
 
 def voucher_redemption_block_reason(voucher: dict) -> str | None:

@@ -80,6 +80,17 @@ def test_update_rejects_dependency_cycle_and_removal_is_not_repeatable(tmp_path)
         service.удалить("base", actor_id=7)
 
 
+def test_rollback_rejects_a_cycle_created_by_later_updates(tmp_path):
+    service = manager(tmp_path / "plugins.sqlite")
+    service.установить(manifest(name="base"), PACKAGE, actor_id=7)
+    service.установить(manifest(name="child", зависимости=("base",)), PACKAGE, actor_id=7)
+    service.обновить(manifest(name="child", version="2.0.0"), PACKAGE, actor_id=7)
+    service.обновить(manifest(name="base", version="2.0.0", зависимости=("child",)), PACKAGE, actor_id=7)
+    with pytest.raises(ОшибкаМодуля, match="цикл"):
+        service.откатить("child", actor_id=7, expected_version="2.0.0")
+    assert next(item for item in service.список() if item["название"] == "child")["версия"] == "2.0.0"
+
+
 @pytest.mark.parametrize("callback", [lambda *args: False, lambda *args: None, lambda *args: 1])
 def test_authorization_and_source_verification_fail_closed(tmp_path, callback):
     service = МенеджерМодулей(

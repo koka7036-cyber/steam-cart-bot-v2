@@ -24,6 +24,8 @@ _URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:token|access_token|session|cookie|jwt)\s*[=:]\s*[^\s&<>]+", re.IGNORECASE)
 _LOCK = RLock()
 _MAX_PENDING_EVENTS = 500
+_MAX_PENDING_NOTIFICATIONS = 1000
+_MAX_PENDING_NOTIFICATION_TEXT = 3500
 _ALLOWED_EVENT_TYPES = {
     "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT", "DEAL_CONFIRMED",
     "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK", "DEAL_HAS_PROBLEM",
@@ -380,6 +382,12 @@ def _sanitize_pending_event(event: Any) -> dict | None:
     seen_at = event.get("seen_at")
     if not isinstance(has_trade_url, bool) or not isinstance(seen_at, int) or isinstance(seen_at, bool) or seen_at <= 0:
         return None
+    message_id_digest = event.get("message_id_digest")
+    if message_id_digest is not None and (
+        not isinstance(message_id_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", message_id_digest)
+    ):
+        return None
 
     safe_event = {
         "event_type": event["event_type"],
@@ -392,6 +400,8 @@ def _sanitize_pending_event(event: Any) -> dict | None:
         "has_trade_url": has_trade_url,
         "seen_at": seen_at,
     }
+    if message_id_digest is not None:
+        safe_event["message_id_digest"] = message_id_digest
     for flag in ("is_initial_sync", "is_recovery_sync"):
         if flag in event:
             if not isinstance(event[flag], bool):
@@ -453,6 +463,157 @@ def acknowledge_pending_event(
     return True
 
 
+def playerok_notification_id(event: Any, kind: str) -> str:
+    """Build a stable idempotency key without message text, URLs, or credentials."""
+    if not isinstance(event, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", str(kind)):
+        raise ValueError("Invalid Playerok notification identity")
+    sets = event.get("sets")
+    if isinstance(sets, bool) or sets not in (None, 1, 5):
+        sets = None
+    identity = {
+        "kind": kind,
+        "event_type": str(event.get("event_type") or "UNKNOWN").upper()[:64],
+        "deal_id": _safe_id(event.get("deal_id")),
+        "status": normalize_platform_status(event.get("status")),
+        "item_id": _safe_id(event.get("item_id")),
+        "chat_id": _safe_id(event.get("chat_id")),
+        "sets": sets,
+    }
+    # Prefer the source message digest for stable replay identity. Older SDK
+    # events without an ID retain the timestamp fallback for separate messages.
+    if kind.startswith("trade_url_"):
+        message_id_digest = event.get("message_id_digest")
+        if isinstance(message_id_digest, str) and re.fullmatch(r"[0-9a-f]{64}", message_id_digest):
+            identity["message_id_digest"] = message_id_digest
+        else:
+            seen_at = event.get("seen_at")
+            if isinstance(seen_at, int) and not isinstance(seen_at, bool) and seen_at > 0:
+                identity["seen_at"] = seen_at
+    payload = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _sanitize_pending_notification(entry: Any) -> dict:
+    required = {"notification_id", "chat_id", "text", "delivery_state"}
+    if not isinstance(entry, dict) or set(entry) != required:
+        raise ValueError("Invalid Playerok pending notification record")
+    notification_id = entry.get("notification_id")
+    chat_id = entry.get("chat_id")
+    text = entry.get("text")
+    state = entry.get("delivery_state")
+    if not isinstance(notification_id, str) or not re.fullmatch(r"[0-9a-f]{64}", notification_id):
+        raise ValueError("Invalid Playerok notification ID")
+    if not isinstance(chat_id, str) or _safe_id(chat_id) != chat_id:
+        raise ValueError("Invalid Playerok notification recipient")
+    if not isinstance(state, str) or state not in {"pending", "sending", "manual_review"}:
+        raise ValueError("Invalid Playerok notification state")
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or len(text.encode("utf-16-le")) // 2 > _MAX_PENDING_NOTIFICATION_TEXT
+        or _URL_RE.search(text)
+        or _SECRET_RE.search(text)
+        or any(ord(char) < 32 and char not in "\n\r\t" for char in text)
+    ):
+        raise ValueError("Invalid or unsafe Playerok notification text")
+    return {
+        "notification_id": notification_id,
+        "chat_id": chat_id,
+        "text": text,
+        "delivery_state": state,
+    }
+
+
+def enqueue_pending_notification(
+    ledger: dict,
+    *,
+    notification_id: str,
+    chat_id: str,
+    text: str,
+) -> bool:
+    """Persist one redacted, idempotent administrator notification in the ledger."""
+    if not isinstance(text, str):
+        raise ValueError("Invalid Playerok notification text")
+    safe_text = _URL_RE.sub("[URL скрыта]", text)
+    safe_text = _SECRET_RE.sub("[секрет скрыт]", safe_text)
+    entry = _sanitize_pending_notification({
+        "notification_id": notification_id,
+        "chat_id": chat_id,
+        "text": safe_text,
+        "delivery_state": "pending",
+    })
+    pending = ledger.setdefault("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    safe_pending = [_sanitize_pending_notification(item) for item in pending]
+    if any(item["notification_id"] == entry["notification_id"] for item in safe_pending):
+        return False
+    if len(safe_pending) >= _MAX_PENDING_NOTIFICATIONS:
+        raise ValueError("Playerok notification queue is full")
+    pending.append(entry)
+    return True
+
+
+def get_pending_notification(ledger: dict, notification_id: str) -> dict | None:
+    if not isinstance(notification_id, str) or not re.fullmatch(r"[0-9a-f]{64}", notification_id):
+        raise ValueError("Invalid Playerok notification ID")
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    for entry in pending:
+        safe_entry = _sanitize_pending_notification(entry)
+        if safe_entry["notification_id"] == notification_id:
+            return safe_entry
+    return None
+
+
+def list_pending_notifications(ledger: dict, *, delivery_state: str | None = None) -> list[dict]:
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    safe_pending = [_sanitize_pending_notification(item) for item in pending]
+    if delivery_state is not None:
+        if delivery_state not in {"pending", "sending", "manual_review"}:
+            raise ValueError("Invalid Playerok notification state")
+        safe_pending = [item for item in safe_pending if item["delivery_state"] == delivery_state]
+    return safe_pending
+
+
+def set_pending_notification_state(ledger: dict, notification_id: str, state: str) -> bool:
+    if state not in {"sending", "manual_review"}:
+        raise ValueError("Invalid Playerok notification state transition")
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    for index, entry in enumerate(pending):
+        safe_entry = _sanitize_pending_notification(entry)
+        if safe_entry["notification_id"] == notification_id and safe_entry["delivery_state"] == "pending":
+            safe_entry["delivery_state"] = state
+            pending[index] = safe_entry
+            return True
+        if safe_entry["notification_id"] == notification_id and state == "manual_review" and safe_entry["delivery_state"] == "sending":
+            safe_entry["delivery_state"] = state
+            pending[index] = safe_entry
+            return True
+    return False
+
+
+def acknowledge_pending_notification(ledger: dict, notification_id: str) -> bool:
+    pending = ledger.get("pending_notifications", [])
+    if not isinstance(pending, list):
+        raise ValueError("Invalid Playerok notification queue")
+    for index, entry in enumerate(pending):
+        safe_entry = _sanitize_pending_notification(entry)
+        if safe_entry["notification_id"] == notification_id:
+            if safe_entry["delivery_state"] != "sending":
+                return False
+            del pending[index]
+            if not pending:
+                ledger.pop("pending_notifications", None)
+            return True
+    return False
+
+
 def _sanitize_ledger(data: Any) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("orders"), dict):
         raise ValueError("Invalid Playerok order ledger structure")
@@ -485,6 +646,15 @@ def _sanitize_ledger(data: Any) -> dict:
                 raise ValueError("Invalid Playerok event entry")
             safe_pending[event_id] = {"queued_at_ns": queued_at_ns, "event": event}
         result["pending_events"] = safe_pending
+    if "pending_notifications" in data:
+        pending_notifications = data["pending_notifications"]
+        if not isinstance(pending_notifications, list) or len(pending_notifications) > _MAX_PENDING_NOTIFICATIONS:
+            raise ValueError("Invalid Playerok notification queue")
+        safe_notifications = [_sanitize_pending_notification(item) for item in pending_notifications]
+        notification_ids = [item["notification_id"] for item in safe_notifications]
+        if len(set(notification_ids)) != len(notification_ids):
+            raise ValueError("Duplicate Playerok notification ID")
+        result["pending_notifications"] = safe_notifications
     return result
 
 

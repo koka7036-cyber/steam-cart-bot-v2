@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from services.steam_asset_identity import сформировать_идентификатор_единицы
+from services.steam_account_inventory import отфильтровать_классы_кэша_steam
 
 
 _ORDER_STATES = {
@@ -68,7 +69,7 @@ def проектировать_остаток_аккаунта(
             if isinstance(cards, dict)
         } if isinstance(games, dict) else {}
         filtered["total_cards"] = 0
-        return filtered
+        return отфильтровать_классы_кэша_steam(filtered)
 
     if (
         expected_owner is None
@@ -212,7 +213,7 @@ def проектировать_остаток_аккаунта(
     filtered = dict(cache_data)
     filtered["games"] = filtered_games
     filtered["total_cards"] = sum(len(ids) for cards in filtered_games.values() for ids in cards.values())
-    return filtered
+    return отфильтровать_классы_кэша_steam(filtered)
 
 
 def проецировать_остатки_снимков(

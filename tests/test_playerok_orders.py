@@ -18,11 +18,45 @@ from playerok_orders import (
     map_item_to_sets,
     load_orders,
     save_orders,
+    enqueue_pending_notification,
+    list_pending_events,
+    list_pending_notifications,
     mark_trade_url_received,
     normalize_platform_status,
+    playerok_notification_id,
+    queue_pending_event,
     summarize_orders,
     upsert_deal,
 )
+from playerok_notifications import drain_pending_notifications
+
+
+def _install_playerok_notification_support(namespace):
+    namespace.setdefault("enqueue_pending_notification", enqueue_pending_notification)
+    namespace.setdefault("playerok_notification_id", playerok_notification_id)
+
+    def drain():
+        ledger = namespace["load_playerok_orders"](namespace["PLAYEROK_ORDERS_FILE"])
+        pending = ledger.get("pending_notifications", [])
+        bot_client = namespace.get("bot")
+        changed = False
+        for item in list(pending):
+            if item.get("delivery_state") != "pending":
+                continue
+            item["delivery_state"] = "sending"
+            changed = True
+            try:
+                if bot_client is None:
+                    raise RuntimeError("synthetic Telegram client unavailable")
+                bot_client.send_message(item["chat_id"], item["text"], parse_mode="HTML")
+            except Exception:
+                item["delivery_state"] = "manual_review"
+            else:
+                pending.remove(item)
+        if changed:
+            namespace["save_playerok_orders"](ledger, namespace["PLAYEROK_ORDERS_FILE"])
+
+    namespace.setdefault("drain_playerok_admin_notifications", drain)
 
 
 def test_item_mapping_requires_explicit_unique_listing_ids():
@@ -196,6 +230,28 @@ def test_restart_recovery_preserves_order_state_and_blocks_regression(tmp_path):
     assert record["platform_status"] == "sent"
     assert changed is False
     assert restarted_again["restart-deal"]["fulfillment_status"] == "sent"
+
+
+def test_new_message_event_spool_preserves_digest_and_deduplicates_replay(tmp_path):
+    target = tmp_path / "playerok_orders.json"
+    event = {
+        "event_type": "NEW_MESSAGE", "deal_id": None, "status": "unknown",
+        "item_id": None, "item_name": None, "chat_id": "chat-1", "sets": None,
+        "has_trade_url": True, "seen_at": 100, "message_id_digest": "a" * 64,
+    }
+
+    first_event_id = queue_pending_event(event, target)
+    replay_event_id = queue_pending_event({**event, "seen_at": 101}, target)
+    later_event_id = queue_pending_event(
+        {**event, "seen_at": 102, "message_id_digest": "b" * 64}, target,
+    )
+    events = [event for _, event in list_pending_events(target)]
+
+    assert replay_event_id == first_event_id
+    assert later_event_id != first_event_id
+    assert len(events) == 2
+    assert {event["message_id_digest"] for event in events} == {"a" * 64, "b" * 64}
+    assert "message-1" not in repr(events)
 
 
 def test_atomic_ledger_save_strips_unapproved_fields_and_trade_urls(tmp_path):
@@ -436,46 +492,69 @@ def test_playerok_callback_signals_ledger_write_failure():
         "logging": Mock(),
         "bot": SimpleNamespace(send_message=Mock()),
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     result = namespace["handle_playerok_event"]({"deal_id": "d", "status": "PAID", "sets": 1})
     assert result is False
     namespace["bot"].send_message.assert_called_once()
 
 
-def test_playerok_telegram_notification_failure_does_not_abort_durable_event():
+def test_playerok_telegram_notification_failure_does_not_abort_durable_event(tmp_path):
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     function = next(
         node for node in ast.parse(source).body
         if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
     )
-    ledger = {"orders": {}}
+    ledger_path = tmp_path / "playerok_orders.json"
+    save_orders({"orders": {}}, ledger_path)
     enqueued = []
     bot = SimpleNamespace(send_message=Mock(side_effect=RuntimeError("telegram unavailable")))
+
+    def drain_notifications():
+        return drain_pending_notifications(
+            ledger_path,
+            order_lock=threading.RLock(),
+            current_chat_id="42",
+            send=lambda chat_id, text: bot.send_message(chat_id, text) or True,
+            logger=Mock(),
+        )
+
     namespace = {
         "load_json": lambda *_: {"admin_id": 42},
         "DB_FILE": "unused",
-        "PLAYEROK_ORDERS_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": ledger_path,
         "playerok_orders_lock": threading.RLock(),
-        "load_playerok_orders": lambda *_: ledger,
+        "load_playerok_orders": load_orders,
         "upsert_deal": upsert_deal,
+        "enqueue_pending_notification": enqueue_pending_notification,
+        "playerok_notification_id": playerok_notification_id,
+        "drain_playerok_admin_notifications": drain_notifications,
         "_enqueue_playerok_core_event": lambda event: enqueued.append(event) or True,
         "нормализовать_playerok_событие": lambda _event: object(),
         "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
-        "save_playerok_orders": Mock(),
+        "save_playerok_orders": save_orders,
         "logging": Mock(),
         "html": html,
         "bot": bot,
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
-    namespace["handle_playerok_event"]({
+    event = {
         "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
         "item_id": "one", "sets": 1,
-    })
+    }
+    namespace["handle_playerok_event"](event)
+    namespace["handle_playerok_event"](event)
 
+    ledger = load_orders(ledger_path)
     assert ledger["orders"]["d"]["platform_status"] == "paid"
-    assert len(enqueued) == 1
+    assert len(enqueued) == 2
     assert bot.send_message.call_count == 1
+    pending = ledger.get("pending_notifications", [])
+    assert len(pending) == 1
+    assert pending[0]["delivery_state"] == "manual_review"
+    assert pending[0]["chat_id"] == "42"
     assert "telegram unavailable" not in str(namespace["logging"].warning.call_args).lower()
 
 
@@ -510,6 +589,7 @@ def test_playerok_core_outbox_marker_brackets_durable_enqueue():
         "logging": Mock(),
         "bot": SimpleNamespace(send_message=Mock()),
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
     result = namespace["handle_playerok_event"]({
@@ -550,6 +630,7 @@ def test_playerok_core_outbox_marker_survives_enqueue_failure_and_clears_on_retr
         "logging": Mock(),
         "bot": SimpleNamespace(send_message=Mock()),
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     event = {
         "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
@@ -592,6 +673,7 @@ def test_playerok_core_outbox_marker_survives_failure_to_persist_clear():
         "logging": Mock(),
         "bot": SimpleNamespace(send_message=Mock()),
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
     result = namespace["handle_playerok_event"]({
@@ -635,6 +717,7 @@ def test_playerok_older_callback_does_not_clear_newer_outbox_marker():
         "logging": Mock(),
         "bot": SimpleNamespace(send_message=Mock()),
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
     namespace["handle_playerok_event"]({
@@ -659,6 +742,10 @@ def test_playerok_dashboard_reads_orders_from_a_valid_ledger():
             "updated_at": 10, "item_name": "Тестовый лот",
         },
     }}
+    enqueue_pending_notification(
+        ledger, notification_id="b" * 64, chat_id="42", text="Требуется проверка уведомления",
+    )
+    ledger["pending_notifications"][0]["delivery_state"] = "manual_review"
     log = Mock()
     namespace = {
         "_get_playerok_monitor_status": lambda: {"state": "listening"},
@@ -666,10 +753,12 @@ def test_playerok_dashboard_reads_orders_from_a_valid_ledger():
         "load_playerok_orders": lambda _path: ledger,
         "PLAYEROK_ORDERS_FILE": "unused",
         "summarize_orders": summarize_orders,
+        "list_pending_notifications": list_pending_notifications,
         "html": html,
         "time": time,
         "logging": log,
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
     result = namespace["build_playerok_dashboard_text"](show_orders=True)
@@ -677,6 +766,7 @@ def test_playerok_dashboard_reads_orders_from_a_valid_ledger():
     assert "Всего: <b>1</b>" in result
     assert "deal-1" in result
     assert "Тестовый лот" in result
+    assert "уведомления: в очереди <b>0</b> | требуют проверки <b>1</b>" in result.lower()
     assert "не удалось прочитать журнал" not in result.lower()
     log.error.assert_not_called()
 
@@ -714,6 +804,7 @@ def test_mapping_conflict_notifies_admin_once():
         "html": html,
         "bot": bot,
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
     event = {"deal_id": "d", "status": "PAID", "item_id": "five", "sets": 5}
     namespace["handle_playerok_event"](event)
@@ -748,6 +839,7 @@ def test_problem_resolved_notifies_admin_that_manual_review_is_required(existing
         "html": html,
         "bot": bot,
     }
+    _install_playerok_notification_support(namespace)
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
     namespace["handle_playerok_event"]({
@@ -800,6 +892,7 @@ def test_playerok_restart_preserves_state_and_ignores_replay(tmp_path, platform_
             "html": html,
             "bot": SimpleNamespace(send_message=notify),
         }
+        _install_playerok_notification_support(namespace)
         exec(callback, namespace)
         return namespace["handle_playerok_event"], save, notify
 

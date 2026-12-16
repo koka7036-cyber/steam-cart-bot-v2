@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $testRoot = Join-Path $env:TEMP ("steam-cart-install-test-$([guid]::NewGuid().ToString('N'))")
@@ -34,6 +34,17 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $foreignBackup 'keep.txt'), 'не удалять')
 
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\install_windows_app.ps1') -Destination $scriptDirectory
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\windows_install_journal.ps1') -Destination $scriptDirectory
+    @'
+param([string]$ProgramPath, [switch]$IncludePlayerokSdk, [switch]$VerifyDesktopStartup, [string]$ProjectRoot)
+if ([System.IO.File]::ReadAllText($ProgramPath) -eq 'test-install-failed-health') {
+    throw 'synthetic health failure'
+}
+if ($VerifyDesktopStartup -and [System.IO.File]::ReadAllText($ProgramPath) -eq 'test-install-failed-window') {
+    if (-not $ProjectRoot) { throw 'missing project root' }
+    throw 'synthetic desktop startup failure'
+}
+'@ | Set-Content -LiteralPath (Join-Path $scriptDirectory 'check_windows_app.ps1') -Encoding utf8
     @'
 param([string]$ProjectRoot, [string]$ProgramPath, [string]$DataDirectory)
 $shortcutDirectory = Join-Path $ProjectRoot 'var\desktop-shortcuts'
@@ -90,6 +101,17 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     }
     Write-Host 'PASS: новая версия установлена, предыдущая сохранена в var\desktop-app-backups.'
 
+    $preservedInstall = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-PreserveBackups') `
+        -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    $preservedBackups = @(Get-ChildItem -LiteralPath $backupDirectory -Directory | Where-Object { $_.Name -match '^SteamCartManager\.backup-\d{8}-\d{6}-[0-9a-f]{8}$' })
+    if ($preservedInstall.ExitCode -ne 0 -or $preservedBackups.Count -ne 4) {
+        throw 'Режим сохранения всех резервных копий не сработал.'
+    }
+    Write-Host 'PASS: режим сохранения не удаляет старые резервные копии.'
+
     $failedExecutableContent = 'test-install-failed-executable'
     [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), $failedExecutableContent)
     Set-Content -LiteralPath (Join-Path $scriptDirectory 'create_windows_shortcuts.ps1') -Value "throw 'synthetic shortcut failure'" -Encoding utf8
@@ -109,6 +131,49 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
         throw 'Неудачная сборка не сохранена отдельно для диагностики.'
     }
     Write-Host 'PASS: после ошибки создания ярлыков восстановлена предыдущая установка.'
+
+    [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), 'test-install-failed-health')
+    $healthFailure = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-PreserveBackups') `
+        -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    $healthError = if (Test-Path -LiteralPath $installerErrors) { Get-Content -LiteralPath $installerErrors -Raw } else { '' }
+    if ($healthFailure.ExitCode -eq 0 -or $healthError -notmatch 'synthetic health failure' -or
+        [System.IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent) {
+        throw 'После ошибки проверки запуска предыдущая установка не восстановлена.'
+    }
+    $failedCopies = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'SteamCartManager.failed-*')
+    if ($failedCopies.Count -ne 2) { throw 'Неудачная сборка не сохранена для диагностики.' }
+    Write-Host 'PASS: после ошибки проверки запуска восстановлена предыдущая установка.'
+
+    [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), 'test-install-failed-window')
+    $windowFailure = Start-Process `
+        -FilePath (Get-Process -Id $PID).Path `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-PreserveBackups', '-VerifyDesktopStartup') `
+        -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    $windowError = if (Test-Path -LiteralPath $installerErrors) { Get-Content -LiteralPath $installerErrors -Raw } else { '' }
+    if ($windowFailure.ExitCode -eq 0 -or $windowError -notmatch 'synthetic desktop startup failure' -or
+        [System.IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent) {
+        throw 'После ошибки открытия окна предыдущая установка не восстановлена.'
+    }
+    Write-Host 'PASS: ошибка открытия окна приводит к откату установки.'
+
+    . (Join-Path $scriptDirectory 'windows_install_journal.ps1')
+    $staging = Join-Path $testLocalAppData 'Programs\.SteamCartManager-new'
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    [IO.File]::WriteAllText((Join-Path $staging 'SteamCartManager.exe'), 'interrupted-new-version')
+    $interruptedBackup = Join-Path $backupDirectory 'SteamCartManager.backup-20261216-120000-abcdef12'
+    Initialize-WindowsInstallJournal -ProjectRoot (Join-Path $testRoot 'project') -TargetPath $oldInstallation -BackupPath $interruptedBackup -StagingPath $staging
+    Backup-WindowsInstallJournal -ProjectRoot (Join-Path $testRoot 'project') -TargetPath $oldInstallation
+    [IO.Directory]::Move($staging, $oldInstallation)
+    $recovery = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-RecoverOnly') -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
+    if ($recovery.ExitCode -ne 0 -or [IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent -or
+        (Test-Path -LiteralPath (Join-Path $testRoot 'project/var/windows-install-journal.json'))) {
+        throw 'Установщик не восстановил прерванную замену.'
+    }
+    Write-Host 'PASS: прерванная замена восстановлена через установщик.'
 }
 finally {
     $env:LOCALAPPDATA = $originalLocalAppData

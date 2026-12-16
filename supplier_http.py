@@ -6,10 +6,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Callable, Protocol
 import json
 import os
+import re
+import threading
 import time
 from urllib.parse import urlparse
 
@@ -28,6 +31,105 @@ _MAX_CATALOG_ITEMS = 10_000
 _CATALOG_CHUNK_BYTES = 64 * 1024
 _MAX_HEALTH_RESPONSE_BYTES = 128 * 1024
 _MAX_PROVIDER_REGISTRY_CHARS = 16 * 1024
+_BALANCE_LOCK = threading.Lock()
+_BALANCE_LAST_REQUEST = {}
+_ACCOUNT_RETRY_UNTIL = {}
+
+
+class SupplierBalanceRateLimit(RuntimeError):
+    """Повторный запрос аккаунта пока ограничен."""
+
+
+def _reserve_account_request(token, interval):
+    from hashlib import sha256
+    key = sha256(token.encode("utf-8")).digest()
+    with _BALANCE_LOCK:
+        now = time.monotonic()
+        if now < _ACCOUNT_RETRY_UNTIL.get(key, 0):
+            raise SupplierBalanceRateLimit("LittleFox ограничил частоту запросов. Повторите позже.")
+        last = _BALANCE_LAST_REQUEST.get(key)
+        if last is not None and now - last < interval:
+            raise SupplierBalanceRateLimit("Повторите запрос LittleFox через несколько секунд")
+        if len(_BALANCE_LAST_REQUEST) >= 128:
+            expired = [k for k, at in _BALANCE_LAST_REQUEST.items()
+                       if now - at >= 60 and now >= _ACCOUNT_RETRY_UNTIL.get(k, 0)]
+            for old in expired:
+                del _BALANCE_LAST_REQUEST[old]
+                _ACCOUNT_RETRY_UNTIL.pop(old, None)
+            if len(_BALANCE_LAST_REQUEST) >= 128 and key not in _BALANCE_LAST_REQUEST:
+                raise SupplierBalanceRateLimit("Лимит запросов LittleFox исчерпан")
+        _BALANCE_LAST_REQUEST[key] = now
+    return key
+
+
+def _defer_account_request(key, headers):
+    value = headers.get("Retry-After") or headers.get("retry-after") or "60"
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        seconds = 86400 if len(value) > 5 else min(int(value), 86400)
+    else:
+        seconds = 60
+    with _BALANCE_LOCK:
+        _ACCOUNT_RETRY_UNTIL[key] = time.monotonic() + max(1, seconds)
+
+
+def _history_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", value, re.ASCII):
+        raise ValueError("Некорректный ID заказа LittleFox")
+    return value
+
+
+def _history_date(value):
+    if not isinstance(value, str) or len(value) != 19:
+        raise ValueError("Некорректное время LittleFox")
+    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S").isoformat() + "Z"
+
+
+def _history_amount(value, *, signed=False):
+    if type(value) is not int or not (-10**15 if signed else 0) <= value <= 10**15:
+        raise ValueError("Некорректная сумма LittleFox")
+    return value
+
+
+def _history_page(data, kind, page, currency):
+    limit = 20 if kind == "orders" else 50
+    if (type(data.get("page")) is not int or data["page"] != page
+            or type(data.get("limit")) is not int or data["limit"] != limit
+            or type(data.get("has_more")) is not bool or data.get("currency") != currency
+            or not isinstance(data.get("items"), list) or len(data["items"]) > limit):
+        raise ValueError("Некорректная страница истории LittleFox")
+    items = []
+    for row in data["items"]:
+        if not isinstance(row, dict):
+            raise ValueError("Некорректная запись истории LittleFox")
+        if kind == "orders":
+            product = row.get("product")
+            product_id = product.get("id") if isinstance(product, dict) else None
+            if type(product_id) is not int or not 1 <= product_id <= 2**31 - 1:
+                raise ValueError("Некорректный ID товара LittleFox")
+            quantity = row.get("quantity")
+            if type(quantity) is not int or not 1 <= quantity <= 100:
+                raise ValueError("Некорректное количество LittleFox")
+            status = row.get("status")
+            if not isinstance(status, str) or status not in {"processing", "recovering", "delivered", "failed", "refunded"}:
+                status = "unknown"
+            items.append({"id": _history_id(row.get("id")), "product_id": product_id, "quantity": quantity,
+                          "status": status, "created_at": _history_date(row.get("created_at")),
+                          "total_minor": _history_amount(row.get("total_kopeks")),
+                          "charged_minor": _history_amount(row.get("charged_kopeks")),
+                          "held_minor": _history_amount(row.get("held_kopeks")),
+                          "refunded_minor": _history_amount(row.get("refunded_kopeks"))})
+        else:
+            identity = row.get("id")
+            if type(identity) is not int or not 1 <= identity <= 2**53 - 1:
+                raise ValueError("Некорректный ID операции LittleFox")
+            kind_value = row.get("type")
+            if not isinstance(kind_value, str) or kind_value not in {"purchase", "purchase_hold", "purchase_refund"}:
+                kind_value = "other"
+            order_id = row.get("order_id")
+            items.append({"id": identity, "type": kind_value, "order_id": _history_id(order_id) if order_id else None,
+                          "created_at": _history_date(row.get("created_at")),
+                          "amount_minor": _history_amount(row.get("amount_kopeks"), signed=True)})
+    return {"kind": kind, "page": page, "has_more": data["has_more"], "currency": currency, "items": items}
 
 
 def _read_catalog_payload(
@@ -351,7 +453,23 @@ class LittleFoxCatalogAdapter(DefaultSupplierAdapter):
                 цена_в_копейках=raw_tier["unit_price_kopeks"],
             )
             tiers.append(tier)
-        return replace(item, оптовые_цены=tuple(tiers))
+        category = raw.get("category")
+        if category is None:
+            category = {}
+        if not isinstance(category, dict):
+            raise ValueError("Категория LittleFox должна быть объектом")
+        category_id = category.get("id")
+        if category_id is None:
+            category_id = ""
+        elif type(category_id) is int and category_id > 0:
+            category_id = str(category_id)
+        elif not isinstance(category_id, str):
+            raise ValueError("Некорректный ID категории LittleFox")
+        name = category.get("name")
+        description = raw.get("description")
+        return replace(item, оптовые_цены=tuple(tiers), категория_id=category_id,
+                       категория_название="" if name is None else name,
+                       описание="" if description is None else description)
 
 
 class HTTPПоставщикТолькоЧтение:
@@ -494,6 +612,65 @@ class LittleFoxПоставщикТолькоЧтение(HTTPПоставщик
 
     def __init__(self, settings: HTTPНастройкиПоставщика, *, get=None, adapter=None) -> None:
         super().__init__(settings, get=get, adapter=adapter or LittleFoxCatalogAdapter())
+
+    def _account_get(self, endpoint, currency, page=None):
+        """Читать только разрешённые методы официального API без перенаправлений."""
+        parsed = urlparse(self.настройки.url_каталога)
+        if (parsed.scheme != "https" or parsed.hostname != "littlefox-api.ru"
+                or parsed.port not in (None, 443) or parsed.path != "/api/v1/products"
+                or not self.настройки.токен or currency not in ("RUB", "USD")
+                or endpoint not in ("me", "orders", "transactions")):
+            raise ValueError("Метод доступен только для официального API LittleFox")
+        if endpoint == "me":
+            if page is not None:
+                raise ValueError("Некорректная страница")
+            query = "currency=" + currency
+        else:
+            if type(page) is not int or not 1 <= page <= 1000:
+                raise ValueError("Некорректная страница")
+            limit = 20 if endpoint == "orders" else 50
+            query = f"page={page}&limit={limit}&currency={currency}"
+        key = _reserve_account_request(self.настройки.токен, 2 if endpoint == "me" else 5)
+        deadline = time.monotonic() + min(self.настройки.таймаут_сек, 10)
+        response = None
+        try:
+            response = self._get(
+                "https://littlefox-api.ru/api/v1/" + endpoint + "?" + query,
+                headers={"Authorization": "Bearer " + self.настройки.токен},
+                timeout=(min(self.настройки.таймаут_сек, 10), 1),
+                allow_redirects=False, stream=True)
+            if response.status_code == 429:
+                _defer_account_request(key, getattr(response, "headers", {}))
+                raise SupplierBalanceRateLimit("LittleFox ограничил частоту запросов. Повторите позже.")
+            if not 200 <= response.status_code < 300:
+                raise RuntimeError("LittleFox не подтвердил запрос")
+            payload = _read_catalog_payload(response, deadline=deadline, max_bytes=_MAX_HEALTH_RESPONSE_BYTES)
+            if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("data"), dict):
+                raise ValueError("Некорректный ответ LittleFox")
+            return payload["data"]
+        finally:
+            if response is not None:
+                response.close()
+
+    def баланс(self, валюта="RUB"):
+        """Прочитать только баланс и лимит аккаунта по документированному GET /me."""
+        data = self._account_get("me", валюта)
+        if data.get("currency") != валюта:
+            raise ValueError("Некорректный ответ баланса LittleFox")
+        available, held = data.get("balance_kopeks"), data.get("held_kopeks")
+        limits = data.get("limits")
+        rate = limits.get("requests_per_minute") if isinstance(limits, dict) else None
+        if (any(type(n) is not int or not 0 <= n <= 10**15 for n in (available, held))
+                or (rate is not None and (type(rate) is not int or not 1 <= rate <= 10**6))):
+            raise ValueError("Некорректные суммы или лимит LittleFox")
+        return {"currency": валюта, "available_minor": available, "held_minor": held,
+                "requests_per_minute": rate}
+
+    def история(self, вид, страница=1, валюта="RUB"):
+        """Вернуть ограниченную сводку без данных выдачи и полных ответов API."""
+        if вид not in ("orders", "transactions"):
+            raise ValueError("Неизвестный вид истории LittleFox")
+        return _history_page(self._account_get(вид, валюта, страница), вид, страница, валюта)
 
 
 def настройки_из_окружения(prefix: str = "SUPPLIER_") -> HTTPНастройкиПоставщика | None:

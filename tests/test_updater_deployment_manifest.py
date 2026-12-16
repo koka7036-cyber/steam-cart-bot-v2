@@ -226,11 +226,16 @@ def test_windows_setup_uses_pinned_runtime_lock_and_updater_deploys_it():
 
     assert runtime_lock_path.is_file()
     runtime_lock = runtime_lock_path.read_text(encoding="utf-8")
+    requirements_lock = (ROOT / "requirements-lock.txt").read_text(encoding="utf-8")
     assert "py -3 -m pip install -r (Join-Path $PSScriptRoot 'requirements-runtime-lock.txt')" in setup
     assert "requirements-runtime-lock.txt" in updater
     assert "requests==2.34.2" in runtime_lock
     assert "rsa==4.9.1" in runtime_lock
-    assert "pyTelegramBotAPI==4.37.1" in runtime_lock
+    runtime_telegram_pin = re.search(r"(?im)^pyTelegramBotAPI==([^\s#]+)\s*$", runtime_lock)
+    project_telegram_pin = re.search(r"(?im)^pyTelegramBotAPI==([^\s#]+)\s*$", requirements_lock)
+    assert runtime_telegram_pin is not None
+    assert project_telegram_pin is not None
+    assert runtime_telegram_pin.group(1) == project_telegram_pin.group(1)
     assert "cryptography==50.0.2" in runtime_lock
     assert "pytest" not in runtime_lock
     assert "coverage" not in runtime_lock

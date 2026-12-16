@@ -4,24 +4,43 @@ from __future__ import annotations
 import os
 import secrets
 from pathlib import Path
+from importlib.util import find_spec
 from types import MappingProxyType
 
 from financial_preview import load_financial_records
+from financial_expenses import load_financial_expenses
+from inventory_turnover import load_turnover_inputs
 from dashboard_logs import read_local_logs
 from market_preview import build_market_dashboard_snapshot
 from plugin_manager import прочитать_состояние_модулей
 from plugin_preview import load_plugin_manifests
+from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
+from buyer_consultant import BuyerKnowledge
+from local_ai import local_provider_from_environment
+from listing_snapshots import load_listing_snapshots
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import summarize_asf_inventory
+from services.steam_mapping_preview import прочитать_состояние_карты_steam
+from services.steam_set_product_rules import прочитать_сводку_наборов_steam
 from services.asf_dashboard_profiles import get_asf_ipc_scope
 from services.asf_command_center import AsfCommandCenter
 from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
 from services.asf_installations import read_asf_installations
 from services.asf_update_preview import preview_asf_update
+from services.panel_update_preview import preview_panel_update
+from services.panel_update_download import prepare_panel_update
+from services.listing_observations import load_listing_observations, save_listing_observations
+from services.listing_draft_journal import read_listing_drafts, save_listing_draft
+from services.listing_rules import ListingRuleStore
+from services.listing_backup_panel import ListingBackupPanel
+from services.plugin_staging import PluginStaging
+from services.plugin_subscriptions import PluginSubscriptions
+from services.buyer_faq_staging import BuyerFaqStaging
+from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -37,10 +56,13 @@ from services.sqlite_trading_read_model import (
     прочитать_сводку_заказов,
     прочитать_сводку_склада,
     прочитать_сводку_очереди,
+    прочитать_события_на_проверке,
 )
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
+from services.funpay_candidate_preview import прочитать_кандидата_funpay
 from runtime.process_guards import acquire_store_snapshot_guard
+from runtime.emergency_stop import остановка_активна
 
 
 def создать_локальный_сервер(
@@ -49,6 +71,8 @@ def создать_локальный_сервер(
     порт: int = 8765,
     токен: str | None = None,
     управление_процессом_asf=None,
+    каталог_проекта: str | Path | None = None,
+    зарегистрировать_пакет=None,
 ):
     """Use only documented read-only data files; never import or start bot runtime."""
     root = Path(каталог_данных).expanduser().resolve(strict=True)
@@ -65,6 +89,28 @@ def создать_локальный_сервер(
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
+    supplier_sources = ConfiguredSupplierCatalogs()
+
+    def read_buyer_knowledge(product_ids):
+        path = root / "buyer_faq.json"
+        if not path.exists():
+            return None
+        if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400 or not path.is_file():
+            raise ValueError("Недопустимый путь базы FAQ")
+        return BuyerKnowledge.from_file(path, product_ids)
+
+    def read_steam_mapping_summary():
+        return прочитать_состояние_карты_steam(
+            root / "inventory_cache.json", root / "steam_product_map.json",
+            (product.product_id for product in load_catalog(products_path)),
+        )
+
+    def read_steam_set_summary():
+        return прочитать_сводку_наборов_steam(
+            root / "inventory_cache.json", root / "steam_set_rules.json",
+            {product.product_id: product.name for product in load_catalog(products_path)},
+            путь_ядра=trading_db,
+        )
     steam_account_metadata = SteamAccountMetadataStore(
         root / "steam_account_metadata.json",
     )
@@ -125,12 +171,32 @@ def создать_локальный_сервер(
 
         bot_name = str(binding["asf_bot"])
         page = get_inventory_for_dashboard(bot_name)
+        rules = names = None
+        try:
+            import stat
+            from services.steam_set_product_rules import SteamSetProductRules
+
+            rules_path = root / "steam_set_rules.json"
+            before = rules_path.lstat()
+            if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400:
+                raise ValueError("Недопустимый файл правил")
+            names = {product.product_id: product.name for product in load_catalog(products_path)}
+            rules = SteamSetProductRules.загрузить(rules_path, names)
+            after = rules_path.lstat()
+            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
+            ):
+                raise ValueError("Правила изменились")
+        except (OSError, ValueError, UnicodeError, RecursionError):
+            rules = names = None
         return summarize_asf_inventory(
             page,
             profile_name=profile_name,
             display_name=str(binding["display_name"]),
             configured_steam_id=str(binding["steam_id"]),
             bot_name=bot_name,
+            set_rules=rules,
+            product_names=names,
         )
 
     def read_asf_status(profile_name: str, binding=None):
@@ -199,6 +265,16 @@ def создать_локальный_сервер(
             каталог_данных=root,
         )
 
+    def read_playerok_listings(ids: tuple[str, ...]):
+        from services.playerok_listing_reader import поставщик_чтения_лотов_playerok
+
+        return поставщик_чтения_лотов_playerok(ids, каталог_данных=root)
+
+    def read_funpay_listings(ids: tuple[str, ...]):
+        from services.funpay_listing_reader import читать_лоты_funpay
+
+        return читать_лоты_funpay(ids, каталог_данных=root)
+
     def load_dashboard_orders(limit: int, platform: str | None, state: str | None, order_id: str | None = None):
         return прочитать_заказы_панели(
             trading_db, funpay_orders_path, playerok_orders_path,
@@ -207,6 +283,25 @@ def создать_локальный_сервер(
             состояние=state,
             заказ_id=order_id,
         )
+
+    def read_playerok_notification_summary():
+        """Read notification states without migration, mutation, or exposing payloads."""
+        if not playerok_orders_path.is_file() or playerok_orders_path.is_symlink():
+            return None
+        try:
+            ledger = load_orders(playerok_orders_path, migrate=False)
+            notifications = list_pending_notifications(ledger)
+        except (OSError, ValueError, TypeError):
+            return None
+        counts = {"ожидают_отправки": 0, "отправляются": 0, "ручная_проверка": 0}
+        state_fields = {
+            "pending": "ожидают_отправки",
+            "sending": "отправляются",
+            "manual_review": "ручная_проверка",
+        }
+        for item in notifications:
+            counts[state_fields[item["delivery_state"]]] += 1
+        return counts
 
     def snapshot():
         backup_component, update_component = компоненты_локальной_инфраструктуры(
@@ -277,6 +372,14 @@ def создать_локальный_сервер(
             сводка_очереди=queue_summary,
         )
 
+    def подготовить_пакет_панели(version, sha):
+        результат = prepare_panel_update(
+            Path(каталог_проекта), "playerok" if find_spec("PyPlayerokAPI") else "standard", version, sha,
+        )
+        if зарегистрировать_пакет is not None:
+            зарегистрировать_пакет(результат)
+        return результат
+
     command_center = AsfCommandCenter(
         load_steam_accounts,
         {"status": read_asf_status, "farming": read_asf_farming_status,
@@ -286,6 +389,8 @@ def создать_локальный_сервер(
         Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
         / "SteamCartManager" / "asf-command-history.sqlite3",
     )
+    staging_factory = (lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None
+    subscriptions = PluginSubscriptions(staging_factory) if staging_factory is not None else None
     server = создать_сервер(
         snapshot,
         access_token,
@@ -295,6 +400,28 @@ def создать_локальный_сервер(
             trading_db, platform, order_id, лимит=limit
         ),
         поставщик_каталога=lambda: load_catalog(products_path),
+        поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
+        поставщик_базы_ответов=read_buyer_knowledge,
+        поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(trading_db, source, before),
+        поставщик_остановки=lambda: остановка_активна(root),
+        поставщик_кандидата_funpay=lambda number: прочитать_кандидата_funpay(
+            root, number, load_catalog(products_path)
+        ),
+        хранилище_faq=BuyerFaqStaging(каталог_проекта) if каталог_проекта is not None else None,
+        поставщик_снимков_лотов=lambda: load_listing_snapshots(root / "listing_snapshots.json"),
+        поставщик_лотов_playerok=read_playerok_listings,
+        поставщик_наблюдений_лотов=(lambda keys: load_listing_observations(Path(каталог_проекта), keys)) if каталог_проекта is not None else None,
+        сохранитель_наблюдений_лотов=(lambda snapshot, ids: save_listing_observations(Path(каталог_проекта), snapshot, ids)) if каталог_проекта is not None else None,
+        поставщик_журнала_черновиков=(lambda identity: read_listing_drafts(Path(каталог_проекта), identity)) if каталог_проекта is not None else None,
+        сохранитель_черновиков=(lambda preview, revision: save_listing_draft(Path(каталог_проекта), preview, revision)) if каталог_проекта is not None else None,
+        хранилище_правил_лотов=ListingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
+        резервирование_лотов=ListingBackupPanel(Path(каталог_проекта)) if каталог_проекта is not None else None,
+        хранилище_поставщиков=SupplierCatalogStaging(
+            Path(каталог_проекта), supplier_sources.read, lambda: load_catalog(products_path),
+            supplier_sources.names, supplier_sources.balance, supplier_sources.balance_names, supplier_sources.history
+        ) if каталог_проекта is not None else None,
+        поставщик_лотов_funpay=read_funpay_listings,
+        локальный_ии=local_provider_from_environment(),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(
             trading_db, лимит=limit
         ),
@@ -302,6 +429,8 @@ def создать_локальный_сервер(
             trading_db, лимит=limit
         ),
         поставщик_финансовых_записей=lambda: load_financial_records(finance_path),
+        поставщик_расходов_магазина=lambda: load_financial_expenses(root / "financial_expenses.json"),
+        поставщик_данных_оборачиваемости=lambda: load_turnover_inputs(root),
         поставщик_рынка=lambda limit: build_market_dashboard_snapshot(
             load_catalog(products_path), market_path, limit=limit
         ),
@@ -322,21 +451,31 @@ def создать_локальный_сервер(
         поставщик_аккаунтов_steam=load_steam_accounts,
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
+        поставщик_карты_steam=read_steam_mapping_summary,
+        поставщик_наборов_steam=read_steam_set_summary,
         поставщик_статуса_asf=read_asf_status,
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
         поставщик_сводки_фарма_asf=read_asf_farming_status,
         поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установок_asf=read_asf_installations,
+        поставщик_обновления_панели=lambda: preview_panel_update("playerok" if find_spec("PyPlayerokAPI") else "standard"),
+        подготовщик_обновления_панели=(
+            (lambda version, sha: подготовить_пакет_панели(version, sha))
+            if каталог_проекта is not None else None
+        ),
         поставщик_предпросмотра_asf=preview_asf_update,
         поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
         центр_команд_asf=command_center,
         поставщик_чата_playerok=read_playerok_inbox,
+        поставщик_уведомлений_playerok=read_playerok_notification_summary,
         поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
         поставщик_установленных_модулей=lambda: прочитать_состояние_модулей(
             plugin_manager_db
         ),
+        хранилище_модулей=staging_factory,
+        подписки_модулей=subscriptions,
         режим_панели="local_read_only",
         управление_процессом_asf=управление_процессом_asf,
         порт=порт,

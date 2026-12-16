@@ -1,15 +1,31 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+    [switch]$IncludePlayerokSdk
+)
+
+$ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 $root = (Get-Location).Path
-$python = Join-Path $root '.venv-desktop\Scripts\python.exe'
+$environment = if ($IncludePlayerokSdk) { '.venv-desktop-playerok' } else { '.venv-desktop' }
+$output = if ($IncludePlayerokSdk) { 'dist\windows-playerok' } else { 'dist\windows' }
+$python = Join-Path $root "$environment\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
-    & py -3.12 -m venv (Join-Path $root '.venv-desktop')
+    & py -3.12 -m venv (Join-Path $root $environment)
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать окружение сборки на Python 3.12.' }
 }
 
 & $python -m pip install -r (Join-Path $root 'requirements-desktop.lock.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить закреплённые зависимости сборки.' }
+
+$sdkFlags = @('--exclude-module', 'PyPlayerokAPI')
+if ($IncludePlayerokSdk) {
+    & $python -m pip install -r (Join-Path $root 'requirements-playerok.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить необязательный SDK Playerok.' }
+    & $python -m pip check
+    if ($LASTEXITCODE -ne 0) { throw 'Зависимости сборки Playerok несовместимы.' }
+    $sdkFlags = @('--collect-all', 'PyPlayerokAPI', '--collect-all', 'curl_cffi',
+        '--hidden-import', 'PyPlayerokAPI.account', '--hidden-import', 'PyPlayerokAPI.transport')
+}
 
 $icon = Join-Path $root 'assets\steam_cart_manager.ico'
 if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) {
@@ -26,12 +42,14 @@ if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) {
     --add-data "$icon;assets" `
     --hidden-import webview.platforms.edgechromium `
     --hidden-import webview.platforms.winforms `
-    --distpath (Join-Path $root 'dist\windows') `
+    --collect-all wasmtime `
+    @sdkFlags `
+    --distpath (Join-Path $root $output) `
     --workpath (Join-Path $root 'build\pyinstaller') `
     (Join-Path $root 'desktop_app.py')
 if ($LASTEXITCODE -ne 0) { throw 'Сборка Windows-приложения завершилась ошибкой.' }
 
-$executable = Join-Path $root 'dist\windows\SteamCartManager\SteamCartManager.exe'
+$executable = Join-Path $root "$output\SteamCartManager\SteamCartManager.exe"
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw 'PyInstaller не создал ожидаемый SteamCartManager.exe.'
 }
@@ -46,5 +64,33 @@ if (-not $smokeCheck.WaitForExit(60000)) {
 }
 $smokeCheck.Refresh()
 if ($smokeCheck.ExitCode -ne 0) { throw 'Собранное приложение не прошло smoke-check запуска.' }
+
+$shopCheck = Start-Process -FilePath $executable -ArgumentList '--shop-sandbox-check' -PassThru -WindowStyle Hidden
+if (-not $shopCheck.WaitForExit(60000)) {
+    Stop-Process -Id $shopCheck.Id -Force -ErrorAction SilentlyContinue
+    throw 'Проверка тестового магазина не завершилась за 60 секунд.'
+}
+$shopCheck.Refresh()
+if ($shopCheck.ExitCode -ne 0) { throw 'Тестовый магазин недоступен в собранном приложении.' }
+
+$previewDirectory = Join-Path $root 'var'
+New-Item -ItemType Directory -Path $previewDirectory -Force | Out-Null
+$wasmCheck = Start-Process -FilePath $executable -ArgumentList @('--plugin-wasm-check', ('"' + $previewDirectory + '"')) -PassThru -WindowStyle Hidden
+if (-not $wasmCheck.WaitForExit(60000)) {
+    Stop-Process -Id $wasmCheck.Id -Force -ErrorAction SilentlyContinue
+    throw 'Проверка изоляции расширений не завершилась за 60 секунд.'
+}
+$wasmCheck.Refresh()
+if ($wasmCheck.ExitCode -ne 0) { throw 'Изолированный WebAssembly недоступен в собранном приложении.' }
+
+if ($IncludePlayerokSdk) {
+    $sdkCheck = Start-Process -FilePath $executable -ArgumentList '--playerok-sdk-check' -PassThru -WindowStyle Hidden
+    if (-not $sdkCheck.WaitForExit(60000)) {
+        Stop-Process -Id $sdkCheck.Id -Force -ErrorAction SilentlyContinue
+        throw 'Проверка SDK Playerok не завершилась за 60 секунд.'
+    }
+    $sdkCheck.Refresh()
+    if ($sdkCheck.ExitCode -ne 0) { throw 'SDK Playerok недоступен в собранном приложении.' }
+}
 
 Write-Host "Приложение собрано и прошло smoke-check: $executable"

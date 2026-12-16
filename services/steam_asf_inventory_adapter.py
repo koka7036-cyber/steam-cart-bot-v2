@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from typing import Any, NoReturn
+from collections import Counter
+from collections.abc import Mapping
 
 from steam_inventory import SteamInventoryPaginationError, collect_inventory_pages
 
@@ -132,6 +134,8 @@ def summarize_asf_inventory(
     display_name: str,
     configured_steam_id: str,
     bot_name: str,
+    set_rules=None,
+    product_names: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Return a bounded card summary without asset IDs or identity claims."""
     if (
@@ -157,6 +161,7 @@ def summarize_asf_inventory(
         _ошибка_формата()
 
     grouped: dict[tuple[str, str], int] = {}
+    class_counts = Counter()
     for asset in assets:
         description = descriptions.get(f"{asset['classid']}_{asset['instanceid']}")
         if not isinstance(description, dict):
@@ -174,6 +179,7 @@ def summarize_asf_inventory(
         )
         if not (is_card and is_normal):
             continue
+        class_counts[(asset["classid"], asset["instanceid"])] += 1
         game_name = next((
             tag.get("localized_tag_name")
             for tag in tags
@@ -198,6 +204,23 @@ def summarize_asf_inventory(
         for (game, card), count in sorted(grouped.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold()))
     ]
     shown_rows = rows[:500]
+    configured_sets = None
+    if set_rules is not None and product_names is not None:
+        from services.steam_set_product_rules import SteamSetProductRules
+
+        if not isinstance(set_rules, SteamSetProductRules) or not isinstance(product_names, Mapping):
+            _ошибка_формата()
+        rows_by_product = []
+        for product in set_rules.товары():
+            name = product_names.get(product)
+            if (not isinstance(name, str) or not name or len(name) > 256
+                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in name)):
+                _ошибка_формата()
+            count = min(class_counts[pair] for pair in set_rules.классы(product))
+            rows_by_product.append({"название": name, "наборов": count})
+        rows_by_product.sort(key=lambda row: row["название"].casefold())
+        configured_sets = {"строки": rows_by_product[:100], "обрезано": len(rows_by_product) > 100}
+
     return {
         "профиль": profile_name,
         "отображаемое_имя": display_name,
@@ -207,6 +230,7 @@ def summarize_asf_inventory(
         "количество_карточек": sum(grouped.values()),
         "полные_наборы": None,
         "доступность_наборов": "не подтверждена",
+        "наборы_по_правилам": configured_sets,
         "список_обрезан": len(rows) > len(shown_rows),
         "карточки": shown_rows,
     }

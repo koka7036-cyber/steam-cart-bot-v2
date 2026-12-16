@@ -248,7 +248,7 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert 'id="период-обзора"' in page
     assert 'id="обзор-период-статус"' in page
     assert 'id="обзор-динамика"' in page
-    assert "fetch('/api/finance'" in script
+    assert "fetch(period === 'all' ? '/api/finance'" in script
     assert "financeCell.textContent = value" in script
     assert "Рыночные снимки" in page
     assert 'id="показать-рынок"' in page
@@ -1173,10 +1173,15 @@ def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_re
         "себестоимость": "160",
         "комиссии": "30",
         "прибыль": "110",
+        "возвраты": None,
+        "расходы": None,
+        "чистая_прибыль": None,
+        "статус_корректировок": "нет_данных",
         "маржа_процентов": "36.67",
         "средний_чек": "150",
         "группы": {
             "товары": [{"название": "Товар A", "заказов": 2, "выручка": "300", "прибыль": "110"}],
+            "категории": [{"название": "не указан", "заказов": 2, "выручка": "300", "прибыль": "110"}],
             "площадки": [{"название": "FunPay", "заказов": 2, "выручка": "300", "прибыль": "110"}],
             "поставщики": [{"название": "Поставщик", "заказов": 2, "выручка": "300", "прибыль": "110"}],
         },
@@ -1228,7 +1233,7 @@ def test_finance_endpoint_hides_totals_when_currency_or_financial_values_are_amb
     assert payload["валюта"] is None
     assert payload["выручка"] is None
     assert payload["прибыль"] is None
-    assert payload["группы"] == {"товары": [], "площадки": [], "поставщики": []}
+    assert payload["группы"] == {"товары": [], "категории": [], "площадки": [], "поставщики": []}
     assert payload["причина"]
 
 
@@ -1499,6 +1504,76 @@ def test_status_endpoint_serializes_measured_playerok_queue_breakdown():
         "ручная_проверка": 4,
         "завершено": 5,
     }
+
+
+def test_status_endpoint_returns_only_allowlisted_playerok_notification_counts():
+    snapshot = собрать_снимок([КомпонентСостояния("Playerok", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        поставщик_уведомлений_playerok=lambda: {
+            "ожидают_отправки": 2,
+            "отправляются": 1,
+            "ручная_проверка": 3,
+            "текст": "private-notification-marker",
+            "chat_id": "private-chat-marker",
+        },
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["уведомления_playerok"] == {
+        "ожидают_отправки": 2,
+        "отправляются": 1,
+        "ручная_проверка": 3,
+    }
+    assert "private-notification-marker" not in json.dumps(payload)
+    assert "private-chat-marker" not in json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {"ожидают_отправки": True, "отправляются": 0, "ручная_проверка": 0},
+        {"ожидают_отправки": -1, "отправляются": 0, "ручная_проверка": 0},
+        {"ожидают_отправки": 1001, "отправляются": 0, "ручная_проверка": 0},
+    ],
+)
+def test_status_endpoint_marks_invalid_playerok_notification_counts_unavailable(summary):
+    snapshot = собрать_снимок([])
+    server = создать_сервер(
+        lambda: snapshot,
+        ТОКЕН,
+        поставщик_уведомлений_playerok=lambda: summary,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["уведомления_playerok"] is None
 
 
 def test_settings_endpoint_requires_bearer_and_returns_allowlisted_snapshot(web_server):

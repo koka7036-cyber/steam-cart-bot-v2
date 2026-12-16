@@ -14,6 +14,26 @@ py -3 -m pip install "cryptography>=41.0"
 
 Справка: [AESGCM](https://cryptography.io/en/latest/hazmat/primitives/aead/#cryptography.hazmat.primitives.ciphers.aead.AESGCM), [Scrypt](https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#scrypt).
 
+## Переносимый ключ восстановления для Windows
+
+Для запуска резервирования через Windows Credential Manager создайте там Generic Credential с адресом `SteamCartManager/RuntimeBackup`, именем пользователя `backup` и отдельной случайной парольной фразой не короче 32 символов. Не используйте для неё парольную фразу восстановления. Экспорт создаёт зашифрованный файл `.scbkey`; сам ключ и фраза восстановления не выводятся. Файл нельзя сохранить внутри папки проекта, он создаётся без перезаписи:
+
+```powershell
+py -3 runtime_backup.py export-key --output "E:\SteamCart-Offline\runtime-backup-key.scbkey"
+```
+
+При экспорте программа дважды запросит независимую парольную фразу восстановления. Храните её отдельно от `.scbkey`, например в независимом менеджере паролей или офлайн-хранилище. Потеря и файла, и этой фразы делает копии runtime невосстановимыми.
+
+На другом Windows-профиле сначала перенесите `.scbkey`, затем импортируйте ключ:
+
+```powershell
+py -3 runtime_backup.py import-key --bundle "E:\SteamCart-Offline\runtime-backup-key.scbkey"
+py -3 runtime_backup.py verify --backup "E:\SteamCart-Offline\store.scbkp" --windows-credential --require-store-data
+py -3 runtime_backup.py restore --backup "E:\SteamCart-Offline\store.scbkp" --destination "E:\SteamCart-Staging\restored" --restore-confirmed --windows-credential --require-store-data
+```
+
+Импорт проверяет аутентификацию до обращения к Windows Credential Manager, не заменяет конфликтующую запись и безопасно повторяется, если такой же ключ уже установлен. Runtime-архив зашифрован отдельным ключом, извлечённым из `.scbkey`; фразы восстановления и ключа архива должны различаться. GitHub Actions проверяет перенос в двух отдельных одноразовых `windows-latest` runner: первая среда создаёт случайный тестовый credential, архивирует синтетический JSON и экспортирует `.scbkey`; между jobs передаются только зашифрованные `.scbkey` и `.scbkp` (срок хранения артефакта — один день). Вторая среда импортирует ключ в собственный Credential Manager, подтверждает совпадение ключа и архива, затем восстанавливает и сверяет синтетический файл. Оба cross-profile jobs прошли в PR #800. Локально модуль `tests/test_runtime_backup.py` вместе с тестовым модулем переноса: **103 passed, 2 skipped**; два CI-only теста локально пропускаются. Проверка не использует credentials владельца, `C:\CardBot` или рабочие данные. Она подтверждает перенос между отдельными hosted Windows-профилями, но не выбор и хранение независимого носителя владельца, аудит всех внешних писателей или безопасное расписание; до этих проверок hot backup и scheduler остаются выключенными.
+
 ## Создание и проверка копии
 
 Чтобы панель состояния показывала время последнего архива, задайте для процесса `CARDBOT_BACKUP_DIR` со значением каталога, куда администратор сохраняет `.scbkp`. Это только указатель для просмотра метаданных: панель не проверяет содержимое, не меняет файлы и не запускает резервирование. Для проверки архива по-прежнему используйте команду `verify` ниже.

@@ -7,6 +7,7 @@ create/delete listings, or execute Steam trades.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import logging
 import os
@@ -673,6 +674,7 @@ class PlayerokMonitor:
             item_name = _safe_label(_get(item, "name") or _get(item, "title"))
             chat_id = _get(chat, "id") or _get(_get(deal, "chat"), "id") or _get(_get(message, "chat"), "id")
             sets = map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id)
+            message_id = _safe_sync_id(_get(message, "id")) if event_type == "NEW_MESSAGE" else None
             payload = {
                 "event_type": event_type,
                 "deal_id": str(deal_id) if deal_id else None,
@@ -684,6 +686,10 @@ class PlayerokMonitor:
                 "has_trade_url": has_trade_url,
                 "seen_at": int(time.time()),
             }
+            if message_id is not None:
+                # Persist only a digest so repeated delivery of the same chat
+                # message stays idempotent without retaining its raw ID.
+                payload["message_id_digest"] = hashlib.sha256(message_id.encode("utf-8")).hexdigest()
             delivered = await self._deliver_event(payload)
             if not delivered:
                 # A failed ledger write must stop the listener rather than

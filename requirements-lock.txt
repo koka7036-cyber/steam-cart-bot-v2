@@ -11,9 +11,9 @@ charset-normalizer==3.5.3
 colorama==0.4.6
 coverage==7.18.0
 cryptography==50.0.2
-curl_cffi==0.17.0
+curl_cffi==0.17.1
 frozenlist==1.8.0
-idna==3.21
+idna==3.22
 iniconfig==2.3.1
 multidict==7.2.1
 packaging==26.4
@@ -25,7 +25,7 @@ pydantic==2.14.4
 pydantic_core==2.50.5
 pyflakes==4.1.0
 Pygments==2.21.0
-pyTelegramBotAPI==4.37.1
+pyTelegramBotAPI==4.38.0
 pytest==9.2.0
 requests==2.34.2
 rsa==4.9.1
@@ -33,4 +33,5 @@ setuptools==84.2.1
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 urllib3==2.8.0
+wasmtime==51.0.0
 yarl==1.25.1

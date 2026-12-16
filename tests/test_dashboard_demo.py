@@ -97,6 +97,43 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
     }
 
 
+def test_demo_pricing_preview_returns_synthetic_dry_run_without_changing_catalog():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": f"Bearer {_ДЕМО_ТОКЕН}"}
+
+    def get(path):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}{path}", headers=headers
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        catalog_before = get("/api/catalog")
+        preview = get(
+            "/api/pricing-preview?mode=safe&margin=0.2&sale_fee=0.1&supplier_fee=2&max_change=100&limit=50"
+        )
+        competitive = get(
+            "/api/pricing-preview?mode=competitive&margin=0.2&sale_fee=0.1&supplier_fee=2&max_change=100&limit=50"
+        )
+        catalog_after = get("/api/catalog")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert preview["режим"] == "safe"
+    assert preview["товары"][0]["товар_id"] == "DEMO-CARD-001"
+    assert preview["товары"][0]["статус"] == "dry_run"
+    assert preview["товары"][0]["предложенная_цена"] is not None
+    assert competitive["товары"][0]["статус"] == "остановить"
+    assert competitive["товары"][0]["предложенная_цена"] is None
+    assert "сохранённого рыночного предложения" in competitive["товары"][0]["причина"]
+    assert catalog_after == catalog_before
+
+
 def test_demo_asf_farming_status_is_synthetic_and_not_connected_to_asf():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

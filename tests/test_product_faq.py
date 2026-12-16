@@ -38,6 +38,29 @@ def test_identity_preview_uses_saved_name_and_category(product):
     assert "private-source" not in result.answer
 
 
+@pytest.mark.parametrize(("question", "expected"), (
+    ("How much does it cost?", "The local catalog lists the price as 25 RUB."),
+    ("How do I receive the item?", "The local catalog lists the delivery method as: manual operator delivery."),
+    ("What is the product name?", "The local catalog lists: Steam Card Set (category: cards)."),
+    ("Сколько стоит товар?", "The local catalog lists the price as 25 RUB."),
+))
+def test_english_catalog_drafts_preserve_saved_facts(product, question, expected):
+    result = preview_product_faq(product, question, "en")
+    assert result.answer == expected
+    assert not result.handoff_required
+
+
+@pytest.mark.parametrize("question", ("Is it in stock?", "What is the price with warranty?", "How much does it cost and is it available?"))
+def test_english_drafts_still_require_operator_for_unverified_facts(product, question):
+    result = preview_product_faq(product, question, "en")
+    assert result.answer is None and result.handoff_required
+
+
+def test_unsupported_catalog_answer_language_is_rejected(product):
+    with pytest.raises(ValueError, match="language"):
+        preview_product_faq(product, "Цена?", "de")
+
+
 @pytest.mark.parametrize("question", ("Есть в наличии?", "Какой остаток?", "Доступен ли товар?"))
 def test_stock_questions_require_operator_because_catalog_quantity_is_not_marketplace_stock(product, question):
     result = preview_product_faq(product, question)

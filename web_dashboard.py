@@ -14,12 +14,25 @@ from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
+from services.supplier_catalog_staging import StagingConflict
+from supplier_http import SupplierBalanceRateLimit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
 from financial_preview import build_financial_dashboard_period_snapshot
+from financial_expenses import attach_store_expenses
+from inventory_turnover import build_inventory_turnover
 from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_faq import preview_product_faq
+from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
+from services.buyer_faq_staging import FaqConflict
+from admin_assistant import (
+    ответ_администратору, сформировать_отчёт_администратора, уточнить_отчёт_локальной_моделью,
+)
+from local_ai import SelectionProvider
+from listing_preview import build_listing_preview
+from listing_snapshots import ListingSnapshot, reconcile_listing_preview
+from services.listing_rules import MissingListingRules, RuleConflict, prepare_mapped_listings
 from services.sqlite_trading_read_model import (
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
@@ -29,6 +42,7 @@ from services.sqlite_trading_read_model import (
 from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugin_field, valid_asf_instance_version
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
+from scripts import update_signatures
 
 
 _TOKEN_MIN_LENGTH = 32
@@ -369,6 +383,7 @@ _HTML = """<!doctype html>
     .карточка-манифеста-поля dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 620; }
     .карточка-манифеста-ошибка { margin: 0; color: var(--текст-вторичный); overflow-wrap: anywhere; }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
+    .таблица-прокрутка[tabindex="0"]:focus-visible { outline:3px solid var(--акцент); outline-offset:2px; }
     .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="end"] { box-shadow: inset 15px 0 11px -13px var(--акцент); }
@@ -389,8 +404,8 @@ _HTML = """<!doctype html>
         box-shadow: inset 15px 0 11px -13px var(--акцент), 1px 0 0 var(--граница);
       }
     }
-    .финансовая-диаграмма { max-width: 100%; overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
-    .финансовая-диаграмма svg { display: block; width: 100%; min-width: 680px; height: auto; }
+    .финансовая-диаграмма { max-width: 100%; overflow: hidden; border: 1px solid var(--граница); border-radius: 12px; background: var(--фон-карточки); }
+    .финансовая-диаграмма svg { display: block; width: 100%; min-width: 0; height: auto; }
     .финансовая-диаграмма text { fill: var(--цвет-текста-графика); font: 13px "Segoe UI", Inter, system-ui, sans-serif; }
     .финансовая-диаграмма .ось-прибыли { stroke: var(--цвет-сетки-графика); stroke-width: 1.5; stroke-dasharray: 4 4; }
     .финансовая-диаграмма .полоса-фона { fill: var(--цвет-полосы-графика); }
@@ -412,6 +427,10 @@ _HTML = """<!doctype html>
       background:var(--фон-карточки); color:var(--текст-вторичный); font-size:.78rem; line-height:1.35;
     }
     .подсказка-таблиц[hidden] { display:none; }
+    .визуально-скрыто {
+      position:absolute!important; width:1px; height:1px; padding:0; margin:-1px;
+      overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+    }
     .панель-фильтров-заказов {
       display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr);
       align-items:end; gap:14px; margin:18px 0 12px;
@@ -518,6 +537,7 @@ _HTML = """<!doctype html>
     nav .группа-переключатель[aria-expanded="true"] .стрелка-группы { transform:rotate(90deg); }
     nav .группа-ссылки { display:grid; }
     nav .группа-ссылки[hidden] { display:none; }
+    nav .выбор-мобильной-группы { display:none; }
     nav a { min-height:38px; padding:8px 11px; gap:9px; color:var(--текст-вторичный); font-size:.9rem; }
     .иконка-навигации { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
     nav a::before { content:none; }
@@ -567,6 +587,27 @@ _HTML = """<!doctype html>
       background:color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки));
       color:var(--текст-вторичный); font-size:.82rem; line-height:1.4; overflow-wrap:anywhere;
     }
+    .рабочая-область > #сообщение[data-state="neutral"],
+    .рабочая-область > #сообщение[data-state="loading"],
+    .рабочая-область > #сообщение[data-state="success"] {
+      align-items:center; margin:2px 0 0; padding:0; border:0; border-radius:0;
+      background:transparent; font-size:.78rem;
+    }
+    .рабочая-область > #сообщение[data-state="neutral"],
+    .рабочая-область > #сообщение[data-state="loading"] { color:var(--текст-вторичный); }
+    .рабочая-область > #сообщение[data-state="success"] { color:var(--цвет-статус-успех); }
+    .рабочая-область > #сообщение[data-state="warning"] {
+      border-color:color-mix(in srgb,var(--цвет-статус-предупреждение) 30%,var(--граница));
+      border-left-color:var(--цвет-статус-предупреждение);
+      background:color-mix(in srgb,var(--цвет-статус-предупреждение) 8%,var(--фон-карточки));
+      color:var(--цвет-статус-предупреждение);
+    }
+    .рабочая-область > #сообщение[data-state="error"] {
+      border-color:color-mix(in srgb,var(--цвет-статус-ошибка) 30%,var(--граница));
+      border-left-color:var(--цвет-статус-ошибка);
+      background:color-mix(in srgb,var(--цвет-статус-ошибка) 8%,var(--фон-карточки));
+      color:var(--цвет-статус-ошибка);
+    }
     .рабочая-область > .режим-просмотра {
       display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%;
       margin:0 0 9px; padding:8px 11px; border:1px solid color-mix(in srgb,var(--акцент) 25%,var(--граница));
@@ -579,6 +620,19 @@ _HTML = """<!doctype html>
     .страница { min-width:0; }
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
+    .сетка-модулей { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); align-items:stretch; gap:16px; }
+    .сетка-модулей > .card { min-width:0; margin:0; padding:20px; }
+    .сетка-модулей > .card > h3 { margin:0 0 14px; font-size:1.06rem; }
+    .состояние-модулей { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:12px; min-height:116px; margin:0 0 14px; padding:16px; border:1px dashed color-mix(in srgb,var(--акцент) 42%,var(--граница)); border-radius:12px; background:linear-gradient(140deg,color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)),var(--фон-карточки) 76%); }
+    .состояние-модулей > span { display:grid; place-items:center; width:40px; height:40px; border:1px solid color-mix(in srgb,var(--акцент) 44%,var(--граница)); border-radius:12px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:750; }
+    #статус-установленных-модулей { margin:0; color:var(--текст-основной); font-weight:700; line-height:1.4; }
+    #подготовленные-модули { display:grid; gap:10px; padding:0; list-style:none; }
+    #подготовленные-модули li { display:grid; gap:10px; padding:14px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-карточки); }
+    .действия-подготовленного-модуля { display:flex; flex-wrap:wrap; gap:7px; }
+    .действия-подготовленного-модуля button { margin:0; min-height:34px; padding:6px 11px; font-size:.82rem; }
+    .действия-подготовленного-модуля button:not(.основное-действие) { background:var(--фон-поля); color:var(--текст-основной); border:1px solid var(--граница); }
+    #описание-установленных-модулей { margin:5px 0 0; color:var(--текст-вторичный); font-size:.82rem; line-height:1.5; }
+    @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } }
     .обзор-управление { display:flex; align-items:center; justify-content:space-between; gap:14px 28px; margin:2px 0 16px; padding:2px 0 14px; border-bottom:1px solid color-mix(in srgb,var(--граница) 72%,transparent); }
     .обзор-примечания { flex:0 1 auto; margin:0; color:var(--текст-вторичный); }
     .обзор-примечания summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.84rem; }
@@ -589,9 +643,9 @@ _HTML = """<!doctype html>
     .обзор-фильтры label { color:var(--текст-вторичный); font-size:.86rem; }
     .обзор-фильтры select { min-width:190px; margin:0; border-radius:var(--радиус-элемента); }
     .обзор-фильтры span { color:var(--текст-вторичный); font-size:.78rem; }
-    .обзор-метрики { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:14px; margin:18px 0; }
-    .обзор-метрика { grid-column:span 2; position:relative; isolation:isolate; display:flex; flex-direction:column; gap:10px; min-width:0; min-height:128px; padding:19px 20px; overflow:hidden; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:var(--радиус-панели); background:linear-gradient(145deg,color-mix(in srgb,var(--фон-карточки) 94%,var(--акцент) 6%),var(--фон-карточки) 72%); box-shadow:var(--тень-панели); }
-    .обзор-метрика:nth-child(5):nth-last-child(3) { grid-column:2 / span 2; }
+    .обзор-метрики { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:14px; margin:18px 0; }
+    .обзор-метрика { grid-column:span 3; position:relative; isolation:isolate; display:flex; flex-direction:column; gap:10px; min-width:0; min-height:128px; padding:19px 20px; overflow:hidden; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:var(--радиус-панели); background:linear-gradient(145deg,color-mix(in srgb,var(--фон-карточки) 94%,var(--акцент) 6%),var(--фон-карточки) 72%); box-shadow:var(--тень-панели); }
+    .обзор-метрика:nth-child(n+5) { grid-column:span 4; }
     .обзор-метрика::after { position:absolute; z-index:-1; top:-38px; right:-34px; width:116px; height:116px; border-radius:50%; background:color-mix(in srgb,var(--акцент) 10%,transparent); content:""; filter:blur(3px); }
     .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; line-height:1.4; }
     .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.4rem,2vw,1.9rem); line-height:1.14; letter-spacing:-.035em; }
@@ -637,6 +691,13 @@ _HTML = """<!doctype html>
     .обзор-сервис { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); }
     .обзор-сервис span { overflow-wrap:anywhere; }
     .обзор-сервис strong { flex:0 0 auto; }
+    .обзор-безопасность { display:grid; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--граница); }
+    .обзор-безопасность-заголовок { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .обзор-безопасность-заголовок strong { font-size:.86rem; }
+    .обзор-безопасность-заголовок a { color:var(--текст-вторичный); font-size:.78rem; }
+    .обзор-безопасность-строка { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--текст-вторичный); font-size:.82rem; }
+    .обзор-безопасность-строка strong { color:var(--текст-основной); font-size:.78rem; }
+    .обзор-безопасность-строка strong[data-state="off"] { color:#49c98b; }
     .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
     .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
@@ -689,10 +750,11 @@ _HTML = """<!doctype html>
     .профили-выбор p { margin:0 auto 0 0; color:var(--текст-вторичный); }
     .профили-ячейка input[type="checkbox"] { flex:none; width:18px; height:18px; margin:0; accent-color:var(--акцент); }
     .профили-таблица table { min-width:1240px; }
+    .подсказка-прокрутки-профилей-steam { margin:8px 0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-идентификатор { min-width:0; }
     .профили-идентификатор summary { color:var(--акцент); cursor:pointer; font-weight:650; }
     .профили-идентификатор code { display:block; margin-top:6px; overflow-wrap:anywhere; color:var(--текст-вторичный); font:.84rem/1.4 Consolas,"Courier New",monospace; }
-    @media (min-width: 1440px) {
+    @media (min-width: 1800px) {
       .профили-таблица table { width:100%; min-width:0; table-layout:fixed; }
       .профили-таблица th,.профили-таблица td { white-space:normal; overflow-wrap:anywhere; }
       .профили-таблица th:nth-child(1) { width:18%; }
@@ -705,7 +767,7 @@ _HTML = """<!doctype html>
       .профили-таблица th:nth-child(8) { width:11%; }
       .профили-ячейка,.текст-профиля { min-width:0; }
     }
-    @media (min-width: 1200px) and (max-width: 1439px) {
+    @media (min-width: 1200px) and (max-width: 1799px) {
       .профили-таблица table { width:1240px; min-width:1240px; table-layout:fixed; }
       .профили-таблица th,.профили-таблица td { white-space:normal; overflow-wrap:anywhere; }
       .профили-таблица th:nth-child(1) { width:20%; }
@@ -781,12 +843,36 @@ _HTML = """<!doctype html>
     .профили-dotnet button { justify-self:start; }
     #панель-процесса-asf[hidden] { display:none; }
     .профили-инвентарь { margin-top:14px; }
+    #демо-сценарий-склада-steam[hidden] { display:none; }
     .профили-инвентарь h3 { margin:0 0 10px; }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
     .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    #метка-сохранения-наблюдений { display:flex; align-items:center; gap:9px; }
+    #метка-сохранения-наблюдений input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
+    #метка-сохранения-наблюдений[hidden] { display:none; }
+    #действия-журнала-лотов[hidden] { display:none; }
+    #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+    #панель-правил-лотов[hidden], #подготовить-по-правилам[hidden] { display:none; }
+    #панель-правил-лотов { margin:14px 0; }
+    #панель-правил-лотов summary { cursor:pointer; font-weight:650; }
+    .ручные-поля-лотов { display:grid; gap:8px; }
+    .ручные-поля-лотов[hidden], #ручной-режим-лотов[hidden] { display:none; }
     .faq-preview-form select,.faq-preview-form textarea { width:100%; margin:0; }
-    .faq-preview-form textarea { min-height:7.5rem; resize:vertical; }
+    .faq-preview-form textarea { min-height:7.5rem; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
+    #faq-stage-fields { min-width:0; border:0; padding:0; }
+    #faq-stage-fields .параметр-помощника { display:flex; align-items:center; gap:9px; }
+    #faq-stage-fields button { justify-self:start; }
+    #faq-stage-fields textarea { min-height:4rem; }
+    #faq-stage-conflict-details { white-space:pre-wrap; overflow-wrap:anywhere; max-height:18rem; overflow:auto; }
+    .параметр-помощника { display:flex; align-items:center; gap:9px; margin:0; }
+    .параметр-помощника input[type="checkbox"] { width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
+    #проверить-помощника { justify-self:start; }
     .faq-preview-answer { margin:0; font-weight:650; }
+    .faq-редактор-сетка { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; margin:12px 0 18px; }
+    .faq-редактор-сетка > .card { min-width:0; margin:0; }
+    @media (min-width:1440px) {
+      .faq-редактор-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+    }
     .playerok-inbox-grid { display:grid; grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr); gap:14px; margin-top:14px; }
     .playerok-inbox-pane { min-width:0; border:1px solid var(--граница); border-radius:12px; padding:12px; }
     .playerok-inbox-pane h4 { margin:0 0 10px; }
@@ -838,16 +924,27 @@ _HTML = """<!doctype html>
       .бренд-приложения { width:100%; }
       .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
     }
-    @media (min-width: 1151px) and (max-width: 1750px) {
-      .обзор-метрики { grid-template-columns:repeat(4,minmax(0,1fr)); }
-      .обзор-метрика { grid-column:span 2; }
-      .обзор-метрика:nth-child(5):nth-last-child(3) { grid-column:span 2; }
-      .обзор-метрика:nth-child(7):last-child { grid-column:2 / span 2; }
+    @media (min-width: 1320px) and (max-width: 1750px) {
+      .верхняя-панель { grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:12px; }
+      .бренд-приложения { width:auto; }
+      .кнопки-панели { justify-content:flex-end; }
+      #форма-доступа > summary span, #кнопка-уведомлений > span:not(#счётчик-уведомлений),
+      #переключить-тему > span, #быстрые-настройки > span, #переключить-меню > span,
+      .кнопка-поиска kbd { display:none; }
+      .кнопки-панели button, #форма-доступа > summary { min-width:36px; padding-inline:9px; }
+    }
+    @media (min-width: 1320px) and (max-width: 1650px) {
+      body:not([data-sidebar="collapsed"]) .название-приложения {
+        position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+        overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+      }
+    }
+    @media (min-width: 1320px) and (max-width: 1450px) {
+      #открыть-поиск-разделов > span, #обновить-снимок > span { display:none; }
     }
     @media (max-width: 1150px) {
       .обзор-метрики { grid-template-columns:repeat(4,minmax(0,1fr)); }
-      .обзор-метрика { grid-column:span 2; }
-      .обзор-метрика:nth-child(5):nth-last-child(3) { grid-column:span 2; }
+      .обзор-метрика, .обзор-метрика:nth-child(n+5) { grid-column:span 2; }
       .обзор-метрика:nth-child(7):last-child { grid-column:2 / span 2; }
       .автоматизация-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
@@ -856,39 +953,24 @@ _HTML = """<!doctype html>
     @media (max-width: 760px) {
       .пропустить-к-содержимому { left: 8px; }
       .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .обзор-метрика { grid-column:auto; }
-      .обзор-метрика:nth-child(5):nth-last-child(3),
-      .обзор-метрика:nth-child(7):last-child { grid-column:auto; }
-      .обзор-метрика:nth-child(7):last-child {
-        grid-column:1 / -1; width:calc(50% - 7px); justify-self:center;
-      }
+      .обзор-метрика, .обзор-метрика:nth-child(n+5) { grid-column:auto; }
+      .обзор-метрика:nth-child(7):last-child { grid-column:1 / -1; }
       .обзор-тренд .обзор-график svg { height:110px; }
       .обзор-тренд .обзор-график text { font-size:20px; }
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
       nav[aria-label="Основная навигация"], body[data-sidebar="collapsed"] nav[aria-label="Основная навигация"] {
-        position:relative; top:auto; z-index:3; display:flex; flex-direction:row; width:100%; height:auto; max-height:none;
-        gap:5px; padding:8px 12px; overflow-x:auto; border-right:0; border-bottom:1px solid var(--граница);
+        position:relative; top:auto; z-index:3; display:flex; flex-direction:column; align-items:stretch; width:100%; height:auto; max-height:none;
+        gap:6px; padding:8px 12px; overflow:visible; border-right:0; border-bottom:1px solid var(--граница);
       }
       nav .бренд { display:none; }
-      nav .группа { display:contents; }
-      nav .группа-переключатель { display:inline-flex; flex:0 0 auto; width:auto; min-height:38px; gap:6px; padding:7px 9px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:var(--текст-вторичный); }
-      nav .группа-заголовок { display:inline; padding:0; font-size:.72rem; }
-      nav .группа-ссылки { display:contents; }
+      nav .выбор-мобильной-группы { display:block; width:100%; min-height:38px; padding:7px 10px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font:inherit; }
+      nav .группа { display:none; margin:0; }
+      nav .группа[data-mobile-active="true"] { display:block; }
+      nav .группа-переключатель { display:none; }
+      nav .группа-ссылки { display:flex; flex-wrap:wrap; align-items:stretch; gap:5px; }
       nav .группа-ссылки[hidden] { display:none; }
-      body[data-sidebar="collapsed"] nav .группа-переключатель { justify-content:space-between; min-height:38px; padding:7px 9px; }
-      body[data-sidebar="collapsed"] nav .группа-заголовок,
-      body[data-sidebar="collapsed"] nav a .название-ссылки {
-        position:static; width:auto; height:auto; padding:0; margin:0; overflow:visible;
-        clip:auto; white-space:normal; border:0;
-      }
-      nav a { flex:0 0 auto; min-height:38px; font-size:.86rem !important; }
-      nav .подсказка-прокрутки-навигации {
-        position:sticky; right:0; z-index:4; flex:0 0 32px; align-self:stretch;
-        display:grid; place-items:center; margin-left:-32px; color:var(--акцент);
-        background:linear-gradient(90deg, transparent, var(--фон-боковой-панели) 42%);
-        font-size:1.55rem; font-weight:800; pointer-events:none;
-      }
-      nav .подсказка-прокрутки-навигации[hidden] { display:none; }
+      nav .группа-ссылки a { flex:0 1 auto; max-width:100%; min-height:38px; font-size:.86rem !important; }
+      nav .подсказка-прокрутки-навигации { display:none !important; }
       nav a .название-ссылки {
         display:inline !important; position:static; width:auto; height:auto; margin:0; padding:0;
         overflow:visible; clip:auto; white-space:normal; border:0;
@@ -984,9 +1066,9 @@ _HTML = """<!doctype html>
     .сводка-funpay-заголовок, .сводка-playerok-заголовок { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
     .сводка-funpay-заголовок h3, .сводка-playerok-заголовок h3 { margin:0; font-size:1.05rem; }
     .сводка-funpay-источник, .сводка-playerok-источник { margin:8px 0 0; color:var(--текст-вторичный); font-size:.85rem; }
-    .сводка-funpay-метрики, .сводка-playerok-метрики { display:grid; gap:12px; margin:18px 0; }
+    .сводка-funpay-метрики, .сводка-playerok-метрики, .сводка-playerok-уведомления { display:grid; gap:12px; margin:18px 0; }
     .сводка-funpay-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .сводка-playerok-метрики { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .сводка-playerok-метрики, .сводка-playerok-уведомления { grid-template-columns:repeat(3,minmax(0,1fr)); }
     .сводка-funpay-метрика, .сводка-playerok-метрика { display:grid; align-content:start; gap:9px; min-width:0; padding:16px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); }
     .сводка-funpay-метрика dt, .сводка-playerok-метрика dt { color:var(--текст-вторичный); font-size:.82rem; }
     .сводка-funpay-метрика dd, .сводка-playerok-метрика dd { min-width:0; margin:0; font-size:1.35rem; font-weight:700; overflow-wrap:anywhere; }
@@ -997,11 +1079,11 @@ _HTML = """<!doctype html>
     .панель-лотов select { min-width: min(185px, 100%); }
     @media (max-width: 760px) {
       .сводка-funpay-метрики { grid-template-columns:minmax(0,1fr); gap:9px; margin:14px 0; }
-      .сводка-playerok-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
+      .сводка-playerok-метрики, .сводка-playerok-уведомления { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin:14px 0; }
       .сводка-funpay-метрика, .сводка-playerok-метрика { padding:13px 14px; }
     }
     @media (max-width: 360px) {
-      .сводка-playerok-метрики { grid-template-columns:minmax(0,1fr); }
+      .сводка-playerok-метрики, .сводка-playerok-уведомления { grid-template-columns:minmax(0,1fr); }
     }
     .диалог-поиска-разделов {
       width:min(620px,calc(100vw - 28px)); max-height:min(78vh,680px); margin:min(13vh,128px) auto auto; padding:0;
@@ -1038,6 +1120,7 @@ _HTML = """<!doctype html>
       .кнопка-поиска kbd { display:none; }
     }
     .аналитика-источники { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:16px; }
+    .аналитика-источники > .карточка-источника-аналитики:last-child:nth-child(odd) { grid-column:1 / -1; width:min(100%,calc((100% - 14px) / 2)); justify-self:center; }
     .карточка-источника-аналитики { display:flex; flex-direction:column; align-items:flex-start; gap:9px; min-width:0; margin:0; }
     .карточка-источника-аналитики h3 { margin:0; font-size:1rem; }
     .карточка-источника-аналитики p { margin:0; color:var(--текст-вторичный); font-size:.86rem; line-height:1.5; }
@@ -1045,13 +1128,44 @@ _HTML = """<!doctype html>
     .карточка-источника-аналитики .кнопка-перехода:hover { border-color:color-mix(in srgb,var(--акцент) 60%,var(--граница)); background:color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)); }
     .карточка-источника-аналитики .кнопка-перехода:focus-visible { outline:3px solid var(--акцент); outline-offset:2px; }
     .аналитика-пояснение { margin:14px 0 0; color:var(--текст-вторичный); font-size:.82rem; }
-    @media (max-width:760px) { .аналитика-источники { grid-template-columns:minmax(0,1fr); } }
+    @media (max-width:760px) {
+      .аналитика-источники { grid-template-columns:minmax(0,1fr); }
+      .аналитика-источники > .карточка-источника-аналитики:last-child:nth-child(odd) { grid-column:auto; width:auto; }
+    }
+    #форма-импорта-поставщика { display:grid; grid-template-columns:minmax(120px, .7fr) minmax(0,2fr); gap:8px 14px; align-items:center; margin:14px 0; }
+    #форма-импорта-поставщика label { grid-column:1; margin:0; color:var(--текст-вторичный); font-size:.85rem; }
+    #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:2; }
+    #форма-импорта-поставщика input, #форма-импорта-поставщика select, #источник-импорта { min-width:0; width:100%; }
+    .действия-импорта { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+    .пакет-импорта { margin:16px 0; border-top:1px solid var(--граница); padding-top:12px; }
+    .пакет-импорта summary { cursor:pointer; font-weight:650; }
+    .баланс-поставщика { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:12px 0; }
+    .баланс-поставщика p { flex-basis:100%; margin:0; color:var(--текст-вторичный); }
+    #форма-пакета-импорта { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+    .строка-пакета-импорта { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 14px; padding:12px; margin:8px 0; border:1px solid var(--граница); border-radius:10px; }
+    .строка-пакета-импорта h4 { grid-column:1 / -1; margin:0; overflow-wrap:anywhere; }
+    .строка-пакета-импорта input { width:100%; min-width:0; }
+    .строка-пакета-импорта label { grid-column:auto; display:grid; gap:4px; margin:0; font-size:.82rem; }
+    #предпросмотр-пакета-импорта { white-space:pre-wrap; overflow-wrap:anywhere; }
+    #описание-источника-импорта { white-space:pre-wrap; overflow-wrap:anywhere; }
+    .подготовленный-товар { padding:10px 0; border-bottom:1px solid var(--граница); overflow-wrap:anywhere; }
+    .действия-подготовленного { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+    .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
+    .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
+    .история-подготовленного { white-space:pre-wrap; overflow-wrap:anywhere; }
+    #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-вторичный); }
+    @media (max-width:760px) {
+      #форма-импорта-поставщика { grid-template-columns:minmax(0,1fr); }
+      #форма-импорта-поставщика label, #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:1; }
+      .строка-пакета-импорта { grid-template-columns:minmax(0,1fr); }
+    }
   </style>
 </head>
 <body>
   <a class="пропустить-к-содержимому" href="#основное-содержимое">К содержимому</a>
   <nav aria-label="Основная навигация" hidden>
     <div class="бренд"><span class="значок-бренда">SC</span><span class="бренд-текст">Steam Cart<br>Manager</span></div>
+    <select class="выбор-мобильной-группы" id="выбор-группы-навигации" aria-label="Группа разделов"></select>
     <section class="группа" data-nav-group="основное" data-group-label="Главное" aria-label="Главное">
       <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-основное" aria-label="Свернуть группу Главное"><span class="группа-заголовок">Главное</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
       <div class="группа-ссылки" id="содержимое-группы-основное">
@@ -1090,13 +1204,23 @@ _HTML = """<!doctype html>
       <a href="#раздел-автоматизация" aria-label="Автоматизация" title="Автоматизация"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Автоматизация</span></a>
       </div>
     </section>
-    <section class="группа" data-nav-group="финансы-модули" data-group-label="Финансы и модули" aria-label="Финансы и модули">
-      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-финансы-модули" aria-label="Свернуть группу Финансы и модули"><span class="группа-заголовок">Финансы и модули</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
-      <div class="группа-ссылки" id="содержимое-группы-финансы-модули">
+    <section class="группа" data-nav-group="финансы" data-group-label="Финансы" aria-label="Финансы">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-финансы" aria-label="Свернуть группу Финансы"><span class="группа-заголовок">Финансы</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-финансы">
       <a href="#раздел-цены" aria-label="Цены" title="Цены"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 13 12 21l-9-9V4h8l9 9Z"/><circle cx="7.5" cy="8" r="1"/></svg><span class="название-ссылки">Цены</span></a>
       <a href="#раздел-аналитика" aria-label="Аналитика" title="Аналитика"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><rect x="7" y="12" width="3" height="5" rx=".5"/><rect x="12" y="9" width="3" height="8" rx=".5"/><rect x="17" y="6" width="3" height="11" rx=".5"/></svg><span class="название-ссылки">Аналитика</span></a>
       <a href="#раздел-финансы" aria-label="Финансы" title="Финансы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V4h12v2"/></svg><span class="название-ссылки">Финансы</span></a>
+      </div>
+    </section>
+    <section class="группа" data-nav-group="поставщики" data-group-label="Поставщики" aria-label="Поставщики">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-поставщики" aria-label="Свернуть группу Поставщики"><span class="группа-заголовок">Поставщики</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-поставщики">
       <a href="#раздел-поставщики" aria-label="Поставщики" title="Поставщики"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg><span class="название-ссылки">Поставщики</span></a>
+      </div>
+    </section>
+    <section class="группа" data-nav-group="модули" data-group-label="Модули" aria-label="Модули">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-модули" aria-label="Свернуть группу Модули"><span class="группа-заголовок">Модули</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-модули">
       <a href="#раздел-модули" aria-label="Модули" title="Модули"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span class="название-ссылки">Модули</span></a>
       </div>
     </section>
@@ -1118,11 +1242,11 @@ _HTML = """<!doctype html>
       <span id="состояние-сервисов" data-state="unknown" title="Сводка последнего локального снимка; внешнее подключение отдельно не проверяется." aria-label="Состояние сервисов по снимку: нет данных">Снимок сервисов: нет данных</span>
       <button id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
       <button id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
-      <details id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
-      <div class="контейнер-уведомлений"><button id="кнопка-уведомлений" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="центр-уведомлений"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Уведомления</span><span id="счётчик-уведомлений" aria-live="polite" hidden>0</span></button><section id="центр-уведомлений" role="region" aria-label="Уведомления" hidden><h2>Требуют внимания</h2><ul id="список-уведомлений"></ul></section></div>
-      <button id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button>
-      <button id="быстрые-настройки" type="button" aria-label="Открыть настройки"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Настройки</span></button>
-      <button id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button>
+      <details title="Настроить локальный доступ" id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
+      <div class="контейнер-уведомлений"><button title="Уведомления" id="кнопка-уведомлений" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="центр-уведомлений"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Уведомления</span><span id="счётчик-уведомлений" aria-live="polite" hidden>0</span></button><section id="центр-уведомлений" role="region" aria-label="Уведомления" hidden><h2>Требуют внимания</h2><ul id="список-уведомлений"></ul></section></div>
+      <button title="Переключить тему" id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button>
+      <button title="Настройки" id="быстрые-настройки" type="button" aria-label="Открыть настройки"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Настройки</span></button>
+      <button title="Свернуть или развернуть меню" id="переключить-меню" type="button" aria-label="Свернуть меню">⇤ <span>Меню</span></button>
     </div>
   </header>
   <dialog id="диалог-поиска-разделов" class="диалог-поиска-разделов" aria-labelledby="заголовок-быстрого-перехода">
@@ -1140,7 +1264,7 @@ _HTML = """<!doctype html>
   <h1 id="заголовок-страницы">Обзор магазина</h1>
   <p class="режим-просмотра">Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц" hidden>Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
-  <p id="сообщение" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
+  <p id="сообщение" data-state="neutral" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
       <h2>Обзор магазина</h2>
@@ -1149,7 +1273,7 @@ _HTML = """<!doctype html>
         <summary>Как читать сводку</summary>
         <div class="обзор-примечания-содержимое">
           <p>Показатели основаны на подтверждённых локальных снимках; сеть и торговые действия не запускаются.</p>
-          <p>Счётчики заказов учитывают только заказы SQLite ядра, без legacy-журналов площадок.</p>
+          <p>Счётчики заказов используют записи SQLite торгового ядра. Журналы FunPay и Playerok в них пока не включены.</p>
           <p>Доступность площадок в сети отдельно не проверялась.</p>
         </div>
       </details>
@@ -1161,7 +1285,7 @@ _HTML = """<!doctype html>
           <option value="30d">Последние 30 дней</option>
           <option value="90d">Последние 90 дней</option>
         </select>
-        <span id="обзор-период-статус" role="status" aria-live="polite">Период не выбран.</span>
+        <span id="обзор-период-статус" class="визуально-скрыто" role="status" aria-live="polite">Период не выбран.</span>
       </div>
       </div>
       <div id="метка-синтетических-данных" class="метка-синтетических-данных" hidden>
@@ -1170,18 +1294,23 @@ _HTML = """<!doctype html>
       </div>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
         <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
-        <article class="обзор-метрика"><span>Чистая прибыль</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
-        <article class="обзор-метрика"><span>Заказы ядра · в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только SQLite-ядро</small></article>
-        <article class="обзор-метрика"><span>Заказы ядра · ручная проверка</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только SQLite-ядро</small></article>
-        <article class="обзор-метрика"><span>Заказы ядра · выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только SQLite-ядро</small></article>
-        <article class="обзор-метрика"><span>Очередь Playerok · ручная проверка</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
-        <article class="обзор-метрика"><span>Свободно на складе ядра</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
+        <article class="обзор-метрика"><span>Прибыль после комиссий</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
+        <article class="обзор-метрика"><span>Заказы в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Заказы требуют проверки</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Playerok: требуют проверки</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
+        <article class="обзор-метрика"><span>Доступно на складе</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
       </div>
       <div class="обзор-сетка">
         <section class="card обзор-блок">
           <div class="обзор-заголовок обзор-заголовок-сервисов"><h3>Состояние сервисов</h3><span id="обзор-снимок">Ожидает загрузки</span></div>
           <p class="обзор-не-live">Последний локальный снимок; доступность площадок в сети отдельно не проверялась.</p>
           <div id="обзор-площадки" class="обзор-сервисы"></div>
+          <div class="обзор-безопасность" aria-label="Состояние автоматизации">
+            <div class="обзор-безопасность-заголовок"><strong>Автоматизация</strong><a href="#раздел-автоматизация">Подробнее</a></div>
+            <div class="обзор-безопасность-строка"><span>Автовыдача</span><strong id="обзор-статус-автовыдачи" data-state="unknown">Не подтверждено</strong></div>
+            <div class="обзор-безопасность-строка"><span>Публикация цен и лотов</span><strong id="обзор-статус-публикации" data-state="unknown">Не подтверждено</strong></div>
+          </div>
         </section>
         <section class="card обзор-блок">
           <div class="обзор-заголовок"><h3>Требуют внимания</h3><a href="#раздел-система">Открыть систему</a></div>
@@ -1189,7 +1318,7 @@ _HTML = """<!doctype html>
         </section>
         <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
           <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
-          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Учитываются только заказы SQLite ядра; legacy-журналы площадок не входят.</p>
+          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">В сводке — заказы локального торгового реестра; заказы из площадок пока не включены.</p>
           <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
           <div class="таблица-прокрутка"><table>
             <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
@@ -1208,6 +1337,26 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-система" hidden>
     <h2 id="раздел-система">Система</h2>
+      <section class="card система-секция" aria-labelledby="queue-review-title">
+        <h3 id="queue-review-title">События на ручной проверке</h3>
+        <p>Локальная очередь ядра. Просмотр не повторяет обработку и не изменяет заказы.</p>
+        <label for="queue-review-source">Площадка</label>
+        <select id="queue-review-source"><option value="funpay">FunPay</option><option value="playerok">Playerok</option></select>
+        <button id="queue-review-load" type="button">Загрузить события</button>
+        <button id="queue-review-next" type="button" disabled>Следующая страница</button>
+        <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
+        <div class="таблица-прокрутка">
+          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th></tr></thead>
+            <tbody id="queue-review-rows"></tbody></table>
+        </div>
+      </section>
+      <section class="card" id="демо-магазин-сценарии" hidden>
+        <div class="обзор-заголовок"><h3>Тестовый магазин</h3><span>Изолированное демо</span></div>
+        <p>Десять проверок площадок, оплаты, склада, поставщика и восстановления SQLite в памяти. Внешние операции отключены.</p>
+        <button id="запустить-сценарии-магазина" type="button">Запустить проверки магазина</button>
+        <p id="статус-сценариев-магазина" role="status" aria-live="polite">Проверки ещё не запускались.</p>
+        <ol id="шаги-сценариев-магазина"></ol>
+      </section>
     <div class="card система-карточка">
       <div class="система-шапка">
         <div>
@@ -1238,6 +1387,45 @@ _HTML = """<!doctype html>
         </div>
         <ul id="компоненты" aria-label="Состояние компонентов"></ul>
       </section>
+      <section class="card система-секция" aria-labelledby="заголовок-копий-лотов">
+        <h3 id="заголовок-копий-лотов">Резервные копии проектных черновиков</h3>
+        <p>Копируются проектные правила, наблюдения, каталоги, журналы и черновик FAQ. Проверка восстановления создаёт новый каталог. Рабочие данные не заменяются.</p>
+        <label for="пароль-копий-лотов">Парольная фраза копии</label>
+        <input id="пароль-копий-лотов" type="password" autocomplete="off" maxlength="1024" placeholder="Не менее 32 символов">
+        <label for="список-копий-лотов">Резервная копия</label>
+        <select id="список-копий-лотов"><option value="">Копий пока нет</option></select>
+        <div class="действия-импорта">
+          <button id="обновить-копии-лотов" type="button">Обновить список</button>
+          <button id="создать-копию-лотов" type="button">Создать копию</button>
+          <button id="проверить-копию-лотов" type="button">Проверить копию</button>
+          <button id="восстановить-копию-лотов" type="button">Проверить восстановление</button>
+        </div>
+        <p id="статус-копий-лотов" role="status" aria-live="polite">Список ещё не загружен.</p>
+      </section>
+      <section class="card система-секция" aria-labelledby="заголовок-обновления-панели">
+        <h3 id="заголовок-обновления-панели">Обновления панели</h3>
+        <p>Проверка опубликованных пакетов Windows в репозитории проекта. Установка автоматически не запускается.</p>
+        <button id="проверить-обновление-панели" type="button">Проверить обновления</button>
+        <button id="подготовить-обновление-панели" type="button" hidden>Подготовить пакет</button>
+        <button id="установить-обновление-панели" type="button" hidden>Установить и закрыть панель</button>
+        <p id="статус-обновления-панели" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+      </section>
+
+      <section class="card система-секция" aria-labelledby="заголовок-помощника">
+        <h3 id="заголовок-помощника">Помощник администратора</h3>
+        <p>Локальный отчёт по состоянию служб и признакам ошибок в журналах. Действия не выполняются.</p>
+        <label class="параметр-помощника"><input id="ии-помощник" type="checkbox"> Уточнить приоритет локальной моделью, если настроена</label>
+        <button id="проверить-помощника" type="button">Сформировать отчёт</button>
+        <p id="статус-помощника" role="status" aria-live="polite">Отчёт ещё не сформирован.</p>
+        <ul id="советы-помощника"></ul>
+        <form id="вопрос-помощнику">
+          <label for="текст-вопроса-помощнику">Вопрос по состоянию магазина</label>
+          <input id="текст-вопроса-помощнику" type="text" maxlength="500" required placeholder="Например, что с ценами и прибылью?">
+          <button type="submit">Получить ответ</button>
+        </form>
+        <p id="статус-вопроса-помощнику" role="status" aria-live="polite">Доступны вопросы о службах, журналах, очереди, финансах, ценах и каталоге.</p>
+        <ul id="ответ-помощника"></ul>
+      </section>
       <p id="обновлено" class="система-обновлено"></p>
     </div>
     </section>
@@ -1261,6 +1449,14 @@ _HTML = """<!doctype html>
         <button type="button" data-неподтверждённая-выдача="FunPay">Неподтверждённые выдачи</button>
       </div>
     </div>
+    <div class="card" role="region" aria-label="Кандидат привязки FunPay">
+      <h3>Сверка кандидата на лот</h3>
+      <p>Проверяет локальный журнал, событие Cardinal и каталог. ID из описания заказа требует ручного подтверждения. Привязка и склад не меняются.</p>
+      <label for="номер-кандидата-funpay">Номер заказа FunPay</label>
+      <input id="номер-кандидата-funpay" maxlength="24" autocomplete="off" placeholder="Например, DEMO1001">
+      <button id="проверить-кандидата-funpay" type="button">Проверить кандидата</button>
+      <p id="статус-кандидата-funpay" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+    </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
     <h2 id="раздел-playerok">Playerok</h2>
@@ -1279,6 +1475,13 @@ _HTML = """<!doctype html>
         <div class="сводка-playerok-метрика"><dt>Завершено</dt><dd id="счётчик-playerok-завершено">не подтверждено</dd></div>
       </dl>
       <p id="сводка-playerok" class="сводка-playerok-подробности">Сводка очереди не подтверждена.</p>
+      <h3>Уведомления администратору</h3>
+      <p class="сводка-playerok-источник">Только локальные счётчики сохранённых уведомлений. Тексты, ID чатов и отправка из панели недоступны.</p>
+      <dl class="сводка-playerok-уведомления" aria-label="Счётчики уведомлений администратору Playerok">
+        <div class="сводка-playerok-метрика"><dt>Ожидают отправки</dt><dd id="счётчик-уведомлений-playerok-pending">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Отправляются</dt><dd id="счётчик-уведомлений-playerok-sending">не подтверждено</dd></div>
+        <div class="сводка-playerok-метрика"><dt>Ручная проверка</dt><dd id="счётчик-уведомлений-playerok-manual-review">не подтверждено</dd></div>
+      </dl>
       <p id="подробности-playerok" class="сводка-playerok-подробности"></p>
       <div class="сводка-площадки-действия">
         <button type="button" data-неподтверждённая-выдача="Playerok">Неподтверждённые выдачи</button>
@@ -1325,12 +1528,13 @@ _HTML = """<!doctype html>
           <label for="сортировка-профилей-steam">Сортировка профилей<select id="сортировка-профилей-steam"><option value="original">Порядок конфигурации</option><option value="name">По имени: А–Я</option><option value="name-desc">По имени: Я–А</option><option value="group">По группе</option></select></label>
         </div>
         <div class="профили-выбор">
-          <p id="статус-выбора-профилей-steam" role="status" aria-live="polite">Выбрано профилей: 0 из 16.</p>
+          <p id="статус-выбора-профилей-steam" role="status" aria-live="polite">Выбрано профилей: 0; максимум — 16.</p>
           <button id="снять-выбор-профилей-steam" type="button" disabled>Снять выбор</button>
           <button id="команды-выбранных-профилей-steam" type="button" disabled>Команды для выбранных</button>
         </div>
         <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
-        <div class="таблица-прокрутка профили-таблица">
+        <p id="подсказка-прокрутки-профилей-steam" class="подсказка-прокрутки-профилей-steam">Чтобы просмотреть скрытые столбцы, переведите фокус на таблицу клавишей Tab и используйте стрелки ← и →.</p>
+        <div class="таблица-прокрутка профили-таблица" role="region" aria-label="Таблица профилей Steam" aria-describedby="подсказка-прокрутки-профилей-steam" tabindex="0">
           <table>
             <thead><tr><th>Профиль и ASF</th><th>SteamID64 из конфигурации</th><th>Подключение</th><th>Фарм и уровень</th><th>Группа и роль</th><th>Инвентарь</th><th>Синхронизация и ошибки</th><th>Связь SteamID64 / ASF</th></tr></thead>
             <tbody id="строки-профилей-steam"></tbody>
@@ -1372,10 +1576,34 @@ _HTML = """<!doctype html>
         </section>
         <section class="card профили-инвентарь">
           <h3>Снимок карточек</h3>
-          <p>Полные наборы и возможность передачи не вычисляются без подтверждённых данных.</p>
+          <p>Наборы рассчитываются по правилам каталога для запрошенного профиля ASF. Связь со SteamID64 и возможность передачи отдельно не подтверждены.</p>
+          <p id="статус-наборов-asf" role="status" aria-live="polite">Наборы по правилам ещё не рассчитаны.</p>
+          <ul id="строки-наборов-asf"></ul>
           <div class="таблица-прокрутка">
             <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
           </div>
+        </section>
+        <section class="card профили-инвентарь">
+          <div class="обзор-заголовок"><h3>Карта товаров Steam</h3><span>Только чтение</span></div>
+          <p>Проверяет явные привязки единиц из локального кэша к каталогу. Свежесть и возможность передачи не подтверждаются.</p>
+          <button id="проверить-карту-товаров-steam" type="button">Проверить локальную карту</button>
+          <p id="статус-карты-товаров-steam" role="status" aria-live="polite">Карта ещё не проверялась.</p>
+        </section>
+        <section class="card профили-инвентарь">
+          <div class="обзор-заголовок"><h3>Полные наборы Steam</h3><span>Только чтение</span></div>
+          <p>Оценка по классам карточек в локальном кэше и правилам товара. Свежесть, сессия и резерв отдельно не проверяются.</p>
+          <button id="проверить-наборы-steam" type="button">Рассчитать наборы</button>
+          <p id="статус-наборов-steam" role="status" aria-live="polite">Наборы ещё не рассчитаны.</p>
+          <ul id="товары-наборов-steam"></ul>
+          <p id="сверка-наборов-steam" role="status" aria-live="polite">Сверка с ядром ещё не выполнена.</p>
+          <p>Сверка сравнивает кэш с ядром. Старые журналы и актуальность Steam отдельно не проверяются.</p>
+        </section>
+        <section class="card профили-инвентарь" id="демо-сценарий-склада-steam" hidden>
+          <div class="обзор-заголовок"><h3>Проверка склада Steam</h3><span>Изолированное демо</span></div>
+          <p>Проверяет резерв, повтор события, отмену и восстановление на временном складе в памяти.</p>
+          <button id="запустить-сценарий-склада-steam" type="button">Запустить сценарий</button>
+          <p id="статус-сценария-склада-steam" role="status" aria-live="polite">Сценарий ещё не запускался.</p>
+          <ol id="шаги-сценария-склада-steam"></ol>
         </section>
       </div>
     </section>
@@ -1406,6 +1634,10 @@ _HTML = """<!doctype html>
         </section>
         <section class="card профили-dotnet" id="панель-процесса-asf" hidden>
             <h4>Управление процессом ASF</h4>
+            <label for="экземпляр-процесса-asf">Экземпляр</label>
+            <select id="экземпляр-процесса-asf">
+              <option value="default">Выберите зарегистрированный экземпляр</option>
+            </select>
             <label for="действие-процесса-asf">Действие</label>
             <select id="действие-процесса-asf">
               <option value="start">Запустить</option>
@@ -1498,7 +1730,14 @@ _HTML = """<!doctype html>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
     <div class="card">
-      <p>Только чтение: общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok. Покупатель, чат, резерв и ссылка на сделку не отображаются.</p>
+      <p>Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние.</p>
+      <details id="подробности-источников-заказов" class="обзор-примечания">
+        <summary>Как формируется список</summary>
+        <div class="обзор-примечания-содержимое">
+          <p>Общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok.</p>
+          <p>Покупатель, чат, резерв и ссылка на сделку в этой сводной таблице не отображаются.</p>
+        </div>
+      </details>
       <div id="панель-фильтров-заказов" class="панель-фильтров-заказов" role="group" aria-label="Фильтры заказов">
         <div class="поле-фильтра-заказов">
           <label for="фильтр-площадки-заказов">Площадка</label>
@@ -1547,6 +1786,16 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-каталог" hidden>
     <h2 id="раздел-каталог">Каталог товаров</h2>
+    <section class="card" aria-labelledby="заголовок-подбора">
+      <h3 id="заголовок-подбора">Подбор товара локальной моделью</h3>
+      <p>Подбор использует названия, категории и способы выдачи из локального каталога до 64 товаров. Модель должна быть настроена отдельно.</p>
+      <form id="форма-подбора" class="faq-preview-form">
+        <label for="запрос-подбора">Что ищет покупатель</label>
+        <textarea id="запрос-подбора" maxlength="1000" required></textarea>
+        <button type="submit">Подобрать товар</button>
+      </form>
+      <p id="статус-подбора" role="status" aria-live="polite">Подбор ещё не выполнялся.</p>
+    </section>
     <div class="card">
       <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
       <button id="показать-каталог" type="button">Загрузить каталог</button>
@@ -1568,6 +1817,73 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-лоты" hidden>
     <h2 id="раздел-лоты">Лоты</h2>
+    <section class="card" aria-labelledby="заголовок-черновиков-лотов">
+      <h3 id="заголовок-черновиков-лотов">Массовый предпросмотр лотов</h3>
+      <p>План по локальному каталогу и свободным единицам ядра. Категории площадок задаёт оператор. Публикация и изменение лотов отключены.</p>
+      <details id="панель-правил-лотов" hidden>
+        <summary>Сопоставления категорий и шаблоны</summary>
+        <p>Правило связывает категорию каталога с категорией площадки и содержит шаблоны на русском и английском.</p>
+        <div class="faq-preview-form">
+          <label for="список-правил-лотов">Сохранённое правило</label>
+          <select id="список-правил-лотов"><option value="">Новое правило</option></select>
+          <button type="button" id="загрузить-правила-лотов">Обновить список правил</button>
+          <label for="категория-источника-правила">Категория каталога</label>
+          <input id="категория-источника-правила" maxlength="256">
+          <label for="площадка-правила">Площадка</label>
+          <select id="площадка-правила"><option>FunPay</option><option>Playerok</option></select>
+          <label for="категория-площадки-правила">Категория площадки</label>
+          <input id="категория-площадки-правила" maxlength="256">
+          <label for="заголовок-ru-правила">Название на русском</label><input id="заголовок-ru-правила" value="{name}" maxlength="2000">
+          <label for="описание-ru-правила">Описание на русском</label><textarea id="описание-ru-правила" maxlength="2000">Категория: {category} · Способ выдачи: {delivery}</textarea>
+          <label for="заголовок-en-правила">Название на английском</label><input id="заголовок-en-правила" value="{name}" maxlength="2000">
+          <label for="описание-en-правила">Описание на английском</label><textarea id="описание-en-правила" maxlength="2000">Category: {category} · Delivery: {delivery}</textarea>
+          <button type="button" id="сохранить-правило-лотов">Сохранить правило</button>
+          <button type="button" id="удалить-правило-лотов" disabled>Удалить выбранное правило</button>
+          <p id="статус-правил-лотов" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+      <form id="форма-черновиков-лотов" class="faq-preview-form">
+        <label for="товары-черновиков">ID товаров через запятую</label>
+        <input id="товары-черновиков" maxlength="4000" required placeholder="Например: demo-1, demo-2">
+        <label for="площадки-черновиков">Площадки</label>
+        <select id="площадки-черновиков"><option value="FunPay">FunPay</option><option value="Playerok">Playerok</option><option value="both">FunPay и Playerok</option></select>
+        <div class="ручные-поля-лотов" id="ручные-категории-лотов">
+        <label for="исходная-категория-черновика">Категория товаров в локальном каталоге</label><input id="исходная-категория-черновика" maxlength="256" required>
+        <label for="категория-фп-черновика">Категория FunPay (ID для сверки)</label><input id="категория-фп-черновика" maxlength="256" required>
+        <label for="категория-по-черновика">Категория Playerok (ID для сверки API)</label><input id="категория-по-черновика" maxlength="256" disabled>
+        </div>
+        <label for="единиц-черновика">Единиц склада на лот</label><input id="единиц-черновика" type="number" min="1" max="100000" value="1" required>
+        <label for="лотов-черновика">Количество продаж на лоте</label><input id="лотов-черновика" type="number" min="1" max="100000" value="1" required>
+        <label for="язык-черновика">Язык шаблона</label><select id="язык-черновика"><option value="ru">Русский</option><option value="en">Английский</option></select>
+        <details>
+          <summary>Отдельные цены площадок</summary>
+          <p>Для одного товара можно задать цены черновиков в валюте каталога. Пустое поле использует цену каталога. Реальные цены не меняются.</p>
+          <label for="цена-funpay-черновика">Цена FunPay</label><input id="цена-funpay-черновика" inputmode="decimal" maxlength="24">
+          <label for="цена-playerok-черновика">Цена Playerok</label><input id="цена-playerok-черновика" inputmode="decimal" maxlength="24">
+        </details>
+        <div class="ручные-поля-лотов" id="ручные-шаблоны-лотов">
+        <label for="название-черновика">Шаблон названия</label><input id="название-черновика" value="{name}" maxlength="256" required>
+        <label for="описание-черновика">Шаблон описания</label><textarea id="описание-черновика" maxlength="2000" required>Категория: {category}
+Способ выдачи: {delivery}</textarea>
+        <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из каталога или из полей цен черновика.</p>
+        </div>
+        <button type="submit">Проверить пакет</button>
+        <button type="button" id="подготовить-по-правилам" hidden>Подготовить пакет по правилам категорий</button>
+        <button type="button" id="ручной-режим-лотов" hidden>Вернуться к ручному вводу</button>
+        <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
+        <button type="button" id="сверить-лоты-funpay">Сверить привязки FunPay через сайт</button>
+        <p>Запрос к площадке выполняется только по отдельному нажатию. До 12 привязанных лотов, только чтение.</p>
+        <label id="метка-сохранения-наблюдений" hidden><input id="сохранить-наблюдения" type="checkbox"> Сохранить результат следующей сверки в папке проекта</label>
+      </form>
+      <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
+      <ul id="результат-черновиков"></ul>
+      <div id="действия-журнала-лотов" hidden>
+        <button type="button" id="сохранить-черновик-лотов" disabled>Сохранить проверенный пакет</button>
+        <button type="button" id="показать-журнал-лотов">История пакетов</button>
+        <p id="статус-журнала-лотов" role="status" aria-live="polite"></p>
+        <div id="журнал-черновиков"></div>
+      </div>
+    </section>
     <div class="card">
       <p>Локальные привязки товаров. Состояние лотов и связь с заказами на площадках здесь не проверяются.</p>
       <form class="панель-лотов" id="форма-фильтров-лотов" aria-label="Управление списком лотов">
@@ -1615,11 +1931,16 @@ _HTML = """<!doctype html>
         </div>
         <p id="статус-чатов-playerok" role="status" aria-live="polite">Список чатов ещё не загружался.</p>
       </section>
+      <div class="faq-редактор-сетка">
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Для FunPay входящие сообщения не загружаются. Введите вопрос вручную: черновик строится только по локальному каталогу, не отправляется и требует проверки оператором.</p>
+        <p>Введите вопрос вручную или перенесите текст из чата Playerok. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
         <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
+          <label for="faq-preview-source">Источник ответа</label>
+          <select id="faq-preview-source"><option value="catalog">Поля каталога</option><option value="approved">Утверждённая база FAQ</option><option value="local_ai">Локальная модель и утверждённая база FAQ</option></select>
+          <label for="faq-preview-language">Язык ответа</label>
+          <select id="faq-preview-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
           <label for="faq-preview-product">Товар для черновика ответа</label>
           <select id="faq-preview-product" required disabled>
             <option value="">Сначала загрузите каталог</option>
@@ -1631,6 +1952,38 @@ _HTML = """<!doctype html>
         <p id="faq-preview-status" role="status" aria-live="polite">Черновик ещё не создавался.</p>
         <p id="faq-preview-answer" class="faq-preview-answer"></p>
       </section>
+      <section class="card" aria-labelledby="faq-staging-title">
+        <h3 id="faq-staging-title">Подготовка базы ответов</h3>
+        <p>Записи сохраняются в отдельный черновик проекта. Рабочая база не изменяется. Экспорт можно проверить и перенести вручную.</p>
+        <button id="faq-stage-load" type="button">Загрузить черновик</button>
+        <p id="faq-stage-comparison" role="status" aria-live="polite"></p>
+        <pre id="faq-stage-conflict-details" hidden></pre>
+        <fieldset id="faq-stage-fields" disabled class="faq-preview-form">
+          <label for="faq-stage-list">Запись</label>
+          <select id="faq-stage-list"><option value="">Новая запись</option></select>
+          <label for="faq-stage-id">ID записи</label>
+          <input id="faq-stage-id" maxlength="128">
+          <label for="faq-stage-product">ID товара из каталога</label>
+          <input id="faq-stage-product" maxlength="256">
+          <label for="faq-stage-ru-q">Варианты вопроса на русском, по одному в строке</label>
+          <textarea id="faq-stage-ru-q" maxlength="32000"></textarea>
+          <label for="faq-stage-ru-a">Ответ на русском</label>
+          <textarea id="faq-stage-ru-a" maxlength="1000"></textarea>
+          <label for="faq-stage-en-q">Варианты вопроса на английском, по одному в строке</label>
+          <textarea id="faq-stage-en-q" maxlength="32000"></textarea>
+          <label for="faq-stage-en-a">Ответ на английском</label>
+          <textarea id="faq-stage-en-a" maxlength="1000"></textarea>
+          <label class="параметр-помощника"><input id="faq-stage-approved" type="checkbox"> Я проверил текст и разрешаю включить его в экспорт</label>
+          <button id="faq-stage-save" type="button">Сохранить запись в черновик</button>
+          <button id="faq-stage-delete" type="button">Удалить выбранную запись</button>
+          <button id="faq-stage-rebase" type="button">Объединить независимые изменения</button>
+          <button id="faq-stage-export" type="button">Показать JSON для экспорта</button>
+          <label for="faq-stage-json">Проверенный JSON</label>
+          <textarea id="faq-stage-json" readonly></textarea>
+        </fieldset>
+        <p id="faq-stage-status" role="status" aria-live="polite">Черновик ещё не загружен.</p>
+      </section>
+      </div>
     </section>
     <section class="страница" data-page="раздел-склад" hidden>
     <h2 id="раздел-склад">Остатки склада торгового ядра</h2>
@@ -1737,9 +2090,43 @@ _HTML = """<!doctype html>
     <h2 id="раздел-финансы">Финансы</h2>
     <div class="card">
       <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
+      <label for="период-финансов">Период отчёта</label>
+      <select id="период-финансов">
+        <option value="all">Всё время</option>
+        <option value="7d">Последние 7 дней</option>
+        <option value="30d">Последние 30 дней</option>
+        <option value="90d">Последние 90 дней</option>
+      </select>
       <button id="загрузить-финансы" type="button">Загрузить отчёт</button>
+      <button id="экспорт-финансов" type="button" disabled>Экспорт отчёта JSON</button>
+      <div id="блок-экспорта-финансов" hidden>
+        <p>Экспорт содержит показанные агрегаты. При ограничении групп первые 100 строк включены в отчёт.</p>
+        <label for="json-экспорта-финансов">Данные отчёта для копирования</label>
+        <textarea id="json-экспорта-финансов" rows="8" readonly></textarea>
+        <button id="скачать-финансы" type="button">Скачать JSON</button>
+      </div>
       <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
-      <h3>Чистая прибыль по площадкам</h3>
+      <h3>Динамика продаж</h3>
+      <p>Выручка, прибыль после комиссий и число заказов по дням UTC. Показаны дни с подтверждёнными записями.</p>
+      <div id="финансы-динамика" class="обзор-не-live"><p>Выберите период и загрузите отчёт.</p></div>
+      <h3>Общие расходы магазина</h3>
+      <p>Расходы, которые ещё не включены в записи заказов, вычитаются из чистой прибыли магазина один раз.</p>
+      <p id="статус-расходов-магазина" role="status" aria-live="polite">Журнал расходов не загружен.</p>
+      <div id="блок-оборачиваемости">
+      <h3>Оборачиваемость склада</h3>
+      <p>Расчёт за полные сутки UTC по себестоимости продаж и среднему дневному остатку по себестоимости.</p>
+      <label for="период-оборачиваемости">Период оборачиваемости</label>
+      <select id="период-оборачиваемости">
+        <option value="7d">7 полных дней</option><option value="30d">30 полных дней</option>
+        <option value="90d">90 полных дней</option>
+      </select>
+      <button id="загрузить-оборачиваемость" type="button">Рассчитать оборачиваемость</button>
+      <p id="статус-оборачиваемости" role="status" aria-live="polite">Расчёт не загружен.</p>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Показатель</th><th>Значение</th></tr></thead>
+        <tbody id="строки-оборачиваемости"></tbody></table></div>
+      </div>
+      <p>Прибыль после комиссий учитывает себестоимость и комиссии. Чистая прибыль дополнительно вычитает явно записанные возвраты и прочие расходы. При неполных данных она не показывается.</p>
+      <h3>Прибыль после комиссий по площадкам</h3>
       <p id="статус-диаграммы" role="status" aria-live="polite">Диаграмма появится после загрузки отчёта.</p>
       <div id="финансовая-диаграмма" class="финансовая-диаграмма"></div>
       <div class="таблица-прокрутка">
@@ -1755,7 +2142,15 @@ _HTML = """<!doctype html>
       <span id="страница-финансов-товары">Страница 1 из 1</span>
       <button id="следующая-страница-финансов-товары" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-товары" role="status" aria-live="polite"></p>
-      <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Товар</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-товары"></tbody></table></div>
+      <h3>По категориям</h3>
+      <label for="поиск-финансов-категории">Поиск по названию категории (не более 100 групп)</label>
+      <input id="поиск-финансов-категории" type="search" maxlength="256" placeholder="Введите категорию">
+      <button id="предыдущая-страница-финансов-категории" type="button" disabled>Назад</button>
+      <span id="страница-финансов-категории">Страница 1 из 1</span>
+      <button id="следующая-страница-финансов-категории" type="button" disabled>Вперёд</button>
+      <p id="статус-финансов-категории" role="status" aria-live="polite"></p>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Категория</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-категории"></tbody></table></div>
       <h3>По площадкам</h3>
       <label for="поиск-финансов-площадки">Поиск по названию площадки (не более 100 групп)</label>
       <input id="поиск-финансов-площадки" type="search" maxlength="256" placeholder="Введите площадку">
@@ -1763,7 +2158,7 @@ _HTML = """<!doctype html>
       <span id="страница-финансов-площадки">Страница 1 из 1</span>
       <button id="следующая-страница-финансов-площадки" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-площадки" role="status" aria-live="polite"></p>
-      <div class="таблица-прокрутка"><table><thead><tr><th>Площадка</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-площадки"></tbody></table></div>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Площадка</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-площадки"></tbody></table></div>
       <h3>По поставщикам</h3>
       <label for="поиск-финансов-поставщики">Поиск по названию поставщика (не более 100 групп)</label>
       <input id="поиск-финансов-поставщики" type="search" maxlength="256" placeholder="Введите поставщика">
@@ -1771,20 +2166,40 @@ _HTML = """<!doctype html>
       <span id="страница-финансов-поставщики">Страница 1 из 1</span>
       <button id="следующая-страница-финансов-поставщики" type="button" disabled>Вперёд</button>
       <p id="статус-финансов-поставщики" role="status" aria-live="polite"></p>
-      <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>Прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
+      <div class="таблица-прокрутка"><table><thead><tr><th>Поставщик</th><th>Заказов</th><th>Выручка</th><th>После комиссий</th><th>Чистая прибыль</th></tr></thead><tbody id="финансы-поставщики"></tbody></table></div>
     </div>
     </section>
     <section class="страница" data-page="раздел-модули" hidden>
     <h2 id="раздел-модули">Установленные модули</h2>
-    <div class="card">
-      <p>Только чтение; включённое состояние не запускает код.</p>
-      <p id="статус-установленных-модулей">Список не загружен.</p>
+    <div class="сетка-модулей">
+    <section class="card">
+      <h3>Установленные модули</h3>
+      <div class="состояние-модулей" role="status" aria-live="polite">
+        <span aria-hidden="true">М</span>
+        <div>
+          <p id="статус-установленных-модулей">Список не загружен.</p>
+          <p id="описание-установленных-модулей">Загрузка состояния модулей.</p>
+        </div>
+      </div>
       <ul id="установленные-модули"></ul>
-    </div>
-    <h3>Каталог подключаемых модулей</h3>
-    <div class="card">
+    </section>
+    <section class="card">
+      <h3>Подготовленные расширения</h3>
+      <p>Проектное хранилище для подготовки. Переключение сохраняет состояние пакета. Код расширений не запускается.</p>
+      <button id="загрузить-подготовленные-модули" type="button">Загрузить подготовленные расширения</button>
+      <button id="аудит-подготовленных-модулей" type="button">Показать журнал плана</button>
+      <p id="статус-подготовленных-модулей" role="status" aria-live="polite">Список ещё не запрошен.</p>
+      <ul id="подготовленные-модули"></ul>
+      <pre id="журнал-подготовленных-модулей" hidden></pre>
+      <button id="обновить-подписки-модулей" type="button">Обновить подписки</button>
+      <p id="статус-подписок-модулей" role="status" aria-live="polite">Подписки ещё не запрошены.</p>
+      <ul id="список-подписок-модулей"></ul>
+    </section>
+    <section class="card">
+      <h3>Каталог подключаемых модулей</h3>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
+    </section>
     </div>
     </section>
     <section class="страница" data-page="раздел-поставщики" hidden>
@@ -1793,6 +2208,70 @@ _HTML = """<!doctype html>
       <p>Пробное сравнение цен и наличия. Закупки и импорт не выполняются.</p>
       <button id="показать-сравнение" type="button">Показать сравнение</button>
       <div id="сравнение-поставщиков" class="результат-сравнения-поставщиков" role="status" aria-live="polite">Сравнение ещё не загружено.</div>
+    </div>
+    <div class="card">
+      <h3>Подготовка каталога поставщика</h3>
+      <p>Товары сохраняются в отдельный каталог проекта с нулевым локальным остатком. Рабочий каталог и закупки не изменяются.</p>
+      <button id="загрузить-поставщиков" type="button">Загрузить настройки и подготовленные товары</button>
+      <label for="источник-импорта">Поставщик</label>
+      <select id="источник-импорта"></select>
+      <button id="читать-каталог-поставщика" type="button">Прочитать каталог поставщика</button>
+      <div class="баланс-поставщика">
+        <label for="валюта-баланса-поставщика">Валюта баланса</label>
+        <select id="валюта-баланса-поставщика"><option value="RUB">RUB</option><option value="USD">USD</option></select>
+        <button id="читать-баланс-поставщика" type="button" disabled>Проверить баланс и лимит</button>
+        <p id="баланс-поставщика" role="status" aria-live="polite">Баланс ещё не запрошен.</p>
+      </div>
+      <details class="пакет-импорта">
+        <summary>История поставщика</summary>
+        <p>Выберите историю заказов или операций. Используется валюта запросов выше. Между запросами истории выдерживается пауза не менее 5 секунд.</p>
+        <label for="вид-истории-поставщика">Вид истории</label>
+        <select id="вид-истории-поставщика"><option value="orders">Заказы</option><option value="transactions">Операции баланса</option></select>
+        <div class="действия-импорта">
+          <button id="читать-историю-поставщика" type="button" disabled>Загрузить историю</button>
+          <button id="назад-история-поставщика" type="button" disabled>Предыдущая страница</button>
+          <button id="далее-история-поставщика" type="button" disabled>Следующая страница</button>
+        </div>
+        <p id="статус-истории-поставщика" role="status" aria-live="polite">История ещё не запрошена.</p>
+        <ul id="записи-истории-поставщика"></ul>
+      </details>
+      <form id="форма-импорта-поставщика">
+        <label for="товар-импорта">Товар поставщика</label><select id="товар-импорта" required></select>
+        <label for="id-импорта">Локальный ID</label><input id="id-импорта" required maxlength="128">
+        <label for="категория-импорта">Категория</label><input id="категория-импорта" required maxlength="128">
+        <label for="цена-импорта">Цена продажи</label><input id="цена-импорта" required inputmode="decimal">
+        <label for="валюта-импорта">Валюта поставщика</label><input id="валюта-импорта" required maxlength="12" readonly>
+        <label for="выдача-импорта">Способ выдачи</label><input id="выдача-импорта" required maxlength="80">
+        <label for="риск-импорта">Уровень риска</label><input id="риск-импорта" required maxlength="80">
+        <div class="действия-импорта">
+          <button type="submit">Проверить сопоставление</button>
+          <button id="сохранить-импорт" type="button" disabled>Сохранить в подготовленный каталог</button>
+        </div>
+      </form>
+      <details>
+        <summary>Сведения о выбранном товаре поставщика</summary>
+        <p id="категория-источника-импорта">Категория не указана.</p>
+        <pre id="описание-источника-импорта">Описание не указано.</pre>
+      </details>
+      <details class="пакет-импорта">
+        <summary>Пакетная подготовка товаров</summary>
+        <p>Прочитайте каталог выше, выберите до 100 товаров и заполните сопоставление для каждого. Пакет сохраняется целиком после проверки.</p>
+        <form id="форма-пакета-импорта">
+          <label for="товары-пакета-импорта">Товары поставщика</label>
+          <select id="товары-пакета-импорта" multiple size="6"></select>
+          <div id="строки-пакета-импорта"></div>
+          <div class="действия-импорта">
+            <button type="submit">Проверить пакет</button>
+            <button id="сохранить-пакет-импорта" type="button" disabled>Сохранить пакет</button>
+          </div>
+        </form>
+        <p id="статус-пакета-импорта" role="status" aria-live="polite">Пакет ещё не подготовлен.</p>
+        <pre id="предпросмотр-пакета-импорта"></pre>
+      </details>
+      <p id="статус-импорта" role="status" aria-live="polite">Подготовка ещё не загружена.</p>
+      <pre id="предпросмотр-импорта"></pre>
+      <ul id="подготовленные-товары"></ul>
+      <button id="экспорт-импорта" type="button">Создать снимок каталога</button>
     </div>
     </section>
     <section class="страница" data-page="раздел-настройки" hidden>
@@ -1810,6 +2289,12 @@ _HTML = """<!doctype html>
       <p>Здесь показаны только подтверждённые безопасные настройки панели и доступные режимы. Страница не запускает выдачу, публикацию цен, создание лотов или фоновые задачи.</p>
       <p id="пояснение-состояния-автоматизации" role="status" aria-live="polite">Сверяю безопасные настройки режима…</p>
     </section>
+    <div class="card">
+      <h3>Аварийная остановка отправок Steam</h3>
+      <p>Проверка локального предохранителя отправок и подтверждений ASF. Уже начатый запрос мог завершиться.</p>
+      <button id="проверить-остановку" type="button">Проверить предохранитель</button>
+      <p id="статус-остановки" role="status" aria-live="polite">Состояние не проверено.</p>
+    </div>
     <div class="автоматизация-сетка" aria-label="Состояния автоматизации">
       <article class="card автоматизация-карточка"><span>Автовыдача</span><strong id="статус-автовыдачи" data-state="unknown">Не подтверждено</strong><small>Изменения заказа и передача товара из этой страницы недоступны.</small></article>
       <article class="card автоматизация-карточка"><span>Расчёт ценообразования</span><strong id="статус-предпросмотра-цен" data-state="info">Ручной пробный расчёт</strong><small>Сценарий запускается только вручную в разделе «Цены»; цены автоматически не меняются.</small></article>
@@ -1842,6 +2327,118 @@ _HTML = """<!doctype html>
 _JS = """'use strict';
 const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
+const queueReview = Object.fromEntries(['source','load','next','status','rows'].map(
+  key => [key, document.querySelector('#queue-review-' + key)]));
+let queueReviewCursor = null;
+let queueReviewGeneration = 0;
+const queueReviewTypes = {paid:'Оплата', deal_paid:'Оплата', cancelled:'Отмена', refunded:'Возврат',
+  reconcile_order:'Сверка заказа', sync:'Синхронизация', unknown:'Неизвестный тип'};
+const playerokReviewTypes = {initial_sync:'Начальная синхронизация', item_paid:'Оплата товара',
+  new_deal:'Новая сделка', new_message:'Новое сообщение', item_sent:'Товар отправлен',
+  deal_confirmed:'Сделка подтверждена', deal_confirmed_automatically:'Автоподтверждение сделки',
+  deal_rolled_back:'Откат сделки', deal_has_problem:'Проблема сделки',
+  deal_problem_resolved:'Проблема решена', deal_status_changed:'Изменение статуса сделки'};
+const playerokReviewStatuses = {paid:'Оплачено', pending:'Ожидает', sent:'Отправлено',
+  confirmed:'Подтверждено', rolled_back:'Возврат', problem:'Проблема',
+  problem_resolved:'Проблема решена', unknown:'Статус неизвестен'};
+function formatQueueReviewType(value) {
+  if (typeof value !== 'string') return null;
+  if (Object.hasOwn(queueReviewTypes, value)) return queueReviewTypes[value];
+  const parts = value.split(':');
+  if (parts.length !== 2 || !Object.hasOwn(playerokReviewTypes, parts[0]) ||
+      !Object.hasOwn(playerokReviewStatuses, parts[1])) return null;
+  return playerokReviewTypes[parts[0]] + ' · ' + playerokReviewStatuses[parts[1]];
+}
+async function loadQueueReview(before = null) {
+  const generation = ++queueReviewGeneration;
+  const source = queueReview.source.value;
+  queueReview.rows.replaceChildren();
+  queueReview.next.disabled = true;
+  queueReviewCursor = null;
+  queueReview.status.textContent = 'Читаю локальную очередь…';
+  try {
+    const response = await fetch('/api/queues/' + source + '/review' +
+      (before === null ? '' : '?before=' + before), {headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'});
+    if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Локальная очередь недоступна.');
+    const data = await response.json();
+    if (generation !== queueReviewGeneration) return;
+    if (!Array.isArray(data.события) || data.события.length > 50 ||
+        !(data.до === null || Number.isSafeInteger(data.до) && data.до > 0)) throw new Error('Формат очереди не подтверждён.');
+    for (const item of data.события) {
+      if (!Number.isSafeInteger(item.номер) || item.номер < 1 || !Number.isSafeInteger(item.попытки) ||
+          item.попытки < 0 || !(item.заказ === null || typeof item.заказ === 'string') ||
+          !formatQueueReviewType(item.тип)) throw new Error('Формат очереди не подтверждён.');
+      const row = document.createElement('tr');
+      for (const value of [item.номер, item.заказ || 'Не указан', formatQueueReviewType(item.тип), item.попытки]) {
+        const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
+      }
+      queueReview.rows.append(row);
+    }
+    queueReviewCursor = data.до;
+    queueReview.next.disabled = queueReviewCursor === null;
+    queueReview.status.textContent = data.события.length ? 'Показано записей: ' + data.события.length + '.' : 'Событий на проверке нет.';
+  } catch (error) {
+    if (generation === queueReviewGeneration) {
+      queueReview.rows.replaceChildren();
+      queueReview.status.textContent = error.message || 'Очередь недоступна.';
+    }
+  }
+}
+queueReview.load.addEventListener('click', () => loadQueueReview());
+queueReview.next.addEventListener('click', () => { if (queueReviewCursor !== null) loadQueueReview(queueReviewCursor); });
+queueReview.source.addEventListener('change', () => {
+  queueReviewGeneration++; queueReviewCursor = null; queueReview.next.disabled = true;
+  queueReview.rows.replaceChildren(); queueReview.status.textContent = 'Загрузите события выбранной площадки.';
+});
+const backupPassword = document.querySelector('#пароль-копий-лотов');
+const backupSelect = document.querySelector('#список-копий-лотов');
+const backupStatus = document.querySelector('#статус-копий-лотов');
+const backupButtons = ['обновить-копии-лотов', 'создать-копию-лотов', 'проверить-копию-лотов', 'восстановить-копию-лотов']
+  .map(id => document.getElementById(id));
+async function listingBackupRequest(action) {
+  const identity = backupSelect.value;
+  if ((action === 'verify' || action === 'restore') && !identity) {
+    backupStatus.textContent = 'Выберите резервную копию.'; return;
+  }
+  if (action !== 'list' && backupPassword.value.length < 32) {
+    backupStatus.textContent = 'Введите парольную фразу длиной не менее 32 символов.'; return;
+  }
+  const body = {action};
+  if (action !== 'list') {
+    body.phrase = backupPassword.value;
+    backupPassword.value = '';
+    if (action !== 'create') body.id = identity;
+  }
+  backupButtons.forEach(button => { button.disabled = true; });
+  backupStatus.textContent = 'Выполняю операцию…';
+  try {
+    const response = await fetch('/api/system/listing-backups', {method:'POST', cache:'no-store',
+      headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!response.ok) throw new Error('unavailable');
+    const result = await response.json();
+    if (action === 'list') {
+      backupSelect.replaceChildren(...(result.entries.length ? result.entries.map(entry => new Option(
+        entry.created_at + ' · ' + entry.id.slice(0, 8), entry.id)) : [new Option('Копий пока нет', '')]));
+      if ([...backupSelect.options].some(option => option.value === identity)) backupSelect.value = identity;
+      backupStatus.textContent = `Копий найдено · ${result.entries.length}.`;
+    } else {
+      backupStatus.textContent = (result.demo ? 'Демо · ' : '') + (action === 'create' ? 'Копия создана и проверена.'
+        : action === 'verify' ? 'Целостность копии подтверждена.' : 'Восстановление проверено · ' + result.destination);
+      if (action === 'create') {
+        const list = await fetch('/api/system/listing-backups', {method:'POST', cache:'no-store',
+          headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'}, body:JSON.stringify({action:'list'})});
+        if (list.ok) {
+          const data = await list.json();
+          backupSelect.replaceChildren(...data.entries.map(entry => new Option(entry.created_at + ' · ' + entry.id.slice(0, 8), entry.id)));
+          backupSelect.value = result.id;
+        }
+      }
+    }
+  } catch { backupStatus.textContent = 'Операция не выполнена. Проверьте парольную фразу и доступность хранилища.'; }
+  finally { backupButtons.forEach(button => { button.disabled = false; }); }
+}
+['list', 'create', 'verify', 'restore'].forEach((action, index) =>
+  backupButtons[index].addEventListener('click', () => listingBackupRequest(action)));
 const message = document.querySelector('#сообщение');
 const summary = document.querySelector('#сводка');
 const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
@@ -1855,6 +2452,7 @@ const updateTableScrollHint = () => {
 };
 const navigationLinks = Array.from(navigation.querySelectorAll('a[href^="#"]'));
 const navigationGroups = Array.from(navigation.querySelectorAll('.группа[data-nav-group]'));
+const mobileNavigationGroupSelect = document.querySelector('#выбор-группы-навигации');
 const navigationScrollCue = navigation.querySelector('.подсказка-прокрутки-навигации');
 const updateTableScrollPosition = (scroller) => {
   const maxScroll = scroller.scrollWidth - scroller.clientWidth;
@@ -1894,6 +2492,19 @@ document.addEventListener('scroll', (event) => {
     if (scroller) updateTableScrollPosition(scroller);
   }
 }, true);
+document.addEventListener('keydown', (event) => {
+  const scroller = event.target instanceof Element
+    ? event.target.closest('.профили-таблица[tabindex="0"]') : null;
+  if (!scroller || event.target !== scroller) return;
+  const maxScroll = scroller.scrollWidth - scroller.clientWidth;
+  const delta = event.key === 'ArrowRight' ? 160 : event.key === 'ArrowLeft' ? -160 : 0;
+  if (!delta || maxScroll <= 1) return;
+  const nextScroll = Math.max(0, Math.min(maxScroll, scroller.scrollLeft + delta));
+  if (nextScroll === scroller.scrollLeft) return;
+  event.preventDefault();
+  scroller.scrollLeft = nextScroll;
+  updateTableScrollPosition(scroller);
+});
 window.addEventListener('resize', scheduleTableScrollPositionUpdate);
 const tableScrollMutationObserver = new MutationObserver(scheduleTableScrollPositionUpdate);
 tableScrollMutationObserver.observe(summary, {
@@ -1982,6 +2593,10 @@ const setNavigationGroupExpanded = (group, expanded, persist = true) => {
   updateNavigationScrollCue();
 };
 for (const group of navigationGroups) {
+  const option = document.createElement('option');
+  option.value = group.dataset.navGroup;
+  option.textContent = group.dataset.groupLabel;
+  mobileNavigationGroupSelect.append(option);
   const collapsed = readPreference(`steam-cart-navigation-${group.dataset.navGroup}`) === 'collapsed';
   setNavigationGroupExpanded(group, !collapsed, false);
   group.querySelector('.группа-переключатель')?.addEventListener('click', () => {
@@ -1989,6 +2604,22 @@ for (const group of navigationGroups) {
     setNavigationGroupExpanded(group, !expanded);
   });
 }
+const setMobileNavigationGroup = (selectedGroup) => {
+  if (!selectedGroup) return;
+  for (const group of navigationGroups) {
+    group.dataset.mobileActive = group === selectedGroup ? 'true' : 'false';
+  }
+  mobileNavigationGroupSelect.value = selectedGroup.dataset.navGroup;
+  setNavigationGroupExpanded(selectedGroup, true, false);
+  updateNavigationScrollCue();
+};
+mobileNavigationGroupSelect.addEventListener('change', () => {
+  const selectedGroup = navigationGroups.find(
+    (group) => group.dataset.navGroup === mobileNavigationGroupSelect.value,
+  );
+  setMobileNavigationGroup(selectedGroup);
+});
+setMobileNavigationGroup(navigationGroups[0]);
 const savedTheme = readPreference('steam-cart-theme');
 document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
 const setTheme = (theme) => {
@@ -2028,7 +2659,10 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
     return candidate.getAttribute('href') === `#${page.dataset.page}`;
   });
   const activeGroup = link?.closest('.группа[data-nav-group]');
-  if (activeGroup) setNavigationGroupExpanded(activeGroup, true);
+  if (activeGroup) {
+    setNavigationGroupExpanded(activeGroup, true);
+    setMobileNavigationGroup(activeGroup);
+  }
   for (const candidate of navigationLinks) {
     if (candidate === link) candidate.setAttribute('aria-current', 'page');
     else candidate.removeAttribute('aria-current');
@@ -2178,6 +2812,7 @@ refreshButton.addEventListener('click', () => {
     accessDetails.open = true;
     tokenInput.focus();
     message.textContent = 'Укажите локальный токен доступа, чтобы получить снимок.';
+    message.dataset.state = 'warning';
     return;
   }
   form.requestSubmit();
@@ -2185,6 +2820,517 @@ refreshButton.addEventListener('click', () => {
 window.addEventListener('hashchange', () => activateDashboardPage(pageFromLocation()));
 const comparisonButton = document.querySelector('#показать-сравнение');
 const comparison = document.querySelector('#сравнение-поставщиков');
+const stagingForm = document.querySelector('#форма-импорта-поставщика');
+const stagingSource = document.querySelector('#источник-импорта');
+const stagingItem = document.querySelector('#товар-импорта');
+const stagingStatus = document.querySelector('#статус-импорта');
+const stagingPreview = document.querySelector('#предпросмотр-импорта');
+const stagingSave = document.querySelector('#сохранить-импорт');
+const stagingFields = {
+  product_id: '#id-импорта', category: '#категория-импорта', sale_price: '#цена-импорта',
+  currency: '#валюта-импорта', delivery_method: '#выдача-импорта', risk_level: '#риск-импорта'
+};
+let stagingItems = [];
+let stagingRevision = null;
+let stagingRequest = 0;
+const balanceButton = document.querySelector('#читать-баланс-поставщика');
+const balanceCurrency = document.querySelector('#валюта-баланса-поставщика');
+const balanceStatus = document.querySelector('#баланс-поставщика');
+let balanceSources = new Set();
+let balanceRequest = 0;
+const supplierHistoryKind = document.querySelector('#вид-истории-поставщика');
+const supplierHistoryLoad = document.querySelector('#читать-историю-поставщика');
+const supplierHistoryPrev = document.querySelector('#назад-история-поставщика');
+const supplierHistoryNext = document.querySelector('#далее-история-поставщика');
+const supplierHistoryStatus = document.querySelector('#статус-истории-поставщика');
+const supplierHistoryList = document.querySelector('#записи-истории-поставщика');
+let supplierHistoryPage = 0;
+let supplierHistoryMore = false;
+let supplierHistoryRequest = 0;
+function resetSupplierHistory() {
+  supplierHistoryRequest++;
+  supplierHistoryPage = 0;
+  supplierHistoryMore = false;
+  supplierHistoryLoad.disabled = !balanceSources.has(stagingSource.value);
+  supplierHistoryPrev.disabled = true;
+  supplierHistoryNext.disabled = true;
+  supplierHistoryList.replaceChildren();
+  supplierHistoryStatus.textContent = 'История ещё не запрошена.';
+}
+async function loadSupplierHistory(page) {
+  const request = ++supplierHistoryRequest;
+  supplierHistoryLoad.disabled = supplierHistoryPrev.disabled = supplierHistoryNext.disabled = true;
+  supplierHistoryStatus.textContent = 'Загружаю историю…';
+  try {
+    const data = await stagingApi({action: 'supplier_history', source: stagingSource.value,
+      kind: supplierHistoryKind.value, page, currency: balanceCurrency.value});
+    if (request !== supplierHistoryRequest) return;
+    const names = {processing: 'Обрабатывается', recovering: 'Уточняется', delivered: 'Выдан',
+      failed: 'Ошибка', refunded: 'Возвращён', unknown: 'Неизвестен',
+      purchase: 'Покупка', purchase_hold: 'Резерв', purchase_refund: 'Возврат', other: 'Другая операция'};
+    const money = n => (n / 100).toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + data.currency;
+    supplierHistoryList.replaceChildren(...data.items.map(item => {
+      const row = document.createElement('li');
+      const date = new Date(item.created_at).toLocaleString('ru-RU');
+      row.textContent = data.kind === 'orders'
+        ? item.id + ' · товар ' + item.product_id + ' · ' + (names[item.status] || names.unknown)
+          + ' · ' + item.quantity + ' шт. · сумма ' + money(item.total_minor)
+          + ' · списано ' + money(item.charged_minor) + ' · резерв ' + money(item.held_minor)
+          + ' · возврат ' + money(item.refunded_minor) + ' · ' + date
+        : 'Операция ' + item.id + ' · ' + (names[item.type] || names.other) + ' · ' + money(item.amount_minor)
+          + (item.order_id ? ' · заказ ' + item.order_id : '') + ' · ' + date;
+      return row;
+    }));
+    supplierHistoryPage = data.page;
+    supplierHistoryMore = data.has_more;
+    supplierHistoryStatus.textContent = 'Страница ' + data.page + ' · записей ' + data.items.length;
+  } catch (error) {
+    if (request === supplierHistoryRequest) supplierHistoryStatus.textContent = error.message || 'История недоступна.';
+  } finally {
+    if (request === supplierHistoryRequest) {
+      supplierHistoryLoad.disabled = !balanceSources.has(stagingSource.value);
+      supplierHistoryPrev.disabled = supplierHistoryPage <= 1;
+      supplierHistoryNext.disabled = !supplierHistoryMore || supplierHistoryPage >= 1000;
+    }
+  }
+}
+supplierHistoryKind.addEventListener('change', resetSupplierHistory);
+supplierHistoryLoad.addEventListener('click', () => loadSupplierHistory(1));
+supplierHistoryPrev.addEventListener('click', () => loadSupplierHistory(supplierHistoryPage - 1));
+supplierHistoryNext.addEventListener('click', () => loadSupplierHistory(supplierHistoryPage + 1));
+function resetBalance() {
+  balanceRequest++;
+  balanceButton.disabled = !balanceSources.has(stagingSource.value);
+  balanceStatus.textContent = balanceButton.disabled ? 'Баланс для этого поставщика не подключён.' : 'Баланс ещё не запрошен.';
+}
+balanceCurrency.addEventListener('change', () => { resetBalance(); resetSupplierHistory(); });
+balanceButton.addEventListener('click', async () => {
+  const request = ++balanceRequest;
+  balanceButton.disabled = true;
+  balanceStatus.textContent = 'Запрашиваю баланс…';
+  try {
+    const data = await stagingApi({action: 'balance', source: stagingSource.value, currency: balanceCurrency.value});
+    if (request !== balanceRequest) return;
+    const money = n => Math.floor(n / 100).toLocaleString('ru-RU') + ',' + String(n % 100).padStart(2, '0') + ' ' + data.currency;
+    balanceStatus.textContent = 'Доступно · ' + money(data.available_minor) + ' · В резерве · ' + money(data.held_minor)
+      + ' · Лимит запросов в минуту · ' + (data.requests_per_minute ?? 'не указан');
+  } catch (error) {
+    if (request === balanceRequest) balanceStatus.textContent = error.message || 'Баланс недоступен.';
+  } finally {
+    if (request === balanceRequest) balanceButton.disabled = !balanceSources.has(stagingSource.value);
+  }
+});
+const batchForm = document.querySelector('#форма-пакета-импорта');
+const batchSelect = document.querySelector('#товары-пакета-импорта');
+const batchRows = document.querySelector('#строки-пакета-импорта');
+const batchSave = document.querySelector('#сохранить-пакет-импорта');
+const batchStatus = document.querySelector('#статус-пакета-импорта');
+const batchPreview = document.querySelector('#предпросмотр-пакета-импорта');
+let batchRevision = null;
+let batchRequest = 0;
+const batchFields = [
+  ['product_id', 'Локальный ID'], ['category', 'Категория'], ['sale_price', 'Цена продажи'],
+  ['delivery_method', 'Способ выдачи'], ['risk_level', 'Уровень риска']
+];
+function resetBatchPreview() {
+  batchRequest++;
+  batchRevision = null;
+  batchSave.disabled = true;
+  batchPreview.textContent = '';
+}
+function resetBatchCatalog() {
+  resetBatchPreview();
+  batchSelect.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
+  batchRows.replaceChildren();
+  batchStatus.textContent = 'Выберите товары для пакета.';
+}
+batchSelect.addEventListener('change', () => {
+  resetBatchPreview();
+  const selected = [...batchSelect.selectedOptions].map(option => option.value);
+  if (selected.length > 100) {
+    batchStatus.textContent = 'Выберите не более 100 товаров.';
+    batchSave.disabled = true;
+    return;
+  }
+  for (const row of [...batchRows.children]) if (!selected.includes(row.dataset.externalId)) row.remove();
+  const existing = new Set([...batchRows.children].map(row => row.dataset.externalId));
+  for (const id of selected) {
+    if (existing.has(id)) continue;
+    const item = stagingItems.find(i => i.id === id);
+    if (!item) continue;
+    const row = document.createElement('section');
+    row.className = 'строка-пакета-импорта';
+    row.dataset.externalId = id;
+    const title = document.createElement('h4');
+    title.textContent = item.name + ' · ' + item.price + ' ' + item.currency;
+    row.append(title);
+    for (const [key, title] of batchFields) {
+      const label = document.createElement('label');
+      label.textContent = title;
+      const input = document.createElement('input');
+      input.required = true;
+      input.maxLength = key === 'product_id' || key === 'category' ? 128 : 80;
+      input.dataset.field = key;
+      label.append(input);
+      row.append(label);
+    }
+    batchRows.append(row);
+  }
+  batchStatus.textContent = 'Выбрано товаров · ' + selected.length;
+});
+function batchEntries() {
+  const selected = [...batchSelect.selectedOptions].map(option => option.value);
+  if (selected.length > 100) return [];
+  return [...batchRows.children].filter(row => selected.includes(row.dataset.externalId)).map(row => {
+    const mapping = Object.fromEntries([...row.querySelectorAll('input')].map(input => [input.dataset.field, input.value.trim()]));
+    mapping.currency = stagingItems.find(i => i.id === row.dataset.externalId)?.currency || '';
+    return {external_id: row.dataset.externalId, mapping};
+  });
+}
+batchForm.addEventListener('input', resetBatchPreview);
+batchForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  resetBatchPreview();
+  const entries = batchEntries();
+  if (!stagingSource.value || !entries.length) { batchStatus.textContent = 'Выберите от 1 до 100 товаров.'; return; }
+  const request = batchRequest;
+  batchStatus.textContent = 'Проверяю пакет…';
+  try {
+    const result = await stagingApi({action: 'preview_batch', source: stagingSource.value, entries});
+    if (request !== batchRequest) return;
+    batchRevision = result.revision;
+    batchPreview.textContent = result.items.map(item => {
+      const p = item.product;
+      return p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency + ' · локальный остаток 0';
+    }).join(String.fromCharCode(10));
+    batchSave.disabled = false;
+    batchStatus.textContent = 'Пакет проверен · товаров ' + result.items.length;
+  } catch (error) { batchStatus.textContent = error.message || 'Проверка пакета не удалась.'; }
+});
+batchSave.addEventListener('click', async () => {
+  if (!batchRevision) return;
+  const data = {action: 'save_batch', source: stagingSource.value, entries: batchEntries(), revision: batchRevision};
+  resetBatchPreview();
+  batchStatus.textContent = 'Сохраняю пакет…';
+  try {
+    const result = await stagingApi(data);
+    const status = await stagingApi({action: 'status'});
+    renderStagedProducts(status.records);
+    batchStatus.textContent = 'Пакет сохранён · товаров ' + result.items.length;
+  } catch (error) { batchStatus.textContent = error.message || 'Не удалось подтвердить сохранение. Обновите список.'; }
+});
+function resetStagingPreview() {
+  stagingRequest++;
+  stagingRevision = null;
+  stagingSave.disabled = true;
+  stagingPreview.textContent = '';
+}
+async function stagingApi(data) {
+  const response = await fetch('/api/suppliers/staging', {
+    method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenInput.value.trim()},
+    body: JSON.stringify(data), cache: 'no-store'
+  });
+  if (!response.ok) {
+    const message = response.status === 401 ? 'Требуется действующий токен.' : await response.text();
+    throw new Error(message);
+  }
+  return response.json();
+}
+function stagingMapping() {
+  return Object.fromEntries(Object.entries(stagingFields).map(([key, selector]) =>
+    [key, document.querySelector(selector).value.trim()]));
+}
+function renderSupplierMetadata() {
+  const item = stagingItems.find(i => i.id === stagingItem.value);
+  const category = item?.category_name || item?.category_id;
+  document.querySelector('#категория-источника-импорта').textContent = category
+    ? 'Категория · ' + (item.category_name || 'без названия') + (item.category_id ? ' · ID ' + item.category_id : '')
+    : 'Категория не указана.';
+  document.querySelector('#описание-источника-импорта').textContent = item?.description || 'Описание не указано.';
+}
+let stagingMutationPending = false;
+function renderStagedProducts(records) {
+  const list = document.querySelector('#подготовленные-товары');
+  const operations = {create: 'Создан', initial: 'Начальный снимок', edit: 'Изменён', archive: 'В архиве', restore: 'Восстановлен'};
+  list.replaceChildren(...records.map(record => {
+    const p = record.product;
+    const row = document.createElement('li');
+    row.className = 'подготовленный-товар';
+    const title = document.createElement('strong');
+    title.textContent = p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency
+      + (record.archived ? ' · Архив' : '');
+    row.append(title);
+    const actions = document.createElement('div');
+    actions.className = 'действия-подготовленного';
+    const history = document.createElement('pre');
+    history.className = 'история-подготовленного';
+    async function change(operation, changes = null) {
+      if (stagingMutationPending) return;
+      stagingMutationPending = true;
+      const buttons = [...list.querySelectorAll('button')].map(button => [button, button.disabled]);
+      for (const [button] of buttons) button.disabled = true;
+      list.setAttribute('aria-busy', 'true');
+      try {
+        await stagingApi({action: 'change', product_id: p.product_id, operation, changes, revision: record.revision});
+        const status = await stagingApi({action: 'status'});
+        renderStagedProducts(status.records);
+        stagingStatus.textContent = 'Подготовленный товар обновлён.';
+      } catch (error) { stagingStatus.textContent = error.message || 'Обновление не удалось. Загрузите список заново.'; }
+      finally {
+        for (const [button, disabled] of buttons) if (button.isConnected) button.disabled = disabled;
+        list.removeAttribute('aria-busy');
+        stagingMutationPending = false;
+      }
+    }
+    const archive = document.createElement('button');
+    archive.type = 'button';
+    archive.textContent = record.archived ? 'Восстановить' : 'В архив';
+    archive.addEventListener('click', () => change(record.archived ? 'restore' : 'archive'));
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.textContent = 'История';
+    historyButton.addEventListener('click', async () => {
+      try {
+        const data = await stagingApi({action: 'history', product_id: p.product_id});
+        history.textContent = data.history.map(h => (operations[h.operation] || h.operation) + ' · '
+          + (h.at || 'время неизвестно') + ' · ' + h.product.sale_price + ' ' + h.product.currency
+          + ' · ' + h.product.category).join(String.fromCharCode(10));
+      } catch (error) { history.textContent = error.message || 'История недоступна.'; }
+    });
+    actions.append(archive, historyButton);
+    row.append(actions);
+    if (!record.archived) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Предпросмотр лотов поставщика';
+      const platform = document.createElement('select');
+      platform.setAttribute('aria-label', 'Площадка предпросмотра');
+      for (const [label, value] of [['Обе площадки', 'both'], ['FunPay', 'FunPay'], ['Playerok', 'Playerok']])
+        platform.add(new Option(label, value));
+      const units = document.createElement('input'), lots = document.createElement('input');
+      for (const [field, label] of [[units, 'Единиц на лот'], [lots, 'Количество лотов']]) {
+        field.type = 'number'; field.min = '1'; field.max = '100000'; field.value = '1';
+        field.setAttribute('aria-label', label);
+      }
+      const language = document.createElement('select');
+      language.setAttribute('aria-label', 'Язык текста');
+      language.add(new Option('Русский', 'ru')); language.add(new Option('Английский', 'en'));
+      const priceFields = {};
+      const priceGroup = document.createElement('div');
+      for (const name of ['FunPay', 'Playerok']) {
+        const label = document.createElement('label');
+        label.textContent = 'Цена черновика ' + name + ' (' + p.currency + ', необязательно)';
+        const field = document.createElement('input');
+        field.inputMode = 'decimal'; field.maxLength = 24; field.placeholder = p.sale_price;
+        priceFields[name] = field; label.append(field); priceGroup.append(label);
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Проверить тексты лотов';
+      const output = document.createElement('pre');
+      output.setAttribute('role', 'status');
+      const save = document.createElement('button');
+      save.type = 'button'; save.textContent = 'Сохранить предварительные лоты'; save.disabled = true;
+      const historyButton = document.createElement('button');
+      historyButton.type = 'button'; historyButton.textContent = 'История предварительных лотов';
+      const history = document.createElement('pre');
+      let pending = null;
+      for (const field of [platform, units, lots, language, ...Object.values(priceFields)])
+        field.addEventListener('input', () => { pending = null; save.disabled = true; output.textContent = 'Повторите предпросмотр.'; });
+      button.addEventListener('click', async () => {
+        if (!units.reportValidity() || !lots.reportValidity()) return;
+        button.disabled = true;
+        pending = null; save.disabled = true;
+        const selected = platform.value, count = units.value, quantity = lots.value, lang = language.value;
+        const rawPrices = Object.fromEntries(Object.entries(priceFields).map(([name, field]) => [name, field.value.trim()]));
+        if (selected !== 'both' && Object.entries(rawPrices).some(([name, value]) => name !== selected && value)) {
+          button.disabled = false; output.textContent = 'Очистите цену невыбранной площадки.'; return;
+        }
+        const prices = Object.fromEntries(Object.entries(rawPrices).filter(([, value]) => value).map(([name, value]) => [name, value.replace(',', '.')]));
+        const unchanged = () => selected === platform.value && count === units.value && quantity === lots.value && lang === language.value
+          && Object.entries(priceFields).every(([name, field]) => field.value.trim() === rawPrices[name]);
+        output.textContent = 'Проверяю локальные шаблоны…';
+        try {
+          const data = await stagingApi({action:'listing_preview', product_id:p.product_id, revision:record.revision,
+            options:{platforms:selected === 'both' ? ['FunPay', 'Playerok'] : [selected],
+              units_per_lot:Number(count), lots:Number(quantity), language:lang, ...(Object.keys(prices).length ? {prices} : {})}});
+          if (!unchanged()) return;
+          pending = {revision:data.revision, options:data.options};
+          save.disabled = false;
+          output.textContent = data.rows.map(r => [r.platform + ' · ' + r.category, r.title, r.description,
+            r.price + ' ' + r.currency, r.issues.join(' ')].join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
+            + String.fromCharCode(10) + data.notice;
+        } catch (error) { if (unchanged()) output.textContent = error.message || 'Предпросмотр недоступен.'; }
+        finally { button.disabled = false; }
+      });
+      save.addEventListener('click', async () => {
+        if (!pending) return;
+        const plan = pending;
+        save.disabled = true;
+        try {
+          const result = await stagingApi({action:'listing_save', product_id:p.product_id, revision:record.revision,
+            options:plan.options, plan_revision:plan.revision});
+          if (pending === plan) output.textContent = `Предварительные лоты сохранены · запись №${result.id}. Публикация недоступна.`;
+        } catch (error) { if (pending === plan) output.textContent = error.message || 'Сохранение недоступно.'; }
+        finally { if (pending === plan) save.disabled = false; }
+      });
+      historyButton.addEventListener('click', async () => {
+        try {
+          const result = await stagingApi({action:'listing_history', product_id:p.product_id});
+          history.textContent = result.entries.length ? result.entries.map(entry => `№${entry.id} · ${entry.created_at}`
+            + String.fromCharCode(10) + entry.snapshot.rows.map(r => [r.platform, r.title, r.description,
+              r.price + ' ' + r.currency].join(' · ')).join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
+            : 'Предварительных лотов пока нет.';
+        } catch (error) { history.textContent = error.message || 'История недоступна.'; }
+      });
+      details.append(summary, platform, units, lots, language, priceGroup, button, save, output, historyButton, history);
+      row.append(details);
+    }
+    if (record.supplier_metadata?.category_name || record.supplier_metadata?.category_id || record.supplier_metadata?.description) {
+      const sourceDetails = document.createElement('details');
+      const sourceTitle = document.createElement('summary');
+      sourceTitle.textContent = 'Сведения поставщика при импорте';
+      const sourceText = document.createElement('pre');
+      sourceText.className = 'история-подготовленного';
+      const meta = record.supplier_metadata;
+      sourceText.textContent = ['Категория · ' + (meta.category_name || 'не указана') +
+        (meta.category_id ? ' · ID ' + meta.category_id : ''), meta.description || 'Описание не указано.'].join(String.fromCharCode(10));
+      sourceDetails.append(sourceTitle, sourceText);
+      row.append(sourceDetails);
+    }
+    if (!record.archived) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Изменить подготовленный товар';
+      const form = document.createElement('form');
+      form.className = 'форма-правки-товара';
+      for (const [key, name] of [['category', 'Категория'], ['sale_price', 'Цена продажи'],
+        ['delivery_method', 'Способ выдачи'], ['risk_level', 'Уровень риска']]) {
+        const label = document.createElement('label');
+        label.textContent = name;
+        const input = document.createElement('input');
+        input.required = true;
+        input.value = p[key];
+        input.dataset.field = key;
+        label.append(input);
+        form.append(label);
+      }
+      const save = document.createElement('button');
+      save.type = 'submit';
+      save.textContent = 'Сохранить изменения';
+      form.append(save);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const changes = Object.fromEntries([...form.querySelectorAll('input')].map(i => [i.dataset.field, i.value.trim()]));
+        change('edit', changes);
+      });
+      details.append(summary, form);
+      row.append(details);
+    }
+    row.append(history);
+    return row;
+  }));
+}
+document.querySelector('#загрузить-поставщиков').addEventListener('click', async () => {
+  resetStagingPreview();
+  const request = stagingRequest;
+  stagingStatus.textContent = 'Загружаю настройки…';
+  try {
+    const data = await stagingApi({action: 'status'});
+    if (request !== stagingRequest) return;
+    stagingSource.replaceChildren(...data.sources.map(s => new Option(s, s)));
+    balanceSources = new Set(data.balance_sources);
+    resetBalance();
+    resetSupplierHistory();
+    stagingItems = [];
+    stagingItem.replaceChildren();
+    resetBatchCatalog();
+    renderSupplierMetadata();
+    document.querySelector('#валюта-импорта').value = '';
+    renderStagedProducts(data.records);
+    stagingStatus.textContent = data.sources.length ? 'Выберите поставщика и прочитайте каталог.' : 'Поставщики не настроены в окружении приложения.';
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось загрузить каталог.'; }
+});
+stagingSource.addEventListener('change', () => {
+  resetBalance();
+  resetSupplierHistory();
+  resetStagingPreview();
+  stagingItems = [];
+  stagingItem.replaceChildren();
+  resetBatchCatalog();
+  renderSupplierMetadata();
+  document.querySelector('#валюта-импорта').value = '';
+  stagingStatus.textContent = 'Прочитайте каталог выбранного поставщика.';
+});
+document.querySelector('#читать-каталог-поставщика').addEventListener('click', async () => {
+  resetStagingPreview();
+  stagingItems = [];
+  stagingItem.replaceChildren();
+  resetBatchCatalog();
+  renderSupplierMetadata();
+  const request = stagingRequest;
+  if (!stagingSource.value) { stagingStatus.textContent = 'Сначала загрузите настройки поставщиков.'; return; }
+  stagingStatus.textContent = 'Читаю каталог поставщика…';
+  try {
+    const data = await stagingApi({action: 'catalog', source: stagingSource.value});
+    if (request !== stagingRequest) return;
+    stagingItems = data.items;
+    resetBatchCatalog();
+    stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
+    renderSupplierMetadata();
+    document.querySelector('#валюта-импорта').value = stagingItems[0]?.currency || '';
+    stagingStatus.textContent = 'Получено товаров · ' + stagingItems.length;
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось прочитать каталог.'; }
+});
+stagingItem.addEventListener('change', () => {
+  resetStagingPreview();
+  document.querySelector('#валюта-импорта').value = stagingItems.find(i => i.id === stagingItem.value)?.currency || '';
+  renderSupplierMetadata();
+});
+stagingForm.addEventListener('input', resetStagingPreview);
+stagingForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  resetStagingPreview();
+  const request = stagingRequest;
+  if (!stagingSource.value || !stagingItem.value) { stagingStatus.textContent = 'Выберите товар поставщика.'; return; }
+  stagingStatus.textContent = 'Проверяю сопоставление…';
+  try {
+    const data = await stagingApi({action: 'preview', source: stagingSource.value, external_id: stagingItem.value, mapping: stagingMapping()});
+    if (request !== stagingRequest) return;
+    stagingRevision = data.revision;
+    const p = data.product;
+    stagingPreview.textContent = [
+      'Товар · ' + p.name, 'Локальный ID · ' + p.product_id, 'Категория · ' + p.category,
+      'Источник · ' + p.source + ' / ' + p.source_product_id,
+      'Себестоимость · ' + p.purchase_price + ' ' + p.currency,
+      'Цена продажи · ' + p.sale_price + ' ' + p.currency,
+      'Остаток у поставщика · ' + (data.supplier_available ?? 'не указан'),
+      'Локальный остаток · ' + p.quantity, 'Выдача · ' + p.delivery_method, 'Риск · ' + p.risk_level
+    ].join(String.fromCharCode(10));
+    stagingSave.disabled = false;
+    stagingStatus.textContent = 'Проверьте данные перед сохранением.';
+  } catch (error) { stagingStatus.textContent = error.message || 'Проверка не удалась.'; }
+});
+stagingSave.addEventListener('click', async () => {
+  if (!stagingRevision) return;
+  const data = {action: 'save', source: stagingSource.value, external_id: stagingItem.value,
+    mapping: stagingMapping(), revision: stagingRevision};
+  resetStagingPreview();
+  stagingStatus.textContent = 'Сохраняю подготовленный товар…';
+  try {
+    await stagingApi(data);
+    const status = await stagingApi({action: 'status'});
+    renderStagedProducts(status.records);
+    stagingStatus.textContent = 'Товар сохранён в подготовленный каталог.';
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось подтвердить сохранение. Обновите список.'; }
+});
+document.querySelector('#экспорт-импорта').addEventListener('click', async () => {
+  try {
+    const data = await stagingApi({action: 'export'});
+    stagingStatus.textContent = 'Снимок сохранён · ' + data.path + ' · товаров ' + data.count
+      + (data.metadata_path ? ' · сведения ' + data.metadata_path : '');
+  } catch (error) { stagingStatus.textContent = error.message || 'Не удалось создать снимок.'; }
+});
 function renderSupplierComparison(value) {
   comparison.replaceChildren();
   const lines = typeof value === 'string' ? value.split(/\\r?\\n/) : [];
@@ -2269,8 +3415,461 @@ const faqPreviewForm = document.querySelector('#faq-preview-form');
 const faqPreviewProduct = document.querySelector('#faq-preview-product');
 const faqPreviewQuestion = document.querySelector('#faq-preview-question');
 const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
+const faqStage = Object.fromEntries(['load','fields','list','id','product','ru-q','ru-a','en-q','en-a',
+  'approved','save','delete','rebase','comparison','conflict-details','export','json','status'].map(key => [key, document.querySelector('#faq-stage-' + key)]));
+let faqStageDocument = null;
+let faqStageRevision = null;
+let faqActiveRevision = null;
+let faqComparison = null;
+let faqStageBusy = false;
+function fillFaqStage(id) {
+  const entry = faqStageDocument?.entries.find(item => item.id === id);
+  faqStage.id.value = entry?.id || '';
+  faqStage.product.value = entry?.product_id || faqPreviewProduct.value || '';
+  for (const language of ['ru', 'en']) {
+    faqStage[language + '-q'].value = (entry?.questions[language] || []).join(String.fromCharCode(10));
+    faqStage[language + '-a'].value = entry?.answers[language] || '';
+  }
+  faqStage.approved.checked = false;
+  faqStage.delete.disabled = !entry;
+  faqStage.json.value = '';
+}
+function renderFaqStage(data, selected = '') {
+  if (!data?.document || !Array.isArray(data.document.entries) || !/^[a-f0-9]{64}$/.test(data.revision)
+    || !/^[a-f0-9]{64}$/.test(data.active_revision) || !['current','changed','conflict','unknown'].includes(data.comparison)
+    || !Array.isArray(data.conflicts))
+    throw new Error('Некорректный ответ');
+  faqStageDocument = data.document;
+  faqStageRevision = data.revision;
+  faqActiveRevision = data.active_revision;
+  faqComparison = data.comparison;
+  faqStage.comparison.textContent = {
+    current:'Исходная рабочая база совпадает с текущей.',
+    changed:'Рабочая база изменилась. Объедините независимые изменения перед экспортом.',
+    conflict:'Есть конфликтующие записи. Сверьте их с рабочей базой вручную. ID: ' + data.conflicts.slice(0, 20).join(', '),
+    unknown:'Исходная версия черновика неизвестна. Перед экспортом сравните JSON с рабочей базой вручную.'
+  }[faqComparison];
+  faqStage.rebase.disabled = faqComparison !== 'changed';
+  faqStage.export.disabled = faqComparison === 'changed' || faqComparison === 'conflict';
+  faqStage['conflict-details'].hidden = faqComparison !== 'conflict';
+  faqStage['conflict-details'].textContent = faqComparison === 'conflict'
+    ? 'Текущие записи рабочей базы (null означает удаление):' + String.fromCharCode(10) + JSON.stringify(data.conflict_entries, null, 2) : '';
+  faqStage.list.replaceChildren(new Option('Новая запись', ''),
+    ...data.document.entries.map(item => new Option(item.id + ' · ' + item.product_id, item.id)));
+  faqStage.list.value = selected;
+  fillFaqStage(faqStage.list.value);
+}
+async function requestFaqStage(payload, selected = '') {
+  if (faqStageBusy) return;
+  faqStageBusy = true;
+  faqStage.load.disabled = true;
+  faqStage.fields.disabled = true;
+  try {
+    const response = await fetch('/api/catalog/faq-staging', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify(payload)});
+    if (!response.ok) throw new Error(response.status === 409
+      ? 'Черновик изменился. Загрузите его заново.'
+      : 'Не удалось сохранить или проверить данные. Проверьте поля и загрузите черновик заново.');
+    renderFaqStage(await response.json(), selected);
+    faqStage.status.textContent = payload.action === 'status' ? 'Черновик загружен.' : 'Черновик обновлён. Рабочая база не изменена.';
+    return true;
+  } catch (error) {
+    faqStageRevision = null;
+    faqStage.status.textContent = error.message || 'Черновик недоступен.';
+    return false;
+  } finally {
+    faqStageBusy = false;
+    faqStage.load.disabled = false;
+    faqStage.fields.disabled = !faqStageRevision;
+  }
+}
+faqStage.load.addEventListener('click', () => requestFaqStage({action:'status'}));
+faqStage.list.addEventListener('change', () => fillFaqStage(faqStage.list.value));
+faqStage.fields.addEventListener('input', event => {
+  if (event.target !== faqStage.approved) faqStage.approved.checked = false;
+  faqStage.json.value = '';
+});
+faqStage.save.addEventListener('click', () => {
+  if (!faqStage.approved.checked) { faqStage.status.textContent = 'Подтвердите проверку текста.'; return; }
+  const questions = {}, answers = {};
+  for (const language of ['ru', 'en']) {
+    const lines = faqStage[language + '-q'].value.split(String.fromCharCode(10)).map(s => s.trim()).filter(Boolean);
+    const answer = faqStage[language + '-a'].value.trim();
+    if (!!lines.length !== !!answer) { faqStage.status.textContent = 'Для каждого языка нужны вопросы и ответ.'; return; }
+    if (answer) { questions[language] = lines; answers[language] = answer; }
+  }
+  const entry = {id:faqStage.id.value.trim(), product_id:faqStage.product.value.trim(), approved:true, questions, answers};
+  if (faqStage.list.value && faqStage.list.value !== entry.id) {
+    faqStage.status.textContent = 'Для изменения ID создайте новую запись.'; return;
+  }
+  if (!faqStage.list.value && faqStageDocument.entries.some(item => item.id === entry.id)) {
+    faqStage.status.textContent = 'Такой ID уже существует. Выберите запись для изменения.'; return;
+  }
+  requestFaqStage({action:'upsert', entry, revision:faqStageRevision}, entry.id);
+});
+faqStage.delete.addEventListener('click', () => {
+  const id = faqStage.list.value;
+  if (id && window.confirm('Удалить выбранную запись из черновика?'))
+    requestFaqStage({action:'delete', id, revision:faqStageRevision});
+});
+faqStage.rebase.addEventListener('click', () => {
+  if (faqComparison === 'changed' && window.confirm('Объединить изменения рабочей базы и черновика?'))
+    requestFaqStage({action:'rebase', revision:faqStageRevision, active_revision:faqActiveRevision});
+});
+faqStage.export.addEventListener('click', async () => {
+  const previous = faqStageRevision;
+  if (!previous || !await requestFaqStage({action:'status'}, faqStage.list.value)) return;
+  if (previous !== faqStageRevision) {
+    faqStage.status.textContent = 'Черновик изменился. Проверьте записи перед экспортом.'; return;
+  }
+  if (faqComparison === 'changed' || faqComparison === 'conflict') return;
+  if (faqComparison === 'unknown' && !window.confirm('Исходная версия неизвестна. Продолжить ручную сверку?')) return;
+  if (faqStageDocument && faqStageRevision) {
+    faqStage.json.value = JSON.stringify(faqStageDocument, null, 2);
+    faqStage.status.textContent = 'JSON содержит сохранённые записи черновика.';
+  }
+});
 const faqPreviewStatus = document.querySelector('#faq-preview-status');
 const faqPreviewAnswer = document.querySelector('#faq-preview-answer');
+const listingForm = document.querySelector('#форма-черновиков-лотов');
+const batchListingPlatform = document.querySelector('#площадки-черновиков');
+const listingFp = document.querySelector('#категория-фп-черновика');
+const listingPo = document.querySelector('#категория-по-черновика');
+function updateListingCategories() {
+  if (document.querySelector('#ручные-категории-лотов').hidden) {
+    listingFp.disabled = true; listingPo.disabled = true;
+    return;
+  }
+  listingFp.disabled = batchListingPlatform.value === 'Playerok';
+  listingPo.disabled = batchListingPlatform.value === 'FunPay';
+  listingFp.required = !listingFp.disabled;
+  listingPo.required = !listingPo.disabled;
+}
+batchListingPlatform.addEventListener('change', updateListingCategories);
+updateListingCategories();
+document.querySelector('#язык-черновика').addEventListener('change', event => {
+  const field = document.querySelector('#описание-черновика');
+  const ru = ['Категория: {category}', 'Способ выдачи: {delivery}'].join(String.fromCharCode(10));
+  const en = ['Category: {category}', 'Delivery: {delivery}'].join(String.fromCharCode(10));
+  if ([ru, en].includes(field.value)) field.value = event.target.value === 'ru' ? ru : en;
+});
+const readPlayerokListings = document.querySelector('#сверить-лоты-playerok');
+const readFunpayListings = document.querySelector('#сверить-лоты-funpay');
+const draftActions = document.querySelector('#действия-журнала-лотов');
+const saveDraft = document.querySelector('#сохранить-черновик-лотов');
+const draftStatus = document.querySelector('#статус-журнала-лотов');
+const draftHistory = document.querySelector('#журнал-черновиков');
+let listingGeneration = 0, listingPreviewRequest = 0, pendingListingDraft = null, activeMappedItems = null, mappedListingMode = false;
+function setMappedListingMode(enabled) {
+  mappedListingMode = enabled;
+  for (const id of ['ручные-категории-лотов', 'ручные-шаблоны-лотов']) {
+    const section = document.getElementById(id);
+    section.hidden = enabled;
+    for (const field of section.querySelectorAll('input, textarea')) field.disabled = enabled;
+  }
+  updateListingCategories();
+  document.querySelector('#подготовить-по-правилам').hidden = enabled;
+  document.querySelector('#ручной-режим-лотов').hidden = !enabled;
+}
+function invalidateListingDraft() {
+  listingGeneration++;
+  pendingListingDraft = null;
+  activeMappedItems = null;
+  saveDraft.disabled = true;
+  document.querySelector('#результат-черновиков').replaceChildren();
+  document.querySelector('#статус-черновиков').textContent = 'Параметры изменены. Проверьте пакет заново.';
+}
+listingForm.addEventListener('input', invalidateListingDraft);
+listingForm.addEventListener('change', invalidateListingDraft);
+const rulePanel = document.querySelector('#панель-правил-лотов');
+const ruleSelect = document.querySelector('#список-правил-лотов');
+const ruleStatus = document.querySelector('#статус-правил-лотов');
+const deleteRule = document.querySelector('#удалить-правило-лотов');
+const ruleValue = id => document.getElementById(id).value.trim();
+let listingRules = [];
+async function listingRuleRequest(path, data = null) {
+  const response = await fetch('/api/listings/' + path, {method:data === null ? 'GET' : 'POST',
+    headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, ...(data === null ? {} : {'Content-Type':'application/json'})},
+    cache:'no-store', ...(data === null ? {} : {body:JSON.stringify(data)})});
+  if (response.status === 409 && path === 'prepare') {
+    const result = await response.json();
+    const error = new Error('missing'); error.missing = result.missing; throw error;
+  }
+  if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'unavailable');
+  return response.json();
+}
+function populateRuleForm() {
+  const selected = ruleSelect.value === '' ? null : listingRules[Number(ruleSelect.value)];
+  deleteRule.disabled = !selected;
+  if (!selected) return;
+  const rule = selected.rule;
+  document.querySelector('#категория-источника-правила').value = rule.source_category;
+  document.querySelector('#площадка-правила').value = rule.platform;
+  document.querySelector('#категория-площадки-правила').value = rule.category;
+  for (const language of ['ru', 'en']) {
+    document.getElementById('заголовок-' + language + '-правила').value = rule.templates[language].title;
+    document.getElementById('описание-' + language + '-правила').value = rule.templates[language].description;
+  }
+}
+async function loadListingRules() {
+  try {
+    const data = await listingRuleRequest('rules');
+    listingRules = data.rules;
+    ruleSelect.replaceChildren(new Option('Новое правило', ''));
+    listingRules.forEach((entry, index) => ruleSelect.add(new Option(
+      entry.rule.source_category + ' · ' + entry.rule.platform + ' → ' + entry.rule.category, String(index))));
+    deleteRule.disabled = true;
+    ruleStatus.textContent = `Правил загружено: ${listingRules.length}.`;
+  } catch { ruleStatus.textContent = 'Не удалось прочитать правила.'; }
+}
+rulePanel.addEventListener('toggle', () => { if (rulePanel.open) loadListingRules(); });
+document.querySelector('#загрузить-правила-лотов').addEventListener('click', loadListingRules);
+ruleSelect.addEventListener('change', populateRuleForm);
+document.querySelector('#сохранить-правило-лотов').addEventListener('click', async () => {
+  const rule = {source_category:ruleValue('категория-источника-правила'), platform:ruleValue('площадка-правила'),
+    category:ruleValue('категория-площадки-правила'), templates:{}};
+  for (const language of ['ru', 'en']) rule.templates[language] = {
+    title:ruleValue('заголовок-' + language + '-правила'), description:ruleValue('описание-' + language + '-правила')};
+  const selected = ruleSelect.value === '' ? null : listingRules[Number(ruleSelect.value)];
+  const sameKey = selected && selected.rule.source_category === rule.source_category && selected.rule.platform === rule.platform;
+  try {
+    await listingRuleRequest('rules', {operation:'save', rule, revision:sameKey ? selected.revision : null});
+    invalidateListingDraft();
+    await loadListingRules();
+    ruleStatus.textContent = 'Правило сохранено в проекте.';
+  } catch (error) { ruleStatus.textContent = error.message === 'conflict'
+    ? 'Правило уже существует или изменилось. Обновите список и выберите его.' : 'Проверьте категории и поля шаблонов.'; }
+});
+deleteRule.addEventListener('click', async () => {
+  const selected = ruleSelect.value === '' ? null : listingRules[Number(ruleSelect.value)];
+  if (!selected || !window.confirm('Удалить выбранное локальное правило?')) return;
+  try {
+    await listingRuleRequest('rules', {operation:'delete', rule:selected.rule, revision:selected.revision});
+    invalidateListingDraft();
+    await loadListingRules();
+    ruleStatus.textContent = 'Правило удалено.';
+  } catch { ruleStatus.textContent = 'Не удалось удалить правило. Обновите список.'; }
+});
+document.querySelector('#подготовить-по-правилам').addEventListener('click', async () => {
+  const ids = ruleValue('товары-черновиков').split(',').map(x => x.trim()).filter(Boolean);
+  const platforms = batchListingPlatform.value === 'both' ? ['FunPay', 'Playerok'] : [batchListingPlatform.value];
+  const units = document.querySelector('#единиц-черновика'), lots = document.querySelector('#лотов-черновика');
+  const status = document.querySelector('#статус-черновиков');
+  if (!ids.length || !units.reportValidity() || !lots.reportValidity()) {
+    status.textContent = 'Укажите товары и допустимые количества.'; return;
+  }
+  invalidateListingDraft();
+  const generation = listingGeneration;
+  status.textContent = 'Подготавливаю пакет по правилам категорий…';
+  try {
+    const data = await listingRuleRequest('prepare', {product_ids:ids, platforms,
+      units_per_lot:Number(units.value), lots:Number(lots.value), language:ruleValue('язык-черновика')});
+    if (generation !== listingGeneration) return;
+    activeMappedItems = data.items;
+    setMappedListingMode(true);
+    await previewListings(false, false, activeMappedItems);
+  } catch (error) {
+    status.textContent = Array.isArray(error.missing)
+      ? 'Нет правил для категорий · ' + error.missing.map(item => item.source_category + ' / ' + item.platform).join(', ')
+      : 'Не удалось подготовить пакет. Проверьте товары и правила категорий.';
+  }
+});
+document.querySelector('#ручной-режим-лотов').addEventListener('click', () => {
+  invalidateListingDraft();
+  setMappedListingMode(false);
+});
+async function previewListings(readPlayerok = false, readFunpay = false, mappedItems = null) {
+  if (!mappedItems && !listingForm.reportValidity()) return;
+  const generation = listingGeneration;
+  const request = ++listingPreviewRequest;
+  pendingListingDraft = null;
+  saveDraft.disabled = true;
+  const status = document.querySelector('#статус-черновиков');
+  const list = document.querySelector('#результат-черновиков');
+  const button = listingForm.querySelector('button');
+  const value = id => document.getElementById(id).value.trim();
+  list.replaceChildren();
+  const ids = value('товары-черновиков').split(',').map(x => x.trim()).filter(Boolean);
+  const platforms = batchListingPlatform.value === 'both' ? ['FunPay', 'Playerok'] : [batchListingPlatform.value];
+  let items = mappedItems || ids.flatMap(product_id => platforms.map(platform => ({product_id, platform,
+    category: platform === 'FunPay' ? listingFp.value.trim() : listingPo.value.trim(),
+    source_category: value('исходная-категория-черновика'),
+    units_per_lot: Number(value('единиц-черновика')), lots: Number(value('лотов-черновика')),
+    language: value('язык-черновика'), title: value('название-черновика'), description: value('описание-черновика')
+  })));
+  const prices = {FunPay:value('цена-funpay-черновика'), Playerok:value('цена-playerok-черновика')};
+  if (Object.values(prices).some(Boolean)) {
+    if (Object.entries(prices).some(([platform, price]) => price && !platforms.includes(platform))) {
+      status.textContent = 'Очистите цену невыбранной площадки.'; return;
+    }
+    if (new Set(items.map(item => item.product_id)).size !== 1) {
+      status.textContent = 'Отдельные цены задаются для одного товара. Очистите поля для массового пакета.'; return;
+    }
+    items = items.map(item => prices[item.platform] ? {...item, price:prices[item.platform].replace(',', '.')} : item);
+  }
+  if (!items.length || items.length > 100) { status.textContent = 'Укажите от 1 до 100 строк пакета.'; return; }
+  button.disabled = true;
+  readPlayerokListings.disabled = true;
+  readFunpayListings.disabled = true;
+  status.textContent = readPlayerok ? 'Читаю привязанные лоты Playerok…' : readFunpay
+    ? 'Читаю привязанные лоты FunPay…' : 'Проверяю локальный пакет…';
+  try {
+    const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
+      headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({items, read_playerok:readPlayerok, read_funpay:readFunpay,
+        save_observations: (readPlayerok || readFunpay) && document.querySelector('#сохранить-наблюдения').checked})});
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (generation !== listingGeneration || request !== listingPreviewRequest) return;
+    if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
+    document.querySelector('#метка-сохранения-наблюдений').hidden = !data['можно_сохранить_наблюдения'];
+    if (readPlayerok || readFunpay) document.querySelector('#сохранить-наблюдения').checked = false;
+    draftActions.hidden = typeof data.plan_revision !== 'string';
+    if (!draftActions.hidden && generation === listingGeneration && data.rows.every(row => row.ready)) {
+      pendingListingDraft = {items, revision:data.plan_revision};
+      saveDraft.disabled = false;
+    }
+    for (const row of data.rows) {
+      const item = document.createElement('li');
+      item.textContent = `${row.platform} · ${row.product_id} · ${row.action || 'без действия'} · ${row.title || '—'} · ` +
+        `${row.price || '—'} ${row.currency || ''} · ${row.ready ? 'локальная проверка пройдена' : row.issues.join(' ')}`;
+      if (row.description) {
+        const detail = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Описание и параметры';
+        const body = document.createElement('p');
+        body.textContent = `Категория · ${row.category}. Продаж · ${row.lots}. Единиц на продажу · ${row.units_per_lot}. ${row.description}`;
+        detail.append(summary, body);
+        item.append(detail);
+      }
+      if (row.snapshot_check && typeof row.snapshot_check.state === 'string') {
+        const check = document.createElement('p');
+        const labels = {title:'название', category:'категория', description:'описание', price:'цена', currency:'валюта', quantity:'количество'};
+        const differences = Array.isArray(row.snapshot_check.differences)
+          ? row.snapshot_check.differences.map(key => labels[key] || key).join(', ') : '';
+        const unverified = Array.isArray(row.snapshot_check.unverified)
+          ? row.snapshot_check.unverified.map(key => labels[key] || key).join(', ') : '';
+        check.textContent = `Сверка снимка · ${row.snapshot_check.state}` +
+          (row.snapshot_check.playerok_status ? ` · Статус Playerok: ${row.snapshot_check.playerok_status}` : '') +
+          (differences ? ` · Отличия: ${differences}` : '') +
+          (unverified ? ` · Не проверено: ${unverified}` : '') +
+          (row.snapshot_check.captured_at ? ` · ${row.snapshot_check.captured_at}` : '');
+        item.append(check);
+        if (row.snapshot_check.playerok_attention) {
+          const attention = document.createElement('p');
+          attention.className = 'сравнение-предупреждение';
+          attention.textContent = `Playerok · ${row.snapshot_check.playerok_attention}`;
+          item.append(attention);
+        }
+      }
+      list.append(item);
+    }
+    status.textContent = `Предпросмотр ${data.revision.slice(0, 12)}. ${data.notice}`;
+  } catch { if (generation !== listingGeneration || request !== listingPreviewRequest) return;
+    list.replaceChildren(); status.textContent = readFunpay
+    ? 'Сверка FunPay недоступна. Проверьте привязки, конфигурацию и доступность площадки.' : readPlayerok
+    ? 'Сверка Playerok недоступна. Проверьте привязки, настройку SDK и доступность площадки.'
+    : 'Проверка недоступна. Проверьте данные, шаблоны и состояние склада.'; }
+  finally { if (request === listingPreviewRequest) {
+    button.disabled = false; readPlayerokListings.disabled = false; readFunpayListings.disabled = false;
+  } }
+}
+saveDraft.addEventListener('click', async () => {
+  if (!pendingListingDraft) return;
+  const pending = pendingListingDraft;
+  saveDraft.disabled = true;
+  try {
+    const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
+      headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({items:pending.items, save_draft_revision:pending.revision})});
+    if (response.status === 409) {
+      pendingListingDraft = null;
+      draftStatus.textContent = 'Пакет изменился или больше не проходит проверку. Проверьте его заново.';
+      return;
+    }
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    draftStatus.textContent = data.saved_draft.created
+      ? `Пакет сохранён в журнале, запись №${data.saved_draft.id}.`
+      : `Пакет уже сохранён, запись №${data.saved_draft.id}.`;
+  } catch { draftStatus.textContent = 'Не удалось сохранить пакет. Проверьте журнал и повторите проверку.'; }
+  finally { if (pendingListingDraft === pending) saveDraft.disabled = false; }
+});
+async function fetchListingDraft(id = null) {
+  const response = await fetch('/api/listings/drafts' + (id === null ? '' : '/' + id), {
+    headers:{Authorization:`Bearer ${tokenInput.value.trim()}`}, cache:'no-store'});
+  if (!response.ok) throw new Error('unavailable');
+  return (await response.json()).entries;
+}
+document.querySelector('#показать-журнал-лотов').addEventListener('click', async () => {
+  draftHistory.replaceChildren();
+  try {
+    const entries = await fetchListingDraft();
+    draftStatus.textContent = entries.length ? 'Последние записи журнала.' : 'Журнал пока пуст.';
+    for (const entry of entries) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = `№${entry.id} · ${entry.created_at} · ${entry.revision.slice(0, 12)}`;
+      const body = document.createElement('pre');
+      details.append(summary, body);
+      details.addEventListener('toggle', async () => {
+        if (!details.open || body.textContent) return;
+        try {
+          const [record] = await fetchListingDraft(entry.id);
+          const newline = String.fromCharCode(10);
+          const labels = {title:'название', description:'описание', category:'категория', price:'цена',
+            currency:'валюта', lots:'число продаж', units_per_lot:'единиц на продажу', binding:'привязка',
+            language:'язык', action:'действие', issues:'замечания', ready:'готовность'};
+          const changes = record.changes.map(change =>
+            `${change.platform} · ${change.product_id} · ${change.action}` +
+            (change.fields.length ? ': ' + change.fields.map(field => labels[field] || field).join(', ') : '')
+          ).join(newline);
+          const rows = record.rows.map(row =>
+            [`${row.platform} · ${row.product_id} · ${row.action}`, row.title, row.description,
+             `Категория: ${row.category} · ${row.price} ${row.currency} · продаж: ${row.lots} · единиц: ${row.units_per_lot}`].join(newline)
+          ).join(newline + newline);
+          body.textContent = 'Изменения относительно предыдущей записи' + newline + changes + newline + newline + rows;
+        } catch { body.textContent = 'Не удалось прочитать запись.'; }
+      });
+      draftHistory.append(details);
+    }
+  } catch { draftStatus.textContent = 'Журнал недоступен.'; }
+});
+listingForm.addEventListener('submit', event => {
+  event.preventDefault();
+  invalidateListingDraft();
+  if (mappedListingMode) document.querySelector('#подготовить-по-правилам').click();
+  else previewListings();
+});
+function readListingBindings(playerok) {
+  if (mappedListingMode && !activeMappedItems) {
+    document.querySelector('#статус-черновиков').textContent = 'Сначала проверьте пакет по правилам категорий.';
+    return;
+  }
+  previewListings(playerok, !playerok, activeMappedItems);
+}
+readPlayerokListings.addEventListener('click', () => readListingBindings(true));
+readFunpayListings.addEventListener('click', () => readListingBindings(false));
+document.querySelector('#форма-подбора').addEventListener('submit', async event => {
+  event.preventDefault();
+  const status = document.querySelector('#статус-подбора');
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  status.textContent = 'Подбираю товар…';
+  try {
+    const response = await fetch('/api/catalog/ai-recommend', {
+      method: 'POST', headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, 'Content-Type': 'application/json'},
+      body: JSON.stringify({вопрос: document.querySelector('#запрос-подбора').value}), cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    status.textContent = typeof data.название === 'string' && data.название.length <= 512
+      ? `Предложение из каталога · ${data.название}. Проверьте соответствие запросу.`
+      : 'Подтверждённый вариант не найден. Передайте запрос оператору.';
+  } catch { status.textContent = 'Локальная модель или каталог недоступны. Передайте запрос оператору.'; }
+  finally { button.disabled = false; }
+});
 const playerokInboxButton = document.querySelector('#обновить-чаты-playerok');
 const playerokInboxList = document.querySelector('#список-чатов-playerok');
 const playerokInboxMessages = document.querySelector('#сообщения-чата-playerok');
@@ -2306,6 +3905,27 @@ const marketBody = document.querySelector('#строки-рынка');
 const pricingButton = document.querySelector('#рассчитать-цену');
 const pricingStatus = document.querySelector('#статус-цен');
 const pricingBody = document.querySelector('#строки-цен');
+const formatPricingDecimal = value => {
+  if (value === null || value === undefined) return '—';
+  const match = /^(-?)([0-9]+)(?:[.]([0-9]*))?$/.exec(String(value).trim());
+  if (!match) return '—';
+  const fraction = match[3] || '';
+  let minorUnits = BigInt(match[2]) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2) || '0');
+  if (fraction.length > 2 && fraction[2] >= '5') minorUnits += 1n;
+  const whole = (minorUnits / 100n).toString().replace(/([0-9])(?=(?:[0-9]{3})+$)/g, '\u202f');
+  const cents = (minorUnits % 100n).toString().padStart(2, '0');
+  const sign = match[1] === '-' && minorUnits > 0n ? '-' : '';
+  return `${sign}${whole},${cents}`;
+};
+const formatPricingAmount = (value, currency) => {
+  const amount = formatPricingDecimal(value);
+  return amount === '—' ? amount : `${amount}${currency ? ` ${currency}` : ''}`;
+};
+const formatPricingPercent = value => {
+  const percentage = formatPricingDecimal(value);
+  if (percentage === '—') return percentage;
+  return `${percentage.replace(/,00$/, '').replace(/,([0-9])0$/, ',$1')}%`;
+};
 const steamAccountsButton = document.querySelector('#загрузить-профили-steam');
 const steamInventoryLoadProfilesButton = document.querySelector('#загрузить-профили-инвентаря-steam');
 const asfPluginsLoadProfilesButton = document.querySelector('#загрузить-профили-asf');
@@ -2329,6 +3949,8 @@ const setSteamAccountsStatus = (message) => {
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
 const steamAccountStatusCells = new Map();
 const steamAccountFarmingCells = new Map();
+const steamAccountInventoryCells = new Map();
+const steamAccountSnapshotStatusCells = new Map();
 const steamAccountMetadataForm = document.querySelector('#форма-меток-профиля-steam');
 const steamAccountMetadataProfile = document.querySelector('#профиль-меток-steam');
 const steamAccountMetadataGroup = document.querySelector('#группа-профиля-steam');
@@ -2351,7 +3973,7 @@ function invalidateSelectedSteamCommandTarget() {
   }
 }
 function renderSteamSelection(message) {
-  steamSelectionStatus.textContent = message || `Выбрано профилей: ${selectedSteamProfiles.size} из 16.`;
+  steamSelectionStatus.textContent = message || `Выбрано профилей: ${selectedSteamProfiles.size}; максимум — 16.`;
   steamSelectionClear.disabled = selectedSteamProfiles.size === 0;
   steamSelectionCommands.disabled = selectedSteamProfiles.size === 0;
 }
@@ -2453,6 +4075,8 @@ const steamInventoryProfile = document.querySelector('#выбор-профиля
 const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
 const steamInventoryBody = document.querySelector('#строки-инвентаря-steam');
+const steamAsfSetStatus = document.querySelector('#статус-наборов-asf');
+const steamAsfSetRows = document.querySelector('#строки-наборов-asf');
 const steamAsfStatusButton = document.querySelector('#проверить-статус-asf');
 const steamAsfStatus = document.querySelector('#статус-asf');
 const steamIdentityCheckButton = document.querySelector('#проверить-привязку-steamid-asf');
@@ -2475,6 +4099,8 @@ const clearSteamProfileSnapshots = () => {
   steamInstanceStatus.textContent = 'Экземпляр ASF ещё не проверялся.';
   steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
   steamInventoryBody.replaceChildren();
+  steamAsfSetRows.replaceChildren();
+  steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
   steamIdentityOverview.textContent = 'Не проверена';
   steamInventoryOverview.textContent = 'Не загружен';
 };
@@ -2483,6 +4109,9 @@ document.querySelector('#метка-синтетических-данных').hi
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
   : 'Локально · только чтение';
+document.querySelector('.режим-просмотра').textContent = demoAutoLoad
+  ? 'Демонстрационная панель. Все данные синтетические, торговые операции отключены.'
+  : 'Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.';
 tokenInput.value = demoAutoLoad ? tokenInput.value : sessionStorage.getItem('dashboard-token') || '';
 const renderCount = (value) => Number.isInteger(value) ? String(value) : 'не подтверждено';
 const renderPlatformStatus = (targetId, component, facts) => {
@@ -2535,7 +4164,7 @@ function renderServicesStatus(snapshot) {
   const components = Array.isArray(snapshot?.компоненты) ? snapshot.компоненты : [];
   const services = components.filter(component =>
     component && typeof component.имя === 'string' &&
-    /^(FunPay|Playerok|Steam( |$)|API поставщика)/.test(component.имя)
+    /^(FunPay|Playerok|Steam( |$)|API поставщик)/.test(component.имя)
   );
   const states = services.map(component => component.состояние);
   let state = 'unknown';
@@ -2573,7 +4202,7 @@ function renderOverviewServices(snapshot) {
   const components = Array.isArray(snapshot.компоненты) ? snapshot.компоненты : [];
   const selected = components.filter(component =>
     component && typeof component.имя === 'string' &&
-    /^(FunPay|Playerok|Steam|API поставщика)/.test(component.имя)
+    /^(FunPay|Playerok|Steam|API поставщик)/.test(component.имя)
   );
   if (selected.length === 0) {
     const empty = document.createElement('p');
@@ -2691,18 +4320,18 @@ function renderOverviewOrders(data) {
     : 'В доступных локальных снимках заказов нет.';
   return true;
 }
-function renderOverviewTrend(finance, period) {
-  overviewTrend.replaceChildren();
+function renderFinancialTrend(finance, period, container = overviewTrend) {
+  container.replaceChildren();
   const status = document.createElement('p');
   status.className = 'обзор-не-live';
   if (period === 'all') {
     status.textContent = 'Выберите период, чтобы увидеть финансовую динамику по дням.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   if (finance?.статус === 'нужна_проверка') {
     status.textContent = finance.причина || 'Даты финансовых записей не подтверждены.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   const points = Array.isArray(finance?.динамика) ? finance.динамика : [];
@@ -2710,7 +4339,7 @@ function renderOverviewTrend(finance, period) {
     status.textContent = finance?.статус === 'пусто'
       ? 'За выбранный период подтверждённых финансовых записей нет.'
       : 'История по дням недоступна для этих данных.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   const isCalendarDate = value => {
@@ -2739,7 +4368,7 @@ function renderOverviewTrend(finance, period) {
   );
   if (!chartIsValid) {
     status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
 
@@ -2753,7 +4382,7 @@ function renderOverviewTrend(finance, period) {
   const span = maximum - minimum;
   if (!Number.isFinite(span)) {
     status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
-    overviewTrend.append(status);
+    container.append(status);
     return;
   }
   const safeSpan = span || 1;
@@ -2841,7 +4470,7 @@ function renderOverviewTrend(finance, period) {
     legend.append(entry);
   }
   chartWrapper.append(svg, legend);
-  overviewTrend.append(chartWrapper);
+  container.append(chartWrapper);
 
   const scroller = document.createElement('div');
   scroller.className = 'таблица-прокрутка таблица-прокрутка--динамика';
@@ -2874,7 +4503,7 @@ function renderOverviewTrend(finance, period) {
   const dailySummary = document.createElement('summary');
   dailySummary.textContent = 'Подробности по дням';
   dailyDetails.append(dailySummary, scroller);
-  overviewTrend.append(dailyDetails);
+  container.append(dailyDetails);
 }
 async function loadHomeOverview(token, snapshot) {
   renderAutomationQueue(snapshot);
@@ -2899,11 +4528,20 @@ async function loadHomeOverview(token, snapshot) {
   overviewWarehouse.textContent = warehouse ? renderCount(warehouse.доступно) : '—';
   overviewWarehouseDetails.textContent = warehouse
     ? `Зарезервировано: ${renderCount(warehouse.зарезервировано)} · ручная проверка: ${renderCount(warehouse.ручная_проверка)}.`
-    : 'Свободный остаток склада ядра не подтверждён.';
+    : 'Остаток склада не подтверждён.';
   renderOverviewServices(snapshot);
-  overviewSnapshot.textContent = typeof snapshot.обновлено === 'string'
-    ? `Снимок: ${snapshot.обновлено}`
-    : 'Последний локальный снимок';
+  if (typeof snapshot.обновлено === 'string') {
+    const formattedSnapshotTime = formatTimeUtc(snapshot.обновлено);
+    const parsedSnapshotTime = new Date(snapshot.обновлено);
+    const hasValidSnapshotTime = Number.isFinite(parsedSnapshotTime.getTime());
+    overviewSnapshot.textContent = hasValidSnapshotTime
+      ? `Снимок: ${formattedSnapshotTime} UTC`
+      : `Снимок: ${snapshot.обновлено}`;
+    overviewSnapshot.title = `Исходная дата снимка: ${snapshot.обновлено}`;
+  } else {
+    overviewSnapshot.textContent = 'Последний локальный снимок';
+    overviewSnapshot.removeAttribute('title');
+  }
 
   const [finance, orderSnapshot, coreOrderSummary] = await Promise.all([
     получитьJsonТолькоЧтение(`/api/finance?period=${encodeURIComponent(period)}`, token),
@@ -2916,16 +4554,16 @@ async function loadHomeOverview(token, snapshot) {
   if (coreOrderSummaryAvailable) {
     for (const [index, key] of summaryKeys.entries()) {
       overviewCoreOrderMetrics[index].textContent = renderCount(coreOrderSummary[key]);
-      overviewCoreOrderMetricDetails[index].textContent = 'Только SQLite-ядро · без журналов площадок.';
+      overviewCoreOrderMetricDetails[index].textContent = 'Только локальные заказы.';
     }
-    overviewCoreOrders.textContent = 'Счётчики выше учитывают только заказы SQLite ядра; legacy-журналы площадок не входят.';
+    overviewCoreOrders.textContent = 'В сводке — заказы локального торгового реестра; заказы из площадок пока не включены.';
   } else {
     for (let index = 0; index < overviewCoreOrderMetrics.length; index += 1) {
       overviewCoreOrderMetrics[index].textContent = 'Неизвестно';
-      overviewCoreOrderMetricDetails[index].textContent = 'Источник временно недоступен; ноль не подтверждён.';
+      overviewCoreOrderMetricDetails[index].textContent = 'Данные временно недоступны; ноль не подтверждён.';
     }
-    overviewCoreOrders.textContent = 'Сводка заказов ядра не подтверждена; это не ноль. '
-      + 'Legacy-журналы площадок в сводку не входят.';
+    overviewCoreOrders.textContent = 'Сводка заказов временно недоступна; ноль не подтверждён. '
+      + 'Заказы из площадок пока не включены.';
   }
   if (finance === null) {
     overviewFinance.textContent = 'Недоступно';
@@ -2954,7 +4592,7 @@ async function loadHomeOverview(token, snapshot) {
     overviewOrders.replaceChildren();
     overviewOrdersStatus.textContent = 'Снимки заказов временно недоступны.';
   }
-  renderOverviewTrend(finance, period);
+  renderFinancialTrend(finance, period);
   renderOverviewWarnings(
     snapshot, finance, ordersAvailable,
     coreOrderSummaryAvailable ? coreOrderSummary.выдача_не_подтверждена : 0
@@ -2986,11 +4624,11 @@ const orderStates = {
   delivery_uncertain: 'Результат выдачи не подтверждён'
 };
 const orderSources = {
-  sqlite_core: 'ядро',
-  funpay_ledger: 'журнал',
-  playerok_ledger: 'журнал',
-  'sqlite_core+funpay_ledger': 'ядро + журнал',
-  'sqlite_core+playerok_ledger': 'ядро + журнал'
+  sqlite_core: 'Локальный реестр',
+  funpay_ledger: 'Журнал FunPay',
+  playerok_ledger: 'Журнал Playerok',
+  'sqlite_core+funpay_ledger': 'Локальный реестр + журнал FunPay',
+  'sqlite_core+playerok_ledger': 'Локальный реестр + журнал Playerok'
 };
 const platformOrderStates = {
   unknown: 'Не подтверждено', paid: 'Оплачен', pending: 'Ожидает', sent: 'Отправлен',
@@ -3220,6 +4858,51 @@ function openFilteredOrders(platform, state) {
 }
 document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
 document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
+document.querySelector('#проверить-остановку').addEventListener('click', async () => {
+  const status = document.querySelector('#статус-остановки');
+  try {
+    const response = await fetch('/api/automation/stop-status', {
+      headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (typeof data.активна !== 'boolean') throw new Error('invalid');
+    status.textContent = data.активна ? 'Остановка активна или источник недоступен. Отправки заблокированы.' :
+      'Предохранитель не активен. Остальные проверки выдачи сохраняются.';
+  } catch (_) {
+    status.textContent = 'Состояние предохранителя не подтверждено.';
+  }
+});
+document.querySelector('#проверить-кандидата-funpay').addEventListener('click', async () => {
+  const input = document.querySelector('#номер-кандидата-funpay');
+  const status = document.querySelector('#статус-кандидата-funpay');
+  const button = document.querySelector('#проверить-кандидата-funpay');
+  const number = input.value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,24}$/.test(number)) {
+    status.textContent = 'Введите от 4 до 24 латинских букв или цифр.';
+    return;
+  }
+  button.disabled = true;
+  status.textContent = 'Проверяю локальные источники…';
+  try {
+    const response = await fetch('/api/funpay/candidate/' + number, {
+      headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (data.статус === 'кандидат' && typeof data.товар_id === 'string' &&
+        data.товар_id.length <= 256 && [1, 5].includes(data.наборов)) {
+      status.textContent = 'Кандидат: ' + data.товар_id + ', наборов: ' + data.наборов +
+        '. Привязка не подтверждена. Требуется ручная сверка.';
+    } else {
+      status.textContent = 'Уникальный кандидат не подтверждён.';
+    }
+  } catch (_) {
+    status.textContent = 'Локальные источники недоступны. Проверьте журнал и каталог.';
+  } finally {
+    button.disabled = false;
+  }
+});
 document.querySelectorAll('[data-неподтверждённая-выдача]').forEach(button => {
   button.addEventListener('click', () => {
     openFilteredOrders(button.getAttribute('data-неподтверждённая-выдача'), 'delivery_uncertain');
@@ -3404,8 +5087,17 @@ catalogButton.addEventListener('click', async () => {
   }
 });
 
+let faqPreviewGeneration = 0;
+function invalidateFaqPreview() {
+  faqPreviewGeneration += 1;
+  faqPreviewAnswer.textContent = '';
+  faqPreviewStatus.textContent = 'Проверьте товар и вопрос перед созданием черновика.';
+}
+faqPreviewForm.addEventListener('input', invalidateFaqPreview);
+faqPreviewForm.addEventListener('change', invalidateFaqPreview);
 faqPreviewForm.addEventListener('submit', async event => {
   event.preventDefault();
+  const generation = ++faqPreviewGeneration;
   const token = tokenInput.value.trim();
   faqPreviewStatus.textContent = 'Проверяю локальный каталог…';
   faqPreviewAnswer.textContent = '';
@@ -3418,10 +5110,13 @@ faqPreviewForm.addEventListener('submit', async event => {
       },
       body: JSON.stringify({
         товар_id: faqPreviewProduct.value,
-        вопрос: faqPreviewQuestion.value
+        вопрос: faqPreviewQuestion.value,
+        источник: document.querySelector('#faq-preview-source').value,
+        язык: document.querySelector('#faq-preview-language').value
       }),
       cache: 'no-store'
     });
+    if (generation !== faqPreviewGeneration) return;
     if (!response.ok) {
       faqPreviewStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите черновик.'
@@ -3431,6 +5126,7 @@ faqPreviewForm.addEventListener('submit', async event => {
       return;
     }
     const data = await response.json();
+    if (generation !== faqPreviewGeneration) return;
     if (!(typeof data.ответ === 'string' || data.ответ === null)
       || (typeof data.ответ === 'string' && data.ответ.length > 1000)
       || typeof data.требуется_оператор !== 'boolean'
@@ -3443,8 +5139,65 @@ faqPreviewForm.addEventListener('submit', async event => {
     faqPreviewAnswer.textContent = data.ответ || '';
     faqPreviewStatus.textContent = data.сообщение;
   } catch {
+    if (generation !== faqPreviewGeneration) return;
     faqPreviewStatus.textContent = 'Не удалось связаться с локальным каталогом.';
   }
+});
+
+const adminReportButton = document.querySelector('#проверить-помощника');
+document.querySelector('#вопрос-помощнику').addEventListener('submit', async event => {
+  event.preventDefault();
+  const status = document.querySelector('#статус-вопроса-помощнику');
+  const list = document.querySelector('#ответ-помощника');
+  const button = event.currentTarget.querySelector('button');
+  const question = document.querySelector('#текст-вопроса-помощнику').value.trim();
+  if (!question) return;
+  button.disabled = true; list.replaceChildren(); status.textContent = 'Проверяю локальные данные…';
+  try {
+    const response = await fetch('/api/admin/question', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({вопрос:question, источник:document.querySelector('#ии-помощник').checked ? 'local_ai' : 'rules'})});
+    if (!response.ok) throw new Error();
+    const answer = await response.json();
+    if (typeof answer.сообщение !== 'string' || !Array.isArray(answer.факты) || !Array.isArray(answer.советы)) throw new Error();
+    for (const fact of answer.факты) {
+      const item = document.createElement('li'); item.textContent = `${fact.тема} · ${fact.текст}`; list.append(item);
+    }
+    for (const advice of answer.советы) {
+      const item = document.createElement('li'); item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`; list.append(item);
+    }
+    status.textContent = answer.сообщение;
+  } catch { list.replaceChildren(); status.textContent = 'Ответ недоступен. Проверьте источники данных и настройки локальной модели.'; }
+  finally { button.disabled = false; }
+});
+adminReportButton.addEventListener('click', async () => {
+  const status = document.querySelector('#статус-помощника');
+  const list = document.querySelector('#советы-помощника');
+  adminReportButton.disabled = true;
+  list.replaceChildren();
+  status.textContent = 'Анализирую локальные данные…';
+  try {
+    const mode = document.querySelector('#ии-помощник').checked ? '?mode=local_ai' : '';
+    const response = await fetch('/api/admin/diagnostics' + mode, {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const report = await response.json();
+    if (typeof report.журналы_доступны !== 'boolean' || !Array.isArray(report.советы) || report.советы.length > 12)
+      throw new Error('invalid');
+    for (const advice of report.советы) {
+      if (![advice.тема, advice.наблюдение, advice.действие].every(x => typeof x === 'string' && x.length <= 300))
+        throw new Error('invalid');
+      const item = document.createElement('li');
+      item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`;
+      list.append(item);
+    }
+    status.textContent = report.журналы_доступны ? 'Отчёт сформирован. Действия не выполнялись.'
+      : 'Отчёт по состоянию сформирован. Журналы доступны не полностью.';
+  } catch {
+    list.replaceChildren();
+    status.textContent = 'Отчёт временно недоступен.';
+  } finally { adminReportButton.disabled = false; }
 });
 
 catalogSearch.addEventListener('input', () => {
@@ -3480,7 +5233,9 @@ function валидноСообщениеPlayerok(message) {
     && typeof message.дата === 'string' && message.дата.length <= 64;
 }
 
+let playerokMessagesGeneration = 0;
 async function loadPlayerokMessages(chatId) {
+  const generation = ++playerokMessagesGeneration;
   const token = tokenInput.value.trim();
   const params = new URLSearchParams({chat_id: chatId});
   playerokInboxMessages.textContent = 'Загружаю сообщения по запросу…';
@@ -3489,6 +5244,7 @@ async function loadPlayerokMessages(chatId) {
       headers: {Authorization: `Bearer ${token}`},
       cache: 'no-store'
     });
+    if (generation !== playerokMessagesGeneration) return;
     if (!response.ok) {
       playerokInboxMessages.textContent = '';
       playerokInboxStatus.textContent = response.status === 401
@@ -3497,6 +5253,7 @@ async function loadPlayerokMessages(chatId) {
       return;
     }
     const data = await response.json();
+    if (generation !== playerokMessagesGeneration) return;
     if (!Array.isArray(data.сообщения) || data.сообщения.length > 24
       || !data.сообщения.every(валидноСообщениеPlayerok)) {
       throw new Error('Формат сообщений не подтверждён');
@@ -3513,6 +5270,38 @@ async function loadPlayerokMessages(chatId) {
       const body = document.createElement('p');
       body.textContent = message.текст;
       article.append(sender, date, body);
+      if (message.текст.trim() && message.текст.length <= 1000) {
+        const draft = document.createElement('button');
+        draft.type = 'button';
+        draft.textContent = 'Перенести текст в черновик';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Отменить замену';
+        cancel.hidden = true;
+        let replaceValue = null;
+        cancel.addEventListener('click', () => {
+          replaceValue = null;
+          draft.textContent = 'Перенести текст в черновик';
+          cancel.hidden = true;
+        });
+        draft.addEventListener('click', () => {
+          const current = faqPreviewQuestion.value;
+          if (current && current !== message.текст && replaceValue !== current) {
+            replaceValue = current;
+            draft.textContent = 'Подтвердить замену вопроса';
+            cancel.hidden = false;
+            return;
+          }
+          faqPreviewQuestion.value = message.текст;
+          replaceValue = null;
+          draft.textContent = 'Перенести текст в черновик';
+          cancel.hidden = true;
+          invalidateFaqPreview();
+          faqPreviewStatus.textContent = 'Текст перенесён. Выберите товар и проверьте вопрос. Сообщение не отправлено.';
+          faqPreviewQuestion.focus();
+        });
+        article.append(draft, cancel);
+      }
       playerokInboxMessages.append(article);
     }
     if (!data.сообщения.length) {
@@ -3520,12 +5309,14 @@ async function loadPlayerokMessages(chatId) {
     }
     playerokInboxStatus.textContent = `Показано сообщений: ${data.сообщения.length}.`;
   } catch {
+    if (generation !== playerokMessagesGeneration) return;
     playerokInboxMessages.textContent = '';
     playerokInboxStatus.textContent = 'Не удалось прочитать сообщения Playerok.';
   }
 }
 
 playerokInboxButton.addEventListener('click', async () => {
+  playerokMessagesGeneration += 1;
   const token = tokenInput.value.trim();
   playerokInboxButton.disabled = true;
   playerokInboxStatus.textContent = 'Запрашиваю список чатов Playerok…';
@@ -3781,14 +5572,14 @@ pricingButton.addEventListener('click', async () => {
       const row = document.createElement('tr');
       const values = [
         `${product.название} (${product.товар_id})`,
-        `${product.цена_сейчас} ${product.валюта}`,
-        `${product.себестоимость_сценария} ${product.валюта}`,
-        product.минимальная_цена === null ? '—' : `${product.минимальная_цена} ${product.валюта}`,
-        product.минимум_рынка === null ? '—' : `${product.минимум_рынка} ${product.валюта_рынка || ''}`.trim(),
+        formatPricingAmount(product.цена_сейчас, product.валюта),
+        formatPricingAmount(product.себестоимость_сценария, product.валюта),
+        formatPricingAmount(product.минимальная_цена, product.валюта),
+        formatPricingAmount(product.минимум_рынка, product.валюта_рынка),
         product.снимок_utc || '—',
-        product.предложенная_цена === null ? '—' : `${product.предложенная_цена} ${product.валюта}`,
-        product.прибыль_после_комиссии === null ? '—' : `${product.прибыль_после_комиссии} ${product.валюта}`,
-        product.изменение_процентов === null ? '—' : `${product.изменение_процентов}%`,
+        formatPricingAmount(product.предложенная_цена, product.валюта),
+        formatPricingAmount(product.прибыль_после_комиссии, product.валюта),
+        formatPricingPercent(product.изменение_процентов),
         product.статус === 'dry_run' ? 'Пробный расчёт — требуется ручное решение' : `Остановлено: ${product.причина}`
       ];
       for (const value of values) {
@@ -3812,6 +5603,71 @@ const financeStatus = document.querySelector('#статус-финансов');
 const financeSummary = document.querySelector('#строки-финансов');
 const financeChart = document.querySelector('#финансовая-диаграмма');
 const financeChartStatus = document.querySelector('#статус-диаграммы');
+const financePeriod = document.querySelector('#период-финансов');
+const financeTrend = document.querySelector('#финансы-динамика');
+const financeExport = document.querySelector('#экспорт-финансов');
+const financeExportBlock = document.querySelector('#блок-экспорта-финансов');
+const financeExportText = document.querySelector('#json-экспорта-финансов');
+const storeExpenseStatus = document.querySelector('#статус-расходов-магазина');
+const turnoverPeriod = document.querySelector('#период-оборачиваемости');
+const turnoverStatus = document.querySelector('#статус-оборачиваемости');
+const turnoverRows = document.querySelector('#строки-оборачиваемости');
+let turnoverVersion = 0;
+turnoverPeriod.addEventListener('change', () => {
+  turnoverVersion += 1; turnoverRows.replaceChildren(); turnoverStatus.textContent = 'Период изменён. Выполните расчёт.';
+});
+document.querySelector('#загрузить-оборачиваемость').addEventListener('click', async () => {
+  const version = ++turnoverVersion;
+  turnoverRows.replaceChildren(); turnoverStatus.textContent = 'Рассчитываю…';
+  try {
+    const response = await fetch('/api/finance/turnover?period=' + encodeURIComponent(turnoverPeriod.value), {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (version !== turnoverVersion) return;
+    if (data.статус !== 'готово') {
+      turnoverStatus.textContent = data.статус === 'недоступно' ? 'Журнал оценок или продаж отсутствует.'
+        : data.статус === 'неопределено' ? 'Средний остаток равен нулю. Коэффициент не определён.'
+          : 'Проверьте полноту дневных оценок, продаж и валюты.';
+      return;
+    }
+    const values = [
+      ['Период UTC', data.начало + ' — ' + data.конец],
+      ['Себестоимость продаж', data.себестоимость_продаж + ' ' + data.валюта],
+      ['Средний остаток', data.средний_остаток + ' ' + data.валюта],
+      ['Оборотов за период', data.оборотов],
+      ['Дней в запасе при таком темпе', data.дней_в_запасе ?? 'Не определено']
+    ];
+    for (const [label, value] of values) {
+      const row = document.createElement('tr');
+      for (const text of [label, value]) {
+        const cell = document.createElement('td'); cell.textContent = text; row.append(cell);
+      }
+      turnoverRows.append(row);
+    }
+    turnoverStatus.textContent = 'Расчёт завершён по подтверждённым данным.';
+  } catch {
+    if (version === turnoverVersion) turnoverStatus.textContent = 'Данные оборачиваемости временно недоступны.';
+  }
+});
+let financeExportData = null;
+let financeRequestVersion = 0;
+financeExport.addEventListener('click', () => {
+  if (!financeExportData) return;
+  financeExportText.value = JSON.stringify(financeExportData, null, 2);
+  financeExportBlock.hidden = false;
+});
+document.querySelector('#скачать-финансы').addEventListener('click', () => {
+  if (!financeExportData) return;
+  const blob = new Blob([JSON.stringify(financeExportData, null, 2)], {type: 'application/json;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'steam-cart-finance.json';
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 const financeGroups = {
   товары: {
     body: document.querySelector('#финансы-товары'),
@@ -3820,6 +5676,15 @@ const financeGroups = {
     pageLabel: document.querySelector('#страница-финансов-товары'),
     previous: document.querySelector('#предыдущая-страница-финансов-товары'),
     next: document.querySelector('#следующая-страница-финансов-товары'),
+    rows: [], page: 1
+  },
+  категории: {
+    body: document.querySelector('#финансы-категории'),
+    search: document.querySelector('#поиск-финансов-категории'),
+    status: document.querySelector('#статус-финансов-категории'),
+    pageLabel: document.querySelector('#страница-финансов-категории'),
+    previous: document.querySelector('#предыдущая-страница-финансов-категории'),
+    next: document.querySelector('#следующая-страница-финансов-категории'),
     rows: [], page: 1
   },
   площадки: {
@@ -3854,7 +5719,8 @@ function renderFinanceGroup(dimension) {
   group.body.replaceChildren();
   for (const item of filtered.slice(first, first + financeGroupPageSize)) {
     const row = document.createElement('tr');
-    const values = [item.название, String(item.заказов), `${item.выручка} ${financeCurrency}`, `${item.прибыль} ${financeCurrency}`];
+    const values = [item.название, String(item.заказов), `${item.выручка} ${financeCurrency}`,
+      `${item.прибыль} ${financeCurrency}`, item.чистая_прибыль == null ? '—' : `${item.чистая_прибыль} ${financeCurrency}`];
     for (const value of values) {
       const cell = document.createElement('td');
       cell.textContent = value;
@@ -3877,7 +5743,7 @@ function renderFinanceGroups(groups, currency, truncated) {
   financeCurrency = currency;
   for (const dimension of Object.keys(financeGroups)) {
     const group = financeGroups[dimension];
-    group.rows = groups[dimension];
+    group.rows = Array.isArray(groups[dimension]) ? groups[dimension] : [];
     group.page = 1;
     renderFinanceGroup(dimension);
   }
@@ -3918,12 +5784,23 @@ for (const [dimension, group] of Object.entries(financeGroups)) {
 }
 
 let financeCurrency = '';
+let financeChartPlatforms = [];
+let financeChartCurrency = '';
 const clearFinance = () => {
+  financeRequestVersion += 1;
+  financeExportData = null;
+  financeExport.disabled = true;
+  financeExportBlock.hidden = true;
+  financeExportText.value = '';
+  storeExpenseStatus.textContent = 'Журнал расходов не загружен.';
   financeSummary.replaceChildren();
+  renderFinancialTrend(null, 'all', financeTrend);
   financeChart.replaceChildren();
   financeChartStatus.textContent = 'Диаграмма появится после загрузки отчёта.';
   financeGroupsTruncated = false;
   financeCurrency = '';
+  financeChartPlatforms = [];
+  financeChartCurrency = '';
   for (const group of Object.values(financeGroups)) {
     group.rows = [];
     group.page = 1;
@@ -3935,9 +5812,15 @@ const clearFinance = () => {
     group.next.disabled = true;
   }
 };
+financePeriod.addEventListener('change', () => {
+  clearFinance();
+  financeStatus.textContent = 'Период изменён. Загрузите отчёт.';
+});
 
 function renderFinanceProfitChart(platforms, currency) {
   financeChart.replaceChildren();
+  financeChartPlatforms = Array.isArray(platforms) ? platforms.slice(0, 10) : [];
+  financeChartCurrency = currency;
   if (!Array.isArray(platforms) || platforms.length === 0) {
     financeChartStatus.textContent = 'Нет подтверждённых площадок для диаграммы.';
     return;
@@ -3964,17 +5847,19 @@ function renderFinanceProfitChart(platforms, currency) {
   const svgNamespace = 'http://www.w3.org/2000/svg';
   const createSvgElement = name => document.createElementNS(svgNamespace, name);
   const svg = createSvgElement('svg');
-  const rowHeight = 42;
-  const chartWidth = 820;
-  const plotLeft = 252;
-  const plotWidth = 360;
-  const valueLeft = 628;
+  const chartWidth = Math.max(320, financeChart.clientWidth || 820);
+  const compact = chartWidth < 620;
+  const desktopScale = compact ? 1 : chartWidth / 820;
+  const rowHeight = compact ? 50 : 42;
+  const plotLeft = compact ? 8 : 252 * desktopScale;
+  const plotWidth = compact ? chartWidth - 16 : 360 * desktopScale;
+  const valueLeft = compact ? chartWidth - 8 : 628 * desktopScale;
   const chartHeight = 20 + rows.length * rowHeight;
   const safeSpan = span || 1;
   const zeroX = plotLeft + (-minimum / safeSpan) * plotWidth;
   svg.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'Чистая прибыль по площадкам');
+  svg.setAttribute('aria-label', 'Прибыль по площадкам');
 
   const axis = createSvgElement('line');
   axis.setAttribute('class', 'ось-прибыли');
@@ -3992,8 +5877,12 @@ function renderFinanceProfitChart(platforms, currency) {
 
     const label = createSvgElement('text');
     label.setAttribute('x', '8');
-    label.setAttribute('y', String(y + 17));
-    label.textContent = row.name.length > 30 ? `${row.name.slice(0, 29)}…` : row.name;
+    label.setAttribute('y', String(y + (compact ? 14 : 17)));
+    label.textContent = compact
+      ? (row.name.length > Math.max(8, Math.floor(chartWidth * 0.045))
+        ? `${row.name.slice(0, Math.max(7, Math.floor(chartWidth * 0.045) - 1))}…`
+        : row.name)
+      : (row.name.length > 30 ? `${row.name.slice(0, 29)}…` : row.name);
     const labelTitle = createSvgElement('title');
     labelTitle.textContent = row.name;
     label.append(labelTitle);
@@ -4001,7 +5890,7 @@ function renderFinanceProfitChart(platforms, currency) {
     const track = createSvgElement('rect');
     track.setAttribute('class', 'полоса-фона');
     track.setAttribute('x', String(plotLeft));
-    track.setAttribute('y', String(y + 2));
+    track.setAttribute('y', String(y + (compact ? 24 : 2)));
     track.setAttribute('width', String(plotWidth));
     track.setAttribute('height', '16');
     track.setAttribute('rx', '4');
@@ -4013,7 +5902,7 @@ function renderFinanceProfitChart(platforms, currency) {
       : row.profit < 0 ? 'отрицательная-прибыль' : 'нулевая-прибыль';
     bar.setAttribute('class', `столбец-прибыли ${profitClass}`);
     bar.setAttribute('x', String(row.profit < 0 ? zeroX - barWidth : zeroX));
-    bar.setAttribute('y', String(y + 2));
+    bar.setAttribute('y', String(y + (compact ? 24 : 2)));
     bar.setAttribute('width', String(barWidth));
     bar.setAttribute('height', '16');
     bar.setAttribute('rx', '4');
@@ -4021,7 +5910,8 @@ function renderFinanceProfitChart(platforms, currency) {
     const amount = createSvgElement('text');
     amount.setAttribute('class', 'значение-прибыли');
     amount.setAttribute('x', String(valueLeft));
-    amount.setAttribute('y', String(y + 17));
+    amount.setAttribute('y', String(y + (compact ? 14 : 17)));
+    if (compact) amount.setAttribute('text-anchor', 'end');
     amount.textContent = `${row.rawProfit} ${currency}`;
 
     group.append(label, track, bar, amount);
@@ -4033,15 +5923,28 @@ function renderFinanceProfitChart(platforms, currency) {
     : `Показано площадок: ${rows.length}.`;
 }
 
+let financeChartResizeTimer;
+window.addEventListener('resize', () => {
+  if (!financeChartPlatforms.length) return;
+  clearTimeout(financeChartResizeTimer);
+  financeChartResizeTimer = setTimeout(
+    () => renderFinanceProfitChart(financeChartPlatforms, financeChartCurrency),
+    120
+  );
+});
+
 financeButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   financeStatus.textContent = 'Загружаю финансовый отчёт…';
   clearFinance();
+  const requestVersion = financeRequestVersion;
   try {
-    const response = await fetch('/api/finance', {
+    const period = financePeriod.value;
+    const response = await fetch(period === 'all' ? '/api/finance' : '/api/finance?period=' + encodeURIComponent(period), {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (requestVersion !== financeRequestVersion) return;
     if (!response.ok) {
       financeStatus.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
@@ -4049,7 +5952,21 @@ financeButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (requestVersion !== financeRequestVersion) return;
+    renderFinancialTrend(data, period, financeTrend);
+    const expenses = data.расходы_магазина;
+    if (expenses?.статус === 'готово') {
+      const net = expenses.чистая_прибыль_магазина;
+      storeExpenseStatus.textContent = `Общие расходы — ${expenses.сумма} ${expenses.валюта} · записей: ${expenses.записей}. `
+        + (net == null ? 'Прибыль магазина не подтверждена: нужны полные данные и совпадающая валюта.'
+          : `Чистая прибыль магазина — ${net} ${expenses.валюта}.`);
+    } else {
+      storeExpenseStatus.textContent = expenses?.статус === 'нужна_проверка'
+        ? 'Журнал расходов требует проверки. Итог магазина не рассчитан.'
+        : 'Журнал общих расходов недоступен. Итог магазина не рассчитан.';
+    }
     if (data.статус === 'пусто') {
+      if (expenses?.статус === 'готово') { financeExportData = data; financeExport.disabled = false; }
       financeStatus.textContent = 'Нет подтверждённых финансовых записей.';
       renderFinanceProfitChart([], '');
       return;
@@ -4064,8 +5981,11 @@ financeButton.addEventListener('click', async () => {
       ['Выручка', `${data.выручка} ${data.валюта}`],
       ['Себестоимость', `${data.себестоимость} ${data.валюта}`],
       ['Комиссии', `${data.комиссии} ${data.валюта}`],
-      ['Прибыль', `${data.прибыль} ${data.валюта}`],
-      ['Маржа', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
+      ['Прибыль после комиссий', `${data.прибыль} ${data.валюта}`],
+      ['Возвраты', data.возвраты == null ? 'Не подтверждены' : `${data.возвраты} ${data.валюта}`],
+      ['Прочие расходы', data.расходы == null ? 'Не подтверждены' : `${data.расходы} ${data.валюта}`],
+      ['Чистая прибыль по заказам', data.чистая_прибыль == null ? 'Не подтверждена' : `${data.чистая_прибыль} ${data.валюта}`],
+      ['Маржа после комиссий', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
       ['Средний чек', data.средний_чек === null ? '—' : formatFinanceAmount(data.средний_чек, data.валюта)]
     ];
     for (const [label, value] of summary) {
@@ -4079,11 +5999,14 @@ financeButton.addEventListener('click', async () => {
       financeSummary.append(row);
     }
     renderFinanceGroups(data.группы, data.валюта, data.группы_обрезаны);
+    financeExportData = data;
+    financeExport.disabled = false;
     renderFinanceProfitChart(data.группы.площадки, data.валюта);
     financeStatus.textContent = data.группы_обрезаны
       ? 'Отчёт загружен; некоторые группировки ограничены первыми 100 строками.'
       : 'Отчёт загружен. Цены и финансовые записи не изменялись.';
   } catch {
+    if (requestVersion !== financeRequestVersion) return;
     clearFinance();
     financeStatus.textContent = 'Не удалось получить финансовый отчёт.';
   }
@@ -4105,6 +6028,10 @@ function markAutomationSettingsUnknown() {
   automationDeliveryStatus.dataset.state = 'unknown';
   automationPricingStatus.textContent = 'Не подтверждено';
   automationPricingStatus.dataset.state = 'unknown';
+  document.querySelector('#обзор-статус-автовыдачи').textContent = 'Не подтверждено';
+  document.querySelector('#обзор-статус-автовыдачи').dataset.state = 'unknown';
+  document.querySelector('#обзор-статус-публикации').textContent = 'Не подтверждено';
+  document.querySelector('#обзор-статус-публикации').dataset.state = 'unknown';
   automationSettingsStatus.textContent = 'Настройки режима не подтверждены; безопасные состояния не предполагаются.';
 }
 
@@ -4117,10 +6044,15 @@ function renderAutomationSettings(settings) {
   automationDeliveryStatus.dataset.state = 'off';
   automationPricingStatus.textContent = 'Выключено';
   automationPricingStatus.dataset.state = 'off';
+  document.querySelector('#обзор-статус-автовыдачи').textContent = 'Выключена';
+  document.querySelector('#обзор-статус-автовыдачи').dataset.state = 'off';
+  document.querySelector('#обзор-статус-публикации').textContent = 'Выключено';
+  document.querySelector('#обзор-статус-публикации').dataset.state = 'off';
   automationSettingsStatus.textContent = 'Подтверждён безопасный режим панели: автовыдача и публикация изменений выключены.';
 }
 
 async function loadSettings(token) {
+  markAutomationSettingsUnknown();
   settingsList.replaceChildren();
   settingsStatus.textContent = 'Получаю безопасные настройки режима…';
   try {
@@ -4169,6 +6101,7 @@ form.addEventListener('submit', async (event) => {
   const token = tokenInput.value.trim();
   sessionStorage.setItem('dashboard-token', token);
   message.textContent = 'Получаю состояние…';
+  message.dataset.state = 'loading';
   snapshotStatus.textContent = 'Обновляю снимок';
   snapshotStatus.dataset.state = 'loading';
   servicesStatus.textContent = 'Снимок сервисов: обновление…';
@@ -4185,6 +6118,7 @@ form.addEventListener('submit', async (event) => {
       message.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Состояние временно недоступно.';
+      message.dataset.state = 'error';
       summary.hidden = true;
       tableScrollHint.hidden = true;
       if (response.status === 401) accessDetails.open = true;
@@ -4247,6 +6181,17 @@ form.addEventListener('submit', async (event) => {
     for (const [field, elementId] of playerokQueueCounters) {
       document.querySelector(`#${elementId}`).textContent = playerokQueue
         ? renderCount(playerokQueue[field])
+        : 'не подтверждено';
+    }
+    const playerokNotifications = data.уведомления_playerok;
+    const playerokNotificationCounters = [
+      ['ожидают_отправки', 'счётчик-уведомлений-playerok-pending'],
+      ['отправляются', 'счётчик-уведомлений-playerok-sending'],
+      ['ручная_проверка', 'счётчик-уведомлений-playerok-manual-review'],
+    ];
+    for (const [field, elementId] of playerokNotificationCounters) {
+      document.querySelector(`#${elementId}`).textContent = playerokNotifications
+        ? renderCount(playerokNotifications[field])
         : 'не подтверждено';
     }
     renderPlatformStatus(
@@ -4327,16 +6272,21 @@ form.addEventListener('submit', async (event) => {
     }
     const installedList = document.querySelector('#установленные-модули');
     const installedStatus = document.querySelector('#статус-установленных-модулей');
+    const installedDescription = document.querySelector('#описание-установленных-модулей');
     installedList.replaceChildren();
     const installed = data.установленные_модули;
     if (!installed || installed.доступность === 'неизвестна') {
-      installedStatus.textContent = 'Состояние установленных модулей недоступно.';
+      installedStatus.textContent = 'Состояние списка пока недоступно.';
+      installedDescription.textContent = 'Панель не смогла подтвердить список модулей. Проверьте раздел журналов.';
     } else if (installed.доступность === 'не настроена') {
-      installedStatus.textContent = 'Локальная база менеджера ещё не создана.';
+      installedStatus.textContent = 'Пока нет подключённых модулей.';
+      installedDescription.textContent = 'Локальный список ещё не настроен. Каталог справа доступен для ознакомления; установка и запуск пока недоступны.';
     } else if (installed.модули.length === 0) {
-      installedStatus.textContent = 'Установленных пакетов нет.';
+      installedStatus.textContent = 'Пока нет подключённых модулей.';
+      installedDescription.textContent = 'В локальном списке нет пакетов. Каталог справа доступен для просмотра; установка и запуск отключены.';
     } else {
-      installedStatus.textContent = 'Код расширений не исполняется.';
+      installedStatus.textContent = 'Список подключённых модулей.';
+      installedDescription.textContent = 'Только просмотр: код расширений не исполняется.';
       for (const plugin of installed.модули) {
         const item = document.createElement('li');
         item.textContent = `${plugin.название} ${plugin.версия} — ${plugin.включён ? 'включён' : 'отключён'}; целостность: ${plugin.целостность}; код не запускается`;
@@ -4357,6 +6307,7 @@ form.addEventListener('submit', async (event) => {
     lastOverviewSnapshot = data;
     await loadHomeOverview(token, data);
     message.textContent = 'Снимок состояния обновлён.';
+    message.dataset.state = 'success';
     snapshotStatus.textContent = 'Снимок получен';
     snapshotStatus.dataset.state = 'ok';
     accessDetails.open = false;
@@ -4375,6 +6326,7 @@ form.addEventListener('submit', async (event) => {
     tableScrollHint.hidden = true;
     navigation.hidden = true;
     message.textContent = 'Не удалось подключиться к локальной панели.';
+    message.dataset.state = 'error';
     snapshotStatus.textContent = 'Снимок недоступен';
     snapshotStatus.dataset.state = 'error';
     servicesStatus.textContent = 'Снимок сервисов: недоступен';
@@ -4508,6 +6460,8 @@ const loadSteamAccounts = async () => {
   asfPluginsStatus.textContent = 'Загружаю локальные профили для ASF…';
   steamAccountStatusCells.clear();
   steamAccountFarmingCells.clear();
+  steamAccountInventoryCells.clear();
+  steamAccountSnapshotStatusCells.clear();
   steamInventoryProfile.replaceChildren();
   steamInventoryProfile.disabled = true;
   steamInventoryButton.disabled = true;
@@ -4643,6 +6597,8 @@ const loadSteamAccounts = async () => {
         row.append(cell);
         if (label === 'Фарм и уровень') steamAccountFarmingCells.set(account.имя, cell);
         if (label === 'Группа и роль') steamAccountMetadataCells.set(account.имя, cell);
+        if (label === 'Инвентарь') steamAccountInventoryCells.set(account.имя, cell);
+        if (label === 'Синхронизация и ошибки') steamAccountSnapshotStatusCells.set(account.имя, cell);
       }
       const statusCell = document.createElement('td');
       statusCell.dataset.label = 'Связь SteamID64 / ASF';
@@ -4979,6 +6935,7 @@ const asfInstallationsStatus = document.querySelector('#сводка-устан�
 const asfInstallationsList = document.querySelector('#список-установок-asf');
 const asfProcessPanel = document.querySelector('#панель-процесса-asf');
 asfProcessPanel.hidden = !demoAutoLoad && asfProcessPanel.dataset.enabled !== 'true';
+const asfProcessInstance = document.querySelector('#экземпляр-процесса-asf');
 const asfProcessAction = document.querySelector('#действие-процесса-asf');
 const asfProcessPrepare = document.querySelector('#подготовить-операцию-asf');
 const asfProcessConfirm = document.querySelector('#подтвердить-операцию-asf');
@@ -4989,8 +6946,14 @@ asfProcessAction.addEventListener('change', () => {
   asfProcessConfirm.disabled = true;
   asfProcessResult.textContent = 'Для выбранного действия нужен предпросмотр.';
 });
+asfProcessInstance.addEventListener('change', () => {
+  asfProcessToken = '';
+  asfProcessConfirm.disabled = true;
+  asfProcessResult.textContent = 'Для выбранного действия нужен предпросмотр.';
+});
 const sendAsfProcessRequest = async (payload) => {
   asfProcessToken = '';
+  asfProcessInstance.disabled = true;
   asfProcessAction.disabled = true;
   asfProcessPrepare.disabled = true;
   asfProcessConfirm.disabled = true;
@@ -4998,7 +6961,7 @@ const sendAsfProcessRequest = async (payload) => {
     const response = await fetch(demoAutoLoad ? '/api/system/asf-process-demo' : '/api/system/asf-process', {
       method: 'POST',
       headers: {Authorization: `Bearer ${tokenInput.value.trim()}`, 'Content-Type': 'application/json'},
-      body: JSON.stringify(payload),
+      body: JSON.stringify({...payload, экземпляр: asfProcessInstance.value}),
     });
     if (!response.ok) {
       asfProcessResult.textContent = response.status === 409
@@ -5016,6 +6979,7 @@ const sendAsfProcessRequest = async (payload) => {
   } catch {
     asfProcessResult.textContent = 'Не удалось выполнить действие ASF.';
   } finally {
+    asfProcessInstance.disabled = false;
     asfProcessAction.disabled = false;
     asfProcessPrepare.disabled = false;
     asfProcessConfirm.disabled = !asfProcessToken;
@@ -5023,6 +6987,265 @@ const sendAsfProcessRequest = async (payload) => {
 };
 asfProcessPrepare.addEventListener('click', () => sendAsfProcessRequest({действие: asfProcessAction.value}));
 asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({подтверждение: asfProcessToken}));
+const stagedPluginsButton = document.querySelector('#загрузить-подготовленные-модули');
+const stagedPluginsStatus = document.querySelector('#статус-подготовленных-модулей');
+const stagedPluginsList = document.querySelector('#подготовленные-модули');
+const subscriptionStatus = document.querySelector('#статус-подписок-модулей');
+const subscriptionList = document.querySelector('#список-подписок-модулей');
+let pluginSubscriptions = null;
+async function changePluginSubscription(name, version, action) {
+  const response = await fetch('/api/system/plugin-subscriptions', {method:'POST', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify({name, version, action})});
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+async function refreshPluginSubscriptions() {
+  try {
+    const response = await fetch('/api/system/plugin-subscriptions', {cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}});
+    if (!response.ok) throw new Error();
+    pluginSubscriptions = await response.json();
+    if (!Array.isArray(pluginSubscriptions)) throw new Error();
+    stagedPluginsList.querySelectorAll('[data-subscription-name]').forEach(button => {
+      button.disabled = pluginSubscriptions.some(entry => entry.name === button.dataset.subscriptionName
+        && entry.version === button.dataset.subscriptionVersion && ['запущена', 'останавливается'].includes(entry.state));
+    });
+    subscriptionList.replaceChildren();
+    subscriptionStatus.textContent = pluginSubscriptions.length ? 'Состояние фоновых подписок панели.' : 'Фоновые подписки не запущены.';
+    for (const entry of pluginSubscriptions) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${entry.name} ${entry.version} · ${entry.state} · обработано: ${entry.processed}`;
+      item.append(label);
+      if (entry.state === 'запущена') {
+        const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = 'Остановить подписку';
+        stop.addEventListener('click', async () => {
+          stop.disabled = true;
+          try { await changePluginSubscription(entry.name, entry.version, 'stop'); await refreshPluginSubscriptions(); }
+          catch { subscriptionStatus.textContent = 'Остановка отклонена.'; stop.disabled = false; }
+        });
+        item.append(stop);
+      }
+      subscriptionList.append(item);
+    }
+  } catch {
+    pluginSubscriptions = null; subscriptionList.replaceChildren();
+    subscriptionStatus.textContent = 'Фоновые подписки в этом режиме недоступны.';
+  }
+}
+document.querySelector('#обновить-подписки-модулей').addEventListener('click', refreshPluginSubscriptions);
+async function loadStagedPlugins(change = null) {
+  stagedPluginsButton.disabled = true;
+  stagedPluginsList.querySelectorAll('button').forEach(button => button.disabled = true);
+  stagedPluginsStatus.textContent = change ? 'Сохраняю состояние…' : 'Загружаю список…';
+  try {
+    const response = await fetch('/api/system/plugin-staging', {
+      method:change ? 'POST' : 'GET', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), ...(change ? {'Content-Type':'application/json'} : {})},
+      ...(change ? {body:JSON.stringify(change)} : {})
+    });
+    if (!response.ok) throw new Error(response.status === 409 ? 'Изменение отклонено. Обновите список и проверьте зависимости.' : 'Проектное хранилище недоступно.');
+    const data = await response.json();
+    stagedPluginsList.replaceChildren();
+    if (data.доступность === 'не настроена') {
+      stagedPluginsStatus.textContent = 'Хранилище ещё не создано. Импортируйте подписанный пакет командой stage_plugin.py.'; return;
+    }
+    if (data.доступность !== 'доступна' || !Array.isArray(data.модули)) throw new Error('Список недоступен.');
+    await refreshPluginSubscriptions();
+    stagedPluginsStatus.textContent = change ? 'Состояние сохранено. Код не запускается.' : 'Список подготовленных расширений загружен.';
+    for (const plugin of data.модули) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${plugin.название} ${plugin.версия} · ${plugin.включён ? 'включён в плане' : 'отключён'} · целостность: ${plugin.целостность || 'неизвестна'} · `;
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = plugin.включён ? 'Отключить' : 'Включить';
+      button.disabled = !plugin.включён && plugin.целостность === 'повреждена';
+      button.addEventListener('click', () => {
+        if (window.confirm(`${button.textContent} ${plugin.название} в проектном плане? Код не запускается.`))
+          loadStagedPlugins({name:plugin.название, version:plugin.версия, enabled:!plugin.включён});
+      });
+      const controls = document.createElement('div');
+      controls.className = 'действия-подготовленного-модуля';
+      item.append(label, controls); controls.append(button);
+      const preview = document.createElement('button');
+      preview.type = 'button'; preview.textContent = 'Проверить в изоляции';
+      preview.disabled = plugin.целостность !== 'проверена';
+      preview.addEventListener('click', async () => {
+        preview.disabled = true;
+        const output = document.querySelector('#журнал-подготовленных-модулей');
+        output.hidden = false; output.textContent = 'Проверяю модуль на синтетическом событии…';
+        try {
+          const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+            headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+            body:JSON.stringify({name:plugin.название, version:plugin.версия, action:'preview'})});
+          if (!response.ok) throw new Error();
+          const data = await response.json();
+          output.textContent = 'Результат изолированной проверки' + String.fromCharCode(10) + JSON.stringify(data.preview, null, 2);
+        } catch { output.textContent = 'Модуль отклонён или проверка не завершена.'; }
+        finally { preview.disabled = false; }
+      });
+      controls.append(preview);
+      if (plugin.подписка_доступна) {
+        if (pluginSubscriptions !== null) {
+          const start = document.createElement('button'); start.type = 'button'; start.textContent = 'Запустить подписку';
+          start.dataset.subscriptionName = plugin.название; start.dataset.subscriptionVersion = plugin.версия;
+          start.disabled = pluginSubscriptions.some(entry => entry.name === plugin.название && entry.version === plugin.версия
+            && ['запущена', 'останавливается'].includes(entry.state));
+          start.addEventListener('click', async () => {
+            if (!window.confirm('Запустить фоновую обработку событий в этой панели?')) return;
+            start.disabled = true;
+            try { await changePluginSubscription(plugin.название, plugin.версия, 'start'); await refreshPluginSubscriptions(); }
+            catch { subscriptionStatus.textContent = 'Запуск отклонён. Проверьте права и состояние модуля.'; start.disabled = false; }
+          });
+          controls.append(start);
+        }
+        const replay = document.createElement('button');
+        replay.type = 'button'; replay.textContent = 'Обработать события ядра';
+        replay.addEventListener('click', async () => {
+          if (!window.confirm('Передать расширению до трёх обезличенных событий из истории ядра?')) return;
+          const output = document.querySelector('#журнал-подготовленных-модулей');
+          output.hidden = false; output.textContent = 'Обрабатываю историю…'; replay.disabled = true;
+          const send = async payload => {
+            const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+              headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+              body:JSON.stringify(payload)});
+            if (!response.ok) throw new Error();
+            return response.json();
+          };
+          try {
+            const result = await send({name:plugin.название, version:plugin.версия, action:'replay'});
+            output.textContent = `Обработано: ${result.обработано}. Состояние: ${result.состояние}.`;
+            if (result.результат) output.textContent += String.fromCharCode(10) + JSON.stringify(result.результат, null, 2);
+            if (result.событие) {
+              const skip = document.createElement('button'); skip.type = 'button'; skip.textContent = 'Пропустить событие';
+              skip.addEventListener('click', async () => {
+                if (!window.confirm('Отметить событие пропущенным после проверки?')) return;
+                try {
+                  await send({name:plugin.название, version:plugin.версия, action:'skip', key:result.событие});
+                  output.textContent = 'Событие отмечено пропущенным.';
+                } catch { output.textContent = 'Пропуск отклонён. Возможно, событие ещё выполняется.'; }
+                skip.remove();
+              });
+              output.append(document.createElement('br'), skip);
+            }
+          } catch { output.textContent = 'История недоступна или проверка отклонена.'; }
+          finally { replay.disabled = false; }
+        });
+        replay.className = 'основное-действие'; controls.append(replay);
+      }
+      for (const [action, title, prompt] of [
+        ['rollback', 'Откатить', 'Вернуть предыдущую сохранённую версию'],
+        ['remove', 'Удалить', 'Удалить все сохранённые версии из проектного плана']]) {
+        const control = document.createElement('button');
+        control.type = 'button'; control.textContent = title;
+        control.addEventListener('click', () => {
+          if (window.confirm(`${prompt}: ${plugin.название}? Рабочая база не изменится.`))
+            loadStagedPlugins({name:plugin.название, version:plugin.версия, action});
+        });
+        controls.append(control);
+      }
+      stagedPluginsList.append(item);
+    }
+    if (data.скрыто) stagedPluginsStatus.textContent += ` Скрыто записей: ${data.скрыто}.`;
+  } catch (error) {
+    stagedPluginsStatus.textContent = error.message || 'Не удалось загрузить список.';
+    stagedPluginsList.querySelectorAll('button').forEach(button => button.disabled = false);
+  } finally { stagedPluginsButton.disabled = false; }
+}
+stagedPluginsButton.addEventListener('click', () => loadStagedPlugins());
+document.querySelector('#аудит-подготовленных-модулей').addEventListener('click', async () => {
+  const output = document.querySelector('#журнал-подготовленных-модулей');
+  output.hidden = false; output.textContent = 'Загружаю журнал…';
+  try {
+    const response = await fetch('/api/system/plugin-staging-audit', {cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error();
+    output.textContent = data.length ? data.map(row => `${row.name} ${row.version} · ${row.action} · оператор ${row.actor_id}`).join(String.fromCharCode(10)) : 'Журнал пуст.';
+  } catch { output.textContent = 'Журнал проектного плана недоступен.'; }
+});
+
+const panelUpdateButton = document.querySelector('#проверить-обновление-панели');
+const panelUpdateStatus = document.querySelector('#статус-обновления-панели');
+const panelPrepareButton = document.querySelector('#подготовить-обновление-панели');
+const panelInstallButton = document.querySelector('#установить-обновление-панели');
+panelInstallButton.hidden = true;
+let panelUpdateSelection = null;
+panelPrepareButton.hidden = true;
+panelUpdateButton.addEventListener('click', async () => {
+  panelUpdateButton.disabled = true;
+  panelPrepareButton.hidden = true;
+  panelInstallButton.hidden = true;
+  panelUpdateSelection = null;
+  panelUpdateStatus.textContent = 'Проверяю сведения о пакетах…';
+  try {
+    const response = await fetch('/api/system/panel-update-preview', {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка недоступна');
+    const data = await response.json();
+    if (data.можно_подготовить && data.состояние === 'доступно') {
+      panelUpdateSelection = {version: data.версия, sha256: data.sha256};
+      panelPrepareButton.hidden = false;
+    }
+    if (data.состояние === 'нет пакета') {
+      panelUpdateStatus.textContent = 'Для этой редакции опубликованных пакетов не найдено. Версия панели ' + data.установлено + '.';
+    } else if (data.состояние === 'недоступно') {
+      panelUpdateStatus.textContent = 'Не удалось получить сведения GitHub. Попробуйте позже.';
+    } else {
+      const labels = {'доступно': 'Доступно обновление', 'актуально': 'Версия актуальна', 'новее релиза': 'Панель новее релиза'};
+      panelUpdateStatus.textContent = (labels[data.состояние] || 'Состояние не подтверждено') + '. Установлено ' + data.установлено + ', пакет ' + data.версия + '. SHA-256: ' + data.sha256 + '.' +
+        (data.состояние === 'доступно' && data.подпись_настроена === false ? ' Подготовка отключена до настройки доверенного ключа издателя.' : '');
+    }
+  } catch {
+    panelUpdateStatus.textContent = 'Не удалось проверить обновления панели.';
+  } finally {
+    panelUpdateButton.disabled = false;
+  }
+});
+panelPrepareButton.addEventListener('click', async () => {
+  if (!panelUpdateSelection) return;
+  panelPrepareButton.disabled = true;
+  panelUpdateButton.disabled = true;
+  panelUpdateStatus.textContent = 'Загружаю и проверяю пакет…';
+  try {
+    const response = await fetch('/api/system/panel-update-prepare', {
+      method: 'POST', headers: {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'},
+      body: JSON.stringify(panelUpdateSelection), cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Подготовка не удалась');
+    const data = await response.json();
+    panelUpdateStatus.textContent = 'Пакет проверен и сохранён в проекте: ' + data.каталог + '. Установка не запускалась.';
+    panelInstallButton.hidden = !window.pywebview?.api?.install_prepared_update;
+    panelUpdateSelection = null;
+    panelPrepareButton.hidden = true;
+  } catch {
+    panelUpdateStatus.textContent = 'Не удалось подготовить пакет. Проверьте обновления и повторите попытку.';
+    panelUpdateSelection = null;
+    panelPrepareButton.hidden = true;
+  } finally {
+    panelPrepareButton.disabled = false;
+    panelUpdateButton.disabled = false;
+  }
+});
+panelInstallButton.addEventListener('click', async () => {
+  if (!window.pywebview?.api?.install_prepared_update) return;
+  panelInstallButton.disabled = true;
+  try {
+    const result = await window.pywebview.api.install_prepared_update();
+    if (result?.ok) {
+      panelUpdateStatus.textContent = 'Панель закрывается. Результат установки будет записан в папке пакета.';
+    } else {
+      panelUpdateStatus.textContent = 'Установка отменена или недоступна.';
+    }
+  } catch {
+    panelUpdateStatus.textContent = 'Не удалось запустить установщик.';
+  } finally {
+    panelInstallButton.disabled = false;
+  }
+});
 const asfUpdateVersion = document.querySelector('#версия-для-обновления-asf');
 const asfUpdateButton = document.querySelector('#предпросмотр-обновления-asf');
 const asfUpdateStatus = document.querySelector('#сводка-обновления-asf');
@@ -5229,6 +7452,145 @@ steamAsfLogButton.addEventListener('click', async () => {
   }
 });
 
+const steamSetsButton = document.querySelector('#проверить-наборы-steam');
+const shopSandbox = document.querySelector('#демо-магазин-сценарии');
+shopSandbox.hidden = !demoAutoLoad;
+document.querySelector('#запустить-сценарии-магазина').addEventListener('click', async event => {
+  if (!demoAutoLoad) return;
+  const button = event.currentTarget;
+  const status = document.querySelector('#статус-сценариев-магазина');
+  const steps = document.querySelector('#шаги-сценариев-магазина');
+  button.disabled = true;
+  steps.replaceChildren();
+  status.textContent = 'Проверяю изолированный магазин…';
+  try {
+    const response = await fetch('/api/demo/shop-scenarios', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (!Array.isArray(data.шаги) || data.шаги.length !== 10 ||
+      !data.шаги.every(step => typeof step === 'string' && step.length <= 250)) throw new Error('invalid');
+    for (const step of data.шаги) {
+      const item = document.createElement('li');
+      item.textContent = step;
+      steps.append(item);
+    }
+    status.textContent = 'Проверки пройдены. Реальные операции не выполнялись.';
+  } catch {
+    steps.replaceChildren();
+    status.textContent = 'Проверки магазина завершились с ошибкой.';
+  } finally { button.disabled = false; }
+});
+const steamSetsStatus = document.querySelector('#статус-наборов-steam');
+const steamSetsList = document.querySelector('#товары-наборов-steam');
+const steamSetsReconciliation = document.querySelector('#сверка-наборов-steam');
+const steamStockSandbox = document.querySelector('#демо-сценарий-склада-steam');
+steamStockSandbox.hidden = !demoAutoLoad;
+document.querySelector('#запустить-сценарий-склада-steam').addEventListener('click', async event => {
+  if (!demoAutoLoad) return;
+  const button = event.currentTarget;
+  const status = document.querySelector('#статус-сценария-склада-steam');
+  const steps = document.querySelector('#шаги-сценария-склада-steam');
+  button.disabled = true;
+  steps.replaceChildren();
+  status.textContent = 'Проверяю изолированный склад…';
+  try {
+    const response = await fetch('/api/demo/steam-stock-scenario', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (!Array.isArray(data.шаги) || data.шаги.length !== 4 ||
+      !data.шаги.every(step => typeof step === 'string' && step.length <= 250)) throw new Error('invalid');
+    for (const step of data.шаги) {
+      const item = document.createElement('li');
+      item.textContent = step;
+      steps.append(item);
+    }
+    status.textContent = 'Изолированный сценарий пройден. Реальные операции не выполнялись.';
+  } catch {
+    steps.replaceChildren();
+    status.textContent = 'Изолированный сценарий завершился с ошибкой.';
+  } finally { button.disabled = false; }
+});
+steamSetsButton.addEventListener('click', async () => {
+  steamSetsButton.disabled = true;
+  steamSetsList.replaceChildren();
+  steamSetsStatus.textContent = 'Рассчитываю наборы…';
+  steamSetsReconciliation.textContent = 'Проверяю локальный реестр…';
+  try {
+    const response = await fetch('/api/steam/set-estimates', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    const labels = {
+      'нет_снимка': 'Локальный снимок отсутствует.',
+      'нет_правил': 'Правила наборов Steam отсутствуют.',
+      'не_подтверждено': 'Снимок или правила не удалось подтвердить.',
+      'готово': 'Расчёт по локальному кэшу завершён.'
+    };
+    if (!Object.hasOwn(labels, data.состояние) || !Array.isArray(data.товары)) throw new Error('invalid');
+    steamSetsStatus.textContent = labels[data.состояние];
+    const reconciliation = data.сверка;
+    const reconciliationLabels = {
+      'нет_базы': 'База ядра отсутствует.', 'нет_единиц': 'Нет карточек с правилами товара.',
+      'конфликт': 'Обнаружен конфликт товара или состояния. Запись запрещена.',
+      'не_подтверждено': 'Сверку с ядром подтвердить не удалось.'
+    };
+    if (reconciliation?.состояние === 'готово' && [reconciliation.новых, reconciliation.свободных,
+      reconciliation.заблокированных].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      steamSetsReconciliation.textContent = `Единиц вне ядра: ${reconciliation.новых} · Свободно в ядре: ${reconciliation.свободных} · Занято: ${reconciliation.заблокированных}. Запись не выполнялась.`;
+    } else {
+      steamSetsReconciliation.textContent = reconciliationLabels[reconciliation?.состояние] || 'Сверка с ядром недоступна.';
+    }
+    if (data.состояние === 'готово') {
+      for (const product of data.товары) {
+        const row = document.createElement('li');
+        row.textContent = `${product.название} · Полных наборов: ${product.наборов}`;
+        steamSetsList.append(row);
+      }
+    }
+  } catch {
+    steamSetsList.replaceChildren();
+    steamSetsStatus.textContent = 'Расчёт наборов недоступен.';
+    steamSetsReconciliation.textContent = 'Сверка с ядром недоступна.';
+  } finally {
+    steamSetsButton.disabled = false;
+  }
+});
+
+const steamMappingButton = document.querySelector('#проверить-карту-товаров-steam');
+const steamMappingStatus = document.querySelector('#статус-карты-товаров-steam');
+steamMappingButton.addEventListener('click', async () => {
+  steamMappingButton.disabled = true;
+  steamMappingStatus.textContent = 'Проверяю локальную карту…';
+  try {
+    const response = await fetch('/api/steam/product-mapping', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (data.состояние === 'нет_снимка') {
+      steamMappingStatus.textContent = 'Локальный снимок с владельцем отсутствует.';
+    } else if (data.состояние === 'не_подтверждено') {
+      steamMappingStatus.textContent = 'Не удалось подтвердить формат снимка или карты.';
+    } else if (data.состояние === 'нет_карты') {
+      steamMappingStatus.textContent = 'Локальная карта товаров отсутствует. Привязки не подтверждены.';
+    } else if (data.состояние === 'готово' && [data.карточек, data.привязано, data.без_привязки, data.вне_снимка]
+      .every(value => Number.isSafeInteger(value) && value >= 0)) {
+      steamMappingStatus.textContent = `Карточек в кэше: ${data.карточек} · Привязано: ${data.привязано} · Без привязки: ${data.без_привязки} · Привязок вне снимка: ${data.вне_снимка}.`;
+    } else {
+      throw new Error('invalid');
+    }
+  } catch {
+    steamMappingStatus.textContent = 'Состояние локальной карты недоступно.';
+  } finally {
+    steamMappingButton.disabled = false;
+  }
+});
+
 steamInventoryButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -5239,6 +7601,8 @@ steamInventoryButton.addEventListener('click', async () => {
     && profile === steamInventoryProfile.value;
   steamInventoryStatus.textContent = 'Запрашиваю ASF Inventory 753/6…';
   steamInventoryBody.replaceChildren();
+  steamAsfSetRows.replaceChildren();
+  steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
   try {
     const response = await fetch('/api/steam/inventory', {
       method: 'POST',
@@ -5258,7 +7622,8 @@ steamInventoryButton.addEventListener('click', async () => {
     }
     const data = await response.json();
     if (!requestIsCurrent()) return;
-    if (data.связь_steamid64 !== 'не подтверждена' || !Array.isArray(data.карточки)) {
+    if (data.связь_steamid64 !== 'не подтверждена' || !Array.isArray(data.карточки)
+      || !Number.isSafeInteger(data.количество_карточек) || data.количество_карточек < 0) {
       steamInventoryStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
       return;
     }
@@ -5273,8 +7638,29 @@ steamInventoryButton.addEventListener('click', async () => {
       }
       steamInventoryBody.append(row);
     }
-    steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Полные наборы и доступность передачи не подтверждены.`;
-    steamInventoryOverview.textContent = `${data.количество_карточек} карточек в снимке`;
+    const sets = data.наборы_по_правилам;
+    if (sets && Array.isArray(sets.строки) && typeof sets.обрезано === 'boolean') {
+      for (const item of sets.строки) {
+        const row = document.createElement('li');
+        row.textContent = `${item.название}: ${item.наборов}`;
+        steamAsfSetRows.append(row);
+      }
+      steamAsfSetStatus.textContent = 'Расчёт по правилам каталога для профиля ASF. Доступность передачи не подтверждена.'
+        + (sets.обрезано ? ' Показаны первые 100 товаров.' : '');
+    } else {
+      steamAsfSetStatus.textContent = 'Правила наборов недоступны. Расчёт не выполнен.';
+    }
+    steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Доступность передачи не подтверждена.`;
+    steamInventoryOverview.textContent = `Карточек в последнем снимке: ${data.количество_карточек}`;
+    const accountInventoryCell = steamAccountInventoryCells.get(profile);
+    if (accountInventoryCell) {
+      accountInventoryCell.textContent = `Карточек в снимке: ${data.количество_карточек} · SteamID64 не подтверждён · резервы не определены.`;
+    }
+    const accountSnapshotStatusCell = steamAccountSnapshotStatusCells.get(profile);
+    if (accountSnapshotStatusCell) {
+      const requestedAt = new Date().toLocaleString('ru-RU');
+      accountSnapshotStatusCell.textContent = `Снимок получен: ${requestedAt} · ошибки отдельно не проверялись.`;
+    }
   } catch {
     if (requestIsCurrent()) steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
   }
@@ -5481,38 +7867,78 @@ def _снимок_плагинов_asf(payload: object, mode: str) -> dict[str, 
     return {"режим": mode, "только_чтение": True, "плагины": plugins}
 
 
+def _сводка_уведомлений_playerok(payload: object) -> dict[str, int] | None:
+    """Return only bounded aggregate counts; never serialize notification contents."""
+    if not isinstance(payload, dict):
+        return None
+    fields = ("ожидают_отправки", "отправляются", "ручная_проверка")
+    result: dict[str, int] = {}
+    for field in fields:
+        value = payload.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 1000:
+            return None
+        result[field] = value
+    return result
+
+
 def создать_сервер(
     поставщик_снимка: Callable[[], СнимокСостояния],
     токен: str,
     *,
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
+    хранилище_модулей=None,
+    подписки_модулей=None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
+    поставщик_каталога_помощника=None,
+    поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
+    поставщик_событий_проверки=None,
+    поставщик_кандидата_funpay=None,
+    поставщик_остановки=None,
+    хранилище_faq=None,
+    поставщик_снимков_лотов: Callable[[], tuple[ListingSnapshot, ...] | None] | None = None,
+    поставщик_лотов_playerok: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
+    поставщик_лотов_funpay: Callable[[tuple[str, ...]], ListingSnapshot] | None = None,
+    поставщик_наблюдений_лотов=None,
+    сохранитель_наблюдений_лотов=None,
+    поставщик_журнала_черновиков=None,
+    сохранитель_черновиков=None,
+    хранилище_правил_лотов=None,
+    хранилище_поставщиков=None,
+    резервирование_лотов=None,
+    локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
+    поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
+    поставщик_наборов_steam: Callable[[], dict[str, Any]] | None = None,
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_обновления_панели: Callable[[], dict[str, str | None]] | None = None,
+    подготовщик_обновления_панели: Callable[[str, str], dict[str, str]] | None = None,
     поставщик_предпросмотра_asf: Callable[[str], dict[str, str | None]] | None = None,
     управление_процессом_asf: Callable[[dict[str, str]], dict[str, str]] | None = None,
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     центр_команд_asf: Any | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
+    поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -5543,10 +7969,28 @@ def создать_сервер(
         raise ValueError("Источник истории заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
         raise ValueError("Источник каталога товаров должен быть вызываемым")
+    if поставщик_базы_ответов is not None and not callable(поставщик_базы_ответов):
+        raise ValueError("Источник базы ответов должен быть вызываемым")
+    if поставщик_событий_проверки is not None and not callable(поставщик_событий_проверки):
+        raise ValueError("Источник событий проверки должен быть вызываемым")
+    if поставщик_кандидата_funpay is not None and not callable(поставщик_кандидата_funpay):
+        raise ValueError("Источник кандидата FunPay должен быть вызываемым")
+    if поставщик_остановки is not None and not callable(поставщик_остановки):
+        raise ValueError("Источник аварийной остановки должен быть вызываемым")
+    if поставщик_снимков_лотов is not None and not callable(поставщик_снимков_лотов):
+        raise ValueError("Источник снимков лотов должен быть вызываемым")
+    if поставщик_лотов_playerok is not None and not callable(поставщик_лотов_playerok):
+        raise ValueError("Источник лотов Playerok должен быть вызываемым")
+    if поставщик_лотов_funpay is not None and not callable(поставщик_лотов_funpay):
+        raise ValueError("Источник лотов FunPay должен быть вызываемым")
     if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
         raise ValueError("Источник складских остатков должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
         raise ValueError("Источник финансовых записей должен быть вызываемым")
+    if поставщик_расходов_магазина is not None and not callable(поставщик_расходов_магазина):
+        raise ValueError("Источник расходов магазина должен быть вызываемым")
+    if поставщик_данных_оборачиваемости is not None and not callable(поставщик_данных_оборачиваемости):
+        raise ValueError("Источник оборачиваемости должен быть вызываемым")
     if поставщик_рынка is not None and not callable(поставщик_рынка):
         raise ValueError("Источник рыночной сводки должен быть вызываемым")
     if поставщик_предпросмотра_цен is not None and not callable(поставщик_предпросмотра_цен):
@@ -5563,6 +8007,10 @@ def создать_сервер(
         raise ValueError("Источник сохранения меток профиля должен быть вызываемым")
     if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
+    if поставщик_карты_steam is not None and not callable(поставщик_карты_steam):
+        raise ValueError("Источник состояния карты Steam должен быть вызываемым")
+    if поставщик_наборов_steam is not None and not callable(поставщик_наборов_steam):
+        raise ValueError("Источник расчёта наборов Steam должен быть вызываемым")
     if поставщик_статуса_asf is not None and not callable(поставщик_статуса_asf):
         raise ValueError("Источник статуса ASF должен быть вызываемым")
     if поставщик_проверки_steamid_asf is not None and not callable(поставщик_проверки_steamid_asf):
@@ -5571,6 +8019,8 @@ def создать_сервер(
         raise ValueError("Источник сводки фарма ASF должен быть вызываемым")
     if поставщик_чата_playerok is not None and not callable(поставщик_чата_playerok):
         raise ValueError("Источник чатов Playerok должен быть вызываемым")
+    if поставщик_уведомлений_playerok is not None and not callable(поставщик_уведомлений_playerok):
+        raise ValueError("Источник сводки уведомлений Playerok должен быть вызываемым")
     if поставщик_среды_dotnet is not None and not callable(поставщик_среды_dotnet):
         raise ValueError("Источник проверки среды .NET должен быть вызываемым")
     if поставщик_сводки_журнала_asf is not None and not callable(поставщик_сводки_журнала_asf):
@@ -5578,9 +8028,29 @@ def создать_сервер(
     if поставщик_плагинов_asf is not None and not callable(поставщик_плагинов_asf):
         raise ValueError("Источник списка плагинов ASF должен быть вызываемым")
 
+    def собрать_отчёт_помощника():
+        def optional(provider):
+            try:
+                return provider() if provider else None
+            except Exception:
+                return None
+        return сформировать_отчёт_администратора(
+            поставщик_снимка(), optional(поставщик_журналов),
+            финансовые_записи=optional(поставщик_финансовых_записей),
+            журнал_расходов=optional(поставщик_расходов_магазина),
+            каталог=optional(поставщик_каталога_помощника or поставщик_каталога),
+        )
+
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
         block_on_close = False
+
+        def server_close(self):
+            try:
+                if подписки_модулей is not None:
+                    подписки_модулей.close()
+            finally:
+                super().server_close()
 
     class _Обработчик(BaseHTTPRequestHandler):
         server_version = "SteamCartDashboard"
@@ -5634,6 +8104,225 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/automation/stop-status":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                try:
+                    active = поставщик_остановки() if поставщик_остановки else None
+                    if type(active) is not bool:
+                        raise ValueError()
+                except Exception:
+                    self._ответ(503, "Состояние недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                body = json.dumps({"активна": active}, ensure_ascii=False).encode("utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            candidate_route = re.fullmatch(r"/api/funpay/candidate/([A-Z0-9]{4,24})", path)
+            if candidate_route:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_кандидата_funpay is None:
+                        raise ValueError()
+                    result = поставщик_кандидата_funpay(candidate_route[1])
+                    body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Источники недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            queue_route = re.fullmatch(r"/api/queues/(funpay|playerok)/review", path)
+            if queue_route:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                query = urlsplit(self.path).query
+                if query and not re.fullmatch(r"before=[1-9][0-9]{0,18}", query):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                before = int(query[7:]) if query else None
+                if before is not None and before > 2**63 - 1:
+                    self._ответ(400, b"Invalid cursor", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = поставщик_событий_проверки(
+                        "FunPay" if queue_route[1] == "funpay" else "Playerok", before
+                    ) if поставщик_событий_проверки else None
+                    if result is None:
+                        raise ValueError()
+                    body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Очередь недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/listings/rules":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_правил_лотов is None:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = {"rules": хранилище_правил_лотов.list()}
+                except Exception:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            draft_route = re.fullmatch(r"/api/listings/drafts(?:/([1-9][0-9]{0,3}))?", path)
+            if draft_route:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or (draft_route[1] and int(draft_route[1]) > 1000):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                if поставщик_журнала_черновиков is None:
+                    self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    entries = поставщик_журнала_черновиков(int(draft_route[1]) if draft_route[1] else None)
+                    if draft_route[1] and not entries:
+                        self._ответ(404, b"Draft not found", "text/plain; charset=utf-8")
+                        return
+                    body = json.dumps({"entries": entries}, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/admin/diagnostics":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                query = urlsplit(self.path).query
+                if query not in ("", "mode=local_ai"):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                if query and локальный_ии is None:
+                    self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    report = собрать_отчёт_помощника()
+                    if query:
+                        report = уточнить_отчёт_локальной_моделью(report, локальный_ии)
+                    payload = {"журналы_доступны": report.журналы_доступны, "советы": [
+                        {"тема": item.тема, "наблюдение": item.наблюдение, "действие": item.действие}
+                        for item in report.советы
+                    ]}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/demo/shop-scenarios":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "demo" or urlsplit(self.path).query:
+                    self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.shop_sandbox_scenarios import выполнить_сценарии_магазина
+                    payload = {"шаги": выполнить_сценарии_магазина()}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
+            if path == "/api/demo/steam-stock-scenario":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "demo" or urlsplit(self.path).query:
+                    self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.steam_stock_sandbox import выполнить_сценарий_склада_steam
+                    payload = {"шаги": выполнить_сценарий_склада_steam()}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
+            if path == "/api/steam/set-estimates":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                try:
+                    summary = поставщик_наборов_steam() if поставщик_наборов_steam else None
+                    if not isinstance(summary, dict) or summary.get("состояние") not in {
+                        "нет_снимка", "нет_правил", "не_подтверждено", "готово",
+                    }:
+                        raise ValueError("Некорректная сводка")
+                    rows = summary.get("товары")
+                    if not isinstance(rows, list) or len(rows) > 1000:
+                        raise ValueError("Некорректный список")
+                    safe_rows = []
+                    for row in rows:
+                        name, count = row["название"], row["наборов"]
+                        if (not isinstance(name, str) or not name.strip() or len(name) > 200
+                                or type(count) is not int or not 0 <= count <= 1_000_000):
+                            raise ValueError("Некорректный товар")
+                        safe_rows.append({"название": name, "наборов": count})
+                    payload = {"состояние": summary["состояние"], "товары": safe_rows}
+                    if "сверка" in summary:
+                        reconciliation = summary["сверка"]
+                        if not isinstance(reconciliation, dict) or reconciliation.get("состояние") not in {
+                            "нет_базы", "нет_единиц", "конфликт", "не_подтверждено", "готово",
+                        }:
+                            raise ValueError("Некорректная сверка")
+                        safe_reconciliation = {"состояние": reconciliation["состояние"]}
+                        if reconciliation["состояние"] == "готово":
+                            for key in ("новых", "свободных", "заблокированных"):
+                                value = reconciliation.get(key)
+                                if type(value) is not int or not 0 <= value <= 10_000:
+                                    raise ValueError("Некорректный счётчик сверки")
+                                safe_reconciliation[key] = value
+                        payload["сверка"] = safe_reconciliation
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
+            if path == "/api/steam/product-mapping":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if поставщик_карты_steam is None:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    summary = поставщик_карты_steam()
+                    states = {"нет_снимка", "нет_карты", "готово", "не_подтверждено"}
+                    keys = ("карточек", "привязано", "без_привязки", "вне_снимка")
+                    if not isinstance(summary, dict) or summary.get("состояние") not in states:
+                        raise ValueError("Некорректное состояние карты")
+                    payload = {"состояние": summary["состояние"]}
+                    for key in keys:
+                        value = summary.get(key)
+                        if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                                  or not 0 <= value <= 1_000_000):
+                            raise ValueError("Некорректная сводка карты")
+                        payload[key] = value
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
             if path in {"/api/steam/asf-commands", "/api/steam/asf-command-history"}:
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -5646,11 +8335,51 @@ def создать_сервер(
                 return
             if path == "/":
                 page = _HTML
-                if управление_процессом_asf is not None and режим_панели == "local_read_only":
-                    page = page.replace(
-                        'id="панель-процесса-asf" hidden',
-                        'id="панель-процесса-asf" data-enabled="true" hidden', 1,
-                    )
+                if поставщик_журнала_черновиков is not None and сохранитель_черновиков is not None:
+                    page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
+                if хранилище_правил_лотов is not None:
+                    page = page.replace('id="панель-правил-лотов" hidden', 'id="панель-правил-лотов"', 1)
+                    page = page.replace('id="подготовить-по-правилам" hidden', 'id="подготовить-по-правилам"', 1)
+                if управление_процессом_asf is not None and режим_панели in {"local_read_only", "demo"}:
+                    registry_listing = getattr(управление_процессом_asf, "список_экземпляров", None)
+                    try:
+                        instances = registry_listing() if callable(registry_listing) else (
+                            {"ид": "default", "название": "Текущий экземпляр"},
+                        )
+                        valid_instances = (
+                            isinstance(instances, (tuple, list))
+                            and 1 <= len(instances) <= 16
+                            and all(
+                                isinstance(item, dict)
+                                and set(item) == {"ид", "название"}
+                                and isinstance(item["ид"], str)
+                                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", item["ид"], re.ASCII)
+                                and isinstance(item["название"], str)
+                                and item["название"].strip()
+                                and len(item["название"]) <= 80
+                                and not any(ord(char) < 32 or ord(char) == 127 for char in item["название"])
+                                for item in instances
+                            )
+                            and len({item["ид"] for item in instances}) == len(instances)
+                        )
+                    except (TypeError, ValueError, RuntimeError):
+                        valid_instances = False
+                        instances = ()
+                    if valid_instances:
+                        options = "".join(
+                            f'<option value="{html.escape(item["ид"], quote=True)}">'
+                            f'{html.escape(item["название"])}</option>'
+                            for item in instances
+                        )
+                        page = page.replace(
+                            '<option value="default">Выберите зарегистрированный экземпляр</option>',
+                            options,
+                            1,
+                        )
+                        page = page.replace(
+                            'id="панель-процесса-asf" hidden',
+                            'id="панель-процесса-asf" data-enabled="true" hidden', 1,
+                        )
                 if автозагрузка_демо:
                     page = page.replace(
                         '<input id="токен" type="password" autocomplete="current-password" required>',
@@ -5757,6 +8486,63 @@ def создать_сервер(
                         raise ValueError("Ответ Playerok слишком большой")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-subscriptions":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or подписки_модулей is None:
+                    self._ответ(503, "Подписки недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(подписки_модулей.status(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-staging-audit":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_модулей is None:
+                    self._ответ(503, "Журнал недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = хранилище_модулей().audit()
+                except Exception:
+                    self._ответ(503, "Журнал недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-staging":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_модулей is None:
+                    self._ответ(503, "Проектное хранилище недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = хранилище_модулей().snapshot()
+                except Exception:
+                    self._ответ(503, "Не удалось прочитать хранилище".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/panel-update-preview":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_обновления_панели is None:
+                        raise ValueError("Проверка недоступна")
+                    payload = dict(поставщик_обновления_панели())
+                    payload["подпись_настроена"] = bool(update_signatures.TRUSTED_UPDATE_KEYS)
+                    payload["можно_подготовить"] = (подготовщик_обновления_панели is not None
+                                                   and payload["подпись_настроена"] and payload.get("состояние") == "доступно")
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Проверка обновлений недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -6394,6 +9180,23 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/finance/turnover":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if set(params) != {"period"} or len(params["period"]) != 1 or params["period"][0] not in {"7d", "30d", "90d"}:
+                    self._ответ(400, "Выберите период 7, 30 или 90 дней".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    inputs = поставщик_данных_оборачиваемости() if поставщик_данных_оборачиваемости else None
+                    records, valuations = inputs if inputs is not None else ((), None)
+                    result = build_inventory_turnover(records, valuations, params["period"][0])
+                except Exception:
+                    self._ответ(503, "Данные оборачиваемости требуют проверки".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/api/finance":
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
@@ -6424,6 +9227,12 @@ def создать_сервер(
                     if records is None:
                         raise ValueError("Источник финансовых записей не подтверждён")
                     payload = build_financial_dashboard_period_snapshot(records, period)
+                    if поставщик_расходов_магазина is not None:
+                        try:
+                            expenses = поставщик_расходов_магазина()
+                        except Exception:
+                            expenses = {}
+                        payload = attach_store_expenses(payload, expenses, period)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(
@@ -6740,6 +9549,14 @@ def создать_сервер(
                         installed_plugins = {
                             "доступность": "неизвестна", "модули": [], "скрыто": 0,
                         }
+                playerok_notifications = None
+                if поставщик_уведомлений_playerok is not None:
+                    try:
+                        playerok_notifications = _сводка_уведомлений_playerok(
+                            поставщик_уведомлений_playerok()
+                        )
+                    except Exception:
+                        playerok_notifications = None
                 payload = {
                     "состояние": snapshot.состояние.value,
                     "очередь": snapshot.очередь,
@@ -6767,6 +9584,7 @@ def создать_сервер(
                             "завершено": snapshot.сводка_очереди.завершено,
                         }
                     ),
+                    "уведомления_playerok": playerok_notifications,
                     "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "модули": plugin_catalog,
                     "установленные_модули": installed_plugins,
@@ -6796,6 +9614,236 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/system/listing-backups":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or резервирование_лотов is None:
+                    self._ответ(503, b"Backup service unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length)
+                            or not 1 <= int(length) <= 8192):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    action = data.get("action")
+                    if action == "list" and set(data) == {"action"}:
+                        result = {"entries": резервирование_лотов.list()}
+                    elif ((action == "create" and set(data) == {"action", "phrase"})
+                          or (action in ("verify", "restore") and set(data) == {"action", "phrase", "id"})):
+                        result = резервирование_лотов.execute(action, data["phrase"], data.get("id"))
+                    else:
+                        raise ValueError()
+                except Exception:
+                    self._ответ(400, "Операция резервирования не выполнена".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/suppliers/staging":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_поставщиков is None:
+                    self._ответ(503, "Подготовка каталога недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    action = data.get("action")
+                    if action == "status" and set(data) == {"action"}:
+                        records = хранилище_поставщиков.records()
+                        result = {"sources": хранилище_поставщиков.sources(), "records": records,
+                                  "balance_sources": хранилище_поставщиков.balance_sources(),
+                                  "products": [r["product"] for r in records if not r["archived"]]}
+                    elif action == "balance" and set(data) == {"action", "source", "currency"}:
+                        result = хранилище_поставщиков.balance(data["source"], data["currency"])
+                    elif action == "supplier_history" and set(data) == {"action", "source", "kind", "page", "currency"}:
+                        result = хранилище_поставщиков.supplier_history(
+                            data["source"], data["kind"], data["page"], data["currency"])
+                    elif action == "export" and set(data) == {"action"}:
+                        result = хранилище_поставщиков.export()
+                    elif action == "catalog" and set(data) == {"action", "source"}:
+                        result = {"items": хранилище_поставщиков.catalog(data["source"])}
+                    elif action == "preview" and set(data) == {"action", "source", "external_id", "mapping"}:
+                        result = хранилище_поставщиков.preview(data["source"], data["external_id"], data["mapping"])
+                    elif action == "save" and set(data) == {"action", "source", "external_id", "mapping", "revision"}:
+                        result = хранилище_поставщиков.save(
+                            data["source"], data["external_id"], data["mapping"], data["revision"])
+                    elif action == "preview_batch" and set(data) == {"action", "source", "entries"}:
+                        result = хранилище_поставщиков.preview_batch(data["source"], data["entries"])
+                    elif action == "save_batch" and set(data) == {"action", "source", "entries", "revision"}:
+                        result = хранилище_поставщиков.save_batch(data["source"], data["entries"], data["revision"])
+                    elif action == "history" and set(data) == {"action", "product_id"}:
+                        result = {"history": хранилище_поставщиков.history(data["product_id"])}
+                    elif action == "change" and set(data) == {"action", "product_id", "operation", "changes", "revision"}:
+                        result = хранилище_поставщиков.change(
+                            data["product_id"], data["operation"], data["changes"], data["revision"])
+                    elif action == "listing_preview" and set(data) == {"action", "product_id", "revision", "options"}:
+                        if хранилище_правил_лотов is None:
+                            raise RuntimeError()
+                        result = хранилище_поставщиков.listing_preview(
+                            data["product_id"], data["revision"], хранилище_правил_лотов.list(), data["options"])
+                    elif action == "listing_save" and set(data) == {"action", "product_id", "revision", "options", "plan_revision"}:
+                        if хранилище_правил_лотов is None:
+                            raise RuntimeError()
+                        result = хранилище_поставщиков.save_listing_preview(
+                            data["product_id"], data["revision"], хранилище_правил_лотов.list(),
+                            data["options"], data["plan_revision"])
+                    elif action == "listing_history" and set(data) == {"action", "product_id"}:
+                        result = {"entries": хранилище_поставщиков.listing_journal.list(data["product_id"])}
+                    else:
+                        raise ValueError()
+                except MissingListingRules as exc:
+                    message = "Создайте правила лотов для категорий: " + ", ".join(
+                        item["source_category"] + " / " + item["platform"] for item in exc.missing)
+                    self._ответ(409, message.encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except StagingConflict as exc:
+                    self._ответ(409, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except SupplierBalanceRateLimit as exc:
+                    self._ответ(429, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте параметры и сопоставление товара".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Каталог поставщика или локальное хранилище недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path in {"/api/listings/rules", "/api/listings/prepare"}:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_правил_лотов is None:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 32768:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if path.endswith("/rules"):
+                        if not isinstance(data, dict) or set(data) != {"operation", "rule", "revision"} or data["operation"] not in ("save", "delete"):
+                            raise ValueError()
+                        result = хранилище_правил_лотов.change(data["rule"], data["revision"], delete=data["operation"] == "delete")
+                    else:
+                        if поставщик_каталога is None:
+                            raise RuntimeError()
+                        result = {"items": prepare_mapped_listings(поставщик_каталога(), хранилище_правил_лотов.list(), data)}
+                except MissingListingRules as error:
+                    body = json.dumps({"missing": error.missing}, ensure_ascii=False).encode("utf-8")
+                    self._ответ(409, body, "application/json; charset=utf-8")
+                    return
+                except RuleConflict:
+                    self._ответ(409, b"Listing rule changed", "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, b"Invalid listing rules", "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, b"Listing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-staging":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_модулей is None:
+                    self._ответ(503, "Проектное хранилище недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    if set(data) == {"name", "version", "enabled"}:
+                        result = хранилище_модулей().change_state(data["name"], data["version"], data["enabled"])
+                    elif set(data) == {"name", "version", "action"}:
+                        if data["action"] == "preview":
+                            result = {"preview": хранилище_модулей().preview(data["name"], data["version"])}
+                        elif data["action"] == "replay":
+                            result = хранилище_модулей().replay_events(data["name"], data["version"])
+                        else:
+                            result = хранилище_модулей().recover(data["name"], data["version"], data["action"])
+                    elif set(data) == {"name", "version", "action", "key"} and data["action"] == "skip":
+                        хранилище_модулей().skip_event(data["name"], data["version"], data["key"])
+                        result = {"состояние": "пропущено"}
+                    else:
+                        raise ValueError()
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(409, "Изменение отклонено. Проверьте версию, целостность и зависимости".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/plugin-subscriptions":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or подписки_модулей is None:
+                    self._ответ(503, "Подписки недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"name", "version", "action"}
+                            or not isinstance(data["name"], str) or not isinstance(data["version"], str)
+                            or data["action"] not in ("start", "stop")):
+                        raise ValueError()
+                    action = подписки_модулей.start if data["action"] == "start" else подписки_модулей.stop
+                    action(data["name"], data["version"])
+                    result = подписки_модулей.status()
+                except (ValueError, TypeError, UnicodeError, RecursionError, OSError):
+                    self._ответ(409, "Действие с подпиской отклонено".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Подписки недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/panel-update-prepare":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or подготовщик_обновления_панели is None:
+                    self._ответ(503, "Подготовка недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"version", "sha256"}
+                            or not isinstance(data["version"], str) or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", data["version"])
+                            or not isinstance(data["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", data["sha256"])):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректный запрос".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = подготовщик_обновления_панели(data["version"], data["sha256"])
+                except Exception:
+                    self._ответ(503, "Не удалось подготовить пакет".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path in {"/api/steam/asf-command-preview", "/api/steam/asf-command-execute"}:
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -6835,6 +9883,10 @@ def создать_сервер(
                 "/api/steam/asf-farming-status",
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
+                "/api/catalog/faq-staging",
+                "/api/catalog/ai-recommend",
+                "/api/admin/question",
+                "/api/listings/preview",
                 "/api/system/asf-process-demo",
                 "/api/system/asf-process",
             }:
@@ -6845,6 +9897,184 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/catalog/faq-staging":
+                if хранилище_faq is None or поставщик_каталога is None:
+                    self._ответ(503, "Подготовка FAQ недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json" or
+                            not re.fullmatch(r"[0-9]{1,6}", length) or not 1 <= int(length) <= 131072):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    products = поставщик_каталога()
+                    if not isinstance(products, (list, tuple)) or any(not isinstance(p, Product) for p in products):
+                        raise ValueError()
+                    ids = tuple(p.product_id for p in products)
+                    baseline = поставщик_базы_ответов(ids) if поставщик_базы_ответов else None
+                    result = хранилище_faq.operate(data, ids, baseline)
+                except FaqConflict:
+                    self._ответ(409, "Черновик изменился. Загрузите его заново.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректные данные FAQ".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище FAQ недоступно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/admin/question":
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 4096:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"вопрос", "источник"}
+                            or not isinstance(data["вопрос"], str) or not 1 <= len(data["вопрос"].strip()) <= 500
+                            or not data["вопрос"].strip().isprintable() or data["источник"] not in ("rules", "local_ai")):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректный вопрос".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if data["источник"] == "local_ai" and локальный_ии is None:
+                    self._ответ(503, "Локальная модель не настроена".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = ответ_администратору(data["вопрос"], собрать_отчёт_помощника(),
+                                                 локальный_ии if data["источник"] == "local_ai" else None)
+                except Exception:
+                    self._ответ(503, "Источники отчёта недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/listings/preview":
+                if поставщик_каталога is None or поставщик_остатков_склада is None:
+                    self._ответ(503, b"Local data unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "save_observations", "save_draft_revision"}
+                            or not isinstance(data["items"], list)
+                            or any(type(data.get(key, False)) is not bool for key in ("read_playerok", "read_funpay"))
+                            or type(data.get("save_observations", False)) is not bool
+                            or (data.get("save_observations") and not (data.get("read_playerok") or data.get("read_funpay")))
+                            or ("save_draft_revision" in data and (
+                                not isinstance(data["save_draft_revision"], str)
+                                or not re.fullmatch(r"[0-9a-f]{64}", data["save_draft_revision"])
+                                or data.get("read_playerok") or data.get("read_funpay") or data.get("save_observations")))
+                            or (data.get("read_playerok") and data.get("read_funpay"))):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
+                    return
+                try:
+                    products = поставщик_каталога()
+                    inventory = поставщик_остатков_склада(100)
+                    if products is None or inventory is None:
+                        raise RuntimeError()
+                except Exception:
+                    self._ответ(503, b"Local data unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = build_listing_preview(products, inventory, data["items"])
+                except (ValueError, TypeError, RecursionError):
+                    self._ответ(400, b"Invalid listing preview", "text/plain; charset=utf-8")
+                    return
+                local_plan = result
+                if "save_draft_revision" in data:
+                    if сохранитель_черновиков is None:
+                        self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                        return
+                    if data["save_draft_revision"] != local_plan["revision"] or not all(row["ready"] for row in local_plan["rows"]):
+                        self._ответ(409, b"Draft preview changed or invalid", "text/plain; charset=utf-8")
+                        return
+                try:
+                    snapshots = поставщик_снимков_лотов() if поставщик_снимков_лотов else None
+                    remote, ids = None, ()
+                    if data.get("read_playerok", False):
+                        from services.playerok_listing_reader import MAX_BOUND_ITEMS
+                        ids = tuple(dict.fromkeys(row["binding"] for row in result["rows"]
+                                                  if row["platform"] == "Playerok" and row["binding"]))
+                        if not ids or len(ids) > MAX_BOUND_ITEMS:
+                            self._ответ(400, b"Invalid Playerok bindings", "text/plain; charset=utf-8")
+                            return
+                        if поставщик_лотов_playerok is None:
+                            raise RuntimeError()
+                        remote = поставщик_лотов_playerok(ids)
+                        if not isinstance(remote, ListingSnapshot) or remote.platform != "Playerok" or remote.complete:
+                            raise ValueError()
+                        snapshots = tuple(s for s in snapshots or () if s.platform != "Playerok") + (remote,)
+                    if data.get("read_funpay", False):
+                        from services.funpay_listing_reader import MAX_BOUND_ITEMS
+                        ids = tuple(dict.fromkeys(row["binding"] for row in result["rows"]
+                                                  if row["platform"] == "FunPay" and row["binding"]))
+                        if not ids or len(ids) > MAX_BOUND_ITEMS:
+                            self._ответ(400, b"Invalid FunPay bindings", "text/plain; charset=utf-8")
+                            return
+                        if поставщик_лотов_funpay is None:
+                            raise RuntimeError()
+                        remote = поставщик_лотов_funpay(ids)
+                        if not isinstance(remote, ListingSnapshot) or remote.platform != "FunPay" or remote.complete:
+                            raise ValueError()
+                        snapshots = tuple(s for s in snapshots or () if s.platform != "FunPay") + (remote,)
+                    saved = None
+                    if data.get("save_observations", False):
+                        if сохранитель_наблюдений_лотов is None or remote is None:
+                            raise ValueError()
+                        saved = сохранитель_наблюдений_лотов(remote, ids)
+                    keys = tuple((row["platform"], row["binding"]) for row in result["rows"] if row["binding"])
+                    observations = поставщик_наблюдений_лотов(keys) if поставщик_наблюдений_лотов else None
+                    result = reconcile_listing_preview(result, snapshots, observations=observations)
+                    if сохранитель_наблюдений_лотов is not None:
+                        result["можно_сохранить_наблюдения"] = True
+                    if data.get("read_playerok", False):
+                        result["notice"] = "Привязки Playerok прочитаны по запросу. Сверка частичная, цена, валюта и количество не подтверждены. Данные не сохранены."
+                    if data.get("read_funpay", False):
+                        result["notice"] = "Привязки FunPay прочитаны по запросу. Сверка частичная, цена, валюта и количество не подтверждены. Данные не сохранены."
+                    if saved is not None:
+                        result["notice"] = f"Сохранено наблюдений в проекте: {saved}. Цена, валюта и количество не подтверждены."
+                        if len(remote.listings) < len(ids):
+                            result["notice"] += f" Не подтверждено привязок в ответе: {len(ids) - len(remote.listings)}."
+                except Exception:
+                    self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
+                    return
+                if сохранитель_черновиков is not None:
+                    result["plan_revision"] = local_plan["revision"]
+                if "save_draft_revision" in data:
+                    try:
+                        result["saved_draft"] = сохранитель_черновиков(local_plan, data["save_draft_revision"])
+                    except Exception:
+                        self._ответ(503, b"Draft journal unavailable", "text/plain; charset=utf-8")
+                        return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/catalog/ai-recommend":
+                if локальный_ии is None or поставщик_каталога is None:
+                    self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 8192:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if (not isinstance(data, dict) or set(data) != {"вопрос"} or not isinstance(data["вопрос"], str)
+                            or not data["вопрос"].strip() or len(data["вопрос"]) > 1000):
+                        raise ValueError()
+                except (ValueError, UnicodeError, RecursionError):
+                    self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
+                    return
+                try:
+                    product = recommend_catalog_product(поставщик_каталога(), data["вопрос"], локальный_ии)
+                    payload = {"название": product.name[:512] if product else None}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path in {"/api/system/asf-process-demo", "/api/system/asf-process"}:
                 expected_mode = "demo" if path.endswith("-demo") else "local_read_only"
@@ -6860,19 +10090,43 @@ def создать_сервер(
                     ):
                         raise ValueError("Некорректный запрос")
                     payload = json.loads(self.rfile.read(int(raw_length)).decode("utf-8"))
-                    if not isinstance(payload, dict) or len(payload) != 1:
+                    if not isinstance(payload, dict) or set(payload) not in (
+                        {"экземпляр", "действие"}, {"экземпляр", "подтверждение"},
+                    ):
                         raise ValueError("Некорректный запрос")
-                    key, value = next(iter(payload.items()))
-                    if not isinstance(value, str) or not (
-                        (key == "действие" and value in {"start", "stop", "restart"})
-                        or (key == "подтверждение" and re.fullmatch(r"[A-Za-z0-9_-]{32}", value))
+                    instance_id = payload.get("экземпляр")
+                    action = payload.get("действие")
+                    confirmation = payload.get("подтверждение")
+                    if (
+                        not isinstance(instance_id, str)
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", instance_id, re.ASCII)
+                        or not (
+                            isinstance(action, str) and action in {"start", "stop", "restart"}
+                            if "действие" in payload
+                            else isinstance(confirmation, str)
+                            and re.fullmatch(r"[A-Za-z0-9_-]{32}", confirmation, re.ASCII)
+                        )
                     ):
                         raise ValueError("Некорректный запрос")
                 except ValueError:
                     self._ответ(400, "Некорректный запрос ASF".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
-                    result = управление_процессом_asf(payload)
+                    registry_listing = getattr(управление_процессом_asf, "список_экземпляров", None)
+                    if callable(registry_listing):
+                        registered_ids = {
+                            item["ид"] for item in registry_listing()
+                            if isinstance(item, dict) and set(item) == {"ид", "название"}
+                        }
+                        if instance_id not in registered_ids:
+                            raise ValueError("Экземпляр ASF не зарегистрирован.")
+                        result = управление_процессом_asf(payload)
+                    else:
+                        if instance_id != "default":
+                            raise ValueError("Экземпляр ASF не зарегистрирован.")
+                        result = управление_процессом_asf({
+                            key: value for key, value in payload.items() if key != "экземпляр"
+                        })
                 except (ValueError, RuntimeError, OSError):
                     self._ответ(409, "Действие ASF недоступно".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -6984,9 +10238,14 @@ def создать_сервер(
                     request_data = json.loads(self.rfile.read(length).decode("utf-8"))
                     product_id = request_data.get("товар_id") if isinstance(request_data, dict) else None
                     question = request_data.get("вопрос") if isinstance(request_data, dict) else None
+                    source = request_data.get("источник") if isinstance(request_data, dict) else None
+                    approved = source in ("approved", "local_ai")
                     if (
                         not isinstance(request_data, dict)
-                        or set(request_data) != {"товар_id", "вопрос"}
+                        or (set(request_data) != {"товар_id", "вопрос"} and not (
+                            source in ("catalog", "approved", "local_ai") and set(request_data) == {"товар_id", "вопрос", "источник", "язык"}
+                            and request_data.get("язык") in ("ru", "en")
+                        ))
                         or not isinstance(product_id, str)
                         or not product_id.strip()
                         or len(product_id) > 256
@@ -7011,7 +10270,19 @@ def создать_сервер(
                         return
                     if len(matches) != 1:
                         raise ValueError("Неоднозначный ID товара")
-                    preview = preview_product_faq(matches[0], question)
+                    if approved:
+                        ids = tuple(item.product_id for item in products)
+                        knowledge = поставщик_базы_ответов(ids) if поставщик_базы_ответов else None
+                        if knowledge is None:
+                            knowledge = BuyerKnowledge({"version": 1, "entries": []}, ids)
+                        if len(question) > 1000:
+                            preview = BuyerAnswer(None, True, "question_too_long")
+                        elif request_data["источник"] == "local_ai":
+                            preview = suggest_buyer_answer(knowledge, product_id, question, request_data["язык"], локальный_ии)
+                        else:
+                            preview = preview_buyer_answer(knowledge, product_id, question, request_data["язык"])
+                    else:
+                        preview = preview_product_faq(matches[0], question, request_data.get("язык", "ru"))
                 except Exception:
                     self._ответ(503, "Не удалось безопасно подготовить черновик ответа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -7021,7 +10292,8 @@ def создать_сервер(
                         if preview.reason == "marketplace_stock_not_verified"
                         else "Вопрос слишком длинный для безопасного предпросмотра. Передайте его оператору; черновик не отправлен."
                         if preview.reason == "question_too_long"
-                        else "В локальном каталоге нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
+                        else "В утверждённой базе нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
+                        if approved else "В локальном каталоге нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
                     )
                     payload = {
                         "ответ": None,
@@ -7034,7 +10306,10 @@ def создать_сервер(
                         "ответ": preview.answer,
                         "требуется_оператор": False,
                         "не_отправлено": True,
-                        "сообщение": "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой.",
+                        "сообщение": (
+                            "Ответ взят из утверждённой базы FAQ. Черновик не отправлен."
+                            if approved else "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой."
+                        ),
                     }
                 body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 self._ответ(200, body, "application/json; charset=utf-8")
@@ -7269,6 +10544,22 @@ def создать_сервер(
                     ):
                         raise ValueError("Некорректная запись карточки")
                     safe_cards.append({"игра": card["игра"], "карточка": card["карточка"], "количество": card["количество"]})
+                sets = result.get("наборы_по_правилам")
+                safe_sets = None
+                if sets is not None:
+                    if (not isinstance(sets, dict) or set(sets) != {"строки", "обрезано"}
+                            or type(sets["обрезано"]) is not bool or not isinstance(sets["строки"], list)
+                            or len(sets["строки"]) > 100):
+                        raise ValueError("Некорректная сводка наборов")
+                    safe_rows = []
+                    for row in sets["строки"]:
+                        if (not isinstance(row, dict) or set(row) != {"название", "наборов"}
+                                or not isinstance(row["название"], str) or not 1 <= len(row["название"]) <= 256
+                                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in row["название"])
+                                or type(row["наборов"]) is not int or not 0 <= row["наборов"] <= total):
+                            raise ValueError("Некорректная строка наборов")
+                        safe_rows.append({"название": row["название"], "наборов": row["наборов"]})
+                    safe_sets = {"строки": safe_rows, "обрезано": sets["обрезано"]}
                 payload = {
                     "профиль": profile_name,
                     "отображаемое_имя": display_name,
@@ -7278,6 +10569,7 @@ def создать_сервер(
                     "количество_карточек": total,
                     "полные_наборы": None,
                     "доступность_наборов": "не подтверждена",
+                    "наборы_по_правилам": safe_sets,
                     "список_обрезан": result["список_обрезан"],
                     "карточки": safe_cards,
                 }
@@ -7319,6 +10611,8 @@ def запустить_если_включена(
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
+    поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
@@ -7348,6 +10642,8 @@ def запустить_если_включена(
         поставщик_остатков_склада=поставщик_остатков_склада,
         поставщик_истории_склада=поставщик_истории_склада,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
+        поставщик_расходов_магазина=поставщик_расходов_магазина,
+        поставщик_данных_оборачиваемости=поставщик_данных_оборачиваемости,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
         поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,

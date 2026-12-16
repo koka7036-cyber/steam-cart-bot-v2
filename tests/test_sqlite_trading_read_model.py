@@ -15,6 +15,61 @@ from services.sqlite_trading_store import SQLiteТорговоеХранилищ
 from services.trading_core import Заказ, СостояниеЗаказа
 
 
+def test_review_queue_pages_are_scoped_read_only_and_redacted(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    reader = read_model.прочитать_события_на_проверке
+    assert reader(path, "FunPay") is None
+    assert not path.exists()
+    SQLiteТорговоеХранилище(path)
+    with sqlite3.connect(path) as db:
+        for i in range(55):
+            db.execute("INSERT INTO marketplace_events(source,event_id,event_type,idempotency_key,order_id,state,attempt_count) "
+                       "VALUES(?,?,?,?,?,'manual_review',?)",
+                       ("FunPay", f"secret-event-{i}", "paid" if i else "secret-type",
+                        f"secret-key-{i}", f"order-{i}" if i else "private/path", i))
+        db.execute("INSERT INTO marketplace_events(source,event_id,event_type,idempotency_key,order_id,state) "
+                   "VALUES('Playerok','secret','deal_paid','secret-key','p-1','manual_review')")
+        db.execute("INSERT INTO marketplace_events(source,event_id,event_type,idempotency_key,order_id,state) "
+                   "VALUES('FunPay','pending','paid','pending-key','p-2','pending')")
+    before = path.read_bytes()
+    first = reader(path, "FunPay")
+    assert len(first["события"]) == 50 and first["до"] == first["события"][-1]["номер"]
+    second = reader(path, "FunPay", first["до"])
+    assert len(second["события"]) == 5 and second["до"] is None
+    assert second["события"][-1]["заказ"] is None and second["события"][-1]["тип"] == "unknown"
+    assert reader(path, "Playerok")["события"][0]["заказ"] == "p-1"
+    assert "secret" not in repr(first) and path.read_bytes() == before
+    for source, cursor in (("other", None), ("FunPay", True), ("FunPay", 0), ("FunPay", 2**63)):
+        with pytest.raises(ValueError):
+            reader(path, source, cursor)
+
+
+def test_review_queue_rejects_unconfirmed_database(tmp_path):
+    path = tmp_path / "invalid.sqlite3"
+    path.write_bytes(b"not a database")
+    with pytest.raises(read_model.ОшибкаЧтенияСводкиОчереди):
+        read_model.прочитать_события_на_проверке(path, "FunPay")
+    assert path.read_bytes() == b"not a database"
+
+
+def test_review_queue_recognizes_normalized_playerok_events_without_exposing_payload(tmp_path):
+    from services.playerok_event_adapter import нормализовать_playerok_событие
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    event = нормализовать_playerok_событие({
+        "deal_id": "deal-42", "event_type": "DEAL_ROLLED_BACK", "status": "rolled_back",
+        "item_id": "private-item", "sets": 5,
+    })
+    assert store.принять_событие(event)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE marketplace_events SET state='manual_review'")
+        db.execute("INSERT INTO marketplace_events(source,event_id,event_type,idempotency_key,order_id,state) "
+                   "VALUES('Playerok','other','item_paid:secret-token','other-key','deal-43','manual_review')")
+    result = read_model.прочитать_события_на_проверке(path, "Playerok")
+    assert [row["тип"] for row in result["события"]] == ["unknown", "deal_rolled_back:rolled_back"]
+    assert "private-item" not in repr(result) and "secret-token" not in repr(result)
+
+
 def _заказ(platform, order_id, product_id, state, quantity=1):
     return Заказ(
         platform, order_id, product_id, quantity, state, f"idempotency:{platform}:{order_id}",

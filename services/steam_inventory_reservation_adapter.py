@@ -15,6 +15,12 @@ from services.trading_core import Заказ, МенеджерРезервов, 
 КАРТ_НА_НАБОРЕ = 5
 
 
+def проверить_размер_набора_steam(value: int) -> int:
+    if type(value) is not int or not 1 <= value <= 100:
+        raise ValueError("Размер Steam-набора должен быть целым числом от 1 до 100")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class SteamReservationProfile:
     """Владелец и точные asset ID, восстановленные из durable резерва."""
@@ -51,7 +57,7 @@ class SteamInventoryReservationAdapter:
             for asset_id in iterator
         )
         return self._менеджер_резервов.зарезервировать_точные_единицы(
-            заказ, резерв_id, unit_ids
+            заказ, резерв_id, unit_ids, ожидаемый_товар_единиц=заказ.товар_id
         )
 
     def зарезервировать_наборы(
@@ -60,17 +66,21 @@ class SteamInventoryReservationAdapter:
         резерв_id: str,
         steamid64: str,
         asset_ids: Iterable[str | int],
+        *,
+        карт_на_наборе: int = КАРТ_НА_НАБОРЕ,
     ) -> Резерв:
-        """Зарезервировать ровно пять Steam assets на каждый набор заказа."""
+        """Зарезервировать заданное число Steam assets на каждый набор заказа."""
         if isinstance(asset_ids, (str, bytes)):
             raise ValueError("Steam asset ID должны быть переданы отдельным списком")
         try:
             selected_assets = tuple(asset_ids)
         except TypeError:
             raise ValueError("Steam asset ID должны быть итерируемыми") from None
-        expected_count = заказ.количество * КАРТ_НА_НАБОРЕ
+        expected_count = заказ.количество * проверить_размер_набора_steam(карт_на_наборе)
         if len(selected_assets) != expected_count:
-            raise ValueError("Требуется пять Steam asset ID на каждый набор заказа")
+            if карт_на_наборе == КАРТ_НА_НАБОРЕ:
+                raise ValueError("Требуется пять Steam asset ID на каждый набор заказа")
+            raise ValueError("Число Steam asset ID не соответствует размеру наборов заказа")
         if len(set(selected_assets)) != len(selected_assets):
             raise ValueError("В выбранном Steam-комплекте повторяется asset ID")
         return self.зарезервировать_активы(
@@ -84,11 +94,13 @@ class SteamInventoryReservationAdapter:
         реестр_сессий: SteamSessionRegistry,
         steamid64: str,
         asset_ids: Iterable[str | int],
+        *,
+        карт_на_наборе: int = КАРТ_НА_НАБОРЕ,
     ) -> Резерв:
         """Проверить живую сессию выбранного аккаунта до создания резерва."""
         session = self._получить_подтверждённую_сессию(реестр_сессий, steamid64)
         return self.зарезервировать_наборы(
-            заказ, резерв_id, session.steamid64, asset_ids,
+            заказ, резерв_id, session.steamid64, asset_ids, карт_на_наборе=карт_на_наборе,
         )
 
     @classmethod

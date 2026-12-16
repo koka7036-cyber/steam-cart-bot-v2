@@ -1,0 +1,77 @@
+name: Пакет Windows-панели
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Версия пакета в формате 3.0.0
+        required: true
+        default: "3.0.0"
+        type: string
+      edition:
+        description: Редакция панели
+        required: true
+        default: playerok
+        type: choice
+        options:
+          - playerok
+          - standard
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Проверить версию
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:PACKAGE_VERSION -cnotmatch '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$') {
+            throw 'Некорректная версия'
+          }
+      - name: Собрать и проверить панель
+        shell: pwsh
+        env:
+          EDITION: ${{ inputs.edition }}
+        run: |
+          if ($env:EDITION -eq 'playerok') {
+            ./scripts/build_windows_app.ps1 -IncludePlayerokSdk
+          } elseif ($env:EDITION -eq 'standard') {
+            ./scripts/build_windows_app.ps1
+          } else {
+            throw 'Некорректная редакция'
+          }
+      - name: Создать и проверить пакет
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+          EDITION: ${{ inputs.edition }}
+          SCM_UPDATE_SIGNING_KEY: ${{ secrets.SCM_UPDATE_SIGNING_KEY }}
+        run: |
+          $build = if ($env:EDITION -eq 'playerok') { 'dist/windows-playerok' } else { 'dist/windows' }
+          $python = if ($env:EDITION -eq 'playerok') { '.venv-desktop-playerok/Scripts/python.exe' } else { '.venv-desktop/Scripts/python.exe' }
+          $folder = 'var/update-artifacts'
+          New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          $archive = "$folder/SteamCartManager-$($env:PACKAGE_VERSION)-$($env:EDITION).zip"
+          $sign = if ($env:SCM_UPDATE_SIGNING_KEY) { @('--signing-key-env', 'SCM_UPDATE_SIGNING_KEY') } else { @() }
+          & $python scripts/windows_update_package.py pack --source "$build/SteamCartManager" --output $archive --version $env:PACKAGE_VERSION --edition $env:EDITION @sign
+          if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать пакет' }
+          $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $verify = if ($env:SCM_UPDATE_SIGNING_KEY) { @('--require-signature') } else { @() }
+          & $python scripts/windows_update_package.py stage --package $archive --sha256 $sha --destination var/update-validation/prepared --edition $env:EDITION @verify
+          if ($LASTEXITCODE -ne 0) { throw 'Пакет не прошёл проверку' }
+          Set-Content -LiteralPath "$archive.sha256" -Value $sha -Encoding ascii
+      - name: Сохранить пакет и контрольную сумму
+        uses: actions/upload-artifact@v7
+        with:
+          name: steam-cart-manager-update-${{ inputs.edition }}
+          path: var/update-artifacts/*
+          if-no-files-found: error
+          retention-days: 14

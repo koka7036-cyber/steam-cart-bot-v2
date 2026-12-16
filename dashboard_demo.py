@@ -6,13 +6,20 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import count
 from pathlib import Path
-import os
 import secrets
 
 from dashboard_logs import synthetic_demo_logs
+from buyer_consultant import BuyerKnowledge
+from services.buyer_faq_staging import BuyerFaqStaging
+from listing_snapshots import ListingSnapshot, parse_listing_snapshots
+from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
-from services.asf_lifecycle import AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
+from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.asf_command_center import AsfCommandCenter
+from services.supplier_catalog_staging import DemoSupplierCatalogStaging
+from services.listing_rules import DemoListingRuleStore
+from services.listing_backup_panel import DemoListingBackupPanel
+from supplier_model import ТоварПоставщика
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -65,7 +72,6 @@ def создать_демо_сервер(*, порт: int = 0):
         "demo-primary": {"группа": "ДЕМО: Основные", "asf_bot": "DemoPrimary"},
         "demo-secondary": {"группа": "ДЕМО: Резервные", "asf_bot": "DemoSecondary"},
     }}
-    command_storage = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "SteamCartManager" / "demo-commands"
     command_center = AsfCommandCenter(
         lambda: demo_accounts,
         {
@@ -80,7 +86,7 @@ def создать_демо_сервер(*, порт: int = 0):
                 f"<{binding['asf_bot']}> Бесплатных пакетов в очереди: 2. Активаций использовано: 1/25.",
             ),
         },
-        command_storage / f"history-{secrets.token_hex(12)}.sqlite3",
+        ":memory:",
     )
     продукт = Product(
         product_id="DEMO-CARD-001", category="Steam", name="ДЕМО: набор карточек",
@@ -133,6 +139,9 @@ def создать_демо_сервер(*, порт: int = 0):
             "confirmed": True, "revenue": выручка, "cost": себестоимость,
             "commission": комиссия, "currency": "RUB", "supplier": "ДЕМО",
             "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)",
+            "category": "ДЕМО: цифровые товары",
+            "refunds": "1.00" if смещение == 0 else "0",
+            "expenses": "0.50" if смещение == 0 else "0",
             "occurred_at": datetime(
                 (сегодняшняя_дата - timedelta(days=6 - смещение)).year,
                 (сегодняшняя_дата - timedelta(days=6 - смещение)).month,
@@ -181,6 +190,39 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return filtered[:limit]
 
+    def предпросмотр_цен_демо(limit, mode, margin, sale_fee, supplier_fee, max_change):
+        history_path = (
+            Path(__file__).parent / "var" / "dashboard-demo"
+            / f"market-{secrets.token_hex(16)}.json"
+        )
+        return build_pricing_dashboard_snapshot(
+            (продукт,),
+            history_path,
+            mode=mode,
+            margin=margin,
+            sale_fee=sale_fee,
+            supplier_fee=supplier_fee,
+            max_change_percent=max_change,
+            limit=limit,
+        )
+
+    asf_process_controls = AsfControlRegistry((
+        (
+            "demo-primary",
+            "ДЕМО: Основной экземпляр",
+            AsfControlSession(AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "ДЕМО: Основной экземпляр"),
+        ),
+        (
+            "demo-reserve",
+            "ДЕМО: Резервный экземпляр",
+            AsfControlSession(AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "ДЕМО: Резервный экземпляр"),
+        ),
+    ))
+    def кандидат_funpay(номер):
+        if номер != "DEMO1001":
+            return {"статус": "не_подтверждено"}
+        return {"статус": "кандидат", "товар_id": продукт.product_id, "наборов": 1}
+
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -200,6 +242,40 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO-FP-1001" else ()
         ),
         поставщик_каталога=lambda: (продукт,),
+        поставщик_кандидата_funpay=кандидат_funpay,
+        поставщик_остановки=lambda: False,
+        поставщик_лотов_funpay=lambda ids: ListingSnapshot(
+            "FunPay", datetime.now(timezone.utc), False,
+            tuple({"id": identity, "title": продукт.name, "category": "demo-fp", "description": None,
+                   "localized": {"ru": {"title": продукт.name, "description": "ДЕМО: описание"},
+                                 "en": {"title": "DEMO cards", "description": "Demo description"}},
+                   "price": None, "currency": None, "quantity": None}
+                  for identity in ids if identity == "900001")),
+        поставщик_лотов_playerok=lambda ids: ListingSnapshot(
+            "Playerok", datetime.now(timezone.utc), False,
+            tuple({"id": identity, "title": продукт.name, "category": "demo-po",
+                   "description": "ДЕМО: описание", "price": None, "currency": None, "quantity": None}
+                  for identity in ids if identity == "demo-item-001")),
+        поставщик_снимков_лотов=lambda: parse_listing_snapshots({"version": 1, "platforms": [
+            {"platform": platform, "captured_at": datetime.now(timezone.utc).isoformat(), "complete": True,
+             "listings": [{"id": identity, "title": продукт.name, "category": category,
+                           "description": "ДЕМО: описание", "price": str(продукт.sale_price),
+                           "currency": продукт.currency, "quantity": 1}]}
+            for platform, identity, category in (("FunPay", "900001", "demo-fp"),
+                                                  ("Playerok", "demo-item-001", "demo-po"))
+        ]}),
+        поставщик_базы_ответов=lambda ids: BuyerKnowledge({"version": 1, "entries": [{
+            "id": "demo-delivery", "product_id": продукт.product_id, "approved": True,
+            "questions": {"ru": ["Как получить товар?"], "en": ["How do I receive the item?"]},
+            "answers": {"ru": "ДЕМО: способ получения указан в описании товара.",
+                        "en": "DEMO: the delivery method is shown in the product description."},
+        }]}, ids),
+        хранилище_faq=BuyerFaqStaging(),
+        поставщик_событий_проверки=lambda source, before: {
+            "события": ([{"номер": 2 if source == "FunPay" else 1, "заказ": "DEMO-ORDER-001",
+                         "тип": "paid" if source == "FunPay" else "item_paid:paid",
+                         "попытки": 2}] if before is None else []), "до": None},
+        поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_остатков_склада=lambda limit: (
             ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),
         )[:limit],
@@ -209,7 +285,31 @@ def создать_демо_сервер(*, порт: int = 0):
             ),
         )[:limit],
         поставщик_финансовых_записей=lambda: финансовые_записи,
+        поставщик_расходов_магазина=lambda: {
+            "version": 1, "scope": "unallocated", "complete": True, "currency": "RUB",
+            "entries": [{"id": "demo-expense", "confirmed": True, "amount": "2",
+                         "occurred_at": datetime.now(timezone.utc).isoformat()}],
+        },
+        поставщик_данных_оборачиваемости=lambda: (финансовые_записи, {
+            "version": 1, "scope": "store", "valuation": "cost", "sales_complete": True, "currency": "RUB",
+            "coverage_start": (сегодняшняя_дата - timedelta(days=90)).isoformat(),
+            "coverage_end": (сегодняшняя_дата - timedelta(days=1)).isoformat(),
+            "values": [{"date": (сегодняшняя_дата - timedelta(days=day)).isoformat(),
+                        "confirmed": True, "amount": "80"} for day in range(1, 91)],
+        }),
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+        резервирование_лотов=DemoListingBackupPanel(),
+        хранилище_правил_лотов=DemoListingRuleStore({
+            "source_category": "Подписки", "platform": platform, "category": "ДЕМО: Подписки",
+            "templates": {"ru": {"title": "{name}", "description": "Категория: {category}. Выдача: {delivery}."},
+                          "en": {"title": "{name}", "description": "Category: {category}. Delivery: {delivery}."}}
+        } for platform in ("FunPay", "Playerok")),
+        хранилище_поставщиков=DemoSupplierCatalogStaging((
+            ТоварПоставщика("ДЕМО: поставщик", "demo-subscription", "ДЕМО: Подписка", Decimal("70"), "RUB", 4,
+                            категория_id="demo-3", категория_название="Подписки",
+                            описание="ДЕМО: цифровая подписка на один месяц."),
+            ТоварПоставщика("ДЕМО: поставщик", "demo-key", "ДЕМО: Цифровой ключ", Decimal("120"), "RUB", None),
+        )),
         поставщик_манифестов=lambda: _ДЕМО_МАНИФЕСТЫ,
         поставщик_журналов=synthetic_demo_logs,
         поставщик_аккаунтов_steam=lambda: {
@@ -242,6 +342,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "количество_карточек": 2,
             "полные_наборы": None,
             "доступность_наборов": "не подтверждена",
+            "наборы_по_правилам": {"строки": [{"название": "ДЕМО: набор", "наборов": 2}], "обрезано": False},
             "список_обрезан": False,
             "карточки": [{"игра": "ДЕМО: Test Game", "карточка": "ДЕМО: Trading Card", "количество": 2}],
         },
@@ -252,6 +353,14 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_проверки_steamid_asf=lambda _profile: {
             "состояние": "демо", "подключено": False, "совпадает": None,
         },
+        поставщик_карты_steam=lambda: {
+            "состояние": "готово", "карточек": 5, "привязано": 3,
+            "без_привязки": 2, "вне_снимка": 0,
+        },
+        поставщик_наборов_steam=lambda: {
+            "состояние": "готово", "товары": [{"название": "Демо-набор карточек", "наборов": 2}],
+            "сверка": {"состояние": "готово", "новых": 6, "свободных": 5, "заблокированных": 1},
+        },
         поставщик_сводки_фарма_asf=lambda profile: {
             "профиль_asf": "DemoPrimary" if profile == "demo-primary" else "DemoSecondary",
             "подключено": False,
@@ -261,6 +370,9 @@ def создать_демо_сервер(*, порт: int = 0):
             "текущие_игры": [{"app_id": 440, "название": "Демонстрационная игра"}],
         },
         поставщик_экземпляра_asf=lambda _profile: {"состояние": "демо", "версия": "7.0.1.0"},
+        поставщик_обновления_панели=lambda: {
+            "установлено": "3.0.0", "версия": None, "состояние": "нет пакета", "пакет": None, "sha256": None,
+        },
         поставщик_предпросмотра_asf=lambda version: {
             "установлено": version, "стабильная": "7.0.0.11", "состояние": "новее стабильной",
             "пакет": "ASF-win-x64.zip", "sha256": None,
@@ -292,11 +404,14 @@ def создать_демо_сервер(*, порт: int = 0):
         ],
         центр_команд_asf=command_center,
         поставщик_чата_playerok=demo_playerok_inbox,
+        поставщик_уведомлений_playerok=lambda: {
+            "ожидают_отправки": 2,
+            "отправляются": 0,
+            "ручная_проверка": 1,
+        },
         автозагрузка_демо=True,
         режим_панели="demo",
-        управление_процессом_asf=AsfControlSession(
-            AsfLifecycle(_DemoAsfHost(), _demo_maintenance), "Демонстрационный экземпляр",
-        ),
+        управление_процессом_asf=asf_process_controls,
         адрес="127.0.0.1",
         порт=порт,
     )

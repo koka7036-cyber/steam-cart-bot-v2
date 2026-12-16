@@ -110,6 +110,33 @@ def test_windows_build_script_waits_for_explicit_smoke_exit_code():
     assert "$smokeCheck.ExitCode -ne 0" in source
 
 
+def test_playerok_sdk_check_imports_without_starting_services(desktop_app, monkeypatch):
+    calls = []
+
+    def load(name):
+        calls.append(name)
+        if name == "PyPlayerokAPI.account":
+            return type("Account", (), {"AccountClient": object})
+        if name == "PyPlayerokAPI.models.item":
+            return type("Item", (), {"MyItem": object})
+        return object()
+
+    monkeypatch.setattr(desktop_app.importlib, "import_module", load)
+    assert desktop_app.main(["--playerok-sdk-check"]) == 0
+    assert calls == ["PyPlayerokAPI.account", "PyPlayerokAPI.models.item", "PyPlayerokAPI.transport"]
+    monkeypatch.setattr(desktop_app.importlib, "import_module", lambda _: (_ for _ in ()).throw(ImportError()))
+    assert desktop_app.main(["--playerok-sdk-check"]) == 1
+
+
+def test_shop_sandbox_check_runs_without_gui(desktop_app, monkeypatch):
+    import services.shop_sandbox_scenarios as scenarios
+
+    assert desktop_app.main(["--shop-sandbox-check"]) == 0
+    monkeypatch.setattr(scenarios, "выполнить_сценарии_магазина",
+                        lambda: (_ for _ in ()).throw(RuntimeError("synthetic")))
+    assert desktop_app.main(["--shop-sandbox-check"]) == 1
+
+
 def test_smoke_check_serves_demo_without_local_runtime_or_gui(desktop_app, monkeypatch):
     original_import = builtins.__import__
 
@@ -199,6 +226,46 @@ def test_local_read_only_mode_enters_ephemeral_token_only_into_own_page(desktop_
     assert "requestSubmit" in view.window.js_calls[0]
     assert 'window.location.origin !== "http://127.0.0.1:43210"' in view.window.js_calls[0]
     assert "js_api" not in view.options[2]
+    assert server.закрыт
+
+
+def test_native_app_loads_multiple_asf_instances_only_with_explicit_opt_in(
+    desktop_app, monkeypatch, tmp_path,
+):
+    from services import asf_instance_config
+
+    server = _Сервер()
+    view = _Webview()
+    shop = tmp_path / "shop"
+    shop.mkdir()
+    config = tmp_path / "asf-instances.json"
+    registry = object()
+    loaded = []
+    created = []
+    errors = []
+
+    def load_registry(path, *, project_dir, data_dir):
+        loaded.append((path, project_dir, data_dir))
+        return registry
+
+    def create_local(data_dir, *, порт, управление_процессом_asf=None):
+        created.append((data_dir, порт, управление_процессом_asf))
+        return server, "synthetic-local-token-123456789012345"
+
+    monkeypatch.setattr(asf_instance_config, "загрузить_реестр_экземпляров_asf", load_registry)
+    monkeypatch.setattr(desktop_app, "создать_локальный_сервер", create_local)
+    monkeypatch.setattr(desktop_app, "_путь_данных_приложения", lambda: tmp_path / "appdata")
+    monkeypatch.setattr(desktop_app, "_показать_ошибку", errors.append)
+    monkeypatch.setitem(sys.modules, "webview", view)
+
+    assert desktop_app.main([
+        "--local", "--data-dir", str(shop), "--asf-instances", str(config),
+    ]) == 0, errors
+
+    assert loaded == [(config, Path(desktop_app.__file__).resolve().parent, shop.resolve())]
+    assert created == [(shop.resolve(), 0, registry)]
+    assert view.options[0] == "Steam Cart Manager — управление ASF"
+    assert errors == []
     assert server.закрыт
 
 

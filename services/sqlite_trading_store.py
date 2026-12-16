@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Callable
 from uuid import uuid4
 
@@ -80,6 +80,14 @@ class ОтчётЦелостности:
 
 
 @dataclass(frozen=True)
+class ОтчётСверкиЕдиниц:
+    новых: int
+    свободных: int
+    заблокированных: int
+    применено: bool
+
+
+@dataclass(frozen=True)
 class МатериалПоставкиШифротекст:
     поставщик_id: str
     заказ_поставщика_id: str
@@ -124,6 +132,43 @@ def _хеш_единиц(unit_ids: Iterable[str]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def проверить_карту_единиц(units: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    if not isinstance(units, Mapping) or not 1 <= len(units) <= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+        raise ValueError("Для сверки требуется карта от 1 до 10 000 единиц")
+    pairs, seen = [], set()
+    for unit, product in units.items():
+        unit = _идентификатор(unit, "Идентификатор единицы")
+        product = _идентификатор(product, "Идентификатор товара")
+        if unit in seen:
+            raise КонфликтРезервирования("В карте повторяется складская единица")
+        seen.add(unit)
+        pairs.append((unit, product))
+    return tuple(pairs)
+
+
+def сверить_строки_единиц(connection: sqlite3.Connection, pairs: tuple[tuple[str, str], ...]):
+    """Классифицировать единицы в текущей транзакции без изменения состояний."""
+    new, available, blocked = [], 0, 0
+    for unit, product in pairs:
+        row = connection.execute(
+            "SELECT product_id, state, reservation_id, order_platform, order_id "
+            "FROM inventory_units WHERE unit_id = ?", (unit,),
+        ).fetchone()
+        if row is None:
+            new.append((unit, product))
+        elif row["product_id"] != product:
+            raise КонфликтРезервирования("Складская единица связана с другим товаром")
+        elif row["state"] == "available":
+            if any(row[key] is not None for key in ("reservation_id", "order_platform", "order_id")):
+                raise КонфликтРезервирования("Свободная единица содержит связь с заказом")
+            available += 1
+        elif row["state"] in {"reserved", "consumed", "manual_review"}:
+            blocked += 1
+        else:
+            raise КонфликтРезервирования("Состояние складской единицы не подтверждено")
+    return new, available, blocked
+
+
 class SQLiteТорговоеХранилище:
     """Персистентный склад и атомарный менеджер резервов.
 
@@ -138,7 +183,13 @@ class SQLiteТорговоеХранилище:
         timeout: float = 10.0,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self.путь = Path(путь).expanduser().resolve()
+        self._memory_uri = None
+        self._memory_anchor = None
+        if str(путь) == ":memory:":
+            self.путь = Path(":memory:")
+            self._memory_uri = f"file:steam-cart-{uuid4().hex}?mode=memory&cache=shared"
+        else:
+            self.путь = Path(путь).expanduser().resolve()
         if (
             isinstance(timeout, bool)
             or not isinstance(timeout, (int, float))
@@ -152,14 +203,36 @@ class SQLiteТорговоеХранилище:
             raise ValueError("Часы SQLite должны быть вызываемыми")
         self._clock = clock
         self._schema_ready = False
-        self.путь.parent.mkdir(parents=True, exist_ok=True)
-        self._применить_миграции()
+        if self._memory_uri:
+            self._memory_anchor = sqlite3.connect(self._memory_uri, uri=True, isolation_level=None)
+        else:
+            self.путь.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._применить_миграции()
+        except Exception:
+            self.закрыть()
+            raise
+
+    def закрыть(self) -> None:
+        """Освободить память изолированного хранилища после сценария."""
+        if self._memory_anchor is not None:
+            self._memory_anchor.close()
+            self._memory_anchor = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.закрыть()
 
     def _подключиться(self) -> sqlite3.Connection:
+        if self._memory_uri and self._memory_anchor is None:
+            raise ОшибкаТорговогоХранилища("Изолированное хранилище закрыто")
         connection = sqlite3.connect(
-            self.путь,
+            self._memory_uri or self.путь,
             timeout=self.timeout,
             isolation_level=None,
+            uri=bool(self._memory_uri),
         )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -688,6 +761,27 @@ class SQLiteТорговоеХранилище:
                 "inventory_units_added",
                 {"quantity": len(unit_ids)},
             )
+
+    def сверить_единицы_товаров(
+        self, единицы_по_товарам: Mapping[str, str], *, применить: bool = False,
+    ) -> ОтчётСверкиЕдиниц:
+        """Сверить явную карту unit ID → товар и при opt-in добавить отсутствующие единицы.
+
+        Существующие состояния не меняются. Конфликт товара отменяет всю операцию.
+        Предпросмотр не резервирует единицы и не гарантирует результат будущей записи.
+        """
+        if type(применить) is not bool:
+            raise ValueError("Нужен явный режим сверки")
+        pairs = проверить_карту_единиц(единицы_по_товарам)
+        with self._транзакция(запись=применить) as connection:
+            new, available, blocked = сверить_строки_единиц(connection, pairs)
+            if применить and new:
+                connection.executemany(
+                    "INSERT INTO inventory_units(unit_id, product_id, state) VALUES (?, ?, 'available')", new,
+                )
+                self._аудит(connection, "inventory", "stock-reconciliation", "inventory_units_reconciled",
+                            {"quantity": len(new), "products": len({product for _, product in new})})
+        return ОтчётСверкиЕдиниц(len(new), available, blocked, применить)
 
     def зачислить_поступление(
         self,
@@ -1524,6 +1618,8 @@ class SQLiteТорговоеХранилище:
         заказ: Заказ,
         резерв_id: str,
         unit_ids: Iterable[str],
+        *,
+        ожидаемый_товар_единиц: str | None = None,
     ) -> Резерв:
         """Атомарно закрепить конкретные складские ID для составного заказа."""
         if not isinstance(заказ, Заказ):
@@ -1531,6 +1627,8 @@ class SQLiteТорговоеХранилище:
         _идентификатор(заказ.площадка, "Площадка заказа")
         _идентификатор(заказ.идентификатор, "Идентификатор заказа")
         _идентификатор(заказ.товар_id, "Идентификатор товара")
+        if ожидаемый_товар_единиц is not None and ожидаемый_товар_единиц != заказ.товар_id:
+            raise ValueError("Ожидаемый товар единиц должен совпадать с товаром заказа")
         _идентификатор(заказ.ключ_идемпотентности, "Ключ идемпотентности", maximum=512)
         reservation_id = _идентификатор(резерв_id, "Идентификатор резерва")
         if isinstance(unit_ids, (str, bytes)):
@@ -1578,6 +1676,17 @@ class SQLiteТорговоеХранилище:
                     raise КонфликтРезервирования(
                         "Повторный точный резерв содержит другой список складских единиц"
                     )
+                valid_count = connection.execute(
+                    """SELECT COUNT(*) FROM reservation_units ru
+                       JOIN inventory_units iu ON iu.unit_id = ru.unit_id
+                       WHERE ru.reservation_id = ? AND (? IS NULL OR iu.product_id = ?)
+                         AND iu.state = 'reserved' AND iu.reservation_id = ?
+                         AND iu.order_platform = ? AND iu.order_id = ?""",
+                    (existing["reservation_id"], ожидаемый_товар_единиц, ожидаемый_товар_единиц, existing["reservation_id"],
+                     заказ.площадка, заказ.идентификатор),
+                ).fetchone()[0]
+                if valid_count != len(unit_ids_tuple):
+                    raise КонфликтРезервирования("Сохранённый резерв не соответствует товару или заказу")
                 return saved_reservation
 
             try:
@@ -1594,11 +1703,12 @@ class SQLiteТорговоеХранилище:
 
             for unit_id in unit_ids_tuple:
                 row = connection.execute(
-                    "SELECT state FROM inventory_units WHERE unit_id = ?", (unit_id,)
+                    "SELECT state, product_id FROM inventory_units WHERE unit_id = ?", (unit_id,)
                 ).fetchone()
-                if row is None or row["state"] != "available":
+                if (row is None or row["state"] != "available"
+                    or (ожидаемый_товар_единиц is not None and row["product_id"] != ожидаемый_товар_единиц)):
                     raise НедостаточноЕдиниц(
-                        "Одна или несколько точных складских единиц недоступны для резерва"
+                        "Одна или несколько точных единиц недоступны для товара заказа"
                     )
 
             try:
@@ -1619,8 +1729,9 @@ class SQLiteТорговоеХранилище:
                 cursor = connection.execute(
                     """UPDATE inventory_units SET state = 'reserved', reservation_id = ?,
                            order_platform = ?, order_id = ?
-                       WHERE unit_id = ? AND state = 'available'""",
-                    (reservation_id, заказ.площадка, заказ.идентификатор, unit_id),
+                       WHERE unit_id = ? AND state = 'available' AND (? IS NULL OR product_id = ?)""",
+                    (reservation_id, заказ.площадка, заказ.идентификатор, unit_id,
+                     ожидаемый_товар_единиц, ожидаемый_товар_единиц),
                 )
                 if cursor.rowcount != 1:
                     raise НедостаточноЕдиниц(

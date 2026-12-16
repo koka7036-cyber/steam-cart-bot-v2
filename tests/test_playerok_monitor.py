@@ -1,6 +1,7 @@
 """No-network contract tests for the optional Playerok adapter."""
 import asyncio
 import ast
+import hashlib
 import html
 import random
 import sys
@@ -178,8 +179,9 @@ def test_monitor_awaits_async_listener_and_supports_private_router(
                     profile_id,
                 ))
             for text, sender_id in messages:
+                message_id = f"message-{len(state['events'])}"
                 message = types.SimpleNamespace(
-                    text=text,
+                    id=message_id, text=text,
                     user=types.SimpleNamespace(id=sender_id) if sender_id is not None else None,
                 )
                 event = types.SimpleNamespace(message=message, chat=types.SimpleNamespace(id="chat-1"))
@@ -241,6 +243,14 @@ def test_monitor_awaits_async_listener_and_supports_private_router(
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
     assert len(state["events"]) == 6
+    message_events = [event for event in state["events"] if event["event_type"] == "NEW_MESSAGE"]
+    assert [event["message_id_digest"] for event in message_events] == [
+        hashlib.sha256(f"message-{index}".encode("utf-8")).hexdigest()
+        for index in (2, 3, 4)
+    ]
+    assert "message-2" not in repr(state["events"])
+    assert "message-3" not in repr(state["events"])
+    assert "synthetic" not in repr(state["events"])
     recovery_event = state["events"][0]
     assert recovery_event == {
         "event_type": "DEAL_STATUS_CHANGED",
@@ -1206,6 +1216,7 @@ def test_callback_outbox_recovery_replays_into_core_and_monitor_clears_marker(tm
         "_process_playerok_core_inbox": process,
         "нормализовать_playerok_событие": нормализовать_playerok_событие,
         "mark_trade_url_received": mark_trade_url_received,
+        "drain_playerok_admin_notifications": lambda: None,
         "logging": playerok_monitor.logging,
         "html": html,
         "bot": types.SimpleNamespace(send_message=lambda *_args, **_kwargs: None),
@@ -1470,6 +1481,7 @@ def test_initial_sync_recovers_fully_missed_callback_across_pages_idempotently(m
         "_process_playerok_core_inbox": process,
         "нормализовать_playerok_событие": нормализовать_playerok_событие,
         "mark_trade_url_received": mark_trade_url_received,
+        "drain_playerok_admin_notifications": lambda: None,
         "logging": logging,
         "html": html,
         "bot": types.SimpleNamespace(send_message=lambda *_args, **_kwargs: None),

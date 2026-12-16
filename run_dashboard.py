@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import errno
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 import webbrowser
 from pathlib import Path
+from ctypes import wintypes
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 from dashboard_local import создать_локальный_сервер
+from services.asf_instance_config import загрузить_реестр_экземпляров_asf
+
+_КАТАЛОГ_ПРОФИЛЕЙ_EDGE = Path(__file__).resolve().parent / "var" / "edge-demo-profiles"
 
 
 def _найти_edge() -> str | None:
@@ -26,9 +32,103 @@ def _найти_edge() -> str | None:
     return next((путь for путь in варианты if путь and Path(путь).is_file()), None)
 
 
-def _открыть_окно_edge(url: str, профиль: Path) -> subprocess.Popen | None:
+def _список_окон_edge(edge: str) -> set[int]:
+    """Вернуть видимые главные окна только указанного Edge."""
+    if os.name != "nt":
+        return set()
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    окна: set[int] = set()
+    ожидаемый_путь = os.path.normcase(os.path.abspath(edge))
+
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    def проверить(hwnd, _параметр):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        имя_класса = ctypes.create_unicode_buffer(128)
+        if not user32.GetClassNameW(hwnd, имя_класса, len(имя_класса)):
+            return True
+        if not имя_класса.value.startswith("Chrome_WidgetWin_"):
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        процесс = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not процесс:
+            return True
+        try:
+            путь = ctypes.create_unicode_buffer(32768)
+            длина = wintypes.DWORD(len(путь))
+            if kernel32.QueryFullProcessImageNameW(процесс, 0, путь, ctypes.byref(длина)):
+                фактический_путь = os.path.normcase(os.path.abspath(путь.value))
+                if фактический_путь == ожидаемый_путь:
+                    окна.add(int(hwnd))
+        finally:
+            kernel32.CloseHandle(процесс)
+        return True
+
+    user32.EnumWindows(callback_type(проверить), 0)
+    return окна
+
+
+def _окно_edge_существует(hwnd: int) -> bool:
+    if os.name != "nt":
+        return False
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    return bool(user32.IsWindow(wintypes.HWND(hwnd)))
+
+
+def _закрыть_окно_edge(hwnd: int) -> None:
+    if os.name != "nt":
+        return
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.PostMessageW(wintypes.HWND(hwnd), 0x0010, 0, 0)  # WM_CLOSE
+
+
+def _дождаться_закрытия_окна_edge(hwnd: int, таймаут: float = 5.0) -> None:
+    срок = time.monotonic() + таймаут
+    while _окно_edge_существует(hwnd) and time.monotonic() < срок:
+        time.sleep(0.1)
+
+
+def _удалить_профиль_edge(профиль: Path) -> bool:
+    """Удалить только созданную launcher-папку профиля внутри проекта."""
+    корень = _КАТАЛОГ_ПРОФИЛЕЙ_EDGE.resolve()
+    путь = профиль.resolve()
+    if путь.parent != корень or not путь.name.startswith("steam-cart-dashboard-"):
+        raise ValueError("Отказ удалять профиль Edge вне временного каталога проекта.")
+    try:
+        shutil.rmtree(путь)
+    except OSError as exc:
+        print(f"Временный профиль Edge оставлен в проекте: {путь} ({exc})")
+        return False
+    return True
+
+
+def _открыть_окно_edge(url: str, профиль: Path, edge: str | None = None) -> subprocess.Popen | None:
     """Открыть Dashboard в отдельном Edge app-окне с временным гостевым профилем."""
-    edge = _найти_edge()
+    edge = edge or _найти_edge()
     if edge is None:
         return None
     try:
@@ -40,9 +140,9 @@ def _открыть_окно_edge(url: str, профиль: Path) -> subprocess.
         return None
 
 
-def _создать_сервер_с_резервным_портом(создатель, *аргументы, порт: int):
+def _создать_сервер_с_резервным_портом(создатель, *аргументы, порт: int, **параметры):
     try:
-        return создатель(*аргументы, порт=порт)
+        return создатель(*аргументы, порт=порт, **параметры)
     except OSError as exc:
         адрес_занят = (
             exc.errno == errno.EADDRINUSE
@@ -51,7 +151,7 @@ def _создать_сервер_с_резервным_портом(создат
         if порт != 8765 or not адрес_занят:
             raise
         print("Порт 8765 занят; панель использует свободный временный порт.")
-        return создатель(*аргументы, порт=0)
+        return создатель(*аргументы, порт=0, **параметры)
 
 
 def main() -> int:
@@ -59,11 +159,17 @@ def main() -> int:
     parser.add_argument("--demo", action="store_true", help="запустить изолированные демонстрационные данные")
     parser.add_argument("--local", action="store_true", help="подключить явные read-only файлы магазина")
     parser.add_argument("--data-dir", default=r"C:\CardBot", help="каталог локальных данных (по умолчанию C:\\CardBot)")
+    parser.add_argument(
+        "--asf-instances", type=Path,
+        help="необязательная конфигурация локальных ASF для управления после отдельного подтверждения",
+    )
     parser.add_argument("--port", type=int, default=8765, help="локальный порт панели")
     parser.add_argument("--app-window", action="store_true", help="открыть Dashboard отдельным окном Edge, если он установлен")
     args = parser.parse_args()
     if args.demo == args.local:
         parser.error("выберите один режим: --demo или --local")
+    if args.asf_instances is not None and not args.local:
+        parser.error("--asf-instances доступен только вместе с --local")
     if args.demo:
         server = _создать_сервер_с_резервным_портом(
             создать_демо_сервер, порт=args.port
@@ -72,34 +178,68 @@ def main() -> int:
         mode = "ДЕМО"
     else:
         try:
+            параметры = {}
+            if args.asf_instances is not None:
+                параметры["управление_процессом_asf"] = загрузить_реестр_экземпляров_asf(
+                    args.asf_instances,
+                    project_dir=Path(__file__).resolve().parent,
+                    data_dir=args.data_dir,
+                )
             server, token = _создать_сервер_с_резервным_портом(
-                создать_локальный_сервер, Path(args.data_dir), порт=args.port
+                создать_локальный_сервер, Path(args.data_dir), порт=args.port, **параметры
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, TypeError, ValueError) as exc:
             parser.error(f"не удалось подготовить локальный режим: {exc}")
         mode = "ЛОКАЛЬНЫЕ ДАННЫЕ, ТОЛЬКО ЧТЕНИЕ"
     url = f"http://127.0.0.1:{server.server_port}/"
     print(f"Steam Cart Manager — {mode}.")
     print("Бот, ASF, площадки и внешние операции не запускаются.")
+    if args.local and args.asf_instances is not None:
+        print("Управление зарегистрированными ASF доступно только после предпросмотра и отдельного подтверждения.")
     print(f"Откройте {url} и введите временный токен: {token}")
     print("Для остановки нажмите Ctrl+C.")
     try:
         if args.app_window:
-            with tempfile.TemporaryDirectory(prefix="steam-cart-dashboard-") as временный_профиль:
-                процесс_edge = _открыть_окно_edge(url, Path(временный_профиль))
+            _КАТАЛОГ_ПРОФИЛЕЙ_EDGE.mkdir(parents=True, exist_ok=True)
+            временный_профиль = Path(tempfile.mkdtemp(
+                prefix="steam-cart-dashboard-", dir=_КАТАЛОГ_ПРОФИЛЕЙ_EDGE
+            ))
+            edge = _найти_edge()
+            окна_до_запуска = _список_окон_edge(edge) if edge is not None else set()
+            процесс_edge = _открыть_окно_edge(url, временный_профиль, edge=edge)
+            окно_edge = None
+            try:
                 if процесс_edge is not None:
-                    print("Панель открыта в отдельном окне Edge с гостевым профилем.")
                     server.timeout = 0.25
                     try:
-                        while процесс_edge.poll() is None:
+                        срок_запуска = time.monotonic() + 15
+                        while окно_edge is None and time.monotonic() < срок_запуска:
                             server.handle_request()
+                            новые_окна = _список_окон_edge(edge) - окна_до_запуска
+                            if новые_окна:
+                                окно_edge = min(новые_окна)
+                        if окно_edge is None:
+                            print("Не удалось определить окно Edge; сервер работает до Ctrl+C.")
+                            print(f"Профиль демо хранится в проекте: {временный_профиль}")
+                            webbrowser.open(url)
+                            server.serve_forever()
+                        else:
+                            print("Панель открыта в отдельном окне Edge с гостевым профилем.")
+                            while _окно_edge_существует(окно_edge):
+                                server.handle_request()
                     except KeyboardInterrupt:
-                        процесс_edge.terminate()
-                        процесс_edge.wait()
+                        if окно_edge is not None:
+                            _закрыть_окно_edge(окно_edge)
+                            _дождаться_закрытия_окна_edge(окно_edge)
                 else:
                     print("Edge недоступен; панель откроется в обычном браузере.")
                     webbrowser.open(url)
                     server.serve_forever()
+            finally:
+                if процесс_edge is None or (окно_edge is not None and not _окно_edge_существует(окно_edge)):
+                    _удалить_профиль_edge(временный_профиль)
+                elif процесс_edge is not None:
+                    print(f"Профиль оставлен внутри проекта до закрытия окна Edge: {временный_профиль}")
         else:
             webbrowser.open(url)
             server.serve_forever()

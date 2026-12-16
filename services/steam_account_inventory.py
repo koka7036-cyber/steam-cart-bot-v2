@@ -25,6 +25,19 @@ class SteamInventoryCard:
     asset_id: str
     game_name: str
     card_name: str
+    class_id: str | None = None
+    instance_id: str | None = None
+
+
+def проверить_класс_steam(class_id: object, instance_id: object) -> tuple[str, str]:
+    """Проверить точную пару Steam classid/instanceid без названий карточек."""
+    for value in (class_id, instance_id):
+        if (not isinstance(value, str) or not value.isascii() or not value.isdigit()
+                or len(value) > 32 or (len(value) > 1 and value.startswith("0"))):
+            raise ValueError("Некорректный идентификатор класса Steam")
+    if class_id == "0":
+        raise ValueError("Класс Steam не может быть нулевым")
+    return class_id, instance_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,11 +119,14 @@ class SteamAccountInventoryReader:
                     session.steamid64, asset["assetid"],
                 )
                 canonical_asset_id = unit_id.rsplit(":", 1)[1]
+                class_id, instance_id = проверить_класс_steam(asset["classid"], asset["instanceid"])
                 cards.append(SteamInventoryCard(
                     unit_id=unit_id,
                     asset_id=canonical_asset_id,
                     game_name=game_name,
                     card_name=card_name,
+                    class_id=class_id,
+                    instance_id=instance_id,
                 ))
             return SteamAccountInventorySnapshot(session.steamid64, tuple(cards))
         except SteamInventoryPaginationError:
@@ -207,6 +223,9 @@ def сформировать_кэш_инвентаря(
         raise ValueError("Время снимка Steam-инвентаря задано некорректно")
     games: dict[str, dict[str, list[str]]] = {}
     seen_units: set[str] = set()
+    card_classes = {}
+    has_classes = any(card.class_id is not None or card.instance_id is not None for card in snapshot.cards
+                      if isinstance(card, SteamInventoryCard))
     for card in snapshot.cards:
         if (
             not isinstance(card, SteamInventoryCard)
@@ -223,15 +242,67 @@ def сформировать_кэш_инвентаря(
         if card.unit_id != reference or card.unit_id in seen_units:
             raise ValueError("Снимок Steam содержит некорректную или повторную единицу")
         seen_units.add(card.unit_id)
+        if has_classes:
+            card_classes[card.asset_id] = list(проверить_класс_steam(card.class_id, card.instance_id))
         games.setdefault(card.game_name, {}).setdefault(card.card_name, []).append(card.asset_id)
     total_cards = sum(
         len(asset_ids)
         for cards in games.values()
         for asset_ids in cards.values()
     )
-    return {
+    cache = {
         "steamid64": snapshot.steamid64,
         "updated_at": float(updated_at),
         "total_cards": total_cards,
         "games": games,
     }
+    if has_classes or not snapshot.cards:
+        cache["card_classes"] = card_classes
+    return cache
+
+
+def снимок_из_кэша_steam(cache: dict[str, Any]) -> SteamAccountInventorySnapshot:
+    """Восстановить снимок с точными классами. Старый кэш без классов отклоняется."""
+    if not isinstance(cache, dict) or not isinstance(cache.get("games"), dict):
+        raise ValueError("Некорректный кэш Steam")
+    owner = cache.get("steamid64")
+    сформировать_идентификатор_единицы(owner, "1")
+    classes = cache.get("card_classes")
+    if not isinstance(classes, dict):
+        raise ValueError("В кэше Steam отсутствуют классы карточек")
+    cards = []
+    seen = set()
+    for game, groups in cache["games"].items():
+        if not isinstance(groups, dict):
+            raise ValueError("Некорректная группа Steam")
+        for name, assets in groups.items():
+            if not isinstance(assets, list):
+                raise ValueError("Некорректный список Steam")
+            for asset in assets:
+                if not isinstance(asset, str) or asset in seen:
+                    raise ValueError("Повторный или некорректный актив Steam")
+                unit = сформировать_идентификатор_единицы(owner, asset)
+                if unit.rsplit(":", 1)[1] != asset:
+                    raise ValueError("Неканонический актив Steam")
+                pair = classes.get(asset)
+                if not isinstance(pair, list) or len(pair) != 2:
+                    raise ValueError("Для актива Steam отсутствует класс")
+                class_id, instance_id = проверить_класс_steam(*pair)
+                cards.append(SteamInventoryCard(unit, asset, game, name, class_id, instance_id))
+                seen.add(asset)
+    if set(classes) != seen or type(cache.get("total_cards")) is not int or cache["total_cards"] != len(seen):
+        raise ValueError("Состав классов Steam не совпадает с кэшем")
+    snapshot = SteamAccountInventorySnapshot(owner, tuple(cards))
+    сформировать_кэш_инвентаря(snapshot, 0)
+    return snapshot
+
+
+def отфильтровать_классы_кэша_steam(cache: dict[str, Any]) -> dict[str, Any]:
+    """Оставить метаданные только доступных активов после фильтрации."""
+    if "card_classes" not in cache:
+        return cache
+    classes = cache["card_classes"]
+    if not isinstance(classes, dict):
+        return {key: value for key, value in cache.items() if key != "card_classes"}
+    assets = {asset for groups in cache["games"].values() for ids in groups.values() for asset in ids}
+    return {**cache, "card_classes": {asset: pair for asset, pair in classes.items() if asset in assets}}

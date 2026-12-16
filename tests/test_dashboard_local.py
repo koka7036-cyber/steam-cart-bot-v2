@@ -19,6 +19,45 @@ from plugin_manager import МенеджерМодулей, прочитать_с
 from plugin_registry import МанифестМодуля
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
+from playerok_orders import enqueue_pending_notification, save_orders, set_pending_notification_state
+
+
+def test_local_steam_mapping_is_authenticated_read_only_and_redacted(tmp_path):
+    product = Product(
+        product_id="LOCAL-1", category="Steam", name="Локальный товар",
+        source="manual", source_product_id="LOCAL-1", purchase_price=Decimal("4"),
+        sale_price=Decimal("10"), currency="RUB", quantity=2,
+        delivery_method="manual", risk_level="low",
+    )
+    save_catalog(tmp_path / "products.json", (product,))
+    owner = "76561198000000001"
+    (tmp_path / "inventory_cache.json").write_text(json.dumps({
+        "steamid64": owner, "updated_at": 100, "total_cards": 2,
+        "games": {"Game": {"Card": ["1", "2"]}},
+    }), encoding="utf-8")
+    (tmp_path / "steam_product_map.json").write_text(json.dumps({
+        "version": 1, "unit_to_product": {f"steam-card:v1:{owner}:1": "LOCAL-1"},
+    }), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.json")}
+    server, token = создать_локальный_сервер(tmp_path, порт=0, токен="steam-map-read-only-test-token-00001")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/api/steam/product-mapping"
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=2)
+        assert error.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=2) as response:
+            raw = response.read().decode("utf-8")
+        assert json.loads(raw) == {"состояние": "готово", "карточек": 2, "привязано": 1,
+                                   "без_привязки": 1, "вне_снимка": 0}
+        assert owner not in raw and "LOCAL-1" not in raw
+        assert {p.name: p.read_bytes() for p in tmp_path.glob("*.json")} == before
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 @pytest.mark.parametrize("endpoint", ["asf-process-demo", "asf-process"])
@@ -61,7 +100,7 @@ def test_local_dashboard_registered_asf_control_requires_bearer_token(tmp_path):
             assert 'id="панель-процесса-asf" data-enabled="true"' in response.read().decode("utf-8")
         request = urllib.request.Request(
             base + "/api/system/asf-process", method="POST",
-            data=json.dumps({"действие": "start"}).encode("utf-8"),
+            data=json.dumps({"экземпляр": "default", "действие": "start"}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
         with pytest.raises(urllib.error.HTTPError) as error:
@@ -71,6 +110,16 @@ def test_local_dashboard_registered_asf_control_requires_bearer_token(tmp_path):
         request.add_header("Authorization", f"Bearer {token}")
         with urllib.request.urlopen(request, timeout=2) as response:
             assert json.loads(response.read()) == preview
+        assert calls == [{"действие": "start"}]
+
+        unknown = urllib.request.Request(
+            base + "/api/system/asf-process", method="POST",
+            data=json.dumps({"экземпляр": "other", "действие": "start"}).encode("utf-8"),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(unknown, timeout=2)
+        assert error.value.code == 409
         assert calls == [{"действие": "start"}]
     finally:
         server.shutdown()
@@ -503,9 +552,58 @@ def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
         "ручная_проверка": 0,
         "завершено": 0,
     }
+    assert payload["уведомления_playerok"] is None
     assert "private-event-id" not in json.dumps(payload)
     assert "private-order-id" not in json.dumps(payload)
     assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
+
+
+def test_local_dashboard_reports_read_only_playerok_notification_counts(tmp_path):
+    ledger_path = tmp_path / "playerok_orders.json"
+    ledger = {"orders": {}}
+    notifications = (
+        ("a" * 64, "chat-a"),
+        ("b" * 64, "chat-b"),
+        ("c" * 64, "chat-c"),
+    )
+    for notification_id, chat_id in notifications:
+        enqueue_pending_notification(
+            ledger,
+            notification_id=notification_id,
+            chat_id=chat_id,
+            text=f"private notification {chat_id}",
+        )
+    set_pending_notification_state(ledger, "b" * 64, "sending")
+    set_pending_notification_state(ledger, "c" * 64, "manual_review")
+    save_orders(ledger, ledger_path)
+    original_bytes = ledger_path.read_bytes()
+
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="playerok-notification-summary-read-only-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/status",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert payload["уведомления_playerok"] == {
+        "ожидают_отправки": 1,
+        "отправляются": 1,
+        "ручная_проверка": 1,
+    }
+    assert "private notification" not in json.dumps(payload)
+    assert "chat-a" not in json.dumps(payload)
+    assert "a" * 64 not in json.dumps(payload)
+    assert ledger_path.read_bytes() == original_bytes
 
 
 def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
@@ -780,6 +878,17 @@ def test_local_dashboard_does_not_replace_corrupted_profile_metadata(tmp_path):
 def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request(tmp_path, monkeypatch):
     import steam_asf
 
+    product = Product(
+        product_id="LOCAL-1", category="Steam", name="Локальный товар",
+        source="manual", source_product_id="LOCAL-1", purchase_price=Decimal("4"),
+        sale_price=Decimal("10"), currency="RUB", quantity=2,
+        delivery_method="manual", risk_level="low",
+    )
+    save_catalog(tmp_path / "products.json", (product,))
+    (tmp_path / "steam_set_rules.json").write_text(json.dumps({
+        "version": 1, "products": {"LOCAL-1": [["987", "0"]]},
+    }), encoding="utf-8")
+
     path = tmp_path / "steam_accounts.json"
     path.write_text(json.dumps({"active": "main", "accounts": {"main": {
         "display_name": "Основной", "steam_id": "76561198000000001", "asf_bot": "primary-asf",
@@ -814,6 +923,9 @@ def test_local_dashboard_reads_asf_inventory_only_after_explicit_profile_request
         assert calls == ["primary-asf"]
         assert result["связь_steamid64"] == "не подтверждена"
         assert result["карточки"] == [{"игра": "Game", "карточка": "Card", "количество": 1}]
+        assert result["наборы_по_правилам"] == {
+            "строки": [{"название": "Локальный товар", "наборов": 1}], "обрезано": False,
+        }
         assert "123456" not in json.dumps(result)
     finally:
         server.shutdown()

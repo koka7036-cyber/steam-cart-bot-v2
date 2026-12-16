@@ -29,7 +29,7 @@ try {
     if ($demo.TargetPath -ne $fakeExecutable -or $demo.Arguments -ne '') {
         throw 'The demo shortcut must point to the installed executable without arguments.'
     }
-    if ($local.TargetPath -ne $fakeExecutable -or $local.Arguments -ne '--local --data-dir "C:\CardBot-Test"') {
+    if ($local.TargetPath -ne $fakeExecutable -or $local.Arguments -ne ('--local --data-dir "C:\CardBot-Test" --project-dir "' + $testRoot + '"')) {
         throw 'The local shortcut must point to the installed executable with the configured data directory.'
     }
 

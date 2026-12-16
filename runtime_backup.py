@@ -6,7 +6,7 @@ never overwrites an existing runtime directory.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, ExitStack, nullcontext
 from datetime import datetime, timezone
 import errno
 from getpass import GetPassWarning, getpass
@@ -31,6 +31,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from backup_verification import archive_signature, write_verification_record
+from runtime.emergency_stop import STOP_CONTENT, STOP_MARKER
 from runtime.process_guards import STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME
 
 
@@ -44,6 +45,8 @@ _SCRYPT_P = 1
 _MIN_PASSPHRASE_CHARS = 32
 _MAX_PASSPHRASE_BYTES = 4096
 _MAX_BACKUP_BYTES = 128 * 1024 * 1024
+_RECOVERY_KEY_MAGIC = b"SCBKR\x00\x01"
+_MAX_RECOVERY_KEY_BUNDLE_BYTES = 8192
 _SQLITE_COPY_TIMEOUT_SECONDS = 30
 _MAX_FILES = 10_000
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
@@ -61,9 +64,12 @@ _STORE_DATA_FILES = (
     "plugin_manager.sqlite3",
 )
 _OPTIONAL_STORE_DATA_FILES = (
+    STOP_MARKER,
     "bot_heartbeat.json",
     "catalog_audit.jsonl",
     "financial_records.json",
+    "financial_expenses.json",
+    "inventory_valuations.json",
     "funpay_config.json",
     "inventory_cache.json",
     "market_history.json",
@@ -74,6 +80,10 @@ _OPTIONAL_STORE_DATA_FILES = (
     "steam_account_metadata.json",
     "steam_accounts.json",
     "steam_inventory_cooldown.json",
+    "steam_product_map.json",
+    "steam_set_rules.json",
+    "buyer_faq.json",
+    "listing_snapshots.json",
     "steam_session.json",
     "stock_alert_state.json",
     "stock_thresholds.json",
@@ -83,6 +93,8 @@ _OPTIONAL_STORE_DATA_FILES = (
 )
 _OPTIONAL_STORE_DATABASE_FILES = ("plugin_manager.sqlite3",)
 _STORE_JSON_FILES = {
+    "financial_expenses.json": dict,
+    "inventory_valuations.json": dict,
     "funpay_orders.json": dict,
     "playerok_orders.json": dict,
     "playerok_orders.pending-events.json": dict,
@@ -127,6 +139,53 @@ def _derive_key(passphrase: str, salt: bytes) -> bytes:
         r=_SCRYPT_R,
         p=_SCRYPT_P,
     ).derive(_passphrase_bytes(passphrase))
+
+
+def encrypt_backup_key_bundle(backup_passphrase: str, recovery_passphrase: str) -> bytes:
+    """Encrypt the runtime-backup passphrase for storage outside its Windows profile."""
+    plaintext = _passphrase_bytes(backup_passphrase)
+    recovery_bytes = _passphrase_bytes(recovery_passphrase)
+    if secrets.compare_digest(plaintext, recovery_bytes):
+        raise RuntimeBackupError("recovery passphrase must differ from backup passphrase")
+    salt = secrets.token_bytes(_SALT_BYTES)
+    nonce = secrets.token_bytes(_NONCE_BYTES)
+    header = _RECOVERY_KEY_MAGIC + salt + nonce
+    ciphertext = AESGCM(_derive_key(recovery_passphrase, salt)).encrypt(
+        nonce, plaintext, header,
+    )
+    bundle = header + ciphertext
+    if len(bundle) > _MAX_RECOVERY_KEY_BUNDLE_BYTES:
+        raise RuntimeBackupError("recovery key bundle exceeds the supported size")
+    return bundle
+
+
+def decrypt_backup_key_bundle(bundle: bytes, recovery_passphrase: str) -> str:
+    """Authenticate and decrypt a portable runtime-backup key bundle."""
+    _passphrase_bytes(recovery_passphrase)
+    header_size = len(_RECOVERY_KEY_MAGIC) + _SALT_BYTES + _NONCE_BYTES
+    if (
+        not isinstance(bundle, bytes)
+        or len(bundle) > _MAX_RECOVERY_KEY_BUNDLE_BYTES
+        or len(bundle) < header_size + _MIN_PASSPHRASE_CHARS + 16
+        or not bundle.startswith(_RECOVERY_KEY_MAGIC)
+    ):
+        raise RuntimeBackupError("backup authentication failed")
+    salt_start = len(_RECOVERY_KEY_MAGIC)
+    salt = bundle[salt_start:salt_start + _SALT_BYTES]
+    nonce_start = salt_start + _SALT_BYTES
+    nonce = bundle[nonce_start:nonce_start + _NONCE_BYTES]
+    header = bundle[:header_size]
+    try:
+        plaintext = AESGCM(_derive_key(recovery_passphrase, salt)).decrypt(
+            nonce, bundle[header_size:], header,
+        )
+        passphrase = plaintext.decode("utf-8")
+        backup_bytes = _passphrase_bytes(passphrase)
+        if secrets.compare_digest(backup_bytes, _passphrase_bytes(recovery_passphrase)):
+            raise RuntimeBackupError("backup authentication failed")
+    except (InvalidTag, UnicodeDecodeError, RuntimeBackupError, ValueError):
+        raise RuntimeBackupError("backup authentication failed") from None
+    return passphrase
 
 
 def _validated_relative_path(value: object) -> str:
@@ -441,11 +500,73 @@ def _copy_sqlite_bytes(source: Path, deadline: float) -> tuple[bytes, int]:
     return snapshot, schema_version
 
 
+def _store_state_signatures(root: Path) -> dict[str, tuple[int, ...]]:
+    """Inventory state files, excluding SQLite sidecars and lock files."""
+    result = {}
+    inspected = 0
+
+    def walk_error(exc: OSError) -> None:
+        raise RuntimeBackupError("каталог данных магазина недоступен") from exc
+
+    try:
+        for directory, directories, names in os.walk(root, followlinks=False, onerror=walk_error):
+            base = Path(directory)
+            inspected += len(directories) + len(names)
+            if inspected > _MAX_FILES:
+                raise RuntimeBackupError("слишком много файлов в каталоге магазина")
+            for name in directories:
+                info = (base / name).lstat()
+                if stat.S_ISLNK(info.st_mode) or (
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    raise RuntimeBackupError("каталог данных магазина содержит ссылку")
+            for name in names:
+                if not name.casefold().endswith((".json", ".jsonl", ".sqlite", ".sqlite3", ".db")):
+                    continue
+                path = base / name
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or (
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    raise RuntimeBackupError("файл данных магазина недоступен")
+                result[path.relative_to(root).as_posix()] = _file_signature(info)
+    except OSError as exc:
+        raise RuntimeBackupError("каталог данных магазина недоступен") from exc
+    return result
+
+
+@contextmanager
+def _observe_store_changes(root: Path):
+    """Reject changes during capture, including commits made to SQLite WAL."""
+    before = _store_state_signatures(root)
+    with ExitStack() as stack:
+        observers = []
+        try:
+            for name in _STORE_DATABASE_TABLES:
+                if name not in before:
+                    continue
+                connection = stack.enter_context(closing(sqlite3.connect(
+                    (root / name).as_uri() + "?mode=ro", uri=True, timeout=0.1,
+                )))
+                connection.execute("PRAGMA query_only = ON")
+                version = connection.execute("PRAGMA data_version").fetchone()[0]
+                observers.append((connection, version))
+            yield
+            if before != _store_state_signatures(root) or any(
+                connection.execute("PRAGMA data_version").fetchone()[0] != version
+                for connection, version in observers
+            ):
+                raise RuntimeBackupError("данные магазина изменились во время копирования")
+        except sqlite3.Error as exc:
+            raise RuntimeBackupError("не удалось проверить состояние SQLite") from exc
+
+
 def create_coordinated_store_backup(
     data_dir: str | Path,
     output_file: str | Path,
     passphrase: str,
     pause_writers: Callable[[], ContextManager[None]],
+    *, project_dir: str | Path | None = None,
 ) -> dict[str, int]:
     """Capture store files while the caller has paused all their writers."""
     from integrations.funpay_cardinal.steam_cart_bridge import ORDER_ID_RE, read_order_event
@@ -463,9 +584,18 @@ def create_coordinated_store_backup(
     if output.exists():
         raise RuntimeBackupError("backup destination already exists")
 
+    if project_dir is not None:
+        from services.listing_backup import capture
+        project = Path(project_dir).expanduser().resolve(strict=True)
+        if project == source or source in project.parents or project in source.parents:
+            raise RuntimeBackupError("каталоги проекта и данных должны быть раздельными")
+        listing_capture = capture(project)
+    else:
+        listing_capture = nullcontext([])
+
     files = []
     total = 0
-    with pause_writers():
+    with pause_writers(), _observe_store_changes(source), listing_capture as listing_files:
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
         funpay_ledger_archives = []
@@ -593,6 +723,12 @@ def create_coordinated_store_backup(
                 if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
                     raise RuntimeBackupError("runtime data exceeds the backup limit")
                 files.append((relative, data))
+        for name, data in listing_files:
+            total += len(data)
+            if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
+                raise RuntimeBackupError("runtime data exceeds the backup limit")
+            files.append((name, data))
+
     for name, data in files:
         _validate_backup_member(name, data)
     return _publish_archive(output, passphrase, _archive_contents(files))
@@ -819,6 +955,12 @@ def _reject_duplicate_json_keys(pairs):
 
 def _validate_backup_member(relative: str, data: bytes) -> None:
     name = relative.casefold()
+    if name == STOP_MARKER and data != STOP_CONTENT:
+        raise RuntimeBackupError("Маркер аварийной остановки повреждён")
+    if name.startswith("var/"):
+        from services.listing_backup import _MEMBERS, _validate
+        if name in _MEMBERS:
+            _validate(name.removeprefix("var/"), data)
     json_type = _STORE_JSON_FILES.get(name)
     if json_type is None and name in _OPTIONAL_STORE_DATA_FILES and name.endswith(".json"):
         json_type = object
@@ -833,6 +975,14 @@ def _validate_backup_member(relative: str, data: bytes) -> None:
             raise RuntimeBackupError("store JSON is invalid") from exc
         if not isinstance(parsed, json_type):
             raise RuntimeBackupError("store JSON is invalid")
+        if name == "playerok_orders.json" and "pending_notifications" in parsed:
+            from playerok_orders import normalize_orders_for_reading
+
+            try:
+                if normalize_orders_for_reading(parsed) != parsed:
+                    raise ValueError("Playerok order ledger would change when loaded")
+            except (ValueError, TypeError, RecursionError) as exc:
+                raise RuntimeBackupError("Playerok order ledger is invalid") from exc
         if name == "playerok_orders.pending-events.json":
             from playerok_orders import normalize_orders_for_reading
 
@@ -922,6 +1072,11 @@ def restore_backup(
     payload = _decrypt_backup(backup, passphrase)
     files, _manifest = _archive_members(payload)
     _check_required_files((relative for relative, _ in files), required_files)
+    return _restore_files(files, destination)
+
+
+def _restore_files(files: list[tuple[str, bytes]], destination: Path) -> dict[str, int]:
+    """Publish already authenticated and validated files into a new directory."""
     parent = destination.parent
     parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".scbkp-restore-", dir=parent))
@@ -985,6 +1140,186 @@ def _read_windows_backup_passphrase() -> str:
     return passphrase
 
 
+def _write_recovery_key_bundle(
+    output_file: str | Path, backup_passphrase: str, recovery_passphrase: str,
+) -> int:
+    output_input = Path(output_file).expanduser()
+    if output_input.is_symlink():
+        raise RuntimeBackupError("backup destination already exists")
+    output = output_input.resolve()
+    project_root = Path(__file__).resolve().parent
+    try:
+        output.relative_to(project_root)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeBackupError("recovery key bundle must be outside project directory")
+    if output.exists():
+        raise RuntimeBackupError("backup destination already exists")
+    encrypted = encrypt_backup_key_bundle(backup_passphrase, recovery_passphrase)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=".scbkr-", suffix=".tmp", dir=output.parent)
+    temporary = Path(temp_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encrypted)
+            stream.flush()
+            os.fsync(stream.fileno())
+        written = _read_stable_file(temporary)
+        restored = decrypt_backup_key_bundle(written, recovery_passphrase)
+        if (
+            hashlib.sha256(written).digest() != hashlib.sha256(encrypted).digest()
+            or not secrets.compare_digest(
+                _passphrase_bytes(restored), _passphrase_bytes(backup_passphrase),
+            )
+        ):
+            raise RuntimeBackupError("backup write verification failed")
+        try:
+            os.link(temporary, output)
+        except FileExistsError as exc:
+            raise RuntimeBackupError("backup destination already exists") from exc
+        except OSError as exc:
+            raise RuntimeBackupError("backup destination could not be created safely") from exc
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+    return len(encrypted)
+
+
+def _read_recovery_key_bundle(bundle_file: str | Path) -> bytes:
+    try:
+        path = Path(bundle_file).expanduser()
+        if path.is_symlink():
+            raise RuntimeBackupError("backup authentication failed")
+        before = path.stat(follow_symlinks=False)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or before.st_size > _MAX_RECOVERY_KEY_BUNDLE_BYTES
+        ):
+            raise RuntimeBackupError("backup authentication failed")
+        with path.open("rb") as stream:
+            data = stream.read(_MAX_RECOVERY_KEY_BUNDLE_BYTES + 1)
+        after = path.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise RuntimeBackupError("backup authentication failed") from exc
+    if (
+        len(data) != before.st_size
+        or len(data) > _MAX_RECOVERY_KEY_BUNDLE_BYTES
+        or _file_signature(before) != _file_signature(after)
+    ):
+        raise RuntimeBackupError("backup authentication failed")
+    return data
+
+
+@contextmanager
+def _backup_key_import_guard(lock_directory: str | Path | None = None):
+    directory = (
+        Path(tempfile.gettempdir()) / "steam-cart-runtime-backup-key-import"
+        if lock_directory is None else Path(lock_directory).expanduser()
+    )
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        info = directory.lstat()
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise RuntimeBackupError("backup key import lock is unavailable")
+        from runtime.process_guards import acquire_backup_key_import_lock
+
+        lock = acquire_backup_key_import_lock(directory)
+    except RuntimeBackupError:
+        raise
+    except OSError:
+        raise RuntimeBackupError("backup key import lock is unavailable") from None
+    if lock is None:
+        raise RuntimeBackupError("backup key import is busy")
+    try:
+        yield
+    finally:
+        lock.close()
+
+
+def _store_windows_backup_passphrase(
+    passphrase: str, backend=None, *, lock_directory: str | Path | None = None,
+) -> None:
+    """Restore a recovery key without replacing a different Credential Manager entry."""
+    _passphrase_bytes(passphrase)
+    with _backup_key_import_guard(lock_directory):
+        _store_windows_backup_passphrase_locked(passphrase, backend)
+
+
+def _store_windows_backup_passphrase_locked(passphrase: str, backend=None) -> None:
+    if backend is None:
+        from services.supplier_delivery_vault import _создать_windows_credential_backend
+
+        try:
+            backend = _создать_windows_credential_backend()
+        except Exception:
+            raise RuntimeBackupError("Windows backup credential could not be stored") from None
+
+    service = "SteamCartManager/RuntimeBackup"
+    username = "backup"
+    try:
+        existing_default = backend.get_credential(service, "")
+        existing = backend.get_credential(service, username)
+        already_stored = False
+        for credential in (existing_default, existing):
+            if credential is None:
+                continue
+            same_credential = (
+                getattr(credential, "username", None) == username
+                and isinstance(getattr(credential, "password", None), str)
+                and secrets.compare_digest(
+                    _passphrase_bytes(credential.password), _passphrase_bytes(passphrase),
+                )
+            )
+            if not same_credential:
+                raise RuntimeBackupError("Windows backup credential conflict")
+            already_stored = True
+        if already_stored:
+            return
+
+        backend.persist = "local machine"
+        backend.set_password(service, username, passphrase)
+        stored = backend.get_credential(service, username)
+    except RuntimeBackupError:
+        raise
+    except Exception:
+        raise RuntimeBackupError("Windows backup credential could not be stored") from None
+    if (
+        stored is None
+        or getattr(stored, "username", None) != username
+        or not isinstance(getattr(stored, "password", None), str)
+        or not secrets.compare_digest(
+            _passphrase_bytes(stored.password), _passphrase_bytes(passphrase),
+        )
+    ):
+        raise RuntimeBackupError("Windows backup credential verification failed")
+
+
+def _prompt_recovery_passphrase(confirm: bool) -> str:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            first = getpass(
+                "Независимая парольная фраза восстановления (не менее 32 случайных символов): "
+            )
+            encoded = _passphrase_bytes(first)
+            if confirm:
+                second = getpass("Повторите парольную фразу восстановления: ")
+                if not secrets.compare_digest(encoded, second.encode("utf-8")):
+                    raise RuntimeBackupError("recovery passphrases do not match")
+    except (GetPassWarning, EOFError) as exc:
+        raise RuntimeBackupError("secure passphrase input is unavailable") from exc
+    return first
+
+
 def _read_systemd_backup_passphrase() -> str:
     from services.supplier_systemd_credentials import прочитать_systemd_credential
 
@@ -1036,6 +1371,23 @@ _CLI_BACKUP_ERRORS = {
     "backup authentication failed":
         "Не удалось подтвердить подлинность архива. Проверьте парольную фразу и файл.",
     "backup destination already exists": "Файл архива уже существует.",
+    "backup destination could not be created safely":
+        "Не удалось безопасно создать переносимую копию ключа.",
+    "backup file must be outside runtime data directory":
+        "Храните переносимую копию ключа вне папки проекта.",
+    "recovery key bundle must be outside project directory":
+        "Храните переносимую копию ключа вне папки проекта.",
+    "recovery passphrases do not match": "Парольные фразы восстановления не совпадают.",
+    "recovery passphrase must differ from backup passphrase":
+        "Парольная фраза восстановления должна отличаться от ключа архива.",
+    "Windows backup credential conflict":
+        "В Windows Credential Manager уже сохранён другой ключ резервной копии; он не изменён.",
+    "Windows backup credential could not be stored":
+        "Не удалось сохранить ключ в Windows Credential Manager.",
+    "Windows backup credential verification failed":
+        "Windows Credential Manager не подтвердил сохранённый ключ.",
+    "backup key import is busy": "Импорт ключа уже выполняется в другом процессе.",
+    "backup key import lock is unavailable": "Не удалось получить блокировку импорта ключа.",
     "restore destination already exists": "Каталог восстановления уже существует.",
     "restore destination could not be created safely":
         "Не удалось опубликовать каталог восстановления без перезаписи. Проверьте права и поддержку атомарного переименования файловой системой.",
@@ -1057,6 +1409,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     store_output = create_store.add_mutually_exclusive_group(required=True)
     store_output.add_argument("--output", type=Path, help="имя файла нового архива")
     store_output.add_argument("--output-dir", type=Path, help="каталог для архива с уникальным именем")
+    create_store.add_argument("--project-dir", type=Path,
+                              help="включить проектные хранилища лотов из отдельного каталога проекта")
+    create_store.add_argument("--verify-after-create", action="store_true",
+                              help="проверить архив и записать отметку проверки после создания")
     for command in (create, create_store):
         command.add_argument("--data-dir", required=True, type=Path)
         command.add_argument(
@@ -1072,7 +1428,24 @@ def main(argv: Iterable[str] | None = None) -> int:
     verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
     verify.add_argument("--record-verification", action="store_true", help="сохранить локальную отметку проверки для панели")
-    for command in (create_store, verify):
+    restore = commands.add_parser("restore", help="восстановить в новый каталог")
+    restore.add_argument("--backup", required=True, type=Path)
+    restore.add_argument("--destination", required=True, type=Path)
+    restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
+    export_key = commands.add_parser(
+        "export-key", help="зашифровать ключ runtime backup для независимого хранения",
+    )
+    export_key.add_argument("--output", required=True, type=Path)
+    import_key = commands.add_parser(
+        "import-key", help="восстановить ключ runtime backup в Windows Credential Manager",
+    )
+    import_key.add_argument("--bundle", required=True, type=Path)
+    verify_key = commands.add_parser("verify-key", help="проверить переносимую копию ключа без записи credentials")
+    verify_key.add_argument("--bundle", required=True, type=Path)
+    verify_key.add_argument("--backup", type=Path, help="также проверить архив полученным ключом")
+    verify_key.add_argument("--match-windows-credential", action="store_true",
+                            help="сверить ключ с записью Windows Credential Manager")
+    for command in (create_store, verify, restore):
         passphrase_options = command.add_mutually_exclusive_group()
         passphrase_options.add_argument(
             "--windows-credential", action="store_true",
@@ -1082,10 +1455,6 @@ def main(argv: Iterable[str] | None = None) -> int:
             "--systemd-credential", action="store_true",
             help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
         )
-    restore = commands.add_parser("restore", help="восстановить в новый каталог")
-    restore.add_argument("--backup", required=True, type=Path)
-    restore.add_argument("--destination", required=True, type=Path)
-    restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
     for command in (create, verify, restore):
         command.add_argument(
             "--require-store-data", action="store_true",
@@ -1100,6 +1469,33 @@ def main(argv: Iterable[str] | None = None) -> int:
     if args.command in {"create", "verify", "restore"} and args.require_store_data:
         args.require_file.extend(_STORE_DATA_FILES)
     try:
+        if args.command == "export-key":
+            backup_passphrase = _read_windows_backup_passphrase()
+            recovery_passphrase = _prompt_recovery_passphrase(confirm=True)
+            _write_recovery_key_bundle(
+                args.output, backup_passphrase, recovery_passphrase,
+            )
+            print("Создана переносимая зашифрованная копия ключа.")
+            return 0
+        if args.command == "import-key":
+            recovery_passphrase = _prompt_recovery_passphrase(confirm=False)
+            backup_passphrase = decrypt_backup_key_bundle(
+                _read_recovery_key_bundle(args.bundle), recovery_passphrase,
+            )
+            _store_windows_backup_passphrase(backup_passphrase)
+            print("Ключ резервной копии восстановлен в Windows Credential Manager.")
+            return 0
+        if args.command == "verify-key":
+            recovery_passphrase = _prompt_recovery_passphrase(confirm=False)
+            backup_passphrase = decrypt_backup_key_bundle(_read_recovery_key_bundle(args.bundle), recovery_passphrase)
+            if args.match_windows_credential and not secrets.compare_digest(
+                _passphrase_bytes(backup_passphrase), _passphrase_bytes(_read_windows_backup_passphrase()),
+            ):
+                raise RuntimeBackupError("Windows backup credential conflict")
+            if args.backup:
+                verify_backup(args.backup, backup_passphrase)
+            print("Переносимая копия ключа проверена.")
+            return 0
         if args.command in {"create", "create-store"}:
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
@@ -1127,8 +1523,12 @@ def main(argv: Iterable[str] | None = None) -> int:
                             output = args.output_dir / f"store-{timestamp}-{secrets.token_hex(4)}.scbkp"
                         with snapshot_lock:
                             result = create_coordinated_store_backup(
-                                args.data_dir, output, passphrase, nullcontext,
+                                args.data_dir, output, passphrase, nullcontext, project_dir=args.project_dir,
                             )
+                        if args.verify_after_create:
+                            verify_backup(output, passphrase, required_files=(
+                                name for name in _STORE_DATA_FILES if name not in _OPTIONAL_STORE_DATABASE_FILES
+                            ), record_verification=True)
                         if args.output_dir is not None:
                             print(f"Имя архива: {output.name}")
                 else:
@@ -1168,7 +1568,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             if not args.restore_confirmed:
                 raise RuntimeBackupError("для восстановления укажите --restore-confirmed")
             result = restore_backup(
-                args.backup, args.destination, _prompt_passphrase(confirm=False),
+                args.backup, args.destination, _backup_passphrase(args, confirm=False),
                 required_files=args.require_file,
             )
             print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")

@@ -110,6 +110,131 @@ def test_littlefox_catalog_maps_confirmed_read_only_schema_and_auth():
     assert response.closed
 
 
+def test_littlefox_balance_reads_only_public_account_summary(monkeypatch):
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    calls = []
+    response = Response({"ok": True, "data": {"telegram_id": "private", "username": "private",
+        "currency": "RUB", "balance_kopeks": 100000, "held_kopeks": 19900,
+        "limits": {"requests_per_minute": 60}}})
+    client = LittleFoxПоставщикТолькоЧтение(
+        HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products", "test-balance-key"),
+        get=lambda *a, **kw: calls.append((a, kw)) or response)
+    assert client.баланс() == {"currency": "RUB", "available_minor": 100000, "held_minor": 19900,
+                               "requests_per_minute": 60}
+    assert calls[0][0] == ("https://littlefox-api.ru/api/v1/me?currency=RUB",)
+    assert calls[0][1]["allow_redirects"] is False
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer test-balance-key"}
+    assert response.closed
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.баланс()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("url", ["https://example.invalid/api/v1/products",
+                                  "https://littlefox-api.ru:444/api/v1/products",
+                                  "https://littlefox-api.ru/api/v1/other"])
+def test_littlefox_balance_refuses_untrusted_origin(url):
+    calls = []
+    client = LittleFoxПоставщикТолькоЧтение(HTTPНастройкиПоставщика("test", url, "test-key"),
+                                          get=lambda *a, **kw: calls.append(a))
+    with pytest.raises(ValueError):
+        client.баланс()
+    assert not calls
+
+
+def test_littlefox_balance_handles_rate_limit_and_invalid_response(monkeypatch):
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
+    config = HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products", "test-limit-key")
+    response = Response({}, status_code=429)
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: response).баланс()
+    assert response.closed
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
+    invalid = Response({"ok": True, "data": {"currency": "USD", "balance_kopeks": True, "held_kopeks": 0}})
+    with pytest.raises(ValueError):
+        LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: invalid).баланс()
+    assert invalid.closed
+
+
+def test_littlefox_history_filters_delivery_data_and_validates_pagination(monkeypatch):
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
+    row = {"id": "LF-ORDER-1", "product": {"id": 42, "name": "private name"}, "quantity": 1,
+           "status": "delivered", "created_at": "2026-09-21 09:00:00", "total_kopeks": 19900,
+           "charged_kopeks": 19900, "held_kopeks": 0, "refunded_kopeks": 0,
+           "delivery_data": "sensitive delivery", "failure_message": "private error"}
+    response = Response({"ok": True, "data": {"items": [row], "page": 1, "limit": 20,
+                                             "has_more": True, "currency": "RUB"}})
+    calls = []
+    client = LittleFoxПоставщикТолькоЧтение(HTTPНастройкиПоставщика(
+        "LittleFox", "https://littlefox-api.ru/api/v1/products", "test-history-key"),
+        get=lambda *a, **kw: calls.append((a, kw)) or response)
+    result = client.история("orders")
+    assert result["has_more"] and result["items"][0]["created_at"] == "2026-09-21T09:00:00Z"
+    assert "sensitive" not in repr(result) and "private" not in repr(result)
+    assert calls[0][0] == ("https://littlefox-api.ru/api/v1/orders?page=1&limit=20&currency=RUB",)
+    assert calls[0][1]["allow_redirects"] is False and response.closed
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.история("orders", 2)
+    assert len(calls) == 1
+
+
+def test_littlefox_transaction_history_and_retry_after(monkeypatch):
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
+    config = HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products", "test-tx-key")
+    row = {"id": 1042, "type": "purchase", "order_id": "LF-ORDER-1", "amount_kopeks": -19900,
+           "created_at": "2026-09-21 09:00:00"}
+    response = Response({"ok": True, "data": {"items": [row], "page": 2, "limit": 50,
+                                             "has_more": False, "currency": "USD"}})
+    client = LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: response)
+    assert client.история("transactions", 2, "USD")["items"][0]["amount_minor"] == -19900
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    limited = Response({}, status_code=429, headers={"Retry-After": "120"})
+    client = LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: limited)
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.история("transactions")
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.баланс()
+    assert limited.closed
+
+
+@pytest.mark.parametrize("kind,page,currency", [("orders/1", 1, "RUB"), ("orders", 0, "RUB"),
+                                                ("orders", True, "RUB"), ("orders", 1, "EUR")])
+def test_littlefox_history_rejects_invalid_requests_before_network(kind, page, currency):
+    calls = []
+    client = LittleFoxПоставщикТолькоЧтение(HTTPНастройкиПоставщика(
+        "LittleFox", "https://littlefox-api.ru/api/v1/products", "test-invalid-key"),
+        get=lambda *a, **kw: calls.append(a))
+    with pytest.raises(ValueError):
+        client.история(kind, page, currency)
+    assert not calls
+
+
+def test_littlefox_catalog_preserves_public_category_and_plain_description():
+    raw = {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB",
+           "stock": 12, "stock_unlimited": False, "category": {"id": 3, "name": "Подписки"},
+           "description": "Первая строка\nВторая строка", "description_html": "<strong>ignored</strong>"}
+    item = LittleFoxCatalogAdapter().normalize_item("LittleFox", raw)
+    assert (item.категория_id, item.категория_название) == ("3", "Подписки")
+    assert item.описание == raw["description"]
+    assert "ignored" not in item.описание
+
+
+@pytest.mark.parametrize("metadata", [
+    {"category": "unexpected"}, {"category": {"id": True}},
+    {"category": {"name": 123}}, {"description": "x" * 8193},
+    {"description": "bad" + chr(0)},
+])
+def test_littlefox_rejects_malformed_public_metadata(metadata):
+    raw = {"id": 42, "name": "Товар", "price": "199", "currency": "RUB",
+           "stock": 1, "stock_unlimited": False, **metadata}
+    with pytest.raises(ValueError):
+        LittleFoxCatalogAdapter().normalize_item("LittleFox", raw)
+
+
 def test_littlefox_catalog_preserves_documented_wholesale_tiers():
     payload = {"ok": True, "data": {"items": [
         {"id": 42, "name": "Товар", "price": "199.00", "currency": "RUB", "stock": 12,

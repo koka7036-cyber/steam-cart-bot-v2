@@ -78,6 +78,54 @@ def test_plugins_command_renders_status_without_importing_modules(monkeypatch):
     assert "код не запускается" in outputs[1]
 
 
+def test_plugin_plan_commands_require_private_admin_and_confirmation(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    calls = []
+    class Staging:
+        def snapshot(self):
+            calls.append("read")
+            return {"доступность": "доступна", "модули": ({"название": "catalog", "версия": "1.0.0",
+                    "включён": False},), "скрыто": 0}
+
+        def change_state(self, name, version, enabled, *, actor_id):
+            calls.append((name, version, enabled, actor_id))
+
+        def recover(self, name, version, action, *, actor_id):
+            calls.append((name, version, action, actor_id))
+
+        def audit(self):
+            return [{"name": "catalog", "version": "1.0.0", "action": "откат", "actor_id": 42}]
+
+        def preview(self, name, version):
+            calls.append((name, version, "preview"))
+            return {}
+
+    monkeypatch.setattr(bot, "_plugin_plan_storage", lambda: Staging())
+    bot.plugin_plan_cmd(_message("/plugin_plan", admin_id=99))
+    group = _message("/plugin_plan_set catalog 1.0.0 on CONFIRM")
+    group.chat.type = "group"
+    bot.plugin_plan_set_cmd(group)
+    assert not calls and not outputs
+    bot.plugin_plan_set_cmd(_message("/plugin_plan_set catalog 1.0.0 on"))
+    assert not calls and "Формат" in outputs[-1]
+    bot.plugin_plan_cmd(_message("/plugin_plan"))
+    assert calls == ["read"] and "catalog" in outputs[-1]
+    bot.plugin_plan_set_cmd(_message("/plugin_plan_set catalog 1.0.0 on CONFIRM"))
+    assert calls[-1] == ("catalog", "1.0.0", True, 42)
+    assert "сохранён" in outputs[-1]
+    bot.plugin_plan_action_cmd(_message("/plugin_plan_action catalog 1.0.0 remove"))
+    assert len(calls) == 2
+    bot.plugin_plan_action_cmd(_message("/plugin_plan_action catalog 1.0.0 rollback CONFIRM"))
+    assert calls[-1] == ("catalog", "1.0.0", "rollback", 42)
+    bot.plugin_plan_audit_cmd(_message("/plugin_plan_audit"))
+    assert "Журнал" in outputs[-1] and "catalog" in outputs[-1]
+    bot.plugin_plan_preview_cmd(_message("/plugin_plan_preview catalog 1.0.0 CONFIRM", admin_id=99))
+    bot.plugin_plan_preview_cmd(_message("/plugin_plan_preview catalog 1.0.0"))
+    assert len(calls) == 3 and "Формат" in outputs[-1]
+    bot.plugin_plan_preview_cmd(_message("/plugin_plan_preview catalog 1.0.0 CONFIRM"))
+    assert calls[-1] == ("catalog", "1.0.0", "preview") and "завершена" in outputs[-1]
+
+
 def test_plugins_command_caps_large_manifest_preview_and_is_read_only(monkeypatch):
     outputs = _prepare(monkeypatch)
     manifests = tuple(

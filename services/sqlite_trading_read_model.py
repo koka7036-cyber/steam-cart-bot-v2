@@ -7,6 +7,7 @@ from datetime import datetime
 import json
 import math
 from pathlib import Path
+import re
 import sqlite3
 import time
 
@@ -15,7 +16,9 @@ from services.dashboard_order_read_model import (
     объединить_заказы_панели,
     прочитать_журналы_заказов,
 )
-from services.sqlite_trading_store import ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
+from services.sqlite_trading_store import (
+    ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ, ОтчётСверкиЕдиниц, проверить_карту_единиц, сверить_строки_единиц,
+)
 from services.trading_core import СостояниеЗаказа
 
 
@@ -28,6 +31,47 @@ class ОшибкаЧтенияСводкиСклада(RuntimeError):
 
 class ОшибкаЧтенияСводкиОчереди(RuntimeError):
     """Локальная сводка очереди недоступна или её схема не подтверждена."""
+
+
+def прочитать_события_на_проверке(путь: str | Path, источник: str, до: int | None = None):
+    """Прочитать страницу событий ручной проверки без ключей и данных обработки."""
+    from services.playerok_event_adapter import безопасный_тип_playerok
+    if источник not in {"FunPay", "Playerok"} or (до is not None and
+            (type(до) is not int or not 1 <= до <= 2**63 - 1)):
+        raise ValueError("Некорректный источник или номер страницы")
+    try:
+        path = Path(путь).expanduser()
+        if not path.exists():
+            return None
+        info = path.lstat()
+        if path.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400 or not path.is_file():
+            raise ОшибкаЧтенияСводкиОчереди("Недопустимый путь базы очереди")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA query_only = ON")
+            db.execute("BEGIN")
+            if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиОчереди("Версия схемы очереди не подтверждена")
+            rows = db.execute(
+                "SELECT receipt_id, order_id, event_type, attempt_count FROM marketplace_events "
+                "WHERE source=? AND state='manual_review' AND (? IS NULL OR receipt_id < ?) "
+                "ORDER BY receipt_id DESC LIMIT 51", (источник, до, до)).fetchall()
+            items = []
+            for row in rows[:50]:
+                number, order, kind, attempts = (row[k] for k in ("receipt_id", "order_id", "event_type", "attempt_count"))
+                if type(number) is not int or number < 1 or type(attempts) is not int or not 0 <= attempts <= 2**31 - 1:
+                    raise ОшибкаЧтенияСводкиОчереди("Записи очереди не подтверждены")
+                safe_kind = безопасный_тип_playerok(kind) if источник == "Playerok" else None
+                items.append({"номер": number, "заказ": order if isinstance(order, str) and
+                              re.fullmatch(r"[A-Za-z0-9_-]{1,64}", order) else None,
+                              "тип": safe_kind or (kind if kind in {"paid", "deal_paid", "cancelled", "refunded",
+                                                       "reconcile_order", "sync"} else "unknown"),
+                              "попытки": attempts})
+            return {"события": items, "до": items[-1]["номер"] if len(rows) > 50 else None}
+    except ОшибкаЧтенияСводкиОчереди:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиОчереди("Очередь недоступна или повреждена") from None
 
 
 class ОшибкаЧтенияСводкиЗаказов(RuntimeError):
@@ -155,6 +199,7 @@ _ДЕЙСТВИЯ_АУДИТА = {
 }
 _ДЕЙСТВИЯ_СКЛАДА = {
     "inventory_units_added": "Товар добавлен на склад",
+    "inventory_units_reconciled": "Складские единицы сверены и добавлены",
     "supplier_stock_received": "Поступление на склад",
     "reservation_created": "Товар зарезервирован",
     "reservation_released": "Резерв освобождён",
@@ -391,6 +436,34 @@ def прочитать_остатки_склада(
         raise ОшибкаЧтенияСводкиСклада(
             "Локальная база торгового ядра недоступна или повреждена"
         ) from None
+
+
+def прочитать_сверку_единиц(путь: str | Path, units) -> ОтчётСверкиЕдиниц | None:
+    """Предпросмотр карты по существующей БД без миграций и записи."""
+    pairs = проверить_карту_единиц(units)
+    try:
+        path = Path(путь).expanduser()
+        if not path.exists():
+            return None
+        if path.is_symlink() or not path.is_file() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+            raise ОшибкаЧтенияСводкиСклада("Путь базы торгового ядра не является обычным файлом")
+        uri = f"{path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("BEGIN")
+            if int(connection.execute("PRAGMA user_version").fetchone()[0]) != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиСклада("Версия схемы торгового ядра не подтверждена")
+            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ОшибкаЧтенияСводкиСклада("Проверка базы торгового ядра не пройдена")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Связи базы торгового ядра повреждены")
+            new, available, blocked = сверить_строки_единиц(connection, pairs)
+            return ОтчётСверкиЕдиниц(len(new), available, blocked, False)
+    except ОшибкаЧтенияСводкиСклада:
+        raise
+    except (OSError, sqlite3.Error) as exc:
+        raise ОшибкаЧтенияСводкиСклада("База торгового ядра недоступна") from exc
 
 
 def прочитать_сводку_склада(путь: str | Path) -> СводкаСкладаЯдра | None:
@@ -736,7 +809,8 @@ def прочитать_историю_операций_склада(
             rows = connection.execute(
                 f"""SELECT order_platform, order_id, action, details_json, created_at FROM audit_log
                     WHERE action IN ({placeholders})
-                      AND (action != 'inventory_units_added' OR order_platform = 'inventory')
+                      AND (action NOT IN ('inventory_units_added', 'inventory_units_reconciled')
+                           OR order_platform = 'inventory')
                     ORDER BY audit_id DESC LIMIT ?""",
                 (*actions, лимит),
             ).fetchall()
