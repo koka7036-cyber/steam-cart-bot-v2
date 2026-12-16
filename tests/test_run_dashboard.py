@@ -184,6 +184,28 @@ def test_edge_profile_cleanup_is_limited_to_generated_project_child(monkeypatch,
     assert outside.exists()
 
 
+def test_edge_profile_cleanup_retries_transient_missing_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-test"
+    profile.mkdir()
+    (profile / "profile.txt").write_text("temporary", encoding="utf-8")
+    удалить_каталог = run_dashboard.shutil.rmtree
+    попытки = 0
+
+    def удалить_с_гонкой(путь):
+        nonlocal попытки
+        попытки += 1
+        if попытки == 1:
+            raise FileNotFoundError(2, "файл уже удалён", str(Path(путь) / "lockfile"))
+        удалить_каталог(путь)
+
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_с_гонкой)
+
+    assert run_dashboard._удалить_профиль_edge(profile)
+    assert попытки == 2
+    assert not profile.exists()
+
+
 def test_app_window_keeps_profile_when_edge_window_cannot_be_detected(monkeypatch, tmp_path, capsys):
     server = _FakeServer()
     opened = []
