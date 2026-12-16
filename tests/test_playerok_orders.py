@@ -19,10 +19,12 @@ from playerok_orders import (
     load_orders,
     save_orders,
     enqueue_pending_notification,
+    list_pending_events,
     list_pending_notifications,
     mark_trade_url_received,
     normalize_platform_status,
     playerok_notification_id,
+    queue_pending_event,
     summarize_orders,
     upsert_deal,
 )
@@ -228,6 +230,28 @@ def test_restart_recovery_preserves_order_state_and_blocks_regression(tmp_path):
     assert record["platform_status"] == "sent"
     assert changed is False
     assert restarted_again["restart-deal"]["fulfillment_status"] == "sent"
+
+
+def test_new_message_event_spool_preserves_digest_and_deduplicates_replay(tmp_path):
+    target = tmp_path / "playerok_orders.json"
+    event = {
+        "event_type": "NEW_MESSAGE", "deal_id": None, "status": "unknown",
+        "item_id": None, "item_name": None, "chat_id": "chat-1", "sets": None,
+        "has_trade_url": True, "seen_at": 100, "message_id_digest": "a" * 64,
+    }
+
+    first_event_id = queue_pending_event(event, target)
+    replay_event_id = queue_pending_event({**event, "seen_at": 101}, target)
+    later_event_id = queue_pending_event(
+        {**event, "seen_at": 102, "message_id_digest": "b" * 64}, target,
+    )
+    events = [event for _, event in list_pending_events(target)]
+
+    assert replay_event_id == first_event_id
+    assert later_event_id != first_event_id
+    assert len(events) == 2
+    assert {event["message_id_digest"] for event in events} == {"a" * 64, "b" * 64}
+    assert "message-1" not in repr(events)
 
 
 def test_atomic_ledger_save_strips_unapproved_fields_and_trade_urls(tmp_path):
