@@ -2,6 +2,7 @@
 
 import base64
 import getpass
+import json
 
 import pytest
 
@@ -112,7 +113,7 @@ def test_backup_cli_fails_closed_when_hidden_input_is_unavailable(tmp_path, monk
     assert not destination.exists()
 
 
-def test_restore_cli_writes_only_missing_fake_credentials(tmp_path, monkeypatch, capsys):
+def test_restore_cli_restores_all_fake_keys_as_loadable_ring(tmp_path, monkeypatch, capsys):
     ring = _fake_keyring()
     archive_path = tmp_path / "keyring.scvbackup"
     phrase = "secure phrase 123456"
@@ -148,6 +149,20 @@ def test_restore_cli_writes_only_missing_fake_credentials(tmp_path, monkeypatch,
 
     assert len(backend.values) == 2
     assert len(backend.set_calls) == 2
+    monkeypatch.setattr(
+        модуль_keyring,
+        "_создать_windows_credential_backend",
+        lambda: backend,
+        raising=False,
+    )
+    restored = модуль_keyring.настройка_keyring_из_windows_credential_manager(
+        {
+            модуль_keyring._ПЕРЕМЕННАЯ_ТЕКУЩЕГО_КЛЮЧА: ring.текущий_ключ_id,
+            модуль_keyring._ПЕРЕМЕННАЯ_СПИСКА_КЛЮЧЕЙ: json.dumps(list(ring.ключи)),
+        }
+    )
+    assert dict(restored.ключи) == dict(ring.ключи)
+    assert restored.текущий_ключ_id == ring.текущий_ключ_id
     output = capsys.readouterr().out
     assert "2" in output
     assert phrase not in output
