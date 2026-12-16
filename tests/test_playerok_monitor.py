@@ -1,6 +1,7 @@
 """No-network contract tests for the optional Playerok adapter."""
 import asyncio
 import ast
+import hashlib
 import html
 import random
 import sys
@@ -168,7 +169,10 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
                 "https://steamcommunity.com/tradeoffer/new/?partner=123",
                 "https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
             ):
-                message = types.SimpleNamespace(text=text, user=types.SimpleNamespace(id="buyer"))
+                message_id = f"message-{len(state['events'])}"
+                message = types.SimpleNamespace(
+                    id=message_id, text=text, user=types.SimpleNamespace(id="buyer"),
+                )
                 event = types.SimpleNamespace(message=message, chat=types.SimpleNamespace(id="chat-1"))
                 await self._router.handlers["on_new_message"](self.account, event)
             raise StopAfterListenerStart()
@@ -218,6 +222,14 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
     assert len(state["events"]) == 4
+    message_events = [event for event in state["events"] if event["event_type"] == "NEW_MESSAGE"]
+    assert [event["message_id_digest"] for event in message_events] == [
+        hashlib.sha256(f"message-{index}".encode("utf-8")).hexdigest()
+        for index in (2, 3)
+    ]
+    assert "message-2" not in repr(state["events"])
+    assert "message-3" not in repr(state["events"])
+    assert "synthetic" not in repr(state["events"])
     recovery_event = state["events"][0]
     assert recovery_event == {
         "event_type": "DEAL_STATUS_CHANGED",
