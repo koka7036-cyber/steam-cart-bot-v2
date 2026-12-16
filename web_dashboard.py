@@ -383,6 +383,7 @@ _HTML = """<!doctype html>
     .карточка-манифеста-поля dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 620; }
     .карточка-манифеста-ошибка { margin: 0; color: var(--текст-вторичный); overflow-wrap: anywhere; }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
+    .таблица-прокрутка[tabindex="0"]:focus-visible { outline:3px solid var(--акцент); outline-offset:2px; }
     .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="end"] { box-shadow: inset 15px 0 11px -13px var(--акцент); }
@@ -749,6 +750,7 @@ _HTML = """<!doctype html>
     .профили-выбор p { margin:0 auto 0 0; color:var(--текст-вторичный); }
     .профили-ячейка input[type="checkbox"] { flex:none; width:18px; height:18px; margin:0; accent-color:var(--акцент); }
     .профили-таблица table { min-width:1240px; }
+    .подсказка-прокрутки-профилей-steam { margin:8px 0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-идентификатор { min-width:0; }
     .профили-идентификатор summary { color:var(--акцент); cursor:pointer; font-weight:650; }
     .профили-идентификатор code { display:block; margin-top:6px; overflow-wrap:anywhere; color:var(--текст-вторичный); font:.84rem/1.4 Consolas,"Courier New",monospace; }
@@ -1521,7 +1523,8 @@ _HTML = """<!doctype html>
           <button id="команды-выбранных-профилей-steam" type="button" disabled>Команды для выбранных</button>
         </div>
         <p id="статус-профилей-steam" role="status" aria-live="polite">Список не загружен.</p>
-        <div class="таблица-прокрутка профили-таблица">
+        <p id="подсказка-прокрутки-профилей-steam" class="подсказка-прокрутки-профилей-steam">Чтобы просмотреть скрытые столбцы, переведите фокус на таблицу клавишей Tab и используйте стрелки ← и →.</p>
+        <div class="таблица-прокрутка профили-таблица" role="region" aria-label="Таблица профилей Steam" aria-describedby="подсказка-прокрутки-профилей-steam" tabindex="0">
           <table>
             <thead><tr><th>Профиль и ASF</th><th>SteamID64 из конфигурации</th><th>Подключение</th><th>Фарм и уровень</th><th>Группа и роль</th><th>Инвентарь</th><th>Синхронизация и ошибки</th><th>Связь SteamID64 / ASF</th></tr></thead>
             <tbody id="строки-профилей-steam"></tbody>
@@ -2479,6 +2482,19 @@ document.addEventListener('scroll', (event) => {
     if (scroller) updateTableScrollPosition(scroller);
   }
 }, true);
+document.addEventListener('keydown', (event) => {
+  const scroller = event.target instanceof Element
+    ? event.target.closest('.профили-таблица[tabindex="0"]') : null;
+  if (!scroller || event.target !== scroller) return;
+  const maxScroll = scroller.scrollWidth - scroller.clientWidth;
+  const delta = event.key === 'ArrowRight' ? 160 : event.key === 'ArrowLeft' ? -160 : 0;
+  if (!delta || maxScroll <= 1) return;
+  const nextScroll = Math.max(0, Math.min(maxScroll, scroller.scrollLeft + delta));
+  if (nextScroll === scroller.scrollLeft) return;
+  event.preventDefault();
+  scroller.scrollLeft = nextScroll;
+  updateTableScrollPosition(scroller);
+});
 window.addEventListener('resize', scheduleTableScrollPositionUpdate);
 const tableScrollMutationObserver = new MutationObserver(scheduleTableScrollPositionUpdate);
 tableScrollMutationObserver.observe(summary, {

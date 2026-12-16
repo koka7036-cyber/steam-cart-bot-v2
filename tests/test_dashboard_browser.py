@@ -3941,6 +3941,55 @@ def test_steam_profiles_table_keeps_readable_scroll_on_medium_desktop(viewport_w
         thread.join(timeout=2)
 
 
+def test_steam_profiles_table_can_be_scrolled_with_keyboard(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(
+                f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
+                wait_until="domcontentloaded",
+            )
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("button", name="Загрузить профили").click()
+            scroller = page.locator(".профили-таблица")
+            expect(scroller).to_have_attribute("role", "region")
+            expect(scroller).to_have_attribute("aria-label", "Таблица профилей Steam")
+            expect(scroller).to_have_attribute(
+                "aria-describedby", "подсказка-прокрутки-профилей-steam"
+            )
+            expect(scroller).to_have_attribute("tabindex", "0")
+
+            scroller.focus()
+            page.keyboard.press("ArrowRight")
+            assert scroller.evaluate("element => getComputedStyle(element).outlineWidth") == "3px"
+            scroll = scroller.evaluate(
+                """element => ({
+                    left: element.scrollLeft,
+                    width: element.scrollWidth,
+                    client: element.clientWidth,
+                    focused: document.activeElement === element,
+                })"""
+            )
+            assert scroll["left"] > 0, scroll
+            page.keyboard.press("ArrowLeft")
+            assert scroller.evaluate("element => element.scrollLeft == 0")
+            screenshot_dir = (
+                Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+                / "profile-keyboard-scroll"
+            )
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            scroller.screenshot(path=str(screenshot_dir / "steam-profiles-keyboard-scroll.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
