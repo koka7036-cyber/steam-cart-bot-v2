@@ -6280,6 +6280,8 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
             expect(supplier_page.locator(".card > p").first).to_have_text(
                 "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
             )
+            import_form = supplier_page.locator("#форма-импорта-поставщика")
+            assert import_form.bounding_box()["width"] <= 920
             requests.clear()
             page.get_by_role("button", name="Показать сравнение").click()
             comparison = supplier_page.locator("#сравнение-поставщиков")
@@ -6296,7 +6298,15 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
                 full_page=True,
             )
 
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert import_form.bounding_box()["width"] <= 920
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-demo-suppliers-2560.png"),
+                full_page=True,
+            )
+
             page.set_viewport_size({"width": 390, "height": 844})
+            assert import_form.bounding_box()["width"] <= 920
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-demo-suppliers-390.png"),
