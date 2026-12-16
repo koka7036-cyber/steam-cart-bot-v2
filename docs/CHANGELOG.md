@@ -2296,4 +2296,6 @@ Consumer продолжает откладывать событие при сб�
 - Сборка прошла `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`; установщик повторил первые две проверки и обновил ярлыки только в `var/desktop-shortcuts/`.
 - Предыдущая сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261216-111444-017acb25`.
 - PR #794 с проверкой FunPay и post-merge CI #793 объединён в `main` (`0cfd3051a010af90cc449a42aef674f975d1a686`); post-merge Actions прошли.
-- Графическое окно в этой проверке не запускалось; визуальный осмотр новой сборки остаётся открытым. Бот, ASF и реальные операции не запускались.
+- Приложение запущено в деморежиме. BotForge Panel перекрывал нативное окно SCM; `activate_window` не вывел Dashboard вперёд, поэтому этот захват не засчитан как native visual PASS.
+- Установленный Dashboard отдельно открыт headless Chromium только на loopback: HTTP 200, без JavaScript page errors и горизонтального переполнения при 1920×1080 и 2560×1440. Скриншоты находятся в `artifacts/dashboard-preview/current-installed-demo-20261216/`.
+- Бот, ASF, внешние API и реальные операции не запускались.
