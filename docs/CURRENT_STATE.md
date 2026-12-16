@@ -1,8 +1,12 @@
+## 2026-12-17 — ASF read-only диагностика закрывается при ошибке транспорта
+
+`AsfReadOnlyClient.get_instance_status()` теперь преобразует неожиданное исключение транспорта в безопасный ответ `недоступен`; текст исключения не попадает в ответ Dashboard. Regression test моделирует `RuntimeError` от fake HTTP-транспорта. ASF и её настройки не запускались и не менялись.
+
 ## 2026-12-17 — установочный журнал работает без автозагрузки Get-FileHash
 
 Windows-тест с `powershell -NoProfile` показал, что helper установки обращался к `Get-FileHash`, но чистая оболочка не загружала `Microsoft.PowerShell.Utility`. `scripts/windows_install_journal.ps1` теперь хеширует файл напрямую через .NET SHA-256, а установочный тест копирует вызываемый helper вместе с launcher. Проверены успешная установка, сохранение прежней копии и откат при ошибках.
 
-Профиль `tests/test_windows_update_package.py tests/test_windows_update_bridge.py` — **22 passed**; `py -3.12 -m pytest -q` — **3768 passed, 18 skipped**. `tests/test_windows_install_journal.ps1` и `tests/test_install_windows_app.ps1` прошли в PowerShell 5.1; `git diff --check` без замечаний. Полная реальная установка приложения и production-данные не использовались; изменения системного PowerShell, ASF и бота не выполнялись. Остаточный риск — этот тест не проверяет миграцию пользовательских данных при живом приложении. Откат — вернуть `Get-FileHash` в `scripts/windows_install_journal.ps1` и удалить helper-копирование теста и эту запись.
+Профиль `tests/test_windows_update_package.py tests/test_windows_update_bridge.py` — **22 passed**; PowerShell 5.1 install/recovery scripts прошли. После исправления fixture полный `py -3.12 -m pytest -q` — **3768 passed, 18 skipped**. Профиль ASF (`tests/test_steam_asf_identity.py tests/test_steam_asf.py tests/test_asf_command_center.py`) — **92 passed**. ASF, реальная установка, production-данные и торговые действия не использовались; ASF и бот не запускались. Остаточный риск — установочный тест не проверяет миграцию пользовательских данных при живом приложении. Откат — вернуть `Get-FileHash`, отменить обработку неожиданного транспортного исключения и удалить оба regression test и связанные записи.
 
 ## 2026-12-17 — сквозной fake-сценарий Steam-наборов 1 и 5
 
