@@ -1133,7 +1133,7 @@ _HTML = """<!doctype html>
       .аналитика-источники { grid-template-columns:minmax(0,1fr); }
       .аналитика-источники > .карточка-источника-аналитики:last-child:nth-child(odd) { grid-column:auto; width:auto; }
     }
-    #форма-импорта-поставщика { display:grid; grid-template-columns:minmax(120px, .7fr) minmax(0,2fr); gap:8px 14px; align-items:center; margin:14px 0; }
+    #форма-импорта-поставщика { display:grid; grid-template-columns:minmax(140px, 220px) minmax(0,1fr); gap:8px 14px; align-items:center; max-width:920px; margin:14px 0; }
     #форма-импорта-поставщика label { grid-column:1; margin:0; color:var(--текст-вторичный); font-size:.85rem; }
     #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:2; }
     #форма-импорта-поставщика input, #форма-импорта-поставщика select, #источник-импорта { min-width:0; width:100%; }
