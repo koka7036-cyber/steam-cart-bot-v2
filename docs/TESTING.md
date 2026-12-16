@@ -2028,3 +2028,9 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Журнал установки Windows
 
 `tests/test_windows_install_journal.ps1` проверяет прерывания до и после замены, частичную копию, совпадающий EXE с разными ресурсами и запрет ссылочных путей. `tests/test_install_windows_app.ps1` проверяет восстановление через установщик на временном профиле. Оба сценария выполняются в Windows PowerShell 5.1 и PowerShell 7. Локальные проверки прошли. Сверка дерева реальной сборки и установленной панели показала совпадение 243 файлов.
+
+## Windows-сборка после PR #790
+
+После слияния в `main` (`08d4985e`) post-merge GitHub Actions прошли: `dashboard-browser`, `windows-desktop-build`, Python 3.11/3.12, PowerShell, Playerok SDK и CodeQL. Локально выполнены `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1 -PreserveBackups`; сборка и установленный EXE прошли `--smoke-check`, установленный EXE также прошёл `--shop-sandbox-check`. SHA-256 обеих копий: `847AC18A77BDD076A9CFB555A7A390684272FCD819590014F27C87DCA96B8374`. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261216-093640-c5791c73`; ярлыки — `var/desktop-shortcuts/`.
+
+Новое нативное окно не удалось вывести на передний план: его перекрыл BotForge Panel, активация SCM завершилась ошибкой. Процесс тестового SCM закрыт. Это не считается визуальным PASS; имеющиеся снимки UI относятся к предыдущему установленному окну. Бот, ASF и торговые действия не запускались.
