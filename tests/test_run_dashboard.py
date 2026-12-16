@@ -116,13 +116,16 @@ def test_app_window_keeps_server_until_edge_window_closes(monkeypatch, tmp_path,
     processes = []
     profile_paths = []
     windows = iter([{101}, {101, 202}])
-    window_lifecycle = iter([True, False])
+    window_lifecycle = iter([True] * 12 + [True, False])
 
     monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
     monkeypatch.setattr(run_dashboard, "_найти_edge", lambda: r"C:\Edge\msedge.exe", raising=False)
     monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path, raising=False)
     monkeypatch.setattr(run_dashboard, "_список_окон_edge", lambda _edge: next(windows, {101, 202}), raising=False)
     monkeypatch.setattr(run_dashboard, "_окно_edge_существует", lambda _hwnd: next(window_lifecycle, False), raising=False)
+    maximized = []
+    monkeypatch.setattr(run_dashboard, "_развернуть_окно_edge", lambda hwnd: maximized.append(hwnd) or True)
+    monkeypatch.setattr(run_dashboard.time, "sleep", lambda _seconds: None)
 
     def запуск_edge(args, **kwargs):
         процессы = (args, kwargs)
@@ -144,11 +147,13 @@ def test_app_window_keeps_server_until_edge_window_closes(monkeypatch, tmp_path,
     assert arguments[:3] == [r"C:\Edge\msedge.exe", "--app=http://127.0.0.1:54321/", "--guest"]
     assert arguments[3].startswith("--user-data-dir=")
     assert arguments[4] == "--no-first-run"
+    assert len(arguments) == 5
+    assert maximized == [202] * 12
     assert options == {"close_fds": True}
     assert profile_paths and not Path(profile_paths[0]).exists()
     assert opened == []
     assert "окне Edge" in output
-    assert server.requests == 2
+    assert server.requests == 14
     assert server.timeout == 0.25
     assert server.closed
 
@@ -182,6 +187,32 @@ def test_edge_profile_cleanup_is_limited_to_generated_project_child(monkeypatch,
     with pytest.raises(ValueError, match="вне временного каталога проекта"):
         run_dashboard._удалить_профиль_edge(outside)
     assert outside.exists()
+
+
+@pytest.mark.skipif(run_dashboard.os.name != "nt", reason="Проверяется Windows API управления окнами")
+def test_edge_dashboard_window_is_maximized_and_state_is_confirmed(monkeypatch):
+    calls = []
+
+    class _FakeFunction:
+        def __init__(self, result):
+            self.result = result
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, hwnd, *args):
+            calls.append((hwnd, *args))
+            return self.result
+
+    class _FakeUser32:
+        ShowWindowAsync = _FakeFunction(True)
+        IsZoomed = _FakeFunction(True)
+
+    monkeypatch.setattr(run_dashboard.ctypes, "WinDLL", lambda *_args, **_kwargs: _FakeUser32())
+    assert run_dashboard._развернуть_окно_edge(202) is True
+    assert len(calls) == 2
+    assert calls[0][0].value == 202
+    assert calls[0][1] == 3
+    assert calls[1][0].value == 202
 
 
 def test_edge_profile_cleanup_retries_transient_missing_file(monkeypatch, tmp_path):

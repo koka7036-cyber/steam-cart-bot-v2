@@ -97,6 +97,24 @@ def _окно_edge_существует(hwnd: int) -> bool:
     return bool(user32.IsWindow(wintypes.HWND(hwnd)))
 
 
+def _развернуть_окно_edge(hwnd: int) -> bool:
+    """Развернуть только найденное окно Dashboard и подтвердить его состояние."""
+    if os.name != "nt":
+        return False
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindowAsync.restype = wintypes.BOOL
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.IsZoomed.restype = wintypes.BOOL
+    окно = wintypes.HWND(hwnd)
+    for попытка in range(6):
+        user32.ShowWindowAsync(окно, 3)  # SW_MAXIMIZE
+        time.sleep(0.1)
+        if user32.IsZoomed(окно):
+            return True
+    return False
+
+
 def _закрыть_окно_edge(hwnd: int) -> None:
     if os.name != "nt":
         return
@@ -228,6 +246,19 @@ def main() -> int:
                             новые_окна = _список_окон_edge(edge) - окна_до_запуска
                             if новые_окна:
                                 окно_edge = min(новые_окна)
+                                # Edge может восстановить исходный размер после первого запроса страницы.
+                                # Обслуживаем локальные запросы и повторяем разворачивание при старте.
+                                окно_развернуто = False
+                                for _ in range(12):
+                                    server.handle_request()
+                                    if not _окно_edge_существует(окно_edge):
+                                        break
+                                    окно_развернуто = _развернуть_окно_edge(окно_edge) or окно_развернуто
+                                    time.sleep(0.1)
+                                if окно_развернуто:
+                                    print("Окно Dashboard развёрнуто на текущем экране.")
+                                else:
+                                    print("Не удалось развернуть окно Dashboard; его можно развернуть вручную.")
                         if окно_edge is None:
                             print("Не удалось определить окно Edge; сервер работает до Ctrl+C.")
                             print(f"Профиль демо хранится в проекте: {временный_профиль}")
