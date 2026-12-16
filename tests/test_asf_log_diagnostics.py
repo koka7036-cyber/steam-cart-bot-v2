@@ -52,6 +52,31 @@ def test_stable_asf_freegames_type_load_failure_is_summarized_safely(tmp_path):
     assert "private-assembly-name" not in json.dumps(result, ensure_ascii=False)
 
 
+def test_asfenhance_old_v6_build_gets_cautious_asf_v7_compatibility_hint(tmp_path):
+    raw_log = (
+        "2026-12-04 13:13:31|ArchiSteamFarm-17440|INFO|ASF|InitCore() "
+        "ArchiSteamFarm V7.0.1.0 (win-x64; .NET 11.0.0) in [private-path]\n"
+        "2026-12-04 13:13:31|ArchiSteamFarm-17440|INFO|ASF|InitPlugins()\n"
+        "System.Reflection.ReflectionTypeLoadException: ASFEnhance, Version=2.3.15.2, "
+        "Culture=neutral, PublicKeyToken=private-token\n"
+        "System.TypeLoadException: Could not load type from [private-assembly-path]\n"
+    )
+    (tmp_path / "asf.log").write_text(raw_log, encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+    summary = result["сводка"]
+
+    assert result["состояние"] == "ошибка_загрузки_типов"
+    assert "ASFEnhance 2.3.15.2" in summary
+    assert "ASF 6.3.0.2" in summary
+    assert ".NET 10" in summary
+    assert "не доказывает" in summary
+    serialized = json.dumps(result, ensure_ascii=False)
+    assert "private-token" not in serialized
+    assert "private-path" not in serialized
+    assert "private-assembly-path" not in serialized
+
+
 def test_freepackages_type_load_failure_is_allowlisted_without_exposing_log(tmp_path):
     raw_log = (
         "2026-12-12 15:38:08|ArchiSteamFarm-26704|INFO|ASF|InitCore() "
