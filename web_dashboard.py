@@ -6980,7 +6980,10 @@ const sendAsfProcessRequest = async (payload) => {
       asfProcessToken = data.подтверждение;
       asfProcessResult.textContent = `${data.экземпляр} · ${data.действие}. Подтвердите в течение 60 секунд.`;
     } else {
-      asfProcessResult.textContent = `${demoAutoLoad ? 'Демо: экземпляр' : 'Экземпляр ASF'} ${data.состояние}.`;
+      const state = data.состояние === 'запущен'
+        ? 'процесс ASF обнаружен'
+        : 'процесс ASF остановлен';
+      asfProcessResult.textContent = `${demoAutoLoad ? 'Демо: ' : ''}${state}. Готовность ASF и IPC не проверялись.`;
     }
   } catch {
     asfProcessResult.textContent = 'Не удалось выполнить действие ASF.';

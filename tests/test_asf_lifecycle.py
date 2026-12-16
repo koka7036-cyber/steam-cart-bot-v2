@@ -162,10 +162,25 @@ def test_control_session_invalidates_previous_token_and_consumes_current_token()
     assert first["подтверждение"] != second["подтверждение"]
     with pytest.raises(ValueError, match="новое подтверждение"):
         session({"подтверждение": first["подтверждение"]})
-    assert session({"подтверждение": second["подтверждение"]}) == {"состояние": "запущен"}
+    assert session({"подтверждение": second["подтверждение"]}) == {
+        "состояние": "запущен",
+        "готовность": "не проверена",
+    }
     with pytest.raises(ValueError, match="новое подтверждение"):
         session({"подтверждение": second["подтверждение"]})
     assert host.calls == [("start", "binary-v1")]
+
+
+def test_control_session_reports_stopped_process_without_claiming_readiness():
+    host = FakeHost()
+    session = AsfControlSession(AsfLifecycle(host, _idle), "Тестовый экземпляр")
+    preview = session({"действие": "stop"})
+
+    assert session({"подтверждение": preview["подтверждение"]}) == {
+        "состояние": "остановлен",
+        "готовность": "не проверена",
+    }
+    assert host.calls == [("stop", _PROCESS)]
 
 
 def test_control_registry_keeps_confirmations_and_process_state_per_instance():
