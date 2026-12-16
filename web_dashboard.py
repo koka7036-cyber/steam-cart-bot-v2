@@ -1204,13 +1204,23 @@ _HTML = """<!doctype html>
       <a href="#раздел-автоматизация" aria-label="Автоматизация" title="Автоматизация"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Автоматизация</span></a>
       </div>
     </section>
-    <section class="группа" data-nav-group="финансы-модули" data-group-label="Финансы и модули" aria-label="Финансы и модули">
-      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-финансы-модули" aria-label="Свернуть группу Финансы и модули"><span class="группа-заголовок">Финансы и модули</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
-      <div class="группа-ссылки" id="содержимое-группы-финансы-модули">
+    <section class="группа" data-nav-group="финансы" data-group-label="Финансы" aria-label="Финансы">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-финансы" aria-label="Свернуть группу Финансы"><span class="группа-заголовок">Финансы</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-финансы">
       <a href="#раздел-цены" aria-label="Цены" title="Цены"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 13 12 21l-9-9V4h8l9 9Z"/><circle cx="7.5" cy="8" r="1"/></svg><span class="название-ссылки">Цены</span></a>
       <a href="#раздел-аналитика" aria-label="Аналитика" title="Аналитика"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><rect x="7" y="12" width="3" height="5" rx=".5"/><rect x="12" y="9" width="3" height="8" rx=".5"/><rect x="17" y="6" width="3" height="11" rx=".5"/></svg><span class="название-ссылки">Аналитика</span></a>
       <a href="#раздел-финансы" aria-label="Финансы" title="Финансы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V4h12v2"/></svg><span class="название-ссылки">Финансы</span></a>
+      </div>
+    </section>
+    <section class="группа" data-nav-group="поставщики" data-group-label="Поставщики" aria-label="Поставщики">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-поставщики" aria-label="Свернуть группу Поставщики"><span class="группа-заголовок">Поставщики</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-поставщики">
       <a href="#раздел-поставщики" aria-label="Поставщики" title="Поставщики"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg><span class="название-ссылки">Поставщики</span></a>
+      </div>
+    </section>
+    <section class="группа" data-nav-group="модули" data-group-label="Модули" aria-label="Модули">
+      <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-модули" aria-label="Свернуть группу Модули"><span class="группа-заголовок">Модули</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
+      <div class="группа-ссылки" id="содержимое-группы-модули">
       <a href="#раздел-модули" aria-label="Модули" title="Модули"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span class="название-ссылки">Модули</span></a>
       </div>
     </section>
@@ -4520,9 +4530,18 @@ async function loadHomeOverview(token, snapshot) {
     ? `Зарезервировано: ${renderCount(warehouse.зарезервировано)} · ручная проверка: ${renderCount(warehouse.ручная_проверка)}.`
     : 'Остаток склада не подтверждён.';
   renderOverviewServices(snapshot);
-  overviewSnapshot.textContent = typeof snapshot.обновлено === 'string'
-    ? `Снимок: ${snapshot.обновлено}`
-    : 'Последний локальный снимок';
+  if (typeof snapshot.обновлено === 'string') {
+    const formattedSnapshotTime = formatTimeUtc(snapshot.обновлено);
+    const parsedSnapshotTime = new Date(snapshot.обновлено);
+    const hasValidSnapshotTime = Number.isFinite(parsedSnapshotTime.getTime());
+    overviewSnapshot.textContent = hasValidSnapshotTime
+      ? `Снимок: ${formattedSnapshotTime} UTC`
+      : `Снимок: ${snapshot.обновлено}`;
+    overviewSnapshot.title = `Исходная дата снимка: ${snapshot.обновлено}`;
+  } else {
+    overviewSnapshot.textContent = 'Последний локальный снимок';
+    overviewSnapshot.removeAttribute('title');
+  }
 
   const [finance, orderSnapshot, coreOrderSummary] = await Promise.all([
     получитьJsonТолькоЧтение(`/api/finance?period=${encodeURIComponent(period)}`, token),

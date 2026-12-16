@@ -4575,6 +4575,12 @@ def test_dashboard_services_snapshot_wraps_below_heading_on_mobile(tmp_path):
             page.locator("#сводка").wait_for(state="visible")
             snapshot = page.locator("#обзор-снимок")
             expect(snapshot).to_contain_text("Снимок:")
+            displayed_snapshot_time = snapshot.inner_text()
+            raw_snapshot_time = snapshot.get_attribute("title")
+            assert displayed_snapshot_time.endswith(" UTC"), displayed_snapshot_time
+            formatted_time = displayed_snapshot_time.removeprefix("Снимок: ").removesuffix(" UTC")
+            assert "T" not in formatted_time, formatted_time
+            assert raw_snapshot_time and "T" in raw_snapshot_time, raw_snapshot_time
 
             for width in (320, 360, 390, 430):
                 page.set_viewport_size({"width": width, "height": 844})
@@ -4909,6 +4915,12 @@ def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_p
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
+            finance_links = page.locator('[data-nav-group="финансы"] a').all_text_contents()
+            supplier_links = page.locator('[data-nav-group="поставщики"] a').all_text_contents()
+            module_links = page.locator('[data-nav-group="модули"] a').all_text_contents()
+            assert [label.strip() for label in finance_links] == ["Цены", "Аналитика", "Финансы"]
+            assert [label.strip() for label in supplier_links] == ["Поставщики"]
+            assert [label.strip() for label in module_links] == ["Модули"]
             page.get_by_role("link", name="Аналитика", exact=True).click()
 
             analytics = page.locator('[data-page="раздел-аналитика"]')
@@ -4958,7 +4970,7 @@ def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_p
                 expect(page.locator("#заголовок-страницы")).to_have_text(heading)
                 expect(page.locator(f'nav a[href="#{page_id}"]')).to_have_attribute("aria-current", "page")
                 expect(page.locator("#основное-содержимое")).to_be_focused()
-                page.get_by_label("Группа разделов").select_option("финансы-модули")
+                page.get_by_label("Группа разделов").select_option("финансы")
                 page.get_by_role("link", name="Аналитика", exact=True).click()
                 expect(analytics).to_be_visible()
 
@@ -6046,7 +6058,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             page.route("**/api/finance*", вернуть_финансовый_срез)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_label("Группа разделов").select_option("финансы-модули")
+            page.get_by_label("Группа разделов").select_option("финансы")
             page.get_by_role("link", name="Финансы", exact=True).click()
             button = page.locator("#загрузить-финансы")
             chart = page.locator("#финансовая-диаграмма svg")
@@ -6129,11 +6141,11 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
                 page.add_style_tag(content="html { scroll-behavior: auto !important; }")
                 if width <= 700:
                     page.locator("#выбор-группы-навигации").select_option(
-                        label="Финансы и модули"
+                        label="Финансы"
                     )
                 else:
                     finance_group = page.locator(
-                        '[data-nav-group="финансы-модули"] .группа-переключатель'
+                        '[data-nav-group="финансы"] .группа-переключатель'
                     )
                     if finance_group.get_attribute("aria-expanded") == "false":
                         finance_group.click()
@@ -6200,7 +6212,7 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             finance_group = page.locator(
-                '[data-nav-group="финансы-модули"] .группа-переключатель'
+                '[data-nav-group="финансы"] .группа-переключатель'
             )
             if finance_group.get_attribute("aria-expanded") == "false":
                 finance_group.click()
@@ -6252,7 +6264,7 @@ def test_finance_sales_trend_uses_selected_period_and_clears_stale_data():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            group = page.locator('[data-nav-group="финансы-модули"] .группа-переключатель')
+            group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
             if group.get_attribute("aria-expanded") == "false":
                 group.click()
             page.get_by_role("link", name="Финансы", exact=True).click()
@@ -6301,7 +6313,7 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             finance_group = page.locator(
-                '[data-nav-group="финансы-модули"] .группа-переключатель'
+                '[data-nav-group="финансы"] .группа-переключатель'
             )
             if finance_group.get_attribute("aria-expanded") == "false":
                 finance_group.click()
