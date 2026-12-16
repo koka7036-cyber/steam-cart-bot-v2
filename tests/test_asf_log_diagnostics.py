@@ -71,6 +71,9 @@ def test_asfenhance_old_v6_build_gets_cautious_asf_v7_compatibility_hint(tmp_pat
     assert "ASF 6.3.0.2" in summary
     assert ".NET 10" in summary
     assert "не доказывает" in summary
+    assert "ASFEnhance 3.0.0.6 успешно загрузился" in summary
+    assert "проверка только загрузки одного плагина" in summary
+    assert "Не заменяйте DLL автоматически" in summary
     serialized = json.dumps(result, ensure_ascii=False)
     assert "private-token" not in serialized
     assert "private-path" not in serialized
