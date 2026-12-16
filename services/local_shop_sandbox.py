@@ -25,6 +25,7 @@ from services.trading_core import (
     СостояниеВыдачи,
     ТорговоеСобытие,
     Резерв,
+    ШинаСобытий,
 )
 from supplier_model import ПоставщикТолькоЧтение, ТоварПоставщика
 
@@ -218,12 +219,13 @@ class ЛокальныйМагазин:
             retry_base_seconds=0,
             retry_max_seconds=0,
         )
+        self.шина: ШинаСобытий = self.очередь
 
     def обработать_следующее(self) -> str:
         incoming = self.площадка.получить_событие()
         duplicate = False
         if incoming is not None:
-            duplicate = not self.очередь.поставить(incoming.событие)
+            duplicate = not self.шина.опубликовать(incoming.событие)
         claimed = self.очередь.забрать(1)
         if not claimed:
             return "повтор_игнорирован" if duplicate else "очередь_пуста"

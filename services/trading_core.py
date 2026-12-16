@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 from collections.abc import Iterable
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 class СостояниеЗаказа(StrEnum):
@@ -216,8 +216,9 @@ class МенеджерВыдачи(Protocol):
     def выполнить(self, заказ: Заказ, резерв: Резерв, ключ_идемпотентности: str) -> Выдача: ...
 
 
+@runtime_checkable
 class ШинаСобытий(Protocol):
-    """Публикация/подписка событий без привязки к конкретной очереди."""
+    """Контракт долговечной публикации событий без привязки к очереди."""
 
     def опубликовать(self, событие: ТорговоеСобытие) -> bool: ...
 
