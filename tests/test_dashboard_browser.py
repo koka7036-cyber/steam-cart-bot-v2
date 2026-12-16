@@ -4319,6 +4319,54 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
         thread.join(timeout=2)
 
 
+def test_overview_order_status_wraps_without_widening_the_table(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1500, "height": 1000})
+
+            def insert_long_order_status(route):
+                response = route.fetch()
+                payload = response.json()
+                payload["заказы"][0]["состояние"] = "delivery_uncertain"
+                route.fulfill(response=response, body=json.dumps(payload, ensure_ascii=False))
+
+            page.route("**/api/orders?*", insert_long_order_status)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            status_cell = page.locator("#обзор-заказы tbody tr:first-child td:nth-child(3)")
+            expect(status_cell).to_have_text("Выдача не подтверждена")
+            expect(status_cell).to_have_attribute("title", "Результат выдачи не подтверждён")
+
+            measurements = status_cell.evaluate("""element => {
+              const style = getComputedStyle(element);
+              const table = element.closest('table');
+              return {
+                whiteSpace: style.whiteSpace,
+                height: element.getBoundingClientRect().height,
+                tableWidth: table.getBoundingClientRect().width,
+                containerWidth: table.parentElement.clientWidth,
+              };
+            }""")
+            assert measurements["whiteSpace"] == "normal", measurements
+            assert measurements["height"] >= 55, measurements
+            assert measurements["tableWidth"] <= max(
+                measurements["containerWidth"], 520
+            ) + 1, measurements
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-order-status-wrap.png"), full_page=True
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_overview_includes_aggregate_supplier_status():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

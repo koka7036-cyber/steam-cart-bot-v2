@@ -415,6 +415,7 @@ _HTML = """<!doctype html>
     .финансовая-диаграмма .значение-прибыли { font-weight: 650; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     th, td { padding: 12px 14px; border-bottom: 1px solid var(--граница); white-space: nowrap; }
+    .обзор-заказы tbody td:nth-child(3) { padding-block: 8px; white-space: normal; }
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
     tbody tr:hover { background: color-mix(in srgb, var(--акцент) 7%, transparent); }
     tbody tr:last-child td { border-bottom: 0; }
@@ -4302,15 +4303,20 @@ function renderOverviewOrders(data) {
   for (const order of orders.slice(0, 5)) {
     if (!order || typeof order.площадка !== 'string' || typeof order.заказ_id !== 'string') continue;
     const row = document.createElement('tr');
+    const fullStateLabel = orderStates[order.состояние] || 'Состояние не подтверждено';
+    const overviewStateLabel = order.состояние === 'delivery_uncertain'
+      ? 'Выдача не подтверждена'
+      : fullStateLabel;
     const values = [
       order.площадка,
       order.заказ_id,
-      orderStates[order.состояние] || 'Состояние не подтверждено',
+      overviewStateLabel,
       Number.isInteger(order.количество) ? String(order.количество) : '—',
     ];
-    for (const value of values) {
+    for (const [index, value] of values.entries()) {
       const cell = document.createElement('td');
       cell.textContent = value;
+      if (index === 2 && value !== fullStateLabel) cell.title = fullStateLabel;
       row.append(cell);
     }
     overviewOrders.append(row);
