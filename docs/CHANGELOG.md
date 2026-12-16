@@ -2273,3 +2273,11 @@ Consumer продолжает откладывать событие при сб�
 - Формы черновика ответа и подготовки базы ответов расположены рядом на широких окнах и вертикально на узких.
 - Два целевых browser-сценария — **2 passed**, полный Dashboard browser — **127 passed** на Python 3.12; `git diff --check` прошёл.
 - Бизнес-логика и запросы не менялись. Снимки находятся в `artifacts/dashboard-preview/message-layout-20261216/`; native WebView этой сборки и внешние операции не запускались.
+
+## 2026-12-16 — обновлена установленная Windows-панель
+
+- Сборка после PR #788 установлена в `%LOCALAPPDATA%/Programs/SteamCartManager`; SHA-256 установленного EXE совпадает со сборкой.
+- Проверены build smoke-check, тестовый магазин, WASM-изоляция, installed smoke-check и `--shop-sandbox-check`.
+- В native WebView при 1707×911 визуально подтверждена новая двухколоночная раскладка страницы «Сообщения покупателей».
+- Резерв предыдущей версии сохранён в `var/desktop-app-backups/SteamCartManager.backup-20261216-082538-5d1f5a1e`; demo-процесс закрыт после проверки.
+- Бот, ASF, площадки и торговые действия не запускались. Native PNG не сохранён; браузерные снимки расположены в `artifacts/dashboard-preview/message-layout-20261216/`.
