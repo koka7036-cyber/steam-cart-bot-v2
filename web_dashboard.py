@@ -752,7 +752,7 @@ _HTML = """<!doctype html>
     .профили-идентификатор { min-width:0; }
     .профили-идентификатор summary { color:var(--акцент); cursor:pointer; font-weight:650; }
     .профили-идентификатор code { display:block; margin-top:6px; overflow-wrap:anywhere; color:var(--текст-вторичный); font:.84rem/1.4 Consolas,"Courier New",monospace; }
-    @media (min-width: 1440px) {
+    @media (min-width: 1800px) {
       .профили-таблица table { width:100%; min-width:0; table-layout:fixed; }
       .профили-таблица th,.профили-таблица td { white-space:normal; overflow-wrap:anywhere; }
       .профили-таблица th:nth-child(1) { width:18%; }
@@ -765,7 +765,7 @@ _HTML = """<!doctype html>
       .профили-таблица th:nth-child(8) { width:11%; }
       .профили-ячейка,.текст-профиля { min-width:0; }
     }
-    @media (min-width: 1200px) and (max-width: 1439px) {
+    @media (min-width: 1200px) and (max-width: 1799px) {
       .профили-таблица table { width:1240px; min-width:1240px; table-layout:fixed; }
       .профили-таблица th,.профили-таблица td { white-space:normal; overflow-wrap:anywhere; }
       .профили-таблица th:nth-child(1) { width:20%; }
@@ -1516,7 +1516,7 @@ _HTML = """<!doctype html>
           <label for="сортировка-профилей-steam">Сортировка профилей<select id="сортировка-профилей-steam"><option value="original">Порядок конфигурации</option><option value="name">По имени: А–Я</option><option value="name-desc">По имени: Я–А</option><option value="group">По группе</option></select></label>
         </div>
         <div class="профили-выбор">
-          <p id="статус-выбора-профилей-steam" role="status" aria-live="polite">Выбрано профилей: 0 из 16.</p>
+          <p id="статус-выбора-профилей-steam" role="status" aria-live="polite">Выбрано профилей: 0; максимум — 16.</p>
           <button id="снять-выбор-профилей-steam" type="button" disabled>Снять выбор</button>
           <button id="команды-выбранных-профилей-steam" type="button" disabled>Команды для выбранных</button>
         </div>
@@ -3947,7 +3947,7 @@ function invalidateSelectedSteamCommandTarget() {
   }
 }
 function renderSteamSelection(message) {
-  steamSelectionStatus.textContent = message || `Выбрано профилей: ${selectedSteamProfiles.size} из 16.`;
+  steamSelectionStatus.textContent = message || `Выбрано профилей: ${selectedSteamProfiles.size}; максимум — 16.`;
   steamSelectionClear.disabled = selectedSteamProfiles.size === 0;
   steamSelectionCommands.disabled = selectedSteamProfiles.size === 0;
 }

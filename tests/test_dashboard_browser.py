@@ -281,7 +281,8 @@ def test_steam_account_selection_hands_exact_profiles_to_asf_preview(tmp_path):
             expect(checks).to_have_count(2)
             checks.nth(0).check()
             checks.nth(1).check()
-            expect(page.locator("#статус-выбора-профилей-steam")).to_have_text("Выбрано профилей: 2 из 16.")
+            expect(page.locator("#статус-выбора-профилей-steam")).to_have_text(
+                "Выбрано профилей: 2; максимум — 16.")
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=str(screenshot_dir / "selected-profiles.png"), full_page=True)
             page.get_by_role("button", name="Команды для выбранных").click()
@@ -342,7 +343,7 @@ def test_steam_account_selection_limits_and_resets_on_reload():
                 "не более 16 профилей")
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#статус-выбора-профилей-steam")).to_have_text(
-                "Выбрано профилей: 0 из 16.")
+                "Выбрано профилей: 0; максимум — 16.")
             expect(page.get_by_role("button", name="Команды для выбранных")).to_be_disabled()
             expect(page.locator("#строки-профилей-steam input[type=checkbox]:checked")).to_have_count(0)
             browser.close()
@@ -3866,14 +3867,15 @@ def test_steam_profiles_use_labeled_cards_on_mobile_without_horizontal_scroll(tm
         thread.join(timeout=2)
 
 
-def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(tmp_path):
+@pytest.mark.parametrize("viewport_width", [1920, 2560])
+def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(viewport_width, tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
-            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page = browser.new_page(viewport={"width": viewport_width, "height": 1080})
             page.goto(
                 f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты",
                 wait_until="domcontentloaded",
@@ -3893,7 +3895,11 @@ def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(tmp_pa
             assert dimensions["table"] <= dimensions["container"], dimensions
             screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path)) / "steam-id-details"
             screenshot_dir.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(screenshot_dir / "dashboard-steam-profiles-wide.png"), full_page=True)
+            page.evaluate("window.scrollTo(0, 0)")
+            page.screenshot(
+                path=str(screenshot_dir / f"dashboard-steam-profiles-wide-{viewport_width}.png"),
+                full_page=True,
+            )
             browser.close()
     finally:
         server.shutdown()
@@ -3901,7 +3907,7 @@ def test_steam_profiles_table_fits_wide_desktop_without_horizontal_scroll(tmp_pa
         thread.join(timeout=2)
 
 
-@pytest.mark.parametrize("viewport_width", [1280, 1366])
+@pytest.mark.parametrize("viewport_width", [1280, 1366, 1440])
 def test_steam_profiles_table_keeps_readable_scroll_on_medium_desktop(viewport_width, tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
