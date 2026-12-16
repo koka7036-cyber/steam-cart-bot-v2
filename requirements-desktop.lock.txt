@@ -5,7 +5,7 @@ cffi==2.1.1
 cryptography==50.0.2
 charset-normalizer==3.5.3
 clr_loader==0.3.1
-idna==3.21
+idna==3.22
 packaging==26.4
 pefile==2024.8.26
 pip==26.3.1
