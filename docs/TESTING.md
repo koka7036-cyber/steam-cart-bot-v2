@@ -1,3 +1,7 @@
+## 2026-12-16 — переносимый ключ проверяется отдельным процессом
+
+`tests/test_runtime_backup.py::test_portable_key_cli_verifies_archive_in_isolated_process_without_credentials` создаёт синтетический архив и `.scbkey`, передаёт фразу через stdin дочернему Python-процессу и запускает `verify-key --backup`. Проверено, что архив подтверждается без Credential Manager, а фразы не попадают в stdout/stderr. На Python 3.12 локально прошёл целевой тест (**1 passed**) и весь модуль резервного копирования (**103 passed**). Попытка локального Python 3.11 завершилась сообщением launcher, что такой runtime не установлен. Windows CI также выполняет целевой сценарий. Тест не моделирует отдельный Windows-профиль.
+
 ## Фоновые подписки расширений
 
 `python -m pytest -q tests/test_plugin_subscriptions.py` проверяет явный запуск, конкурентные запросы, остановку во время обработки, закрытие сервера, ошибки и авторизацию. Браузерный сценарий `test_staged_plugin_toggle_requires_explicit_confirmation` проверяет управление подпиской в панели. Используются синтетические данные.
