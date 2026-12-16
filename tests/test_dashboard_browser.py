@@ -2190,12 +2190,13 @@ def test_asf_process_demo_requires_confirmation_for_each_operation():
             expect(instance).to_contain_text("Резервный экземпляр")
 
             instance.select_option("demo-primary")
-            for operation, state in [("start", "запущен"), ("restart", "запущен")]:
+            for operation in ("start", "restart"):
                 action.select_option(operation)
                 prepare.click()
                 expect(result).to_contain_text("ДЕМО: Основной экземпляр")
                 confirm.click()
-                expect(result).to_contain_text(f"Демо: экземпляр {state}.")
+                expect(result).to_contain_text("Демо: процесс ASF обнаружен.")
+                expect(result).to_contain_text("Готовность ASF и IPC не проверялись.")
                 expect(confirm).to_be_disabled()
 
             instance.select_option("demo-reserve")
@@ -2203,14 +2204,16 @@ def test_asf_process_demo_requires_confirmation_for_each_operation():
             prepare.click()
             expect(result).to_contain_text("ДЕМО: Резервный экземпляр")
             confirm.click()
-            expect(result).to_contain_text("Демо: экземпляр запущен.")
+            expect(result).to_contain_text("Демо: процесс ASF обнаружен.")
+            expect(result).to_contain_text("Готовность ASF и IPC не проверялись.")
 
             instance.select_option("demo-primary")
             action.select_option("stop")
             prepare.click()
             expect(result).to_contain_text("ДЕМО: Основной экземпляр")
             confirm.click()
-            expect(result).to_contain_text("Демо: экземпляр остановлен.")
+            expect(result).to_contain_text("Демо: процесс ASF остановлен.")
+            expect(result).to_contain_text("Готовность ASF и IPC не проверялись.")
 
             instance.select_option("demo-reserve")
             action.select_option("start")

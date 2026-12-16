@@ -165,7 +165,11 @@ class AsfControlSession:
             _, confirmation = self._pending
             self._pending = None
             result = self._lifecycle.execute(confirmation, authorized=True)
-            return {"состояние": "запущен" if result.process is not None else "остановлен"}
+            running = result.process is not None
+            return {
+                "состояние": "запущен" if running else "остановлен",
+                "готовность": "не проверена",
+            }
         finally:
             self._lock.release()
 
