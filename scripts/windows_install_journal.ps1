@@ -40,10 +40,19 @@ function Get-InstallJournalPaths([string]$ProjectRoot, [string]$TargetPath) {
     }
 }
 
+function Get-InstallFileHash([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToUpperInvariant() }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Get-InstallExecutableHash([string]$Directory) {
     $exe = Assert-InstallPlainPath (Join-Path $Directory 'SteamCartManager.exe')
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'EXE установки отсутствует.' }
-    return (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    return (Get-InstallFileHash $exe).ToLowerInvariant()
 }
 
 function Get-InstallTreeDigest([string]$Directory) {
@@ -58,7 +67,7 @@ function Get-InstallTreeDigest([string]$Directory) {
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Ссылка в составе установки запрещена.' }
             $relative = $item.FullName.Substring($base.Length + 1)
             if ($item.PSIsContainer) { $entries.Add('D:' + $relative); $pending.Push($item.FullName) }
-            else { $entries.Add('F:' + $relative + ':' + (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash) }
+            else { $entries.Add('F:' + $relative + ':' + (Get-InstallFileHash $item.FullName)) }
         }
     }
     return (($entries | Sort-Object -CaseSensitive) -join "`n")

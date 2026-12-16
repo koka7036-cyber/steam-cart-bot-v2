@@ -1,3 +1,9 @@
+## 2026-12-17 — установочный журнал работает без автозагрузки Get-FileHash
+
+Windows-тест с `powershell -NoProfile` показал, что helper установки обращался к `Get-FileHash`, но чистая оболочка не загружала `Microsoft.PowerShell.Utility`. `scripts/windows_install_journal.ps1` теперь хеширует файл напрямую через .NET SHA-256, а установочный тест копирует вызываемый helper вместе с launcher. Проверены успешная установка, сохранение прежней копии и откат при ошибках.
+
+Профиль `tests/test_windows_update_package.py tests/test_windows_update_bridge.py` — **22 passed**; `py -3.12 -m pytest -q` — **3768 passed, 18 skipped**. `tests/test_windows_install_journal.ps1` и `tests/test_install_windows_app.ps1` прошли в PowerShell 5.1; `git diff --check` без замечаний. Полная реальная установка приложения и production-данные не использовались; изменения системного PowerShell, ASF и бота не выполнялись. Остаточный риск — этот тест не проверяет миграцию пользовательских данных при живом приложении. Откат — вернуть `Get-FileHash` в `scripts/windows_install_journal.ps1` и удалить helper-копирование теста и эту запись.
+
 ## 2026-12-17 — сквозной fake-сценарий Steam-наборов 1 и 5
 
 В `tests/test_local_shop.py` добавлен сценарий без внешнего IO: FakeMarket передаёт оплаченный заказ на 1 или 5 шестикарточных наборов; маршрутизатор выбирает один аккаунт с полным остатком и не смешивает единицы двух аккаунтов. Проверены точный резерв, локальная fake-выдача, повтор события и восстановление SQLite после перезапуска без повторного выбора профиля. Использованы фиктивные профили/инвентарь и локальный SQLite; реальные Steam/Marketplace/ASF, Trade Offers, `C:\CardBot` и рабочие сессии не использовались.
