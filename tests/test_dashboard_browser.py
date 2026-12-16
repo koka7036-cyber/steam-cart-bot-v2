@@ -3645,6 +3645,10 @@ def test_steam_metadata_save_response_names_prior_profile_after_switch(tmp_path,
             page.locator("#группа-профиля-steam").fill("Первая группа")
             with page.expect_request(lambda request: "/api/steam/account-metadata" in request.url):
                 page.get_by_role("button", name="Сохранить группу и роль").click()
+            for _ in range(50):
+                if pending:
+                    break
+                page.wait_for_timeout(10)
             assert len(pending) == 1
             page.locator("#профиль-меток-steam").select_option("second")
             expect(page.locator("#группа-профиля-steam")).to_have_value("")
