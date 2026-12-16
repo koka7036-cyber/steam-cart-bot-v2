@@ -1,3 +1,7 @@
+## 2026-12-17 — безопасный статус ASF при неожиданной ошибке транспорта
+
+Read-only клиент ASF теперь возвращает `недоступен` без утечки текста исключения, если транспорт завершился неожиданной ошибкой. Regression test и связанный ASF-профиль: **92 passed**. Полный набор: **3768 passed, 18 skipped, 1 unrelated Windows installer test failed** (`Initialize-WindowsInstallJournal`); см. `docs/CURRENT_STATE.md`. ASF и рабочие настройки не менялись.
+
 ## 2026-12-17 — интеграционная проверка восстановления Supplier Vault
 
 Расширен fake-only тест: после CLI restore из зашифрованного архива все исторические и текущая версии ключа повторно загружаются штатным keyring loader. Профиль тестов — **17 passed** на Python 3.12; `pyflakes` и `git diff --check` прошли. Настоящие credentials и production runtime не использовались.

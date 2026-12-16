@@ -1,3 +1,11 @@
+## 2026-12-17 — fail-closed read-only статус ASF
+
+- [x] Вернуть `недоступен` при неожиданной ошибке HTTP-транспорта ASF, не раскрывая текст исключения; добавить synthetic regression test.
+- [x] Профиль ASF — **92 passed**; `pyflakes` и `git diff --check` проверены.
+- [ ] Полный pytest требует повторной проверки после отдельного сбоя Windows installer test `test_installer_verifies_package_and_rolls_back` (PowerShell не находит `Initialize-WindowsInstallJournal`); полный прогон: **3768 passed, 18 skipped, 1 failed**.
+- Безопасность: только fake transport и read-only путь Dashboard; ASF, сессии, конфигурации и торговые действия не запускались и не менялись.
+- Откат — вернуть прежний обработчик исключений и удалить regression test и эту запись.
+
 ## 2026-12-17 — сквозная проверка fake-магазина для наборов Steam 1 и 5
 
 - [x] Провести оплаченный заказ через FakeMarket, точный аккаунтный маршрут и резерв полных наборов из 6 классов для quantity 1 и 5.

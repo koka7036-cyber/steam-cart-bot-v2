@@ -258,6 +258,8 @@ class AsfReadOnlyClient:
             )
         except (ValueError, requests.RequestException):
             return {"состояние": "недоступен", "версия": None}
+        except Exception:
+            return {"состояние": "недоступен", "версия": None}
 
         if response.status_code in {401, 403}:
             return {"состояние": "нет доступа", "версия": None}

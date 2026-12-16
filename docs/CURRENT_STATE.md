@@ -1,3 +1,9 @@
+## 2026-12-17 — ASF read-only диагностика закрывается при ошибке транспорта
+
+`AsfReadOnlyClient.get_instance_status()` теперь преобразует неожиданное исключение транспорта в безопасный ответ `недоступен`; текст исключения не попадает в ответ Dashboard. Regression test моделирует `RuntimeError` от fake HTTP-транспорта. ASF и её настройки не запускались и не менялись.
+
+Профиль ASF (`tests/test_steam_asf_identity.py tests/test_steam_asf.py tests/test_asf_command_center.py`) — **92 passed**. Полный `py -3.12 -m pytest -q` — **3768 passed, 18 skipped, 1 failed**: `tests/test_windows_update_package.py::test_installer_verifies_package_and_rolls_back` завершился ошибкой PowerShell `Initialize-WindowsInstallJournal` в тестовом установщике; ошибка не связана с изменённым ASF-путём. Повторный запуск ASF-профиля прошёл. Изменение кода в этом наборе не запускалось повторно после полного прогона; полный прогон нужен после устранения независимого Windows fixture сбоя. Откат — вернуть клиент к обработке только `ValueError`/`requests.RequestException` и удалить regression test и эту запись.
+
 ## 2026-12-17 — сквозной fake-сценарий Steam-наборов 1 и 5
 
 В `tests/test_local_shop.py` добавлен сценарий без внешнего IO: FakeMarket передаёт оплаченный заказ на 1 или 5 шестикарточных наборов; маршрутизатор выбирает один аккаунт с полным остатком и не смешивает единицы двух аккаунтов. Проверены точный резерв, локальная fake-выдача, повтор события и восстановление SQLite после перезапуска без повторного выбора профиля. Использованы фиктивные профили/инвентарь и локальный SQLite; реальные Steam/Marketplace/ASF, Trade Offers, `C:\CardBot` и рабочие сессии не использовались.
