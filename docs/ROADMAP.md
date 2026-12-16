@@ -1,3 +1,9 @@
+## 2026-12-17 — восстановление Supplier Vault проверяет все версии ключей
+
+- [x] Через CLI восстановить из зашифрованного fake-архива обе версии ключа в пустой fake Credential Manager, затем загрузить кольцо штатным loader и проверить исторический и текущий ключ.
+- [x] Целевой профиль `tests/test_manage_supplier_keyring_backup.py` + `tests/test_supplier_keyring_backup.py`: **17 passed** на Python 3.12; `pyflakes` и `git diff --check` прошли.
+- Ограничение Issue #300: тест использует fake backend; независимый профиль Windows, целевая VPS/Azure среда и подтверждённый LittleFox per-unit контракт остаются открытыми. Production keyring/runtime не менялись.
+
 ## 2026-12-17 — уточнена доступная область native Dashboard
 
 - [x] Сверить монитор и рабочую область Windows без изменения настроек: физический режим видеоадаптера — 3840×2160; `Screen.PrimaryScreen` — 1707×960, рабочая область — 1707×912.
