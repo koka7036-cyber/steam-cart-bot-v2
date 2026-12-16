@@ -2044,3 +2044,9 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 `tests/test_dashboard_browser.py::test_steam_profiles_table_can_be_scrolled_with_keyboard` проверяет доступность области как именованного региона, подсказку и фактическую прокрутку ArrowRight/ArrowLeft. Связанный профиль viewport-проверок профилей: **7 passed, 123 deselected**. `py -3.12 -m py_compile web_dashboard.py` и `git diff --check` прошли. Снимок Chromium: `artifacts/dashboard-preview/profile-keyboard-scroll-20261216/profile-keyboard-scroll/steam-profiles-keyboard-scroll.png`.
 
 Проверены Chromium при 1440×900, существующие medium/wide и мобильный варианты. Нативный WebView этой правкой не проверялся; реальный Steam/ASF не подключался.
+
+## Актуальная Windows-панель 16.12.2026
+
+`scripts/build_windows_app.ps1` завершился успешно: собранный EXE прошёл `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`. После `scripts/install_windows_app.ps1 -PreserveBackups` установленный EXE прошёл `--smoke-check` и `--shop-sandbox-check`; SHA-256 сборки и установленной копии совпал (`208B2FB419EEDF18FD6C56388B2FE64DA70BD9B056A949D462721C79F5D2EAD8`). Резерв предыдущей версии создан под `var/desktop-app-backups/`, ярлыки обновлены в `var/desktop-shortcuts/`.
+
+Post-merge Actions для `main` на `0cfd3051a010af90cc449a42aef674f975d1a686`: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke и CodeQL прошли; Dependency Review пропущен без изменений зависимостей. Эти проверки подтверждают сборку и CLI smoke, но не визуальный запуск нативного окна. Бот, ASF, внешние API и реальные торговые операции не запускались.

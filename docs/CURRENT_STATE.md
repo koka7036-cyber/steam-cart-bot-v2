@@ -2994,3 +2994,9 @@ PR #790 объединён в `main` коммитом `08d4985e725f8c5023d4a4cf2
 На ширинах, где таблица профилей выходит за пределы карточки, область теперь доступна с клавиатуры и названа в accessibility-дереве. Подсказка сообщает о Tab и стрелках; ArrowLeft/ArrowRight прокручивают таблицу, фокус обозначается оранжевой рамкой. Browser-набор профилей Steam — 7 passed; `py_compile web_dashboard.py` и `git diff --check` прошли. Снимок синтетического состояния: `artifacts/dashboard-preview/profile-keyboard-scroll-20261216/profile-keyboard-scroll/steam-profiles-keyboard-scroll.png`.
 
 Ограничение: проверены Chromium и viewport 1440 px, нативный WebView не проверялся в этой правке. Торговая логика и Steam-подключение не запускались. Откат — отменить изменения `web_dashboard.py`, теста `test_steam_profiles_table_can_be_scrolled_with_keyboard` и эту запись.
+
+## 16.12.2026 — актуальная Windows-сборка Dashboard установлена
+
+PR #794 объединён в `main` коммитом `0cfd3051a010af90cc449a42aef674f975d1a686`; post-merge Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke и CodeQL прошли. Сборка на локальном коде, совпадающем с исполняемыми файлами `main`, прошла `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`. Установщик завершился успешно; установленный EXE побайтно совпал с собранным по SHA-256 `208B2FB419EEDF18FD6C56388B2FE64DA70BD9B056A949D462721C79F5D2EAD8`.
+
+Обновлена стандартная сборка без необязательного Playerok SDK — он отсутствовал в предыдущей установленной копии и не удалён этой заменой. Резерв предыдущей версии: `var/desktop-app-backups/SteamCartManager.backup-20261216-111444-017acb25`. Ярлыки обновлены только в `var/desktop-shortcuts/`; рабочий стол не менялся. Графический запуск и новый снимок этой сборки не выполнялись, поэтому это не считается визуальной проверкой. Бот, ASF, внешние сервисы и торговые действия не запускались. Для отката восстановить резерв через штатный установщик.
