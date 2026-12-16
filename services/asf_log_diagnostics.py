@@ -27,6 +27,10 @@ _TYPE_LOAD_EXCEPTIONS = ("ReflectionTypeLoadException", "TypeLoadException")
 _MISSING_COMMAND_INTERFACE = re.compile(
     r"\bCould not load type ['\"]ArchiSteamFarm\.Plugins\.Interfaces\.IBotCommand2['\"]"
 )
+_ASFENHANCE_23152 = re.compile(
+    r"\bASFEnhance\s*,\s*Version=2\.3\.15\.2\b",
+    flags=re.IGNORECASE,
+)
 _KNOWN_PLUGINS = (
     "ASFEnhance",
     "ASFFreeGames",
@@ -273,6 +277,21 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
             summary += (
                 " В журнале указан недоступный интерфейс IBotCommand2. "
                 "Проверьте совместимость сборок плагинов с версией ASF."
+            )
+        if (
+            версия_asf is not None
+            and версия_asf.startswith("7.")
+            and _ASFENHANCE_23152.search(text)
+        ):
+            summary += (
+                " В журнале также указан ASFEnhance 2.3.15.2: автор плагина "
+                "указывает для этой сборки ASF 6.3.0.2 и .NET 10. Это вероятное "
+                "несоответствие для ASF V7/.NET 11, но оно не доказывает единственную "
+                "причину сбоя. ASFEnhance 3.0.0.6 успешно загрузился в отдельном "
+                "пустом профиле ASF 7.0.1.0 на .NET 11, но это проверка только "
+                "загрузки одного плагина, не его команд или остального набора. "
+                "Не заменяйте DLL автоматически; сначала проверьте совместимость "
+                "всего набора плагинов и возможность отката."
             )
         return _ответ(
             state,
