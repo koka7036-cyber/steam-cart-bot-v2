@@ -158,15 +158,16 @@ def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path
     ledger_path = runtime / "playerok_orders.json"
     spool_path = event_spool_path_for_ledger(ledger_path)
     event = {
-        "event_type": "ITEM_PAID",
-        "deal_id": "recovery-deal",
-        "status": "paid",
-        "item_id": "steam-one-set",
-        "item_name": "One-set lot",
+        "event_type": "NEW_MESSAGE",
+        "deal_id": None,
+        "status": "unknown",
+        "item_id": None,
+        "item_name": None,
         "chat_id": "chat-1",
-        "sets": 1,
-        "has_trade_url": False,
+        "sets": None,
+        "has_trade_url": True,
         "seen_at": 123,
+        "message_id_digest": "a" * 64,
     }
     queue_pending_event(event, spool_path)
     backup_file = tmp_path / "playerok-runtime.scbkp"

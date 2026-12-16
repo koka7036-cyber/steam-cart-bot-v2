@@ -382,6 +382,12 @@ def _sanitize_pending_event(event: Any) -> dict | None:
     seen_at = event.get("seen_at")
     if not isinstance(has_trade_url, bool) or not isinstance(seen_at, int) or isinstance(seen_at, bool) or seen_at <= 0:
         return None
+    message_id_digest = event.get("message_id_digest")
+    if message_id_digest is not None and (
+        not isinstance(message_id_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", message_id_digest)
+    ):
+        return None
 
     safe_event = {
         "event_type": event["event_type"],
@@ -394,6 +400,8 @@ def _sanitize_pending_event(event: Any) -> dict | None:
         "has_trade_url": has_trade_url,
         "seen_at": seen_at,
     }
+    if message_id_digest is not None:
+        safe_event["message_id_digest"] = message_id_digest
     for flag in ("is_initial_sync", "is_recovery_sync"):
         if flag in event:
             if not isinstance(event[flag], bool):
@@ -471,13 +479,16 @@ def playerok_notification_id(event: Any, kind: str) -> str:
         "chat_id": _safe_id(event.get("chat_id")),
         "sets": sets,
     }
-    # Unmatched trade-link notices may occur more than once in a chat. Their
-    # timestamp is already part of the durable redacted event, so it remains
-    # stable across replay while distinguishing later messages.
+    # Prefer the source message digest for stable replay identity. Older SDK
+    # events without an ID retain the timestamp fallback for separate messages.
     if kind.startswith("trade_url_"):
-        seen_at = event.get("seen_at")
-        if isinstance(seen_at, int) and not isinstance(seen_at, bool) and seen_at > 0:
-            identity["seen_at"] = seen_at
+        message_id_digest = event.get("message_id_digest")
+        if isinstance(message_id_digest, str) and re.fullmatch(r"[0-9a-f]{64}", message_id_digest):
+            identity["message_id_digest"] = message_id_digest
+        else:
+            seen_at = event.get("seen_at")
+            if isinstance(seen_at, int) and not isinstance(seen_at, bool) and seen_at > 0:
+                identity["seen_at"] = seen_at
     payload = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
