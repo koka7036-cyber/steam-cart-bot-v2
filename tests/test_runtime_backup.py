@@ -1843,6 +1843,40 @@ def test_backup_key_bundle_is_portable_and_authenticates_recovery_phrase():
         backup.encrypt_backup_key_bundle(PASSPHRASE, PASSPHRASE)
 
 
+def test_portable_key_cli_verifies_archive_in_isolated_process_without_credentials(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "store.json").write_text('{"synthetic":true}', encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+    backup.create_backup(source, archive, PASSPHRASE)
+
+    bundle = tmp_path / "runtime-key.scbkey"
+    backup._write_recovery_key_bundle(bundle, PASSPHRASE, RECOVERY_PASSPHRASE)
+    project_root = Path(__file__).resolve().parents[1]
+    child_script = (
+        "import sys\n"
+        "import runtime_backup as backup\n"
+        "backup.getpass = lambda *_args: sys.stdin.readline().rstrip('\\r\\n')\n"
+        "raise SystemExit(backup.main(["
+        "'verify-key', '--bundle', sys.argv[1], '--backup', sys.argv[2]]))\n"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", child_script, str(bundle), str(archive)],
+        cwd=project_root,
+        input=RECOVERY_PASSPHRASE + "\n",
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Переносимая копия ключа проверена." in result.stdout
+    assert PASSPHRASE not in result.stdout + result.stderr
+    assert RECOVERY_PASSPHRASE not in result.stdout + result.stderr
+
+
 def test_backup_key_bundle_is_not_overwritten_and_stays_outside_project(tmp_path):
     bundle_file = tmp_path / "backup-key.scbkey"
 
