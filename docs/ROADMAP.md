@@ -2308,7 +2308,8 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 
 - [x] Установить Windows Dashboard из исполняемого кода текущего `main`; PR #794 объединён в `0cfd3051a010af90cc449a42aef674f975d1a686`, post-merge CI прошёл.
 - [x] Проверить сборку и установленный EXE параметрами `--smoke-check`, `--shop-sandbox-check`, `--plugin-wasm-check`; хеш сборки совпал с установленным EXE.
-- [ ] Открыть именно эту сборку в нативном WebView и проверить актуальные страницы в изолированном деморежиме; не считать CLI smoke-check визуальной проверкой.
+- [x] Проверить главную установленного приложения headless Chromium только через loopback при 1920×1080 и 2560×1440; проверить русскую демо-метку, синтетические данные, выключенную автовыдачу, отсутствие overflow и JavaScript page errors.
+- [ ] Проверить страницы этой сборки в нативном WebView: BotForge Panel перекрывает SCM, а `sky.activate_window` не сработал; текущий native capture не позволяет оценить Dashboard.
 - [ ] Проверить native 1920×1080/2560×1440, когда эти режимы доступны без изменения настроек рабочего экрана владельца.
 
 Путь к приложению: `%LOCALAPPDATA%/Programs/SteamCartManager/SteamCartManager.exe`. Ярлыки лежат только в `var/desktop-shortcuts/`, предыдущая сборка — `var/desktop-app-backups/SteamCartManager.backup-20261216-111444-017acb25`. Бот и ASF не запускались.
