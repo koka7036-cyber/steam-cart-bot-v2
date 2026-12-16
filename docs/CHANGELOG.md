@@ -1,3 +1,7 @@
+## 2026-12-16 — проектная копия сохраняет состояние расширений
+
+Общий зашифрованный снимок с `--project-dir` включает `plugins.sqlite3` и `plugin-events.sqlite3` внутри `var/plugin-staging/`. Проверяются SQLite-схемы, контрольные суммы пакетов, манифесты и отметки событий. Синтетический набор `tests/test_listing_backup.py` — **18 passed**.
+
 ## 2026-12-16 — стабилизация browser test объединена в main
 
 PR #801 с ограниченным ожиданием Playwright route callback объединён в `main` коммитом `d4d89fab`. Проблемный сценарий с ответом 503 прошёл 10 локальных запусков подряд; `tests/test_dashboard_browser.py` — **130 passed**. Обязательные CI PR и post-merge Python checks/CodeQL завершились успешно. Производственный код не менялся.
