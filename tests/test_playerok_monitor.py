@@ -97,7 +97,10 @@ class StopAfterListenerStart(Exception):
     pytest.param({"has_problem": True}, id="has-problem"),
     pytest.param({"status": "PENDING", "logs": [types.SimpleNamespace(event="SENT")]}, id="pending-with-sent-log"),
 ])
-def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, recovery_ledger, rejected_fields):
+@pytest.mark.parametrize("profile_id", ["seller-id", None], ids=["known-profile", "profile-id-missing"])
+def test_monitor_awaits_async_listener_and_supports_private_router(
+    monkeypatch, recovery_ledger, rejected_fields, profile_id,
+):
     state = {"listener": None, "started": False, "events": []}
     _, path, lock, seed = recovery_ledger
     seed("PAID")
@@ -134,7 +137,7 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
         @property
         def me(self):
             async def load_profile():
-                return types.SimpleNamespace(username="seller-test", id="seller-id")
+                return types.SimpleNamespace(username="seller-test", id=profile_id)
             return load_profile()
 
         async def get_deal(self, deal_id):
@@ -165,16 +168,34 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
 
         async def start(self):
             state["started"] = True
-            for text in (
-                "https://steamcommunity.com/tradeoffer/new/?partner=123",
-                "https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic",
-            ):
+            messages = [
+                ("https://steamcommunity.com/tradeoffer/new/?partner=123", "buyer"),
+                ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", "buyer"),
+                ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=unknown-author", None),
+            ]
+            if profile_id is not None:
+                messages.append((
+                    "https://steamcommunity.com/tradeoffer/new/?partner=123&token=seller-message",
+                    profile_id,
+                ))
+            for text, sender_id in messages:
                 message_id = f"message-{len(state['events'])}"
                 message = types.SimpleNamespace(
-                    id=message_id, text=text, user=types.SimpleNamespace(id="buyer"),
+                    id=message_id, text=text,
+                    user=types.SimpleNamespace(id=sender_id) if sender_id is not None else None,
                 )
                 event = types.SimpleNamespace(message=message, chat=types.SimpleNamespace(id="chat-1"))
                 await self._router.handlers["on_new_message"](self.account, event)
+            status_event = types.SimpleNamespace(
+                deal=types.SimpleNamespace(
+                    id="status-deal", status="PAID", item=types.SimpleNamespace(id="one"),
+                    chat=types.SimpleNamespace(id="chat-2"),
+                ),
+                message=types.SimpleNamespace(
+                    text="https://steamcommunity.com/tradeoffer/new/?partner=123&token=not-buyer-input",
+                ),
+            )
+            await self._router.handlers["on_item_paid"](self.account, status_event)
             raise StopAfterListenerStart()
 
         async def stop(self):
@@ -221,11 +242,11 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert state["listener"] is not None
     assert "on_item_paid" in state["listener"]._router.handlers
     assert "on_new_message" in state["listener"]._router.handlers
-    assert len(state["events"]) == 4
+    assert len(state["events"]) == 6
     message_events = [event for event in state["events"] if event["event_type"] == "NEW_MESSAGE"]
     assert [event["message_id_digest"] for event in message_events] == [
         hashlib.sha256(f"message-{index}".encode("utf-8")).hexdigest()
-        for index in (2, 3)
+        for index in (2, 3, 4)
     ]
     assert "message-2" not in repr(state["events"])
     assert "message-3" not in repr(state["events"])
@@ -246,7 +267,8 @@ def test_monitor_awaits_async_listener_and_supports_private_router(monkeypatch, 
     assert "tradeoffer/new" not in event["item_name"]
     assert "do-not-persist" not in event["item_name"]
     assert "trade_url" not in event
-    assert [event["has_trade_url"] for event in state["events"][2:]] == [False, True]
+    expected_links = [False, True, False, False] if profile_id else [False, False, False, False]
+    assert [event["has_trade_url"] for event in state["events"][2:]] == expected_links
     assert all("synthetic" not in str(event) for event in state["events"])
     assert monitor.status()["last_sync_count"] == 1
 
