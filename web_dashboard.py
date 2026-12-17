@@ -69,6 +69,7 @@ _ASF_LOG_SUMMARIES = {
     "dotnet_не_найден": "В журнале запуска ASF есть сообщение об отсутствии совместимой среды .NET.",
     "ошибка_загрузки_типов": "В последнем журнале есть ошибка загрузки типов при инициализации плагинов. Это не подтверждает, что ASF работает сейчас.",
     "достигнута_регистрация_ботов": "Последний журнал достиг регистрации ботов. Это не подтверждает, что ASF работает сейчас или что Steam-вход успешен.",
+    "инициализация_глобальной_базы": "Последняя запись журнала показывает начало инициализации глобальной базы ASF. Это не доказывает, что запуск продолжается или что ASF зависла; сверьте время файла со свежим журналом.",
     "ошибка_запуска": "В последнем журнале найден распознаваемый признак ошибки запуска ASF. Текущий статус не проверялся.",
     "недостаточно_сведений": "В последнем журнале не найдены распознаваемые признаки запуска ASF.",
     "журнал_не_найден": "Файл последнего журнала ASF не найден в стандартном каталоге.",
@@ -82,6 +83,7 @@ _ASF_LOG_STAGES = {
     "dotnet_не_найден": "Запуск среды .NET",
     "ошибка_загрузки_типов": "Инициализация плагинов",
     "достигнута_регистрация_ботов": "Регистрация ботов",
+    "инициализация_глобальной_базы": "Инициализация базы ASF",
 }
 _MARKET_ROW_FIELDS = {
     "товар_id", "название", "цена_продажи", "валюта_продажи", "статус",
@@ -238,7 +240,7 @@ _HTML = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Состояние магазина</title>
+  <title>Steam Cart Manager 3.0 — панель управления</title>
   <style>
     :root {
       color-scheme: dark;
@@ -415,6 +417,7 @@ _HTML = """<!doctype html>
     .финансовая-диаграмма .значение-прибыли { font-weight: 650; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     th, td { padding: 12px 14px; border-bottom: 1px solid var(--граница); white-space: nowrap; }
+    .обзор-заказы tbody td:nth-child(3) { padding-block: 8px; white-space: normal; }
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
     tbody tr:hover { background: color-mix(in srgb, var(--акцент) 7%, transparent); }
     tbody tr:last-child td { border-bottom: 0; }
@@ -577,7 +580,7 @@ _HTML = """<!doctype html>
     #счётчик-уведомлений { display:inline-grid; place-items:center; min-width:19px; height:19px; padding:0 5px; border-radius:999px; background:var(--акцент); color:#17191c; font-size:.7rem; font-weight:750; }
     #счётчик-уведомлений[hidden] { display:none; }
     .кнопки-панели svg { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-    .рабочая-область { width:100%; max-width:1780px; margin:0 auto; padding:28px clamp(24px,3vw,52px) 52px; min-width:0; }
+    .рабочая-область { width:100%; max-width:2100px; margin:0 auto; padding:28px clamp(24px,3vw,52px) 52px; min-width:0; }
     .рабочая-область > h1 { margin:6px 0 10px; font-size:clamp(1.85rem,2.5vw,2.3rem); line-height:1.16; letter-spacing:-.035em; }
     .рабочая-область > p { margin:0 0 9px; }
     .рабочая-область > #сообщение {
@@ -620,9 +623,11 @@ _HTML = """<!doctype html>
     .страница { min-width:0; }
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
-    .сетка-модулей { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); align-items:stretch; gap:16px; }
+    .сетка-модулей { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; gap:16px; }
     .сетка-модулей > .card { min-width:0; margin:0; padding:20px; }
     .сетка-модулей > .card > h3 { margin:0 0 14px; font-size:1.06rem; }
+    @media (max-width:1600px) { .сетка-модулей { grid-template-columns:repeat(2,minmax(0,1fr)); } .сетка-модулей > .карточка-каталога-модулей { grid-column:1 / -1; } }
+    @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } .сетка-модулей > .карточка-каталога-модулей { grid-column:auto; } }
     .состояние-модулей { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:12px; min-height:116px; margin:0 0 14px; padding:16px; border:1px dashed color-mix(in srgb,var(--акцент) 42%,var(--граница)); border-radius:12px; background:linear-gradient(140deg,color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)),var(--фон-карточки) 76%); }
     .состояние-модулей > span { display:grid; place-items:center; width:40px; height:40px; border:1px solid color-mix(in srgb,var(--акцент) 44%,var(--граница)); border-radius:12px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:750; }
     #статус-установленных-модулей { margin:0; color:var(--текст-основной); font-weight:700; line-height:1.4; }
@@ -632,7 +637,7 @@ _HTML = """<!doctype html>
     .действия-подготовленного-модуля button { margin:0; min-height:34px; padding:6px 11px; font-size:.82rem; }
     .действия-подготовленного-модуля button:not(.основное-действие) { background:var(--фон-поля); color:var(--текст-основной); border:1px solid var(--граница); }
     #описание-установленных-модулей { margin:5px 0 0; color:var(--текст-вторичный); font-size:.82rem; line-height:1.5; }
-    @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } }
+
     .обзор-управление { display:flex; align-items:center; justify-content:space-between; gap:14px 28px; margin:2px 0 16px; padding:2px 0 14px; border-bottom:1px solid color-mix(in srgb,var(--граница) 72%,transparent); }
     .обзор-примечания { flex:0 1 auto; margin:0; color:var(--текст-вторичный); }
     .обзор-примечания summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.84rem; }
@@ -681,7 +686,7 @@ _HTML = """<!doctype html>
     .обзор-график-легенда span { display:inline-flex; align-items:center; gap:7px; }
     .обзор-график-легенда i { width:10px; height:10px; border-radius:3px; background:var(--цвет-выручки); }
     .обзор-график-легенда .легенда-прибыли { background:var(--цвет-прибыли); }
-    .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:start; }
+    .обзор-сетка { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:stretch; }
     .обзор-блок { min-width:0; margin:0; padding:20px; border-radius:var(--радиус-панели); background:color-mix(in srgb,var(--фон-карточки) 96%,var(--текст-основной) 4%); box-shadow:var(--тень-панели); }
     .обзор-заголовок { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
     .обзор-заголовок h3 { margin:0; font-size:1rem; }
@@ -966,6 +971,7 @@ _HTML = """<!doctype html>
       nav .выбор-мобильной-группы { display:block; width:100%; min-height:38px; padding:7px 10px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font:inherit; }
       nav .группа { display:none; margin:0; }
       nav .группа[data-mobile-active="true"] { display:block; }
+      nav .группа[data-mobile-active="true"][data-mobile-singleton="true"] .группа-ссылки { display:none; }
       nav .группа-переключатель { display:none; }
       nav .группа-ссылки { display:flex; flex-wrap:wrap; align-items:stretch; gap:5px; }
       nav .группа-ссылки[hidden] { display:none; }
@@ -1018,6 +1024,12 @@ _HTML = """<!doctype html>
     .система-секция-заголовок { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
     .система-секция h3 { margin:0; font-size:1rem; }
     .система-секция-заголовок small { color:var(--текст-вторичный); }
+    #советы-помощника, #ответ-помощника { display:grid; gap:9px; margin:0; padding:0; }
+    #советы-помощника > li, #ответ-помощника > li { display:grid; justify-content:stretch; align-items:start; gap:6px; min-width:0; margin:0; padding:12px 14px; border:1px solid var(--граница); border-left:3px solid color-mix(in srgb,var(--акцент) 72%,var(--граница)); border-radius:10px; background:var(--фон-поля); line-height:1.45; overflow-wrap:anywhere; }
+    .карточка-совета-помощника-тема { font-size:.9rem; }
+    .карточка-совета-помощника-текст { margin:0; line-height:1.45; }
+    .карточка-совета-помощника-действие { margin:0; padding-top:6px; border-top:1px solid var(--граница); color:var(--текст-вторичный); font-size:.84rem; line-height:1.45; }
+    .карточка-совета-помощника-действие strong { color:var(--текст-основной); }
     .система-подробности { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
     .система-подробности p { min-width:0; margin:0; padding:13px 15px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); line-height:1.5; overflow-wrap:anywhere; }
     #компоненты { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px; margin:0; padding:0; list-style:none; }
@@ -1132,7 +1144,7 @@ _HTML = """<!doctype html>
       .аналитика-источники { grid-template-columns:minmax(0,1fr); }
       .аналитика-источники > .карточка-источника-аналитики:last-child:nth-child(odd) { grid-column:auto; width:auto; }
     }
-    #форма-импорта-поставщика { display:grid; grid-template-columns:minmax(120px, .7fr) minmax(0,2fr); gap:8px 14px; align-items:center; margin:14px 0; }
+    #форма-импорта-поставщика { display:grid; grid-template-columns:minmax(140px, 220px) minmax(0,1fr); gap:8px 14px; align-items:center; max-width:920px; margin:14px 0; }
     #форма-импорта-поставщика label { grid-column:1; margin:0; color:var(--текст-вторичный); font-size:.85rem; }
     #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:2; }
     #форма-импорта-поставщика input, #форма-импорта-поставщика select, #источник-импорта { min-width:0; width:100%; }
@@ -2195,7 +2207,7 @@ _HTML = """<!doctype html>
       <p id="статус-подписок-модулей" role="status" aria-live="polite">Подписки ещё не запрошены.</p>
       <ul id="список-подписок-модулей"></ul>
     </section>
-    <section class="card">
+    <section class="card карточка-каталога-модулей">
       <h3>Каталог подключаемых модулей</h3>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
@@ -2593,6 +2605,8 @@ const setNavigationGroupExpanded = (group, expanded, persist = true) => {
   updateNavigationScrollCue();
 };
 for (const group of navigationGroups) {
+  group.dataset.mobileSingleton = group.querySelectorAll('.группа-ссылки a[href^="#"]').length === 1
+    ? 'true' : 'false';
   const option = document.createElement('option');
   option.value = group.dataset.navGroup;
   option.textContent = group.dataset.groupLabel;
@@ -2618,6 +2632,9 @@ mobileNavigationGroupSelect.addEventListener('change', () => {
     (group) => group.dataset.navGroup === mobileNavigationGroupSelect.value,
   );
   setMobileNavigationGroup(selectedGroup);
+  if (selectedGroup?.dataset.mobileSingleton === 'true') {
+    selectedGroup.querySelector('.группа-ссылки a[href^="#"]')?.click();
+  }
 });
 setMobileNavigationGroup(navigationGroups[0]);
 const savedTheme = readPreference('steam-cart-theme');
@@ -4302,15 +4319,20 @@ function renderOverviewOrders(data) {
   for (const order of orders.slice(0, 5)) {
     if (!order || typeof order.площадка !== 'string' || typeof order.заказ_id !== 'string') continue;
     const row = document.createElement('tr');
+    const fullStateLabel = orderStates[order.состояние] || 'Состояние не подтверждено';
+    const overviewStateLabel = order.состояние === 'delivery_uncertain'
+      ? 'Выдача не подтверждена'
+      : fullStateLabel;
     const values = [
       order.площадка,
       order.заказ_id,
-      orderStates[order.состояние] || 'Состояние не подтверждено',
+      overviewStateLabel,
       Number.isInteger(order.количество) ? String(order.количество) : '—',
     ];
-    for (const value of values) {
+    for (const [index, value] of values.entries()) {
       const cell = document.createElement('td');
       cell.textContent = value;
+      if (index === 2 && value !== fullStateLabel) cell.title = fullStateLabel;
       row.append(cell);
     }
     overviewOrders.append(row);
@@ -5145,6 +5167,25 @@ faqPreviewForm.addEventListener('submit', async event => {
 });
 
 const adminReportButton = document.querySelector('#проверить-помощника');
+function добавитьКарточкуСоветаПомощника(list, topic, detail, action = null) {
+  const item = document.createElement('li');
+  const title = document.createElement('strong');
+  title.className = 'карточка-совета-помощника-тема';
+  title.textContent = topic;
+  const text = document.createElement('p');
+  text.className = 'карточка-совета-помощника-текст';
+  text.textContent = detail;
+  item.append(title, text);
+  if (action !== null) {
+    const nextStep = document.createElement('p');
+    nextStep.className = 'карточка-совета-помощника-действие';
+    const label = document.createElement('strong');
+    label.textContent = 'Рекомендуемое действие:';
+    nextStep.append(label, document.createTextNode(` ${action}`));
+    item.append(nextStep);
+  }
+  list.append(item);
+}
 document.querySelector('#вопрос-помощнику').addEventListener('submit', async event => {
   event.preventDefault();
   const status = document.querySelector('#статус-вопроса-помощнику');
@@ -5159,12 +5200,18 @@ document.querySelector('#вопрос-помощнику').addEventListener('sub
       body:JSON.stringify({вопрос:question, источник:document.querySelector('#ии-помощник').checked ? 'local_ai' : 'rules'})});
     if (!response.ok) throw new Error();
     const answer = await response.json();
-    if (typeof answer.сообщение !== 'string' || !Array.isArray(answer.факты) || !Array.isArray(answer.советы)) throw new Error();
+    if (typeof answer.сообщение !== 'string' || answer.сообщение.length > 500
+      || !Array.isArray(answer.факты) || answer.факты.length > 12
+      || !Array.isArray(answer.советы) || answer.советы.length > 12) throw new Error();
     for (const fact of answer.факты) {
-      const item = document.createElement('li'); item.textContent = `${fact.тема} · ${fact.текст}`; list.append(item);
+      if (typeof fact?.тема !== 'string' || fact.тема.length > 120
+        || typeof fact?.текст !== 'string' || fact.текст.length > 300) throw new Error();
+      добавитьКарточкуСоветаПомощника(list, fact.тема, fact.текст);
     }
     for (const advice of answer.советы) {
-      const item = document.createElement('li'); item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`; list.append(item);
+      if (![advice?.тема, advice?.наблюдение, advice?.действие].every(
+        value => typeof value === 'string' && value.length <= 300)) throw new Error();
+      добавитьКарточкуСоветаПомощника(list, advice.тема, advice.наблюдение, advice.действие);
     }
     status.textContent = answer.сообщение;
   } catch { list.replaceChildren(); status.textContent = 'Ответ недоступен. Проверьте источники данных и настройки локальной модели.'; }
@@ -5188,9 +5235,7 @@ adminReportButton.addEventListener('click', async () => {
     for (const advice of report.советы) {
       if (![advice.тема, advice.наблюдение, advice.действие].every(x => typeof x === 'string' && x.length <= 300))
         throw new Error('invalid');
-      const item = document.createElement('li');
-      item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`;
-      list.append(item);
+      добавитьКарточкуСоветаПомощника(list, advice.тема, advice.наблюдение, advice.действие);
     }
     status.textContent = report.журналы_доступны ? 'Отчёт сформирован. Действия не выполнялись.'
       : 'Отчёт по состоянию сформирован. Журналы доступны не полностью.';
@@ -6974,7 +7019,10 @@ const sendAsfProcessRequest = async (payload) => {
       asfProcessToken = data.подтверждение;
       asfProcessResult.textContent = `${data.экземпляр} · ${data.действие}. Подтвердите в течение 60 секунд.`;
     } else {
-      asfProcessResult.textContent = `${demoAutoLoad ? 'Демо: экземпляр' : 'Экземпляр ASF'} ${data.состояние}.`;
+      const state = data.состояние === 'запущен'
+        ? 'процесс ASF обнаружен'
+        : 'процесс ASF остановлен';
+      asfProcessResult.textContent = `${demoAutoLoad ? 'Демо: ' : ''}${state}. Готовность ASF и IPC не проверялись.`;
     }
   } catch {
     asfProcessResult.textContent = 'Не удалось выполнить действие ASF.';
@@ -7398,6 +7446,7 @@ steamAsfLogButton.addEventListener('click', async () => {
       dotnet_не_найден: 'В журнале запуска ASF есть сообщение об отсутствии совместимой среды .NET.',
       ошибка_загрузки_типов: 'В последнем журнале есть ошибка загрузки типов при инициализации плагинов. Это не подтверждает, что ASF работает сейчас.',
       достигнута_регистрация_ботов: 'Последний журнал достиг регистрации ботов. Это не подтверждает, что ASF работает сейчас или что Steam-вход успешен.',
+      инициализация_глобальной_базы: 'Последняя запись журнала показывает начало инициализации глобальной базы ASF. Это не доказывает, что запуск продолжается или что ASF зависла; сверьте время файла со свежим журналом.',
       ошибка_запуска: 'В последнем журнале найден распознаваемый признак ошибки запуска ASF. Текущий статус не проверялся.',
       недостаточно_сведений: 'В последнем журнале не найдены распознаваемые признаки запуска ASF.',
       журнал_не_найден: 'Файл последнего журнала ASF не найден в стандартном каталоге.',
@@ -7418,7 +7467,7 @@ steamAsfLogButton.addEventListener('click', async () => {
       || Object.keys(data).sort().join(',') !== 'версия_asf,изменен,ошибки,плагины,сводка,состояние,этап'
       || !Object.hasOwn(summaries, data.состояние)
       || data.сводка !== summaries[data.состояние]
-      || !['Не определён', 'Инициализация плагинов', 'Регистрация ботов', 'Запуск среды .NET'].includes(data.этап)
+      || !['Не определён', 'Инициализация плагинов', 'Регистрация ботов', 'Запуск среды .NET', 'Инициализация базы ASF'].includes(data.этап)
       || !(data.версия_asf === null || (typeof data.версия_asf === 'string'
         && /^[0-9]{1,6}(?:[.][0-9]{1,6}){2,3}$/.test(data.версия_asf)))
       || !Array.isArray(data.ошибки)

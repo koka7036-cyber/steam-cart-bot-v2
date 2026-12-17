@@ -20,10 +20,12 @@ from tests.fakes.local_shop import (
     СобытиеЗаказа,
 )
 from services.steam_account_inventory import (
+    SteamAccountInventoryReader,
     SteamAccountInventorySnapshot,
     SteamInventoryCard,
     сформировать_кэш_инвентаря,
 )
+from services.steam_account_inventory_projection import проецировать_остатки_снимков
 from services.steam_account_routing import SteamAccountReservationRouter
 from services.steam_asset_identity import (
     сформировать_идентификатор_единицы,
@@ -32,6 +34,7 @@ from services.steam_asset_identity import (
 from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
 from services.steam_session_registry import SteamSessionRegistry
 from services.steam_profile_trade_transport import SteamProfileTradeTransport
+from services.steam_set_product_rules import SteamSetProductRules, SteamSetReservationService
 from services.steam_trade_adapter import SteamTradeAdapter
 
 
@@ -172,6 +175,122 @@ def test_fake_shop_routes_five_card_set_by_account_and_never_rereserves_after_re
     assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
     assert retried_routes == []
     assert restarted_store.проверить_целостность().здорово is True
+
+
+@pytest.mark.parametrize(
+    ("quantity", "expected_account"),
+    [(1, "76561198000000001"), (5, "76561198000000002")],
+)
+def test_fake_shop_routes_complete_steam_sets_without_mixing_accounts_and_recovers(
+    tmp_path, quantity, expected_account,
+):
+    account_a = "76561198000000001"
+    account_b = "76561198000000002"
+    classes = tuple(range(10, 16))
+    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    for account in (account_a, account_b):
+        sessions.register(account, f"{account}%7C%7CFAKE")
+
+    def fetch_inventory(account, _cookie, _cursor):
+        sets = 2 if account == account_a else 5
+        class_ids = classes * sets
+        return {
+            "success": 1,
+            "assets": [
+                {"assetid": str(index + 1000), "classid": str(class_id), "instanceid": "0"}
+                for index, class_id in enumerate(class_ids)
+            ],
+            "descriptions": [
+                {
+                    "classid": str(class_id),
+                    "instanceid": "0",
+                    "market_hash_name": "Одинаковое название",
+                    "tags": [
+                        {"internal_name": "item_class_2"},
+                        {"internal_name": "cardborder_0"},
+                    ],
+                }
+                for class_id in classes
+            ],
+        }
+
+    reader = SteamAccountInventoryReader(sessions, fetch_inventory)
+    snapshots = reader.получить_несколько((account_a, account_b))
+    caches = проецировать_остатки_снимков(snapshots, 1_000)
+    product_id = "steam-set"
+    rules = SteamSetProductRules(
+        {"version": 1, "products": {product_id: [[str(value), "0"] for value in classes]}},
+        [product_id],
+    )
+    all_units = tuple(card.unit_id for snapshot in snapshots for card in snapshot.cards)
+    database_path = tmp_path / f"steam-full-sets-{quantity}.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы(product_id, all_units)
+    router = SteamAccountReservationRouter(
+        SteamInventoryReservationAdapter(store), sessions, clock=lambda: 1_001,
+    )
+    reservation_service = SteamSetReservationService(router, rules)
+    selected_routes = []
+
+    def reserve_full_sets(order, reservation_id):
+        route = reservation_service.зарезервировать_из_кэшей(
+            order, reservation_id, (account_a, account_b), caches,
+        )
+        selected_routes.append(route)
+        return route.reservation
+
+    order_id = f"complete-steam-set-{quantity}"
+    order = Заказ(
+        "FakeMarket", order_id, product_id, quantity, СостояниеЗаказа.ОПЛАЧЕН,
+        f"order:{order_id}",
+    )
+    event = ТорговоеСобытие(
+        "FakeMarket", f"event:{order_id}:paid", "paid", f"event:{order_id}:paid", order_id,
+    )
+    paid = СобытиеЗаказа(event, order)
+    market = ЛокальнаяПлощадка()
+    market.добавить(paid)
+    delivery = ЛокальнаяВыдача()
+    shop = ЛокальныйМагазин(
+        store, market, delivery, резервировать_точные_единицы=reserve_full_sets,
+    )
+
+    assert shop.обработать_следующее() == "delivered"
+    assert delivery.вызовы == 1
+    assert len(selected_routes) == 1
+    route = selected_routes[0]
+    assert route.steamid64 == expected_account
+    reservation = store.получить_резерв_заказа("FakeMarket", order_id)
+    assert reservation is not None and reservation.состояние.value == "consumed"
+    assert len(reservation.единицы) == quantity * len(classes)
+    assert {
+        разобрать_идентификатор_единицы(unit_id).steamid64
+        for unit_id in reservation.единицы
+    } == {expected_account}
+    assert set(store.свободные_единицы(product_id)) == set(all_units) - set(reservation.единицы)
+    assert store.проверить_целостность().здорово
+
+    market.повторить(paid)
+    assert shop.обработать_следующее() == "повтор_игнорирован"
+    assert len(selected_routes) == 1 and delivery.вызовы == 1
+
+    recovered_store = SQLiteТорговоеХранилище(database_path)
+    replay_market = ЛокальнаяПлощадка()
+    replay_market.добавить(paid)
+    retry_calls = []
+
+    def do_not_route_again(order, reservation_id):
+        retry_calls.append((order, reservation_id))
+        raise AssertionError("Повтор после восстановления не должен менять маршрут")
+
+    recovered_delivery = ЛокальнаяВыдача()
+    recovered_shop = ЛокальныйМагазин(
+        recovered_store, replay_market, recovered_delivery,
+        резервировать_точные_единицы=do_not_route_again,
+    )
+    assert recovered_shop.обработать_следующее() == "повтор_игнорирован"
+    assert retry_calls == [] and recovered_delivery.вызовы == 0
+    assert recovered_store.проверить_целостность().здорово
 
 
 def test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once(tmp_path):

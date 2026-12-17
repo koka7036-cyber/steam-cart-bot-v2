@@ -129,6 +129,42 @@ def test_register_bots_marker_is_not_described_as_asf_running(tmp_path):
     assert "не подтверждает" in result["сводка"].lower()
 
 
+def test_global_database_initialization_is_reported_as_last_log_stage_only(tmp_path):
+    raw_log = (
+        "2026-12-17 01:02:03|ArchiSteamFarm-17440|INFO|ASF|InitCore() "
+        "ArchiSteamFarm V7.0.1.0 (.NET 11.0.0) in [private-path]\n"
+        "2026-12-17 01:02:04|ArchiSteamFarm-17440|INFO|ASF|InitGlobalDatabaseAndServices() "
+        "Initializing GlobalDatabase...\n"
+        "Authorization=private-asf-password SteamID64=76561198000000001\n"
+    )
+    (tmp_path / "asf.log").write_text(raw_log, encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "инициализация_глобальной_базы"
+    assert result["версия_asf"] == "7.0.1.0"
+    assert result["этап"] == "Инициализация базы ASF"
+    assert "не доказывает" in result["сводка"]
+    serialized = json.dumps(result, ensure_ascii=False)
+    assert "private-path" not in serialized
+    assert "private-asf-password" not in serialized
+    assert "76561198000000001" not in serialized
+
+
+def test_global_database_stage_is_not_reported_when_later_asf_stage_exists(tmp_path):
+    (tmp_path / "asf.log").write_text(
+        "InitCore() ArchiSteamFarm V7.0.1.0\n"
+        "InitGlobalDatabaseAndServices() Initializing GlobalDatabase...\n"
+        "InitPlugins()\n",
+        encoding="utf-8",
+    )
+
+    result = прочитать_сводку_журнала_asf(tmp_path)
+
+    assert result["состояние"] == "недостаточно_сведений"
+    assert result["этап"] == "Не определён"
+
+
 @pytest.mark.parametrize(("first", "last", "state", "errors", "plugins"), [
     ("RegisterBots()", "InitPlugins()\nTypeLoadException: ASFEnhance",
      "ошибка_загрузки_типов", ["TypeLoadException"], ["ASFEnhance"]),

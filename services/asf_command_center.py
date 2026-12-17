@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -228,9 +229,15 @@ class AsfCommandCenter:
         self._timeout = timeout
         self._slots = threading.BoundedSemaphore(4)
         self._lock = threading.Lock()
-        self._path = Path(history_path)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self._path) as connection:
+        self._memory_anchor = None
+        self._uri = history_path == ":memory:"
+        if self._uri:
+            self._path = f"file:asf-command-history-{uuid.uuid4().hex}?mode=memory&cache=shared"
+            self._memory_anchor = sqlite3.connect(self._path, uri=True)
+        else:
+            self._path = Path(history_path)
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self._path, uri=self._uri) as connection:
             connection.execute("CREATE TABLE IF NOT EXISTS asf_command_history (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, command TEXT NOT NULL, profile TEXT NOT NULL, outcome TEXT NOT NULL, summary TEXT NOT NULL)")
 
     def catalog(self):
@@ -333,7 +340,7 @@ class AsfCommandCenter:
                 summary = "Привязка или список профилей изменились либо недоступны. Откройте новый предпросмотр."
             row = {"timestamp": datetime.now(timezone.utc).isoformat(), "command": command,
                    "profile": profile, "outcome": outcome, "summary": summary}
-            with self._lock, sqlite3.connect(self._path) as connection:
+            with self._lock, sqlite3.connect(self._path, uri=self._uri) as connection:
                 connection.execute("INSERT INTO asf_command_history (timestamp, command, profile, outcome, summary) VALUES (?, ?, ?, ?, ?)", tuple(row.values()))
                 connection.execute("DELETE FROM asf_command_history WHERE id NOT IN (SELECT id FROM asf_command_history ORDER BY id DESC LIMIT 1000)")
             rows.append(row)
@@ -342,6 +349,6 @@ class AsfCommandCenter:
         return rows
 
     def history(self):
-        with self._lock, sqlite3.connect(self._path) as connection:
+        with self._lock, sqlite3.connect(self._path, uri=self._uri) as connection:
             connection.row_factory = sqlite3.Row
             return [dict(row) for row in connection.execute("SELECT timestamp, command, profile, outcome, summary FROM asf_command_history ORDER BY id DESC LIMIT 100")]

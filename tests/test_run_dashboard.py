@@ -116,13 +116,16 @@ def test_app_window_keeps_server_until_edge_window_closes(monkeypatch, tmp_path,
     processes = []
     profile_paths = []
     windows = iter([{101}, {101, 202}])
-    window_lifecycle = iter([True, False])
+    window_lifecycle = iter([True] * 12 + [True, False])
 
     monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
     monkeypatch.setattr(run_dashboard, "_найти_edge", lambda: r"C:\Edge\msedge.exe", raising=False)
     monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path, raising=False)
     monkeypatch.setattr(run_dashboard, "_список_окон_edge", lambda _edge: next(windows, {101, 202}), raising=False)
     monkeypatch.setattr(run_dashboard, "_окно_edge_существует", lambda _hwnd: next(window_lifecycle, False), raising=False)
+    maximized = []
+    monkeypatch.setattr(run_dashboard, "_развернуть_окно_edge", lambda hwnd: maximized.append(hwnd) or True)
+    monkeypatch.setattr(run_dashboard.time, "sleep", lambda _seconds: None)
 
     def запуск_edge(args, **kwargs):
         процессы = (args, kwargs)
@@ -144,11 +147,13 @@ def test_app_window_keeps_server_until_edge_window_closes(monkeypatch, tmp_path,
     assert arguments[:3] == [r"C:\Edge\msedge.exe", "--app=http://127.0.0.1:54321/", "--guest"]
     assert arguments[3].startswith("--user-data-dir=")
     assert arguments[4] == "--no-first-run"
+    assert len(arguments) == 5
+    assert maximized == [202] * 12
     assert options == {"close_fds": True}
     assert profile_paths and not Path(profile_paths[0]).exists()
     assert opened == []
     assert "окне Edge" in output
-    assert server.requests == 2
+    assert server.requests == 14
     assert server.timeout == 0.25
     assert server.closed
 
@@ -182,6 +187,100 @@ def test_edge_profile_cleanup_is_limited_to_generated_project_child(monkeypatch,
     with pytest.raises(ValueError, match="вне временного каталога проекта"):
         run_dashboard._удалить_профиль_edge(outside)
     assert outside.exists()
+
+
+@pytest.mark.skipif(run_dashboard.os.name != "nt", reason="Проверяется Windows API управления окнами")
+def test_edge_dashboard_window_is_maximized_and_state_is_confirmed(monkeypatch):
+    calls = []
+
+    class _FakeFunction:
+        def __init__(self, result):
+            self.result = result
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, hwnd, *args):
+            calls.append((hwnd, *args))
+            return self.result
+
+    class _FakeUser32:
+        ShowWindowAsync = _FakeFunction(True)
+        IsZoomed = _FakeFunction(True)
+
+    monkeypatch.setattr(run_dashboard.ctypes, "WinDLL", lambda *_args, **_kwargs: _FakeUser32())
+    assert run_dashboard._развернуть_окно_edge(202) is True
+    assert len(calls) == 2
+    assert calls[0][0].value == 202
+    assert calls[0][1] == 3
+    assert calls[1][0].value == 202
+
+
+def test_edge_profile_cleanup_retries_transient_missing_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-test"
+    profile.mkdir()
+    (profile / "profile.txt").write_text("temporary", encoding="utf-8")
+    удалить_каталог = run_dashboard.shutil.rmtree
+    попытки = 0
+
+    def удалить_с_гонкой(путь):
+        nonlocal попытки
+        попытки += 1
+        if попытки == 1:
+            raise FileNotFoundError(2, "файл уже удалён", str(Path(путь) / "lockfile"))
+        удалить_каталог(путь)
+
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_с_гонкой)
+
+    assert run_dashboard._удалить_профиль_edge(profile)
+    assert попытки == 2
+    assert not profile.exists()
+
+
+def test_edge_profile_cleanup_retries_transient_windows_file_lock(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-locked"
+    profile.mkdir()
+    (profile / "profile.txt").write_text("temporary", encoding="utf-8")
+    удалить_каталог = run_dashboard.shutil.rmtree
+    паузы = []
+    попытки = 0
+
+    def удалить_после_снятия_блокировки(путь):
+        nonlocal попытки
+        попытки += 1
+        if попытки <= 9:
+            raise PermissionError(13, "файл временно занят", str(Path(путь) / "SingletonLock"))
+        удалить_каталог(путь)
+
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_после_снятия_блокировки)
+    monkeypatch.setattr(run_dashboard.time, "sleep", паузы.append)
+
+    assert run_dashboard._удалить_профиль_edge(profile)
+    assert попытки == 10
+    assert паузы == [run_dashboard._ПАУЗА_ОЧИСТКИ_ПРОФИЛЯ_EDGE] * 9
+    assert not profile.exists()
+
+
+def test_edge_profile_cleanup_leaves_profile_when_lock_outlives_retry_window(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-still-locked"
+    profile.mkdir()
+    attempts = []
+
+    def удалить_занятый_профиль(path):
+        attempts.append(path)
+        raise PermissionError(13, "файл временно занят", str(Path(path) / "SingletonLock"))
+
+    pauses = []
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_занятый_профиль)
+    monkeypatch.setattr(run_dashboard.time, "sleep", pauses.append)
+
+    assert not run_dashboard._удалить_профиль_edge(profile)
+    assert len(attempts) == run_dashboard._ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE
+    assert len(pauses) == run_dashboard._ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE - 1
+    assert profile.is_dir()
+    assert str(profile) in capsys.readouterr().out
 
 
 def test_app_window_keeps_profile_when_edge_window_cannot_be_detected(monkeypatch, tmp_path, capsys):

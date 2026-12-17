@@ -16,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import pytest
 
 import runtime_backup as backup
-from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.sqlite_trading_store import SQLiteТорговоеХранилище, ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 from services.trading_core import Заказ, СостояниеЗаказа
 
 
@@ -158,15 +158,16 @@ def test_playerok_event_spool_sidecar_survives_encrypted_backup_restore(tmp_path
     ledger_path = runtime / "playerok_orders.json"
     spool_path = event_spool_path_for_ledger(ledger_path)
     event = {
-        "event_type": "ITEM_PAID",
-        "deal_id": "recovery-deal",
-        "status": "paid",
-        "item_id": "steam-one-set",
-        "item_name": "One-set lot",
+        "event_type": "NEW_MESSAGE",
+        "deal_id": None,
+        "status": "unknown",
+        "item_id": None,
+        "item_name": None,
         "chat_id": "chat-1",
-        "sets": 1,
-        "has_trade_url": False,
+        "sets": None,
+        "has_trade_url": True,
         "seen_at": 123,
+        "message_id_digest": "a" * 64,
     }
     queue_pending_event(event, spool_path)
     backup_file = tmp_path / "playerok-runtime.scbkp"
@@ -868,6 +869,26 @@ def test_coordinated_store_backup_allows_uninitialized_plugin_manager_db(tmp_pat
     assert not (restored / "plugin_manager.sqlite3").exists()
 
 
+def test_coordinated_store_backup_rejects_archive_inside_project(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "listing_snapshots.py").touch()
+    archive = project / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="файл архива должен находиться вне каталога проекта"):
+        backup.create_coordinated_store_backup(
+            source, archive, PASSPHRASE, nullcontext, project_dir=project,
+        )
+
+    assert not archive.exists()
+
+
 @pytest.mark.parametrize("sidecar", ["wal", "shm", "journal"])
 def test_coordinated_store_backup_rejects_plugin_database_sidecar_without_database(
     tmp_path, sidecar,
@@ -1183,6 +1204,37 @@ def test_backup_rejects_inconsistent_core_reservation(tmp_path):
     assert not destination.exists()
 
 
+def test_backup_rejects_newer_trading_schema_before_publication(tmp_path):
+    runtime = tmp_path / "runtime-with-future-schema"
+    runtime.mkdir()
+    database = runtime / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database)
+    store.добавить_единицы("steam-set", ["synthetic-unit"])
+    with sqlite3.connect(database) as connection:
+        connection.execute(f"PRAGMA user_version = {ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ + 1}")
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+    archive = tmp_path / "future-schema.scbkp"
+    destination = tmp_path / "restored-future-schema"
+    database_bytes = database.read_bytes()
+
+    with pytest.raises(backup.RuntimeBackupError, match="новее поддерживаемой"):
+        backup.create_backup(runtime, archive, PASSPHRASE)
+    assert not archive.exists()
+
+    # Архив мог быть создан приложением с более новой схемой.
+    backup._publish_archive(
+        archive, PASSPHRASE, backup._archive_contents([(database.name, database_bytes)]),
+    )
+    with pytest.raises(backup.RuntimeBackupError, match="новее поддерживаемой"):
+        backup.verify_backup(archive, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="новее поддерживаемой"):
+        backup.restore_backup(archive, destination, PASSPHRASE)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
+
+
 def test_restore_rejects_sqlite_foreign_key_violation_before_publication(tmp_path):
     runtime = tmp_path / "runtime-with-broken-relations"
     runtime.mkdir()
@@ -1255,6 +1307,36 @@ def test_create_refuses_overwrite_and_backup_inside_source(tmp_path):
 
     with pytest.raises(backup.RuntimeBackupError, match="outside"):
         backup.create_backup(runtime, runtime / "portable.scbkp", PASSPHRASE)
+
+
+@pytest.mark.parametrize("mode", ["runtime", "coordinated", "sqlite"])
+def test_create_refuses_archive_inside_code_project(tmp_path, monkeypatch, mode):
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setattr(backup, "__file__", str(project / "runtime_backup.py"))
+    source = tmp_path / "runtime"
+    source.mkdir()
+    archive = project / "store.scbkp"
+
+    if mode == "coordinated":
+        for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+            (source / name).write_text("{}", encoding="utf-8")
+        SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+        create = lambda: backup.create_coordinated_store_backup(
+            source, archive, PASSPHRASE, nullcontext,
+        )
+    elif mode == "sqlite":
+        database = source / "trading_core.sqlite3"
+        SQLiteТорговоеХранилище(database)
+        create = lambda: backup.create_sqlite_backup(database, archive, PASSPHRASE)
+    else:
+        (source / "vouchers.json").write_text("{}", encoding="utf-8")
+        create = lambda: backup.create_backup(source, archive, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="backup file must be outside project directory"):
+        create()
+
+    assert not archive.exists()
 
 
 def test_restore_refuses_existing_destination_without_modification(tmp_path):

@@ -7,6 +7,20 @@ def task(event_id="task-1", *, source="core-task"):
     return ТорговоеСобытие(source, event_id, "reconcile_order", f"key-{event_id}", "order-1")
 
 
+def test_sqlite_queue_implements_durable_event_bus_publish_contract(tmp_path):
+    from services.trading_core import ШинаСобытий
+
+    queue = SQLiteОчередьЗадач(SQLiteТорговоеХранилище(tmp_path / "events.sqlite"))
+    event = task("published-event")
+
+    assert isinstance(queue, ШинаСобытий)
+    assert queue.опубликовать(event) is True
+    assert queue.опубликовать(event) is False
+    (claimed,) = queue.забрать()
+    assert claimed.идентификатор == event.идентификатор
+    assert queue.завершить(claimed) is True
+
+
 def test_durable_queue_deduplicates_task_and_claim_token_fences_ack(tmp_path):
     now = [100.0]
     store = SQLiteТорговоеХранилище(tmp_path / "shop.sqlite", clock=lambda: now[0])

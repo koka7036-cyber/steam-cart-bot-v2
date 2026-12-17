@@ -1,3 +1,11 @@
+## Все страницы меню Dashboard на широких экранах
+
+`tests/test_dashboard_browser.py::test_demo_navigation_pages_render_without_overflow_on_wide_viewports` проходит по всем 25 пунктам меню в изолированной демо-панели при 1920×1080 и 2560×1440. Тест проверяет видимость целевой страницы, положение прокрутки, отсутствие горизонтального переполнения и ошибок JavaScript; все сетевые запросы остаются GET на loopback. Запуск: `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_navigation_pages_render_without_overflow_on_wide_viewports`. Результат: **1 passed**. 50 полноразмерных скриншотов создаются в `artifacts/dashboard-preview/wide-layout-20261217/all-sections-visual/`; для переноса снимков в другую папку укажите `DASHBOARD_SCREENSHOT_DIR`.
+
+## Запрет архивов внутри проекта — 2026-12-17
+
+Синтетическая регрессия для `create`, `create-store` и `create-sqlite` проверяет отказ при пути архива внутри checkout и отсутствие созданного файла. `py -3.12 -m pytest -q tests/test_runtime_backup.py tests/test_listing_backup.py` — **126 passed**. `compileall`, pyflakes `runtime_backup.py` и `tests/test_runtime_backup.py`, `git diff --check` прошли. Проверялись временные runtime-папки и синтетическая SQLite; рабочие данные и внешние сервисы не использовались.
+
 ## 2026-12-16 — переносимый ключ проверяется отдельным процессом
 
 `tests/test_runtime_backup.py::test_portable_key_cli_verifies_archive_in_isolated_process_without_credentials` создаёт синтетический архив и `.scbkey`, передаёт фразу через stdin дочернему Python-процессу и запускает `verify-key --backup`. Проверено, что архив подтверждается без Credential Manager, а фразы не попадают в stdout/stderr. На Python 3.12 локально прошёл целевой тест (**1 passed**) и весь модуль резервного копирования (**103 passed**). Post-merge Python checks для commit `3d3fa427` прошли на Python 3.11/3.12; Windows build подтвердил целевой subprocess-сценарий и disposable WinVault round-trip. [Python checks](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/49712406594), [CodeQL](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/49712406478). Попытка локального Python 3.11 завершилась сообщением launcher, что такой runtime не установлен. Тест не моделирует отдельный Windows-профиль.
@@ -225,6 +233,10 @@ git diff --check
 ## Визуальная иерархия статусов Dashboard — 2026-12-13
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_asf_command_center_preview_execute_and_history tests/test_dashboard_browser.py::test_table_hint_hides_when_status_refresh_fails` — целевой профиль **3 passed**; полный `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **99 passed за 114,80 с**. Chromium проверил спокойный стиль успешного обновления, отдельный стиль предупреждения при пустом токене, сохранение статуса ошибки при HTTP 503 и потере соединения. Снимок `artifacts/dashboard-preview/dashboard-status-message/home-1920x1080.png` сделан на синтетических демо-данных и просмотрен визуально. Реальные API, бот, ASF, рабочая база и торговые операции не запускались.
+
+## Атрибуция Steam-ссылки в событиях Playerok — 2026-12-13
+
+`py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_sdk_chat_contract.py tests/test_playerok_inbox_worker.py tests/test_playerok_inbox_consumer.py tests/test_playerok_event_spool.py tests/test_playerok_event_adapter.py tests/test_playerok_chat_reader.py tests/test_web_dashboard_playerok_inbox.py` — **206 passed, 1 skipped** на исходном PR-коммите и **208 passed, 2 skipped** после синхронизации с актуальным `main`. Регрессия проверяет неизвестный ID автора, отсутствующий ID профиля, сообщение продавца и URL в событии оплаты. Только fake SDK и временный ledger; реальный Playerok API, бот, Steam и выдача не запускались.
 
 ## Runtime backup без созданной базы модулей — 2026-12-13
 
@@ -2064,3 +2076,9 @@ Post-merge Actions для `main` на `0cfd3051a010af90cc449a42aef674f975d1a686`
 После слияния PR #797 post-merge workflow для Python checks (run `49723789490`) и CodeQL (run `49723789570`) завершились успешно.
 
 Изолированный демозапуск установленного приложения проверен headless Chromium на `127.0.0.1`: HTTP 200, 0 JavaScript page errors, 0 внешних HTTP-запросов, нет горизонтального переполнения при 1920×1080 и 2560×1440. Проверены русский UTC timestamp, предупреждение о синтетических данных и группы навигации. Снимки: `artifacts/dashboard-preview/installed-dashboard-20261216/`. Нативная поверхность WebView не оценивалась; приложение после проверки закрыто штатно. Бот, ASF и торговые операции не запускались.
+
+### Стабилизация перехвата позднего ответа Steam-профиля — 16.12.2026
+
+Post-merge Dashboard browser run `49837904154` обнаружил гонку в тесте `test_steam_profile_reload_discards_late_metadata_save_response`: Playwright зафиксировал отправку запроса раньше, чем callback `page.route` добавил маршрут в локальный список. В соседнем тесте этого сценария уже использовалось ограниченное ожидание до появления маршрута; такой же цикл до 500 мс добавлен в упавший тест. Продуктовый код не менялся.
+
+После правки целевой тест прошёл **10/10** локальных запусков на Python 3.12. Полный browser suite и GitHub Actions для исправляющего PR должны пройти до слияния. Откат — удалить цикл ожидания из теста; на runtime и данные магазина он не влияет.

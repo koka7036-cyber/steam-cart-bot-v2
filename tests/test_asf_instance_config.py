@@ -1,9 +1,11 @@
 import hashlib
 import json
+from contextlib import nullcontext
 
 import pytest
 
 from services.asf_instance_config import загрузить_реестр_экземпляров_asf
+from services.asf_lifecycle import AsfSnapshot, ProcessIdentity
 
 
 class FakeHost:
@@ -90,6 +92,84 @@ def test_shared_binary_requires_matching_hash_and_distinct_work_directories(tmp_
     assert len(registry.список_экземпляров()) == 2
     assert hosts[0].executable == hosts[1].executable
     assert hosts[0].work_dir != hosts[1].work_dir
+
+
+def test_shared_binary_profiles_keep_lifecycle_operations_isolated(tmp_path):
+    first = _entry(tmp_path, "primary", "Основной ASF")
+    second = _entry(tmp_path, "reserve", "Резервный ASF")
+    second.update(исполняемый_файл=first["исполняемый_файл"], sha256=first["sha256"])
+    config = _write_config(tmp_path / "asf.json", [first, second])
+    hosts = []
+
+    class ManagedFakeHost:
+        def __init__(self, executable, work_dir, digest):
+            self.executable = executable
+            self.work_dir = work_dir
+            self.digest = digest
+            self.pid = 2000 + len(hosts) + 1
+            self.process = None
+            self.calls = []
+
+        def inspect(self):
+            return AsfSnapshot(self.digest, self.process)
+
+        def start(self, binary_id):
+            assert binary_id == self.digest
+            self.calls.append(("start", binary_id))
+            self.process = ProcessIdentity(self.pid, 1)
+
+        def stop(self, expected):
+            assert expected == self.process
+            self.calls.append(("stop", expected))
+            self.process = None
+
+    def factory(*args):
+        host = ManagedFakeHost(*args)
+        hosts.append(host)
+        return host
+
+    registry = загрузить_реестр_экземпляров_asf(
+        config,
+        project_dir=tmp_path,
+        data_dir=tmp_path,
+        host_factory=factory,
+        maintenance_factory=lambda *_args: nullcontext(True),
+    )
+
+    assert hosts[0].executable == hosts[1].executable
+    assert hosts[0].work_dir != hosts[1].work_dir
+    first_confirmation = registry({"экземпляр": "primary", "действие": "start"})
+    second_confirmation = registry({"экземпляр": "reserve", "действие": "start"})
+    with pytest.raises(ValueError, match="новое подтверждение"):
+        registry({
+            "экземпляр": "reserve",
+            "подтверждение": first_confirmation["подтверждение"],
+        })
+
+    assert registry({
+        "экземпляр": "primary",
+        "подтверждение": first_confirmation["подтверждение"],
+    })["состояние"] == "запущен"
+    assert hosts[0].process is not None
+    assert hosts[1].process is None
+    assert hosts[1].calls == []
+
+    assert registry({
+        "экземпляр": "reserve",
+        "подтверждение": second_confirmation["подтверждение"],
+    })["состояние"] == "запущен"
+    assert hosts[0].process is not None
+    assert hosts[1].process is not None
+
+    stop_confirmation = registry({"экземпляр": "primary", "действие": "stop"})
+    assert registry({
+        "экземпляр": "primary",
+        "подтверждение": stop_confirmation["подтверждение"],
+    })["состояние"] == "остановлен"
+    assert hosts[0].process is None
+    assert hosts[1].process is not None
+    assert hosts[0].calls == [("start", first["sha256"]), ("stop", ProcessIdentity(2001, 1))]
+    assert hosts[1].calls == [("start", first["sha256"])]
 
 
 @pytest.mark.parametrize("mutation, message", [

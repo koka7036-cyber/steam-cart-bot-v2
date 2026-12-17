@@ -57,6 +57,10 @@ class SQLiteОчередьЗадач:
             raise ValueError("задача не принадлежит пространству этой очереди")
         return self._хранилище.принять_событие(событие)
 
+    def опубликовать(self, событие: ТорговоеСобытие) -> bool:
+        """Долговечно опубликовать событие через inbox выбранного пространства."""
+        return self.поставить(событие)
+
     def забрать(self, limit: int = 10, *, lease_seconds: float = 60) -> tuple[ТорговоеСобытие, ...]:
         return self._хранилище.забрать_события(
             limit, источник=self.namespace, lease_seconds=lease_seconds,

@@ -112,6 +112,19 @@ def test_asf_instance_status_timeout_uses_default_profile_without_leaking_error(
     assert calls == ["http://127.0.0.1:1242/Api/ASF"]
 
 
+def test_asf_instance_status_unexpected_transport_error_fails_closed(monkeypatch):
+    _install_get(monkeypatch, {})
+
+    def broken_transport(_url, **_kwargs):
+        raise RuntimeError("synthetic-secret")
+
+    monkeypatch.setattr(steam_asf.requests, "get", broken_transport)
+
+    assert steam_asf.get_instance_status_for_dashboard("test_bot") == {
+        "состояние": "недоступен", "версия": None,
+    }
+
+
 def test_asf_identity_check_never_confirms_offline_bot_even_with_stale_id(monkeypatch):
     _install_get(monkeypatch, _payload(connected=False, steam_id=_STEAM_ID))
 

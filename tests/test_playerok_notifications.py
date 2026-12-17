@@ -7,6 +7,7 @@ from playerok_notifications import drain_pending_notifications
 from playerok_orders import (
     enqueue_pending_notification,
     load_orders,
+    list_pending_notifications,
     playerok_notification_id,
     save_orders,
     set_pending_notification_state,
@@ -41,6 +42,32 @@ def test_notification_identity_is_stable_on_replay_and_distinguishes_later_chat_
     assert playerok_notification_id(event, "deal_created") == playerok_notification_id(
         later_message, "deal_created",
     )
+
+
+def test_unmatched_trade_url_notification_deduplicates_by_message_identity():
+    first_delivery = {
+        "event_type": "NEW_MESSAGE", "deal_id": None, "status": "unknown",
+        "chat_id": "chat-1", "has_trade_url": True, "seen_at": 100,
+        "message_id_digest": "a" * 64,
+    }
+    replayed_delivery = {**first_delivery, "seen_at": 200}
+    later_message = {**first_delivery, "message_id_digest": "b" * 64, "seen_at": 201}
+
+    assert playerok_notification_id(first_delivery, "trade_url_unmatched") == playerok_notification_id(
+        replayed_delivery, "trade_url_unmatched",
+    )
+    assert playerok_notification_id(first_delivery, "trade_url_unmatched") != playerok_notification_id(
+        later_message, "trade_url_unmatched",
+    )
+    ledger = {"orders": {}}
+    for event in (first_delivery, replayed_delivery):
+        assert enqueue_pending_notification(
+            ledger,
+            notification_id=playerok_notification_id(event, "trade_url_unmatched"),
+            chat_id="42",
+            text="Трейд-ссылка требует ручной проверки",
+        ) == (event is first_delivery)
+    assert len(list_pending_notifications(ledger)) == 1
 
 
 def test_notification_outbox_persists_redacted_text_and_idempotent_id(tmp_path):

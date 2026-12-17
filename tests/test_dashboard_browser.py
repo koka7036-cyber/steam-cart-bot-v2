@@ -1173,6 +1173,7 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page).to_have_title("Steam Cart Manager 3.0 — панель управления")
             page.locator("#сводка").wait_for(state="visible")
 
             notice = page.locator(".режим-просмотра")
@@ -1726,6 +1727,35 @@ def test_mobile_navigation_restores_selected_section_into_view():
         thread.join(timeout=2)
 
 
+def test_mobile_single_page_group_opens_page_without_duplicate_navigation_link(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            navigation_group = page.get_by_label("Группа разделов")
+            navigation_group.select_option("поставщики")
+
+            supplier_page = page.locator("[data-page='раздел-поставщики']")
+            expect(supplier_page).to_be_visible()
+            expect(supplier_page.locator("h2")).to_have_text("Поставщики")
+            expect(page.get_by_role("link", name="Поставщики", exact=True)).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-mobile-singleton-navigation.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -2190,12 +2220,13 @@ def test_asf_process_demo_requires_confirmation_for_each_operation():
             expect(instance).to_contain_text("Резервный экземпляр")
 
             instance.select_option("demo-primary")
-            for operation, state in [("start", "запущен"), ("restart", "запущен")]:
+            for operation in ("start", "restart"):
                 action.select_option(operation)
                 prepare.click()
                 expect(result).to_contain_text("ДЕМО: Основной экземпляр")
                 confirm.click()
-                expect(result).to_contain_text(f"Демо: экземпляр {state}.")
+                expect(result).to_contain_text("Демо: процесс ASF обнаружен.")
+                expect(result).to_contain_text("Готовность ASF и IPC не проверялись.")
                 expect(confirm).to_be_disabled()
 
             instance.select_option("demo-reserve")
@@ -2203,14 +2234,16 @@ def test_asf_process_demo_requires_confirmation_for_each_operation():
             prepare.click()
             expect(result).to_contain_text("ДЕМО: Резервный экземпляр")
             confirm.click()
-            expect(result).to_contain_text("Демо: экземпляр запущен.")
+            expect(result).to_contain_text("Демо: процесс ASF обнаружен.")
+            expect(result).to_contain_text("Готовность ASF и IPC не проверялись.")
 
             instance.select_option("demo-primary")
             action.select_option("stop")
             prepare.click()
             expect(result).to_contain_text("ДЕМО: Основной экземпляр")
             confirm.click()
-            expect(result).to_contain_text("Демо: экземпляр остановлен.")
+            expect(result).to_contain_text("Демо: процесс ASF остановлен.")
+            expect(result).to_contain_text("Готовность ASF и IPC не проверялись.")
 
             instance.select_option("demo-reserve")
             action.select_option("start")
@@ -2696,13 +2729,14 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("state", "plugin"),
+    ("state", "plugin", "stage", "summary"),
     [
-        ("ошибка_загрузки_типов", "FreePackages"),
-        ("интерфейс_ibotcommand2_недоступен", "ASFEnhance"),
+        ("ошибка_загрузки_типов", "FreePackages", "Инициализация плагинов", "ошибка загрузки типов при инициализации плагинов"),
+        ("интерфейс_ibotcommand2_недоступен", "ASFEnhance", "Инициализация плагинов", "недоступный интерфейс IBotCommand2"),
+        ("инициализация_глобальной_базы", None, "Инициализация базы ASF", "не доказывает, что запуск продолжается"),
     ],
 )
-def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state, plugin):
+def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state, plugin, stage, summary):
     from system_status import собрать_снимок
 
     token = "asf-log-local-browser-test-token-00001"
@@ -2710,9 +2744,9 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state, plugin)
         "состояние": state,
         "изменен": "2026-12-09T12:00:00Z",
         "версия_asf": "7.0.1.0",
-        "этап": "Инициализация плагинов",
-        "ошибки": ["TypeLoadException"],
-        "плагины": [plugin],
+        "этап": stage,
+        "ошибки": ["TypeLoadException"] if plugin else [],
+        "плагины": [plugin] if plugin else [],
         "сводка": "private-token SteamID64 76561198000000000 raw-log-line",
     }
     server = создать_сервер(
@@ -2738,12 +2772,10 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state, plugin)
 
             page.get_by_role("link", name="Система ASF", exact=True).click()
             page.get_by_role("button", name="Проверить последний журнал ASF").click()
-            expect(page.locator("#сводка-журнала-asf")).to_contain_text(
-                "недоступный интерфейс IBotCommand2" if state == "интерфейс_ibotcommand2_недоступен"
-                else "ошибка загрузки типов при инициализации плагинов"
-            )
-            expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
-            expect(page.locator("#сводка-журнала-asf")).to_contain_text(plugin)
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text(summary)
+            if plugin:
+                expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
+                expect(page.locator("#сводка-журнала-asf")).to_contain_text(plugin)
             expect(page.locator("#сводка-журнала-asf")).to_contain_text("Версия ASF в журнале: 7.0.1.0")
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(
                 "Время изменения файла:"
@@ -3705,6 +3737,10 @@ def test_steam_profile_reload_discards_late_metadata_save_response(tmp_path):
             page.locator("#группа-профиля-steam").fill("Устаревшая группа")
             with page.expect_request(lambda request: "/api/steam/account-metadata" in request.url):
                 page.get_by_role("button", name="Сохранить группу и роль").click()
+            for _ in range(50):
+                if pending:
+                    break
+                page.wait_for_timeout(10)
             assert len(pending) == 1
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
@@ -4079,9 +4115,19 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             module_grid = modules_page.locator(".сетка-модулей")
             assert module_grid.evaluate(
                 "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
-            ) == 2
+            ) == 3
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog.png"), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            assert module_grid.evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 2
+            assert module_grid.locator(".карточка-каталога-модулей").evaluate(
+                "node => getComputedStyle(node).gridColumn"
+            ) == "1 / -1"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog-medium.png"), full_page=True)
+            page.set_viewport_size({"width": 1920, "height": 1080})
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-modules-empty-desktop.png"), full_page=True
             )
@@ -4319,6 +4365,48 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
         thread.join(timeout=2)
 
 
+def test_overview_order_status_is_compact_and_wraps(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1500, "height": 1000})
+
+            def insert_long_order_status(route):
+                response = route.fetch()
+                payload = response.json()
+                payload["заказы"][0]["состояние"] = "delivery_uncertain"
+                route.fulfill(response=response, body=json.dumps(payload, ensure_ascii=False))
+
+            page.route("**/api/orders?*", insert_long_order_status)
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            status_cell = page.locator("#обзор-заказы tbody tr:first-child td:nth-child(3)")
+            expect(status_cell).to_have_text("Выдача не подтверждена")
+            expect(status_cell).to_have_attribute("title", "Результат выдачи не подтверждён")
+
+            measurements = status_cell.evaluate("""element => {
+              const style = getComputedStyle(element);
+              return {
+                whiteSpace: style.whiteSpace,
+                height: element.getBoundingClientRect().height,
+              };
+            }""")
+            assert measurements["whiteSpace"] == "normal", measurements
+            assert measurements["height"] >= 55, measurements
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-order-status-wrap.png"), full_page=True
+            )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_overview_includes_aggregate_supplier_status():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -4421,6 +4509,8 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 assert layout["orders"]["right"] < layout["trend"]["left"]
                 assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
                 assert layout["trend"]["width"] >= layout["mainWidth"] * 0.38
+                if width == 2560:
+                    assert layout["mainWidth"] >= 2100, layout
                 page.evaluate("window.scrollTo(0, 0)")
                 page.screenshot(
                     path=str(screenshot_dir / f"overview-redesign-dark-{width}.png"),
@@ -4700,7 +4790,6 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             trend_scroller = page.locator("#обзор-динамика .таблица-прокрутка")
             date_cell = page.locator("#обзор-динамика tbody tr:first-child td:first-child")
-            profit_cell = page.locator("#обзор-динамика tbody tr:first-child td:last-child")
             def геометрия_финансовой_таблицы():
                 return page.evaluate("""() => {
                   const scroller = document.querySelector('#обзор-динамика .таблица-прокрутка');
@@ -6229,6 +6318,8 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
             expect(supplier_page.locator(".card > p").first).to_have_text(
                 "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
             )
+            import_form = supplier_page.locator("#форма-импорта-поставщика")
+            assert import_form.bounding_box()["width"] <= 920
             requests.clear()
             page.get_by_role("button", name="Показать сравнение").click()
             comparison = supplier_page.locator("#сравнение-поставщиков")
@@ -6245,7 +6336,15 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
                 full_page=True,
             )
 
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert import_form.bounding_box()["width"] <= 920
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-demo-suppliers-2560.png"),
+                full_page=True,
+            )
+
             page.set_viewport_size({"width": 390, "height": 844})
+            assert import_form.bounding_box()["width"] <= 920
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-demo-suppliers-390.png"),
@@ -6369,6 +6468,8 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
                 assert chart_box is not None and amount_box is not None
                 assert amount_box["x"] >= chart_box["x"]
                 assert amount_box["x"] + amount_box["width"] <= chart_box["x"] + chart_box["width"]
+                page.evaluate("window.scrollTo(0, 0)")
+                assert page.evaluate("window.scrollY") == 0
                 page.screenshot(
                     path=str(screenshot_dir / f"dashboard-demo-finance-{width}.png"),
                     full_page=True,
@@ -6401,6 +6502,82 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_demo_navigation_pages_render_without_overflow_on_wide_viewports(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    requests: list[tuple[str, str]] = []
+    page_errors: list[str] = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on(
+                "request",
+                lambda request: requests.append(
+                    (request.method, urlsplit(request.url).hostname or "")
+                ),
+            )
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.route(
+                "**/*",
+                lambda route: route.continue_()
+                if urlsplit(route.request.url).hostname == "127.0.0.1"
+                else route.abort(),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            navigation = page.locator('nav[aria-label="Основная навигация"]')
+            expect(navigation).to_be_visible()
+            routes = navigation.locator('a[href^="#"]').evaluate_all(
+                "links => links.map(link => ({href: link.getAttribute('href'), "
+                "name: link.getAttribute('aria-label')}))"
+            )
+            assert len(routes) == 25, f"Ожидалось 25 страниц меню, найдено {len(routes)}"
+
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                for route in routes:
+                    link = navigation.locator(f'a[href="{route["href"]}"]')
+                    group = link.locator(
+                        "xpath=ancestor::section[contains(@class, 'группа')]"
+                    )
+                    toggle = group.locator(".группа-переключатель")
+                    if toggle.get_attribute("aria-expanded") == "false":
+                        toggle.click()
+                    expect(link).to_be_visible()
+                    link.click()
+                    page_name = "главная" if route["href"] == "#сводка" else route["href"][1:]
+                    active_page = page.locator(f'[data-page="{page_name}"]')
+                    expect(active_page).to_be_visible()
+                    expect(page.locator("#заголовок-страницы")).not_to_have_text("")
+                    assert page.evaluate(
+                        "document.documentElement.scrollWidth <= window.innerWidth"
+                    ), f"Горизонтальное переполнение: {route['name']} при ширине {width} px"
+                    assert page.evaluate("window.scrollY") == 0, (
+                        f"Страница {route['name']} открылась с прокруткой при ширине {width} px"
+                    )
+                    page.screenshot(
+                        path=str(
+                            screenshot_dir
+                            / f"{page_name.removeprefix('раздел-')}-{width}x{height}.png"
+                        ),
+                        full_page=True,
+                    )
+
+            assert all(method == "GET" for method, _host in requests)
+            assert all(host == "127.0.0.1" for _method, host in requests)
+            assert page_errors == [], f"Ошибки JavaScript: {page_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_store_assistants_show_approved_answers_and_local_diagnostics():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -6417,6 +6594,9 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
             page.locator("#вопрос-помощнику button").click()
             expect(page.locator("#статус-вопроса-помощнику")).to_contain_text("Действия не выполнялись")
             expect(page.locator("#ответ-помощника")).to_contain_text("очередь")
+            expect(page.locator("#ответ-помощника > li").first).to_have_css("display", "grid")
+            expect(page.locator("#ответ-помощника > li strong").first).to_be_visible()
+            expect(page.locator("#ответ-помощника > li p").first).to_be_visible()
             screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
             if screenshot_root:
                 directory = Path(screenshot_root)
