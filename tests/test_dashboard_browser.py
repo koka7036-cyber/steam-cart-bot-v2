@@ -1727,6 +1727,35 @@ def test_mobile_navigation_restores_selected_section_into_view():
         thread.join(timeout=2)
 
 
+def test_mobile_single_page_group_opens_page_without_duplicate_navigation_link(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+
+            navigation_group = page.get_by_label("Группа разделов")
+            navigation_group.select_option("поставщики")
+
+            supplier_page = page.locator("[data-page='раздел-поставщики']")
+            expect(supplier_page).to_be_visible()
+            expect(supplier_page.locator("h2")).to_have_text("Поставщики")
+            expect(page.get_by_role("link", name="Поставщики", exact=True)).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-mobile-singleton-navigation.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

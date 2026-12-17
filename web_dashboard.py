@@ -971,6 +971,7 @@ _HTML = """<!doctype html>
       nav .выбор-мобильной-группы { display:block; width:100%; min-height:38px; padding:7px 10px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font:inherit; }
       nav .группа { display:none; margin:0; }
       nav .группа[data-mobile-active="true"] { display:block; }
+      nav .группа[data-mobile-active="true"][data-mobile-singleton="true"] .группа-ссылки { display:none; }
       nav .группа-переключатель { display:none; }
       nav .группа-ссылки { display:flex; flex-wrap:wrap; align-items:stretch; gap:5px; }
       nav .группа-ссылки[hidden] { display:none; }
@@ -2604,6 +2605,8 @@ const setNavigationGroupExpanded = (group, expanded, persist = true) => {
   updateNavigationScrollCue();
 };
 for (const group of navigationGroups) {
+  group.dataset.mobileSingleton = group.querySelectorAll('.группа-ссылки a[href^="#"]').length === 1
+    ? 'true' : 'false';
   const option = document.createElement('option');
   option.value = group.dataset.navGroup;
   option.textContent = group.dataset.groupLabel;
@@ -2629,6 +2632,9 @@ mobileNavigationGroupSelect.addEventListener('change', () => {
     (group) => group.dataset.navGroup === mobileNavigationGroupSelect.value,
   );
   setMobileNavigationGroup(selectedGroup);
+  if (selectedGroup?.dataset.mobileSingleton === 'true') {
+    selectedGroup.querySelector('.группа-ссылки a[href^="#"]')?.click();
+  }
 });
 setMobileNavigationGroup(navigationGroups[0]);
 const savedTheme = readPreference('steam-cart-theme');
