@@ -3162,3 +3162,9 @@ ASF V7.0.1.0 из `ASF-win-x64 (3)` подтвердил `.NET 11.0.0` и про
 ## 2026-12-17 — повторная очистка профиля Edge при файловой блокировке
 
 Launcher делает до 26 попыток очистки гостевого профиля с интервалом 0,2 секунды. Если блокировка Edge не снялась за 5 секунд, папка остаётся в `var/edge-demo-profiles/`; область удаления ограничена дочерними папками `steam-cart-dashboard-*`. `tests/test_run_dashboard.py` — **13 passed**; `py_compile`, pyflakes и `git diff --check` прошли. Дополнительно в Windows удерживалась эксклюзивная блокировка тестового файла: после её снятия через 1 секунду профиль успешно удалён. Реальные данные магазина и внешние сервисы не использовались.
+
+## 2026-12-17 — актуальная Windows-сборка Dashboard установлена
+
+Из чистой `origin/main` (`b2baeef1`) собрана и установлена Windows-панель. Сборка прошла `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`; установка с `-PreserveBackups` прошла `--smoke-check` и `--shop-sandbox-check`. SHA-256 сборки и установленного EXE совпадает: `09E2301CB883D726C7C0D88AA2C3644273E7C6F35752B6B34068F59BA91DCDE4`. Резерв для отката: `var/desktop-app-backups/SteamCartManager.backup-20261217-081405-f64a21de`. Ярлыки обновлены внутри проекта в `var/desktop-shortcuts/`; Рабочий стол не менялся.
+
+В деморежиме `tests/test_dashboard_browser.py::test_demo_supplier_page_shows_synthetic_comparison_without_writes` — **1 passed** на 1920×1080, 2560×1440 и 390×844. Проверены ограничение формы 920 px, отсутствие горизонтального переполнения и только GET-запрос сравнения; снимки сохранены в `artifacts/dashboard-preview/wide-layout-20261217/supplier-import-form/`. Последнее нативное окно после обновления не проверялось; ASF и бот не запускались.
