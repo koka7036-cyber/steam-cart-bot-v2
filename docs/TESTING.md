@@ -1,5 +1,12 @@
 # Проверки и фактические результаты
 
+## Повторный обход Playerok после перезапуска — 2026-12-18
+
+Синтетический аккаунт с семью страницами и лимитом пять проверяет остановку на границе прохода, сброс курсора нового экземпляра и повтор безопасной обработки первых страниц через file-backed SQLite таблицу с уникальным ID сделки. Ожидается семь уникальных записей при двенадцати вызовах callback. Тест не подтверждает поведение удалённого API.
+
+- Целевой сценарий: `py -3.12 -m pytest -q tests/test_playerok_monitor.py::test_sync_restart_replays_pages_idempotently_without_losing_deals` — **1 passed**.
+- Профиль Playerok/bootstrap: `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py tests/test_production_preflight.py` — **323 passed**.
+
 ## Ошибка чтения очереди ручной сверки Playerok — 2026-12-17
 
 Регрессии подтвердили, что ошибочный тип `pending_notifications`, некорректная запись и исключение чтения возвращают состояние ошибки; callback администратора показывает alert и не вызывает сборку/редактирование панели. Отдельно проверено, что ошибка между подсчётом страниц и сборкой текста не отображается как пустая очередь. `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py tests/test_production_preflight.py` — **322 passed**. `py -3.12 -m compileall -q bot.py tests/test_playerok_orders.py` завершился успешно. Pyflakes проверяемых файлов показывает шесть прежних предупреждений `bot.py` (строки 944, 5818, 5914, 5943), новых предупреждений нет; тестовый файл чист. `git diff --check` выполнен. GitHub Actions run [50054401684](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/50054401684) — **success**. Сеть и Telegram не вызываются; тесты используют синтетические данные.

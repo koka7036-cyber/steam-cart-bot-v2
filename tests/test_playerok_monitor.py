@@ -283,6 +283,59 @@ def test_sync_resumes_after_page_limit_and_restarts_from_head_after_full_pass(mo
     assert cursors == [None, "1", "2", "3", "4", "5", "6", None, "1", "2", "3", "4"]
 
 
+def test_sync_restart_replays_pages_idempotently_without_losing_deals(monkeypatch, tmp_path):
+    import sqlite3
+
+    enums = types.ModuleType("PyPlayerokAPI.types.enums")
+    enums.ItemDealStatuses = types.SimpleNamespace(PAID="PAID", PENDING="PENDING")
+    enums.ItemDealDirections = types.SimpleNamespace(OUT="OUT")
+    monkeypatch.setitem(sys.modules, "PyPlayerokAPI.types.enums", enums)
+    cursors = []
+    attempts = []
+    ledger_path = tmp_path / "playerok-ledger.sqlite3"
+
+    def persist_idempotently(event):
+        deal_id = event["deal_id"]
+        attempts.append(deal_id)
+        with sqlite3.connect(ledger_path) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS deals (deal_id TEXT PRIMARY KEY)"
+            )
+            connection.execute("INSERT OR IGNORE INTO deals (deal_id) VALUES (?)", (deal_id,))
+        return True
+
+    class Account:
+        async def get_deals(self, **kwargs):
+            cursor = kwargs["after_cursor"]
+            cursors.append(cursor)
+            page_number = int(cursor or 0) + 1
+            return types.SimpleNamespace(
+                deals=[types.SimpleNamespace(id=f"deal-{page_number}", status="PAID")],
+                page_info=types.SimpleNamespace(
+                    has_next_page=page_number < 7,
+                    end_cursor=str(page_number) if page_number < 7 else None,
+                ),
+            )
+
+    account = Account()
+    before_restart = PlayerokMonitor(token="synthetic", on_event=persist_idempotently)
+    assert asyncio.run(before_restart._sync_open_deals(account)) == (5, "SyncPageLimitReached")
+    assert before_restart._sync_cursor == "5"
+
+    # A new monitor has no in-memory cursor; the file-backed idempotency ledger survives it.
+    after_restart = PlayerokMonitor(token="synthetic", on_event=persist_idempotently)
+    assert after_restart._sync_cursor is None
+    assert asyncio.run(after_restart._sync_open_deals(account)) == (5, "SyncPageLimitReached")
+    assert asyncio.run(after_restart._sync_open_deals(account)) == (2, None)
+
+    assert len(attempts) == 12
+    with sqlite3.connect(ledger_path) as connection:
+        durable_deals = {row[0] for row in connection.execute("SELECT deal_id FROM deals")}
+    assert len(durable_deals) == 7
+    assert durable_deals == {f"deal-{index}" for index in range(1, 8)}
+    assert cursors == [None, "1", "2", "3", "4", None, "1", "2", "3", "4", "5", "6"]
+
+
 @pytest.mark.parametrize("message, expected", [
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&token=synthetic", True),
     ("https://steamcommunity.com/tradeoffer/new/?partner=123&amp;token=synthetic", True),
