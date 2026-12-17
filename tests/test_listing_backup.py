@@ -1,4 +1,5 @@
 from contextlib import closing
+import json
 import sqlite3
 from contextlib import nullcontext
 
@@ -25,22 +26,116 @@ def store_runtime(tmp_path):
     return root
 
 
-def test_combined_store_backup_restores_project_stores(tmp_path):
+def test_combined_store_backup_restores_full_runtime_and_project_state(tmp_path):
+    from hashlib import sha256
+
+    from funpay_orders import register_payment
+    from playerok_orders import load_orders, save_orders, upsert_deal
+    from plugin_manager import МенеджерМодулей
+    from plugin_registry import МанифестМодуля
+    from services.trading_core import Заказ, СостояниеЗаказа
+
     project = project_with_data(tmp_path)
     receipt = add_plugin_event_receipt(project)
     add_staged_plugin(project)
     runtime = store_runtime(tmp_path)
+
+    voucher_code = "SYNTHETIC-VOUCHER-NOT-FOR-USE"
+    (runtime / "vouchers.json").write_text(json.dumps({
+        "admin_id": None,
+        "vouchers": {voucher_code: {"sets": 1, "used": False}},
+    }), encoding="utf-8")
+
+    playerok_orders = {}
+    upsert_deal(
+        playerok_orders,
+        deal_id="synthetic-playerok-deal",
+        status="PAID",
+        item_id="synthetic-playerok-item",
+        chat_id="synthetic-playerok-chat",
+        sets=1,
+        event_type="ITEM_PAID",
+    )
+    save_orders({"orders": playerok_orders}, runtime / "playerok_orders.json")
+
+    payment = {
+        "node_id": "123",
+        "buyer": "Synthetic Buyer",
+        "text": "Заказ #123456 оплачен",
+        "sets_per_item": 5,
+        "quantity": 2,
+    }
+    funpay_orders = {}
+    _, created = register_payment(funpay_orders, **payment)
+    assert created
+    (runtime / "funpay_orders.json").write_text(
+        json.dumps({"orders": funpay_orders}), encoding="utf-8",
+    )
+
+    core = SQLiteТорговоеХранилище(runtime / "trading_core.sqlite3")
+    core.добавить_единицы("synthetic-steam-set", ["synthetic-unit-1", "synthetic-unit-2"])
+    order = Заказ(
+        "Playerok", "synthetic-playerok-deal", "synthetic-steam-set", 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "playerok:synthetic-playerok-deal",
+    )
+    reservation = core.создать(order, 1)
+
+    runtime_package = b"synthetic runtime plugin package"
+    runtime_manager = МенеджерМодулей(
+        runtime / "plugin_manager.sqlite3",
+        authorize=lambda _actor, _action, _name: True,
+        verify_source=lambda _item, _content: True,
+    )
+    runtime_manager.установить(МанифестМодуля(
+        название="runtime-catalog",
+        версия="1.0.0",
+        автор_источник="synthetic-runtime-source",
+        контрольная_сумма=sha256(runtime_package).hexdigest(),
+        совместимая_версия_проекта=">=3.0",
+        лицензия="MIT",
+    ), runtime_package, actor_id=7)
+
     archive = tmp_path / "combined.scbkp"
     result = runtime_backup.create_coordinated_store_backup(
         runtime, archive, PHRASE, nullcontext, project_dir=project,
     )
-    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 8
+    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 9
+    ciphertext = archive.read_bytes()
+    assert voucher_code.encode() not in ciphertext
+    assert b"synthetic-playerok-deal" not in ciphertext
+    assert b"runtime-catalog" not in ciphertext
+
     restored = tmp_path / "restored"
     runtime_backup.restore_backup(archive, restored, PHRASE)
     (restored / "listing_snapshots.py").touch()
+
+    restored_vouchers = json.loads((restored / "vouchers.json").read_text(encoding="utf-8"))
+    assert restored_vouchers["vouchers"][voucher_code]["used"] is False
+    assert load_orders(restored / "playerok_orders.json")["orders"][
+        "synthetic-playerok-deal"
+    ]["platform_status"] == "paid"
+    recovered_funpay = json.loads(
+        (restored / "funpay_orders.json").read_text(encoding="utf-8"),
+    )["orders"]
+    recovered_payment, created = register_payment(recovered_funpay, **payment)
+    assert not created
+    assert recovered_payment["sets_total"] == 10
+    assert len(recovered_funpay) == 1
+
+    restored_core = SQLiteТорговоеХранилище(restored / "trading_core.sqlite3")
+    assert restored_core.получить(reservation.идентификатор) == reservation
+    assert restored_core.проверить_целостность().здорово is True
+
+    restored_manager = МенеджерМодулей(
+        restored / "plugin_manager.sqlite3",
+        authorize=lambda _actor, _action, _name: False,
+        verify_source=lambda _item, _content: False,
+    )
+    assert restored_manager.список()[0]["версия"] == "1.0.0"
+    assert restored_manager._get_package("runtime-catalog", "1.0.0") == runtime_package
+
     assert ListingRuleStore(restored).list() == ListingRuleStore(project).list()
     assert SupplierListingDraftJournal(restored).list("p") == SupplierListingDraftJournal(project).list("p")
-    assert (restored / "trading_core.sqlite3").is_file()
     with closing(sqlite3.connect(restored / "var" / "plugin-staging" / "plugin-events.sqlite3")) as db:
         assert db.execute(
             "SELECT plugin,version,source,audit_id,event_key,state,started,result_json FROM receipts"
@@ -48,7 +143,7 @@ def test_combined_store_backup_restores_project_stores(tmp_path):
     (restored / "plugin_manager.py").touch()
     from services.plugin_staging import PluginStaging
     assert PluginStaging(restored).snapshot()["модули"][0]["целостность"] == "проверена"
-    assert b"test-only-passphrase" not in archive.read_bytes()
+    assert b"test-only-passphrase" not in ciphertext
 
 
 def test_combined_backup_rejects_project_change_during_runtime_capture(tmp_path, monkeypatch):
