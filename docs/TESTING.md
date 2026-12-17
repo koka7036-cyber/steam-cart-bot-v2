@@ -2,6 +2,10 @@
 
 `bot.py::send_trade_offer()` по умолчанию отказывает до проверки получателя и чтения сессии. `tests/test_funpay_orders.py` проверяет этот production gate отдельно. `SteamTradeTransport` и `SteamProfileTradeTransport` также отказывают до HTTP без локального `allow_live_offers=True`; адаптеры сохраняют явный запрет. Успешные тестовые POST-пути используют fake HTTP и синтетические cookies/SteamID. Шесть связанных файлов `test_steam_trade_transport.py`, `test_steam_trade_adapter.py`, `test_funpay_orders.py`, `test_steam_profile_trade_transport.py`, `test_steam_recipient_evidence.py`, `test_local_shop.py` — **456 passed**. Pyflakes целевых transport/adapter-модулей и выделенных тестов, compileall для bot/transport, `git diff --check` прошли. Более широкий pyflakes-вызов показывает уже существующие предупреждения о неиспользуемых именах в `bot.py` и `tests/test_funpay_orders.py`. Рабочий бот, ASF, реальные сессии и торговые операции не запускались.
 
+## Все страницы меню Dashboard на широких экранах
+
+`tests/test_dashboard_browser.py::test_demo_navigation_pages_render_without_overflow_on_wide_viewports` проходит по всем 25 пунктам меню в изолированной демо-панели при 1920×1080 и 2560×1440. Тест проверяет видимость целевой страницы, положение прокрутки, отсутствие горизонтального переполнения и ошибок JavaScript; все сетевые запросы остаются GET на loopback. Запуск: `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_navigation_pages_render_without_overflow_on_wide_viewports`. Результат: **1 passed**. 50 полноразмерных скриншотов создаются в `artifacts/dashboard-preview/wide-layout-20261217/all-sections-visual/`; для переноса снимков в другую папку укажите `DASHBOARD_SCREENSHOT_DIR`.
+
 ## Запрет архивов внутри проекта — 2026-12-17
 
 Синтетическая регрессия для `create`, `create-store` и `create-sqlite` проверяет отказ при пути архива внутри checkout и отсутствие созданного файла. `py -3.12 -m pytest -q tests/test_runtime_backup.py tests/test_listing_backup.py` — **126 passed**. `compileall`, pyflakes `runtime_backup.py` и `tests/test_runtime_backup.py`, `git diff --check` прошли. Проверялись временные runtime-папки и синтетическая SQLite; рабочие данные и внешние сервисы не использовались.
@@ -939,6 +943,7 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py
 ```
 
 Обычный набор pytest пропускает этот тест, если необязательный Playwright не установлен. В CI отдельная job устанавливает Chromium и выполняет проверку. См. [инструкции Playwright для CI](https://playwright.dev/python/docs/ci).
+
 ## Резервный порт локальной панели
 
 ```powershell
@@ -1018,6 +1023,7 @@ py -3.12 -m pytest -q tests/test_local_shop.py::test_fake_shop_uses_reserved_acc
 ```
 
 Проверяются выбор профиля с полным набором из пяти карточек, принадлежность всех зарезервированных asset ID и `steamLoginSecure` одному SteamID64, сохранение созданного fake offer в durable выдаче, ручная сверка до потребления единиц и replay после повтора события без нового POST. Тест использует временную SQLite и fake HTTP; реальные Steam/ASF, площадки и runtime не вызываются.
+
 ## Устранение повторного CI на интеграционной ветке
 
 `py -3.12 -m pytest -q tests/test_workflow_duplicate_ci.py` проверяет, что Python, Windows/PowerShell, Playerok smoke и CodeQL jobs пропускают PR-запуск, когда head PR — сама интеграционная ветка. Push-запуски интеграции и PR-проверки feature-веток сохраняются. Локально: **2 passed**; полная Python 3.12 регрессия — **2406 passed, 2 skipped**. После merge `2a5f378` Python checks и CodeQL прошли на push, а соответствующие jobs открытого PR #132 были `skipped` (Actions `47079284461`, `47079284370`, `47079294702`, `47079294818`).
@@ -1025,6 +1031,7 @@ py -3.12 -m pytest -q tests/test_local_shop.py::test_fake_shop_uses_reserved_acc
 ## Сверка переменной каталога данных FunPay
 
 `py -3.12 -m pytest -q tests/test_updater_deployment_manifest.py -k funpay_connection_guide` проверяет, что инструкция называет runtime-переменную `CARDBOT_DATA_DIR` и не содержит ошибочный вариант `CARD_BOT_DATA_DIR`.
+
 ## Контракт версий GitHub Actions
 
 `tests/test_github_action_runtime_contract.py` читает все workflow и проверяет минимальные major-версии Node.js 24: checkout v5, setup-python v6 и upload-artifact v6. Более новые major-версии разрешены; если в workflow осталась хотя бы одна версия ниже минимума, проверка падает.
@@ -1199,6 +1206,7 @@ py -3.12 -m pytest -q tests/test_steam_product_mapping.py tests/test_steam_accou
 ```
 
 Проверяются пустое состояние при отсутствии файла, точные канонические unit ID, принадлежность product ID каталогу, запрет дублирующихся ключей, ограничение размера, неизменяемость результата и включение модуля в Windows updater. Файл карты не читается из рабочего `C:\CardBot`; используются только временные fixture.
+
 ## Отказ stale экземпляра SQLite
 
 `tests/test_sqlite_trading_store.py::test_stale_store_instance_refuses_transactions_after_schema_version_changes` меняет `user_version` после создания store и проверяет, что прежний экземпляр отказывается от записи без изменения склада. Это покрывает транзакционный guard; тест не заменяет требование остановить старые процессы перед миграцией.
@@ -1226,6 +1234,7 @@ py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py tests/te
 ```
 
 Проверяются атомарное точное резервирование выбранных asset ID, одинаковые Steam asset ID разных аккаунтов и отказ преобразования резерва для чужого SteamID64/legacy ID. Тесты работают на временной SQLite и не вызывают Steam/ASF. Текущий результат: **33 passed**.
+
 ## Таймаут fake-адаптера выдачи после durable intent
 
 ```powershell
@@ -1540,6 +1549,7 @@ SQLite торгового ядра изолирован и не подключё
 ## Восстановление полностью потерянного callback Playerok
 
 `tests/test_playerok_monitor.py::test_initial_sync_recovers_fully_missed_callback_across_pages_idempotently` воспроизводит потерянный webhook без его предварительной локальной записи: fake API возвращает валидные страницы, сделка `PAID` находится на второй странице, фактический `handle_playerok_event` записывает legacy ledger и durable inbox, consumer сохраняет только read-only core snapshot. Второй полный обход дедуплицируется; тест отдельно проверяет отсутствие резерва и выдачи. Используются временные файлы и mocks, внешние действия не выполняются. На актуальной ветке профиль Playerok/inbox/SQLite: **206 passed**, полный Python 3.12 набор: **2236 passed, 2 skipped**. На commit `cf35db7` GitHub Actions Python 3.11/3.12, PowerShell syntax, Playerok SDK smoke, CodeQL и Dependency Review прошли.
+
 ## FunPay cold-start terminal status regression
 
 Команда проверки: `py -3.12 -m pytest -q tests/test_funpay_refund_regressions.py tests/test_funpay_orders.py tests/test_funpay_ledger_fail_closed.py`. Сценарии доказывают, что `delivered` и `refunded_cancelled` без резерва не блокируют cold start, любой ненулевой объект `reservation` блокирует очистку даже при пустом/неверном значении, а сохранённый резерв продолжает блокировать запуск. Отсутствующее поле и явный `null` допускаются только с терминальным статусом.
@@ -1584,6 +1594,7 @@ py -3.12 -m pytest -q tests/test_panel_status_commands.py tests/test_system_stat
 ```
 
 Проверяются агрегирование счётчиков из существующей схемы v11 без создания экземпляра торгового хранилища и запуска миграций, отсутствие изменений файла и SQLite sidecar, fail-closed для отсутствующей/повреждённой базы, generic ошибка без пути, передача только агрегатов в Web API, включение нового модуля в updater manifest и сохранение неизвестного статуса производственного склада. Целевой результат: **112 passed**; полная Python 3.12 регрессия: **2386 passed, 2 skipped**. PR #246 и post-merge проверки на integration commit `871f6d3` прошли. Используются только временная SQLite и synthetic данные; runtime и внешние API не вызываются.
+
 ## Сквозная маршрутизация комплекта Steam в fake-магазине
 
 ```powershell
@@ -1606,6 +1617,7 @@ py -3.12 -m pytest -q tests/test_supplier_purchase_journal.py tests/test_supplie
 ```
 
 Проверяются миграции журнала v1/v2 → v3, сохранение ограничений `Retry-After` после переоткрытия SQLite, блокировка повторной операции и других заказов с тем же хэшированным scope API-ключа, чтение/обработка ответа 429, а также обычное состояние журнала. Полный профиль поставщиков: **324 passed**. Полный набор Python 3.12: **2409 passed, 2 skipped**. `compileall` и `git diff --check` прошли. Только fake HTTP и временные базы; реальные сетевые вызовы и закупки не выполнялись.
+
 ## Read-only каталог Web Dashboard
 
 ```powershell
@@ -1613,6 +1625,7 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py
 ```
 
 Проверяются русская таблица, авторизация `GET /api/catalog`, ограничение размера и параметров, публичный allowlist полей, отсутствие вызова источника при невалидном запросе и fail-closed ответ при повреждённой записи каталога. На момент добавления функциональности профиль прошёл: **30 passed**; полный Python 3.12 набор — **2433 passed, 2 skipped**. Endpoint читает существующий локальный каталог; изменения товаров и внешние операции не выполняются.
+
 ## Read-only финансовая панель Web Dashboard
 
 ```powershell
@@ -1628,12 +1641,15 @@ py -3.12 -m pytest -q tests/test_financial_preview.py tests/test_web_dashboard_s
 ```
 
 Проверяется лимит 100 агрегированных групп на измерение, сообщение об обрезанном списке, наличие независимых поисков и пагинации по 10 строк для товаров, площадок и поставщиков, а также безопасный DOM-рендер через `textContent`.
+
 ## Зашифрованная резервная копия keyring поставщика
 
 `py -3.12 -m pytest -q tests/test_supplier_keyring_backup.py tests/test_manage_supplier_keyring_backup.py tests/test_supplier_delivery_vault.py` проверяет шифрование/расшифрование, некорректный архив, неверную фразу, CLI и восстановление через fake Credential Manager. Тесты не читают и не записывают реальный Windows Credential Manager.
+
 ## Сверка содержимого восстановленной SQLite при migration rehearsal
 
 `py -3.12 -m pytest -q tests/test_legacy_migration_rehearsal.py tests/test_legacy_migration_audit.py` включает сценарий: после создания backup изолированный источник меняется, restored SQLite остаётся структурно целой, но имеет другое число складских единиц. `_проверить_восстановление` должен вернуть отказ по полной сверке строк. Работа идёт только на временных базах.
+
 ## Восстановление Steam-профиля по сохранённому резерву
 
 ```powershell
@@ -1641,6 +1657,7 @@ py -3.12 -m pytest -q tests/test_steam_inventory_reservation_adapter.py
 ```
 
 Проверяются чтение резерва из повторно открытой SQLite, восстановление только исходного SteamID64 и точных asset ID, а также отказ для legacy/malformed unit ID, смешанных профилей и отсутствующей подтверждённой сессии. Профиль адаптера — **15 passed**; совместно с маршрутизацией Steam и local shop — **64 passed**; полная Python 3.12 регрессия — **2541 passed, 2 skipped**. Используются временная SQLite и fake session validator; реальные Steam/ASF и runtime не вызываются.
+
 ## Статус API поставщиков с учётом конфигурации
 
 ```powershell
@@ -1688,6 +1705,7 @@ py -3.12 -m pytest -q tests/test_steam_inventory.py tests/test_steam_account_inv
 ```
 
 Результат связанного профиля: **78 passed**. Используются только fake страницы; Steam API, реальные сессии, рабочий кэш, Trade Offers и выдача не затрагиваются.
+
 ## Профильный Steam POST: проверка согласованности получателя
 
 ```powershell
@@ -1699,6 +1717,7 @@ Account-scoped транспорт требует независимый `expecte
 Исторический результат до добавления независимого ожидаемого SteamID64: **60 passed**; полный `py -3.12 -m pytest -q` тогда дал **2688 passed, 3 skipped** за 140,67 с. Последняя проверка этой границы: `py -3.12 -m pytest -q tests/test_steam_profile_trade_transport.py tests/test_steam_trade_adapter.py tests/test_local_shop.py` — **66 passed**; полный Python 3.12 набор — **2878 passed, 3 skipped** за 214,31 с.
 
 GitHub Actions на кодовом commit `c2903cec`: Python checks [47333784887](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784887), CodeQL [47333784667](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784667), отдельный CodeQL [145044419615](https://github.com/koka7036-cyber/steam-cart-bot-v2/runs/145044419615) и Dependency Review [47333784855](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47333784855) завершились успешно.
+
 ## Steam: токен формы и Referer
 
 Фокусные fake-тесты проверяют блокировку до HTTP-вызова для отсутствующего, повреждённого и несовпадающего `trade_offer_access_token`. Проверка использует синтетические значения и не отправляет реальные Steam Trade Offers.
@@ -1774,6 +1793,7 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 `py -3.12 -m pytest -q tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py` проверяет запрет восстановления без точного boolean-подтверждения остановки старого процесса, порядок `sending → unknown` до восстановления claims, сортировку пространств, повторный безопасный вызов и fake-магазин после падения транспорта. Профиль — **51 passed**; полная Python 3.12 регрессия — **2796 passed, 3 skipped**. `py_compile`, pyflakes и `git diff --check` прошли. Внешние адаптеры, бот, ASF и реальные операции не используются.
 
 Запуск Recovery Manager из `bot.py` проверяется командой `py -3.12 -m pytest -q tests/test_trading_recovery_startup.py tests/test_telegram_update_handoff.py tests/test_playerok_inbox_worker.py tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py`. Fake профиль подтверждает пропуск при отсутствующей базе, восстановление только `Playerok`, безопасный отказ при ошибке и порядок: singleton/deployment guards → recovery → фоновые workers. Сам bot polling не вызывается. Профиль — **108 passed**; deploy manifest — **20 passed**; полная регрессия — **2800 passed, 3 skipped**.
+
 ## Read-only список Steam-профилей в Dashboard
 
 ```powershell
@@ -1810,6 +1830,7 @@ py -3.12 -m pytest -q tests/test_dashboard_browser.py -k steam_asf_status
 После слияния PR #399 Windows demo собрана через `scripts/build_windows_app.ps1`, smoke-check сборки завершился кодом 0, затем приложение установлено через `scripts/install_windows_app.ps1`. Проверен установленный EXE командой `Start-Process -FilePath $app -ArgumentList '--smoke-check' -WindowStyle Hidden -Wait -PassThru` (код 0), SHA256 записан в `docs/CURRENT_STATE.md`. Визуальный Chromium-check синтетического demo сохранил скриншот в `%LOCALAPPDATA%\Temp\steam-cart-asf-status-demo.png`.
 
 \r\n
+
 ## Chromium-проверка локальной очереди Playerok — 2026-12-06
 
 ```powershell
@@ -1819,6 +1840,7 @@ py -3.12 -m pytest -q
 ```
 
 Браузерный профиль: **22 passed**. Полный Python 3.12 набор: **2874 passed, 3 skipped**. Тест использует только временную SQLite с синтетическим событием, явно вводимый локальный токен и loopback-сервер. Проверяются видимые счётчики очереди в разделе Playerok, отсутствие ID в тексте страницы, отсутствие JS-ошибок и переполнения, а также неизменность файла БД. Бот, ASF, внешние API и операции магазина не запускаются.
+
 ## Сводка очереди Playerok Dashboard — 2026-12-07
 
 ```powershell
@@ -1831,6 +1853,7 @@ py -3.12 -m pytest -q
 Целевой Chromium тест — **1 passed**; профиль браузера — **38 passed за 44.82 с**; полный набор — **2935 passed, 12 skipped за 217.85 с**. Полный первый прогон показал, что demo сам запускает загрузку нескольких разделов после получения overview; тест теперь ждёт эти локальные синтетические снимки до начала измерения запросов от навигации. Проверены агрегаты `1/0/0/1/3`, сетка 3/2/1, отсутствие переполнения при 390 px и отсутствие API-запроса при переходе в Playerok. Снимок `artifacts/dashboard-preview/dashboard-playerok-queue-mobile.png` просмотрен.
 
 Сборка Windows и установленный EXE имеют одинаковый SHA-256 `04B1C9B215F68BCCC314AB9289A0EA3BC896FCCB2B186E2086CF72B5C907A8AD`; установленный `--smoke-check` — код 0. Предыдущая копия — `var/desktop-app-backups/SteamCartManager.backup-20261207-205710-40955e88`; оба ярлыка остаются в `var/desktop-shortcuts`. Рабочий стол не содержит `.lnk.backup-*`. Приложение закрыто; бот, ASF и реальные операции не запускались.
+
 ## Баланс KPI Dashboard — 2026-12-08
 
 ```powershell
@@ -1865,6 +1888,7 @@ py -3.12 -m pytest -q
 Связанный набор после исправлений — **141 passed за 92,45 с**; полный набор — **3066 passed, 13 skipped за 267,34 с**. Добавлены проверки `stream=True`, предела тела 64 КиБ с `Content-Length` и без него, закрытия ответа, отклонения путей/credential-подобных названий и неверных версий, очистки таблицы и игнорирования позднего ответа после переключения профиля, объяснения ошибки авторизации. Реальная ASF, бот и торговые операции не запускались. Последующий GitHub CI на опубликованном head прошёл для Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok smoke и CodeQL; PR #537 объединён в `main`.
 
 Поздний сетевой отказ ASF-запроса после смены профиля: `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_asf_plugins_profile_change_clears_and_discards_late_responses` — **1 passed**; полный файл `tests/test_dashboard_browser.py` — **68 passed за 78,09 с**. Для проверки чувствительности теста guard `catch` временно снимался локально: сценарий упал на перезаписи статуса старого профиля; guard восстановлен, повторный запуск прошёл. В коде приложения изменений нет.
+
 ## Серверная часть центра команд ASF — 2026-12-10
 
 `py -3.12 -m pytest tests/test_asf_command_center.py tests/test_asf_status_command.py tests/test_asf_plugins.py tests/test_asf_dashboard_profiles.py -q` — **48 passed**. Новые 18 сценариев проверяют отклонение неизвестных команд и профилей, предпросмотр без IPC, частичный отказ, безопасное постоянное хранение, форматы ответов, таймаут и предел зависших callbacks. Первоначальный запуск подтвердил отсутствие нового модуля; после реализации тесты прошли. Все callbacks синтетические. HTTP/UI и упакованная программа пока не проверялись для этой функции.
@@ -1922,6 +1946,7 @@ CI использовал только уникальные синтетичес
 Проверки: `test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend` — **1 passed**; `test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile` — **1 passed**; весь `tests/test_dashboard_browser.py` — **106 passed**; `py_compile` и `git diff --check` прошли. Снимки 1920×1080, 2560×1440 и 390×844 сохранены и просмотрены в `artifacts/dashboard-preview/period-status-accessibility-20261215/overview-language-simplification/`.
 
 Данные были синтетическими в read-only demo; внешние сервисы и торговые операции не запускались. Native WebView 1920×1080/2560×1440 и референсы BotForge остаются непроверенными. Откат — вернуть span в обычную видимую строку и удалить эту визуальную регрессию.
+
 ## Изолированная проверка запуска ASF в Windows
 
 `tests/test_asf_lifecycle_integration.py` по умолчанию пропускается. Для явного запуска укажите `STEAM_CART_ASF_SMOKE_EXE` с путём к официальной ASF 7.0.1.0 для Windows x64. Тест проверяет закреплённый SHA-256 EXE, создаёт два пустых профиля с выключенными IPC и обновлениями, ждёт регистрации пустого списка ботов и штатно останавливает оба дочерних процесса. Учётные записи и рабочие данные не используются.
@@ -1933,6 +1958,7 @@ CI использовал только уникальные синтетичес
 В демо-панели откройте «Инвентарь Steam» и нажмите «Запустить сценарий» в карточке проверки склада. Сценарий также запускается командой `py -3.12 -m services.steam_stock_sandbox`. Он использует SQLite в памяти и синтетические сессии, проверяет повтор события, конфликт резервов, отмену и восстановление прерванной попытки. Внешние запросы и выдача отсутствуют. Локальный режим панели не предоставляет этот сценарий.
 
 Автоматические проверки находятся в `tests/test_steam_stock_sandbox.py` и `test_demo_steam_stock_scenario_runs_only_on_request` в `tests/test_dashboard_browser.py`.
+
 ## Проверки помощников
 
 ```powershell
@@ -1990,6 +2016,7 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 ## Подтверждённая установка Windows
 
 `py -3.12 -m pytest -q tests/test_windows_update_bridge.py` проверяет отказ при чужом адресе, изменении архива и отмене подтверждения. На Windows помощник проверяется с подставным установщиком в отдельном временном каталоге. Браузерный сценарий проверяет кнопку с подставным мостом.
+
 ## Подготовленный каталог поставщиков
 
 `python -m pytest -q tests/test_supplier_catalog_staging.py` проверяет сопоставление, нулевой локальный остаток, конфликты, изменение цены, параллельное сохранение, экспорт и авторизацию API. Адаптеры тестируются с подставными ответами без сети.

@@ -311,3 +311,48 @@ def test_app_window_keeps_profile_when_edge_window_cannot_be_detected(monkeypatc
     assert opened == ["http://127.0.0.1:54321/"]
     assert server.requests == 1
     assert server.closed
+
+
+def test_edge_profile_cleanup_retries_transient_missing_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-test"
+    profile.mkdir()
+    (profile / "profile.txt").write_text("temporary", encoding="utf-8")
+    удалить_каталог = run_dashboard.shutil.rmtree
+    попытки = 0
+
+    def удалить_с_гонкой(путь):
+        nonlocal попытки
+        попытки += 1
+        if попытки == 1:
+            raise FileNotFoundError(2, "файл уже удалён", str(Path(путь) / "lockfile"))
+        удалить_каталог(путь)
+
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_с_гонкой)
+
+    assert run_dashboard._удалить_профиль_edge(profile)
+    assert попытки == 2
+    assert not profile.exists()
+
+
+def test_edge_profile_cleanup_waits_for_windows_profile_lock(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    monkeypatch.setattr(run_dashboard.time, "sleep", lambda _delay: None)
+    profile = tmp_path / "steam-cart-dashboard-test"
+    profile.mkdir()
+    (profile / "profile.txt").write_text("temporary", encoding="utf-8")
+    удалить_каталог = run_dashboard.shutil.rmtree
+    попытки = 0
+
+    def удалить_после_снятия_блокировки(путь):
+        nonlocal попытки
+        попытки += 1
+        if попытки < 3:
+            raise PermissionError(32, "файл используется другим процессом", str(путь))
+        удалить_каталог(путь)
+
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_после_снятия_блокировки)
+
+    assert run_dashboard._удалить_профиль_edge(profile)
+    assert попытки == 3
+    assert not profile.exists()

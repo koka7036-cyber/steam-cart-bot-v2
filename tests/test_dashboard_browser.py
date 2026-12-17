@@ -6502,6 +6502,83 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_demo_navigation_pages_render_without_overflow_on_wide_viewports(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    requests: list[tuple[str, str]] = []
+    page_errors: list[str] = []
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on(
+                "request",
+                lambda request: requests.append(
+                    (request.method, urlsplit(request.url).hostname or "")
+                ),
+            )
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.route(
+                "**/*",
+                lambda route: route.continue_()
+                if urlsplit(route.request.url).hostname == "127.0.0.1"
+                else route.abort(),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            navigation = page.locator('nav[aria-label="Основная навигация"]')
+            expect(navigation).to_be_visible()
+            routes = navigation.locator('a[href^="#"]').evaluate_all(
+                "links => links.map(link => ({href: link.getAttribute('href'), "
+                "name: link.getAttribute('aria-label')}))"
+            )
+            assert len(routes) == 25, f"Ожидалось 25 страниц меню, найдено {len(routes)}"
+
+            for width, height in ((1920, 1080), (2560, 1440)):
+                page.set_viewport_size({"width": width, "height": height})
+                for route in routes:
+                    link = navigation.locator(f'a[href="{route["href"]}"]')
+                    group = link.locator(
+                        "xpath=ancestor::section[contains(@class, 'группа')]"
+                    )
+                    toggle = group.locator(".группа-переключатель")
+                    if toggle.get_attribute("aria-expanded") == "false":
+                        toggle.click()
+                    expect(link).to_be_visible()
+                    link.click()
+                    page_name = "главная" if route["href"] == "#сводка" else route["href"][1:]
+                    active_page = page.locator(f'[data-page="{page_name}"]')
+                    expect(active_page).to_be_visible()
+                    expect(page.locator("#заголовок-страницы")).not_to_have_text("")
+                    assert page.evaluate(
+                        "document.documentElement.scrollWidth <= window.innerWidth"
+                    ), f"Горизонтальное переполнение: {route['name']} при ширине {width} px"
+                    assert page.evaluate("window.scrollY") == 0, (
+                        f"Страница {route['name']} открылась с прокруткой при ширине {width} px"
+                    )
+                    page.locator("#заголовок-страницы").hover()
+                    page.screenshot(
+                        path=str(
+                            screenshot_dir
+                            / f"{page_name.removeprefix('раздел-')}-{width}x{height}.png"
+                        ),
+                        full_page=True,
+                    )
+
+            assert all(method == "GET" for method, _host in requests)
+            assert all(host == "127.0.0.1" for _method, host in requests)
+            assert page_errors == [], f"Ошибки JavaScript: {page_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_store_assistants_show_approved_answers_and_local_diagnostics():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)

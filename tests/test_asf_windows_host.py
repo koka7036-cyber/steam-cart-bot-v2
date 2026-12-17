@@ -82,6 +82,10 @@ def test_host_rejects_replaced_binary_and_unowned_process(tmp_path, monkeypatch)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Нужна консоль Windows")
+@pytest.mark.skipif(
+    os.environ.get("GITHUB_ACTIONS") == "true",
+    reason="Hosted runner не поддерживает стабильный отдельный Windows-console shutdown; контракт проверяется fake-тестом.",
+)
 def test_shutdown_sends_cancel_only_to_isolated_console_child(tmp_path):
     ready = tmp_path / "ready"
     worker = subprocess.Popen(
@@ -103,3 +107,87 @@ def test_shutdown_sends_cancel_only_to_isolated_console_child(tmp_path):
         if worker.poll() is None:
             worker.kill()
             worker.wait(timeout=5)
+
+
+def test_shutdown_targets_only_owned_console_child(monkeypatch):
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    captured = {}
+
+    class FakeChild:
+        pid = 43210
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, *, timeout):
+            captured["wait_timeout"] = timeout
+            self.returncode = 0
+            return self.returncode
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    child = FakeChild()
+
+    request_console_shutdown(child, timeout=7)
+
+    assert child.returncode == 0
+    assert captured["wait_timeout"] == 7
+    assert captured["command"][-2:] == ["-Command", asf_windows_host._SIGNAL]
+    assert captured["kwargs"]["env"]["STEAM_CART_ASF_OWNED_PID"] == str(child.pid)
+    assert captured["kwargs"]["check"] is True
+    assert captured["kwargs"]["timeout"] == 7
+
+
+def test_shutdown_accepts_clean_child_exit_if_console_helper_reports_error(monkeypatch):
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+
+    class CleanlyStoppedChild:
+        pid = 43210
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, *, timeout):
+            assert timeout == 7
+            self.returncode = 0
+            return self.returncode
+
+    def failed_helper(*_args, **_kwargs):
+        raise subprocess.CalledProcessError(1, "powershell")
+
+    monkeypatch.setattr(subprocess, "run", failed_helper)
+    child = CleanlyStoppedChild()
+
+    request_console_shutdown(child, timeout=7)
+
+    assert child.returncode == 0
+
+
+def test_shutdown_rejects_nonzero_child_exit_if_console_helper_reports_error(monkeypatch):
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+
+    class FailedChild:
+        pid = 43210
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, *, timeout):
+            assert timeout == 7
+            self.returncode = 1
+            return self.returncode
+
+    def failed_helper(*_args, **_kwargs):
+        raise subprocess.CalledProcessError(1, "powershell")
+
+    monkeypatch.setattr(subprocess, "run", failed_helper)
+
+    with pytest.raises(RuntimeError, match="не подтверждена"):
+        request_console_shutdown(FailedChild(), timeout=7)
