@@ -1032,7 +1032,10 @@ def _validate_sqlite_bytes(
                 проверить_связи_торгового_ядра,
             )
 
-            if connection.execute("PRAGMA user_version").fetchone()[0] == ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+            версия_схемы = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if версия_схемы > ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise RuntimeBackupError("версия схемы SQLite новее поддерживаемой")
+            if версия_схемы == ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
                 connection.row_factory = sqlite3.Row
                 if проверить_связи_торгового_ядра(connection):
                     raise RuntimeBackupError("trading core integrity checks failed")

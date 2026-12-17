@@ -16,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import pytest
 
 import runtime_backup as backup
-from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.sqlite_trading_store import SQLiteТорговоеХранилище, ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 from services.trading_core import Заказ, СостояниеЗаказа
 
 
@@ -1182,6 +1182,37 @@ def test_backup_rejects_inconsistent_core_reservation(tmp_path):
     with pytest.raises(backup.RuntimeBackupError, match="trading core integrity"):
         backup.restore_backup(archive, destination, PASSPHRASE)
     assert not destination.exists()
+
+
+def test_backup_rejects_newer_trading_schema_before_publication(tmp_path):
+    runtime = tmp_path / "runtime-with-future-schema"
+    runtime.mkdir()
+    database = runtime / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database)
+    store.добавить_единицы("steam-set", ["synthetic-unit"])
+    with sqlite3.connect(database) as connection:
+        connection.execute(f"PRAGMA user_version = {ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ + 1}")
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+    archive = tmp_path / "future-schema.scbkp"
+    destination = tmp_path / "restored-future-schema"
+    database_bytes = database.read_bytes()
+
+    with pytest.raises(backup.RuntimeBackupError, match="новее поддерживаемой"):
+        backup.create_backup(runtime, archive, PASSPHRASE)
+    assert not archive.exists()
+
+    # Архив мог быть создан приложением с более новой схемой.
+    backup._publish_archive(
+        archive, PASSPHRASE, backup._archive_contents([(database.name, database_bytes)]),
+    )
+    with pytest.raises(backup.RuntimeBackupError, match="новее поддерживаемой"):
+        backup.verify_backup(archive, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="новее поддерживаемой"):
+        backup.restore_backup(archive, destination, PASSPHRASE)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".scbkp-restore-*"))
 
 
 def test_restore_rejects_sqlite_foreign_key_violation_before_publication(tmp_path):
