@@ -1756,6 +1756,7 @@ def load_send_trade_offer_function():
         "остановка_активна": lambda _directory: False,
         "DATA_DIR": "synthetic",
         "STEAM_LOGIN": "test-login",
+        "STEAM_TRADE_OFFERS_ENABLED": True,
         "extract_steam_trade_url": lambda value: value,
         "get_steam_session": lambda: ("test-session", None),
         "_steam_asf_bot_for_configured_session": lambda: "test-login",
@@ -1777,6 +1778,41 @@ def test_emergency_stop_blocks_steam_before_network():
     result = send_trade_offer("https://example.invalid", ["1"], "test")
     assert result[0] == "failed"
     assert result[2] is None
+
+
+def test_steam_offer_safety_gate_blocks_before_authorization_or_session_access():
+    send_trade_offer, namespace = load_send_trade_offer_function()
+    namespace["STEAM_TRADE_OFFERS_ENABLED"] = False
+    accessed = []
+    namespace["_trade_offer_authorization_is_valid"] = lambda *_args: accessed.append("authorization")
+    namespace["get_steam_session"] = lambda: accessed.append("session")
+
+    result = send_trade_offer(
+        "https://steamcommunity.com/tradeoffer/new/?partner=123&token=fake",
+        ["12345"],
+        "synthetic-order",
+        authorization={"source": "funpay"},
+    )
+
+    assert result[0] == "failed"
+    assert "Steam Trade Offer выключены" in result[1]
+    assert result[2] is None
+    assert accessed == []
+
+
+def test_production_steam_offer_gate_defaults_to_false():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8"))
+    value = next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "STEAM_TRADE_OFFERS_ENABLED" for target in node.targets)
+    )
+
+    assert ast.literal_eval(value) is False
 
 
 def test_every_bot_trade_offer_call_passes_an_authorization_object():

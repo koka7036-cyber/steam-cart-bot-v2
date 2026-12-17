@@ -52,6 +52,10 @@ class SteamTradeAdapter:
         try:
             response = self._transport.send_offer_form(data=data, cookies=cookies, headers=headers)
             return self._classify_response(response)
+        except PermissionError:
+            # Запрещённая локальная операция не является неизвестным исходом POST:
+            # транспорт отказал до обращения к сети.
+            raise
         except Exception:
             # POST мог завершиться на стороне Steam до сетевой ошибки; сохраняем
             # неизвестный исход и не повторяем запрос и не раскрываем исключение.
