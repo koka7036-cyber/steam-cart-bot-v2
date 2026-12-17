@@ -6487,6 +6487,9 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
             page.locator("#вопрос-помощнику button").click()
             expect(page.locator("#статус-вопроса-помощнику")).to_contain_text("Действия не выполнялись")
             expect(page.locator("#ответ-помощника")).to_contain_text("очередь")
+            expect(page.locator("#ответ-помощника > li").first).to_have_css("display", "grid")
+            expect(page.locator("#ответ-помощника > li strong").first).to_be_visible()
+            expect(page.locator("#ответ-помощника > li p").first).to_be_visible()
             screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
             if screenshot_root:
                 directory = Path(screenshot_root)
