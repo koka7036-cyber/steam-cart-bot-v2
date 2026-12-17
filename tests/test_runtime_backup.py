@@ -869,6 +869,26 @@ def test_coordinated_store_backup_allows_uninitialized_plugin_manager_db(tmp_pat
     assert not (restored / "plugin_manager.sqlite3").exists()
 
 
+def test_coordinated_store_backup_rejects_archive_inside_project(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (source / name).write_text("{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "listing_snapshots.py").touch()
+    archive = project / "store.scbkp"
+
+    with pytest.raises(backup.RuntimeBackupError, match="файл архива должен находиться вне каталога проекта"):
+        backup.create_coordinated_store_backup(
+            source, archive, PASSPHRASE, nullcontext, project_dir=project,
+        )
+
+    assert not archive.exists()
+
+
 @pytest.mark.parametrize("sidecar", ["wal", "shm", "journal"])
 def test_coordinated_store_backup_rejects_plugin_database_sidecar_without_database(
     tmp_path, sidecar,

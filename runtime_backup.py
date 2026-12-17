@@ -589,6 +589,12 @@ def create_coordinated_store_backup(
         project = Path(project_dir).expanduser().resolve(strict=True)
         if project == source or source in project.parents or project in source.parents:
             raise RuntimeBackupError("каталоги проекта и данных должны быть раздельными")
+        try:
+            output.relative_to(project)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeBackupError("файл архива должен находиться вне каталога проекта")
         listing_capture = capture(project)
     else:
         listing_capture = nullcontext([])
