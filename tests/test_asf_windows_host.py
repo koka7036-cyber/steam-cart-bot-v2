@@ -81,6 +81,37 @@ def test_host_rejects_replaced_binary_and_unowned_process(tmp_path, monkeypatch)
         host.inspect()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Нужна файловая система Windows")
+def test_host_starts_asf_in_a_visible_separate_console(tmp_path, monkeypatch):
+    executable = tmp_path / "ArchiSteamFarm.exe"
+    executable.write_bytes(b"synthetic executable")
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    binary_id = hashlib.sha256(executable.read_bytes()).hexdigest()
+    host = WindowsAsfProcessHost(executable, profile, binary_id)
+    monkeypatch.setattr(asf_windows_host, "_check_running_instances", lambda _path: None)
+    captured = {}
+
+    class FakeChild:
+        pid = 43210
+
+        def poll(self):
+            return None
+
+    def fake_popen(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return FakeChild()
+
+    monkeypatch.setattr(asf_windows_host.subprocess, "Popen", fake_popen)
+    host.start(binary_id)
+
+    assert captured["command"] == [str(executable), "--path", str(profile)]
+    assert captured["kwargs"]["cwd"] == profile
+    assert captured["kwargs"]["creationflags"] == subprocess.CREATE_NEW_CONSOLE
+    assert "startupinfo" not in captured["kwargs"]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Нужна консоль Windows")
 @pytest.mark.skipif(
     os.environ.get("GITHUB_ACTIONS") == "true",

@@ -196,13 +196,9 @@ class WindowsAsfProcessHost:
     def start(self, binary_id: str) -> None:
         if self.inspect() != AsfSnapshot(binary_id, None):
             raise RuntimeError("Экземпляр ASF уже запущен или изменился.")
-        startup = subprocess.STARTUPINFO()
-        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startup.wShowWindow = subprocess.SW_HIDE
         child = subprocess.Popen(
             [str(self._executable), "--path", str(self._work_dir)],
             cwd=self._work_dir, creationflags=subprocess.CREATE_NEW_CONSOLE,
-            startupinfo=startup,
         )
         self._child = child
         self._identity = ProcessIdentity(child.pid, time.monotonic_ns())
