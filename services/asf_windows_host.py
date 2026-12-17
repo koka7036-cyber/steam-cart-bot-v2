@@ -130,6 +130,14 @@ def request_console_shutdown(child: subprocess.Popen, *, timeout: float = 15) ->
             capture_output=True, timeout=timeout, check=True,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
+    except (OSError, subprocess.SubprocessError):
+        try:
+            if child.wait(timeout=timeout) == 0:
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+        raise RuntimeError("Штатная остановка процесса ASF не подтверждена.") from None
+    try:
         child.wait(timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         raise RuntimeError("Штатная остановка процесса ASF не подтверждена.") from None
