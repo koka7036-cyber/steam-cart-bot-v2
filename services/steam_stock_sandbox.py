@@ -73,6 +73,61 @@ def выполнить_сценарий_склада_steam() -> tuple[str, ...]:
     return tuple(steps)
 
 
+def предпросмотреть_маршрут_склада_steam() -> dict[str, int | str | bool]:
+    """Показать выбор профиля на синтетических остатках без резерва и сети."""
+    accounts = ("76561198000000011", "76561198000000012")
+    product = "demo-set"
+    sessions = SteamSessionRegistry(lambda *_: True)
+    for account in accounts:
+        sessions.register(account, f"{account}%7C%7CFAKE")
+
+    def cards(account: str, assets: tuple[str, ...]) -> SteamAccountInventorySnapshot:
+        return SteamAccountInventorySnapshot(account, tuple(
+            SteamInventoryCard(
+                сформировать_идентификатор_единицы(account, asset), asset,
+                "Демо-игра", f"Демо-карточка {index + 1}", str(index + 10), "0",
+            )
+            for index, asset in enumerate(assets)
+        ))
+
+    snapshots = (cards(accounts[0], ("1", "2", "3", "4", "5")),
+                 cards(accounts[1], ("11", "12", "13", "14", "15", "16")))
+    caches = проецировать_остатки_снимков(snapshots, 1000)
+    mapping = {
+        сформировать_идентификатор_единицы(accounts[0], asset): product
+        for asset in ("1", "2", "3", "4")
+    }
+    mapping.update({
+        сформировать_идентификатор_единицы(accounts[1], asset): product
+        for asset in ("11", "12", "13", "14", "15")
+    })
+    order = Заказ(
+        "FunPay", "demo-route-order", product, 1,
+        СостояниеЗаказа.ОПЛАЧЕН, "demo-route-order",
+    )
+
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        router = SteamAccountReservationRouter(
+            SteamInventoryReservationAdapter(store), sessions, clock=lambda: 1001,
+        )
+        preview = router.предпросмотреть_маршрут(
+            order, accounts, caches, mapping, карт_на_наборе=5,
+        )
+        if preview.steamid64 != accounts[1] or preview.required_units != 5 or len(preview.unit_ids) != 5:
+            raise RuntimeError("Предпросмотр не выбрал полный синтетический набор")
+        if store.получить_резерв("demo-route-reservation") is not None:
+            raise RuntimeError("Предпросмотр неожиданно создал резерв")
+        if store.проверить_целостность().здорово is not True:
+            raise RuntimeError("Предпросмотр затронул временное торговое ядро")
+        return {
+            "профиль": "Демо-профиль №2",
+            "необходимо": preview.required_units,
+            "подобрано": len(preview.unit_ids),
+            "резерв_создан": False,
+            "внешние_запросы": 0,
+        }
+
+
 if __name__ == "__main__":
     for step in выполнить_сценарий_склада_steam():
         print(step)

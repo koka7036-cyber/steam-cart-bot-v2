@@ -1620,6 +1620,10 @@ _HTML = """<!doctype html>
           <button id="запустить-сценарий-склада-steam" type="button">Запустить сценарий</button>
           <p id="статус-сценария-склада-steam" role="status" aria-live="polite">Сценарий ещё не запускался.</p>
           <ol id="шаги-сценария-склада-steam"></ol>
+          <h4>Предпросмотр выбора профиля</h4>
+          <p>Синтетический заказ сравнивает два профиля и выбирает тот, где есть все пять единиц товара. Резерв не создаётся.</p>
+          <button id="предпросмотреть-маршрут-steam" type="button">Предпросмотреть профиль</button>
+          <p id="статус-маршрута-steam" role="status" aria-live="polite">Предпросмотр ещё не запускался.</p>
         </section>
       </div>
     </section>
@@ -7567,6 +7571,25 @@ document.querySelector('#запустить-сценарий-склада-steam'
     status.textContent = 'Изолированный сценарий завершился с ошибкой.';
   } finally { button.disabled = false; }
 });
+document.querySelector('#предпросмотреть-маршрут-steam').addEventListener('click', async event => {
+  if (!demoAutoLoad) return;
+  const button = event.currentTarget;
+  const status = document.querySelector('#статус-маршрута-steam');
+  button.disabled = true;
+  status.textContent = 'Сравниваю синтетические остатки…';
+  try {
+    const response = await fetch('/api/demo/steam-route-preview', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (data.профиль !== 'Демо-профиль №2' || data.необходимо !== 5 || data.подобрано !== 5 ||
+      data.резерв_создан !== false || data.внешние_запросы !== 0) throw new Error('invalid');
+    status.textContent = `Рекомендован ${data.профиль}: подобрано ${data.подобрано} из ${data.необходимо}. Резерв не создан; внешних запросов нет.`;
+  } catch {
+    status.textContent = 'Не удалось подготовить безопасный предпросмотр маршрута.';
+  } finally { button.disabled = false; }
+});
 steamSetsButton.addEventListener('click', async () => {
   steamSetsButton.disabled = true;
   steamSetsList.replaceChildren();
@@ -8303,6 +8326,22 @@ def создать_сервер(
                 try:
                     from services.steam_stock_sandbox import выполнить_сценарий_склада_steam
                     payload = {"шаги": выполнить_сценарий_склада_steam()}
+                except Exception:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8")
+                return
+            if path == "/api/demo/steam-route-preview":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "demo" or urlsplit(self.path).query:
+                    self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.steam_stock_sandbox import предпросмотреть_маршрут_склада_steam
+                    payload = предпросмотреть_маршрут_склада_steam()
                 except Exception:
                     self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
                     return

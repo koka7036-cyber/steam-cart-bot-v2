@@ -60,6 +60,27 @@ def test_local_steam_mapping_is_authenticated_read_only_and_redacted(tmp_path):
         thread.join(timeout=2)
 
 
+def test_local_dashboard_does_not_expose_demo_steam_route_preview(tmp_path):
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-steam-route-preview-token-00001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/api/demo/steam-route-preview"
+        with pytest.raises(urllib.error.HTTPError) as unauthenticated:
+            urllib.request.urlopen(url, timeout=2)
+        assert unauthenticated.value.code == 401
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        with pytest.raises(urllib.error.HTTPError) as authenticated:
+            urllib.request.urlopen(request, timeout=2)
+        assert authenticated.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 @pytest.mark.parametrize("endpoint", ["asf-process-demo", "asf-process"])
 def test_local_dashboard_rejects_demo_asf_process_controls(tmp_path, endpoint):
     server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-dashboard-test-token-00001")

@@ -3417,6 +3417,46 @@ def test_demo_steam_stock_scenario_runs_only_on_request(tmp_path):
         thread.join(timeout=2)
 
 
+def test_demo_steam_route_preview_runs_only_on_request(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            for width, height in ((1440, 900), (390, 844)):
+                page = browser.new_page(viewport={"width": width, "height": height})
+                requests = []
+                page.on("request", lambda request: requests.append(request.url)
+                        if "/api/demo/steam-route-preview" in request.url else None)
+                page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь",
+                          wait_until="domcontentloaded")
+                page.locator("#сводка").wait_for(state="visible")
+                page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+                expect(page.locator("#демо-сценарий-склада-steam")).to_be_visible()
+                assert requests == []
+                page.get_by_role("button", name="Предпросмотреть профиль").click()
+                expect(page.locator("#статус-маршрута-steam")).to_contain_text(
+                    "Рекомендован Демо-профиль №2"
+                )
+                expect(page.locator("#статус-маршрута-steam")).to_contain_text("Резерв не создан")
+                expect(page.locator("#статус-маршрута-steam")).not_to_contain_text("765611")
+                assert len(requests) == 1
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                if width == 1440 and os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                    folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                    folder.mkdir(parents=True, exist_ok=True)
+                    page.locator("#демо-сценарий-склада-steam").screenshot(
+                        path=str(folder / "steam-route-preview.png")
+                    )
+                page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_steam_inventory_page_loads_local_profiles_without_leaving_page(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

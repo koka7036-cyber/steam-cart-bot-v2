@@ -61,3 +61,23 @@ def test_scenario_endpoint_is_authenticated_and_demo_only(tmp_path, demo):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_synthetic_route_preview_picks_complete_profile_without_reserving(tmp_path, monkeypatch):
+    from services.steam_stock_sandbox import предпросмотреть_маршрут_склада_steam
+
+    monkeypatch.chdir(tmp_path)
+
+    def deny_network(*_args, **_kwargs):
+        raise AssertionError("Сеть запрещена в предпросмотре маршрута")
+    monkeypatch.setattr(socket, "create_connection", deny_network)
+    result = предпросмотреть_маршрут_склада_steam()
+
+    assert result == {
+        "профиль": "Демо-профиль №2",
+        "необходимо": 5,
+        "подобрано": 5,
+        "резерв_создан": False,
+        "внешние_запросы": 0,
+    }
+    assert list(tmp_path.iterdir()) == []
