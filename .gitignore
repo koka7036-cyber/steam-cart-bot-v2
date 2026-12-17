@@ -290,3 +290,6 @@ g-engine*API*
 
 # local smoke-test runtime data
 tests/.runtime-test/
+
+# Local wide-screen dashboard screenshots; they are reviewed in-place, not committed
+artifacts/dashboard-preview/wide-layout-20261217/
