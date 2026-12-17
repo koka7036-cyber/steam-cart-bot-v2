@@ -157,7 +157,7 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     with urllib.request.urlopen(f"{web_server}/app.js", timeout=2) as response:
         script = response.read().decode("utf-8")
 
-    assert "Состояние магазина" in page
+    assert "<title>Steam Cart Manager 3.0 — панель управления</title>" in page
     assert 'aria-label="Основная навигация"' in page
     assert 'aria-label="Основная навигация" hidden' in page
     assert 'href="#раздел-заказы"' in page
