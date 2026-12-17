@@ -6560,6 +6560,7 @@ def test_demo_navigation_pages_render_without_overflow_on_wide_viewports(tmp_pat
                     assert page.evaluate("window.scrollY") == 0, (
                         f"Страница {route['name']} открылась с прокруткой при ширине {width} px"
                     )
+                    page.locator("#заголовок-страницы").hover()
                     page.screenshot(
                         path=str(
                             screenshot_dir
