@@ -1,3 +1,9 @@
+## 2026-12-17 — отклонять SQLite торгового ядра с будущей схемой
+
+Проверка зашифрованного runtime-архива теперь отклоняет `trading_core.sqlite3`, если её `PRAGMA user_version` выше версии схемы текущего приложения. Проверка выполняется и при создании архива, и при `verify`/`restore`; проверка восстановления завершается до публикации каталога. Синтетическая регрессия подтверждает отказ во всех трёх случаях.
+
+Проверки: `tests/test_runtime_backup.py` — **104 passed**; `tests/test_listing_backup.py` — **18 passed**; целевой тест — **1 passed**; `py_compile`, pyflakes и `git diff --check` прошли. Production-данные, `C:\CardBot`, бот, ASF и торговые операции не использовались. Откат — вернуть проверку будущего `user_version`, регрессионный тест и эту запись документации.
+
 ## 2026-12-17 — актуальная Windows-сборка Dashboard установлена
 
 Сборка из `main` (`b2baeef1`) прошла `scripts/build_windows_app.ps1`: smoke-check, тестовый магазин и проверка WASM-изоляции завершились успешно. `scripts/install_windows_app.ps1 -PreserveBackups` установил приложение; smoke-check и тестовый магазин установщика прошли. SHA-256 собранного и установленного EXE совпадает: `09E2301CB883D726C7C0D88AA2C3644273E7C6F35752B6B34068F59BA91DCDE4`. Предыдущая сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261217-081405-f64a21de`; ярлыки обновлены только в `var/desktop-shortcuts/`.
