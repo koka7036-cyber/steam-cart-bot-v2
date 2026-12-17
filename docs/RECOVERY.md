@@ -1,5 +1,22 @@
 # Восстановление торгового ядра
 
+## Карта межпроцессных писателей — 2026-12-17
+
+В текущем исходнике проверены писатели, которые работают вне основного цикла бота или могут пересекаться с локальным снимком:
+
+| Писатель | Данные | Координация | Проверка |
+| --- | --- | --- | --- |
+| `bot.py` | runtime-каталог магазина в течение сеанса бота | Держит `.cardbot-store-data.lock`; ручной `create-store` отказывает, пока lock занят | `tests/test_runtime_backup.py::test_create_store_refuses_data_lock_before_prompting`, `test_bot_refuses_to_start_while_store_data_is_locked` |
+| `runtime/asf_maintenance.py` | `trading_core.sqlite3` во время обслуживания ASF | Берёт ту же блокировку данных на время операции | `tests/test_asf_maintenance.py` |
+| `integrations/funpay_cardinal/steam_cart_bridge.py` | локальная очередь событий FunPay | Берёт `.cardbot-store-snapshot.lock`; имя и семантика lock согласованы с ядром | `tests/test_funpay_cardinal_bridge.py::test_cardinal_handler_does_not_write_during_store_snapshot` |
+| `dashboard_local.py` | метаданные профилей Steam в каталоге данных | Берёт snapshot-lock перед сохранением | `tests/test_dashboard_local.py::test_local_dashboard_rejects_profile_metadata_save_during_store_snapshot` |
+| `watchdog_model.py` | `watchdog_restarts.json` | Атомарная запись под snapshot-lock; при занятом lock ошибка останавливает watchdog до запуска нового процесса | `tests/test_watchdog_runner.py::test_watchdog_pauses_restart_while_store_snapshot_is_active` |
+| `runtime_backup.py` | общий архив runtime и разрешённых файлов проекта | Перед чтением получает блокировку данных и snapshot-lock; онлайн-копии SQLite дополнительно проверяют состояние до/после | `tests/test_runtime_backup.py`, `tests/test_listing_backup.py` |
+
+Обработчики площадок, склад, ledger, heartbeat и plugin manager, запускаемые внутри `bot.py`, находятся под блокировкой данных основного процесса. Проектные SQLite-хранилища копируются SQLite Backup API с последующей сверкой состояния; это отдельный механизм, не общий межбазовый transaction.
+
+Эта карта покрывает найденные в репозитории writers, а не произвольное внешнее редактирование. File locks защищают только процессы на одной машине, которые используют тот же протокол; сетевые файловые системы, несколько узлов, ручные редакторы и неизвестные плагины ими не координируются. Сверка файла до/после обнаруживает часть конкурентных изменений, но не гарантирует транзакцию между разными файлами. Поэтому перед ручной копией по-прежнему остановите бота, watchdog и внешних писателей. Расписание и горячая копия остаются выключенными; независимый переносимый recovery key не выбран.
+
 ## 2026-12-17 — watchdog не меняет историю во время снимка
 
 История перезапусков watchdog (`watchdog_restarts.json`) сохраняется через `watchdog_model.записать_историю_перезапусков`, который использует общую snapshot-блокировку каталога данных. Если её держит снимок магазина, watchdog оставляет историю без изменений и не запускает бота. Регрессионный тест удерживает реальную файловую блокировку в синтетическом каталоге и проверяет оба условия: содержимое истории сохранено, запуск процесса не состоялся. Целевой тест — **1 passed**. Это подтверждает только writer истории watchdog; полный аудит сторонних процессов и независимый носитель ключа восстановления остаются открытыми.
