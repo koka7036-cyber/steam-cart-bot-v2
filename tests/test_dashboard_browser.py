@@ -5256,6 +5256,49 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
         thread.join(timeout=2)
 
 
+def test_desktop_sidebar_brand_stays_visible_when_navigation_scrolls(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            navigation = page.locator('nav[aria-label="Основная навигация"]')
+            active_link = page.get_by_role("link", name="Журналы", exact=True)
+            active_link.click()
+            navigation.evaluate("element => element.scrollTop = element.scrollHeight")
+
+            geometry = page.evaluate("""() => {
+              const navigation = document.querySelector('nav[aria-label="Основная навигация"]');
+              const brand = navigation.querySelector('.бренд').getBoundingClientRect();
+              const menu = navigation.getBoundingClientRect();
+              return {
+                brandTop: brand.top,
+                brandBottom: brand.bottom,
+                menuTop: menu.top,
+                menuBottom: menu.bottom,
+                scrollTop: navigation.scrollTop,
+                maxScroll: navigation.scrollHeight - navigation.clientHeight,
+              };
+            }""")
+            assert geometry["maxScroll"] > 0, geometry
+            assert geometry["scrollTop"] > 0, geometry
+            assert abs(geometry["brandTop"] - geometry["menuTop"]) <= 2, geometry
+            assert geometry["brandBottom"] <= geometry["menuBottom"], geometry
+            expect(active_link).to_have_attribute("aria-current", "page")
+            page.screenshot(path=str(screenshot_dir / "dashboard-sidebar-scrolled.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
     supplier_candidates = tmp_path / "supplier_candidates.json"
     supplier_candidates.write_text(json.dumps([{
