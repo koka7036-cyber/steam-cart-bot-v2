@@ -34,7 +34,10 @@ def main() -> int:
     secrets = [value for value in secrets if len(value) >= 8]
     for relative in paths:
         path = ROOT / relative
-        if not path.is_file() or path.stat().st_size > 2_000_000:
+        try:
+            if not path.is_file() or path.stat().st_size > 2_000_000:
+                continue
+        except OSError:
             continue
         text = _read_utf8_text(path)
         if text is None:
