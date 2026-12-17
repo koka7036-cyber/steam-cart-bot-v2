@@ -18,7 +18,7 @@ from dashboard_local import создать_локальный_сервер
 from services.asf_instance_config import загрузить_реестр_экземпляров_asf
 
 _КАТАЛОГ_ПРОФИЛЕЙ_EDGE = Path(__file__).resolve().parent / "var" / "edge-demo-profiles"
-_ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 26
+_ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 76
 _ПАУЗА_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 0.2
 
 
@@ -139,6 +139,7 @@ def _удалить_профиль_edge(профиль: Path) -> bool:
     if путь.parent != корень or not путь.name.startswith("steam-cart-dashboard-"):
         raise ValueError("Отказ удалять профиль Edge вне временного каталога проекта.")
     ошибка = None
+    # Edge закрывает фоновые процессы чуть позже, чем окно; ждём не более 15 секунд.
     for попытка in range(_ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE):
         try:
             shutil.rmtree(путь)
