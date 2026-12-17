@@ -3882,7 +3882,8 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False, n
         f"Отправлено по статусу площадки: <b>{stats['sent']}</b> | Подтверждено: <b>{stats['confirmed']}</b>",
         f"Проблемы: <b>{stats['problem']}</b> | Возвраты: <b>{stats['rolled_back']}</b>",
         f"Ручная проверка: <b>{stats['needs_review']}</b>",
-        f"Уведомления для ручной сверки: <b>{len(notifications_for_review)}</b>",
+        "Уведомления для ручной сверки: "
+        f"<b>{'неизвестно' if ledger_error else len(notifications_for_review)}</b>",
         "",
         "🚦 Автовыдача и изменение статусов Playerok: <b>ВЫКЛЮЧЕНЫ</b>",
         "ℹ️ Журнал не сохраняет сами трейд-ссылки или текст сообщений.",
@@ -3919,7 +3920,9 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False, n
                 f"• <code>{html.escape(notification_id[:12])}</code> — {state_label}; "
                 f"автоматический повтор запрещён. Текст: {preview}"
             )
-        if not notifications_for_review:
+        if ledger_error:
+            lines.append("Очередь не прочитана; список недоступен.")
+        elif not notifications_for_review:
             lines.append("Уведомлений для ручной сверки нет.")
         elif len(notifications_for_review) > 5:
             shown_end = min(page_start + page_size, len(notifications_for_review))
@@ -3935,16 +3938,20 @@ def _playerok_notification_review_count():
     try:
         with playerok_orders_lock:
             ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+        if not isinstance(ledger, dict):
+            return None
         notifications = ledger.get("pending_notifications", [])
-        if not isinstance(notifications, list):
-            return 0
+        if not isinstance(notifications, list) or any(
+            not isinstance(item, dict) for item in notifications
+        ):
+            return None
         return sum(
             1 for item in notifications
-            if isinstance(item, dict) and item.get("delivery_state") in {"sending", "manual_review"}
+            if item.get("delivery_state") in {"sending", "manual_review"}
         )
     except Exception as exc:
         logging.error("Не удалось определить число уведомлений Playerok для сверки (%s)", type(exc).__name__)
-        return 0
+        return None
 
 
 def build_playerok_dashboard_markup(notification_page=None, notification_pages=1):
@@ -5724,7 +5731,15 @@ def playerok_dashboard_callback(call):
             bot.answer_callback_query(call.id, "Некорректный номер страницы.", show_alert=True)
             return
     show_notifications = call.data == "podash_notifications" or is_notification_page
-    notification_pages = max(1, (_playerok_notification_review_count() + 4) // 5) if show_notifications else 1
+    review_count = _playerok_notification_review_count() if show_notifications else 0
+    if review_count is None:
+        bot.answer_callback_query(
+            call.id,
+            "Не удалось прочитать очередь уведомлений Playerok. Повторите позже.",
+            show_alert=True,
+        )
+        return
+    notification_pages = max(1, (review_count + 4) // 5) if show_notifications else 1
     notification_page = min(notification_page, notification_pages - 1)
     text = build_playerok_dashboard_text(
         show_orders=(call.data == "podash_orders"),

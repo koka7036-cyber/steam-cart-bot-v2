@@ -1726,6 +1726,52 @@ def test_playerok_dashboard_prioritizes_interrupted_sending_over_older_reviews()
     assert "Последняя попытка, прерванная во время отправки" not in second_page
 
 
+def test_playerok_dashboard_does_not_report_empty_review_queue_on_read_error():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_text"
+    )
+    namespace = {
+        "_get_playerok_monitor_status": lambda: {"state": "stopped"},
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": Mock(side_effect=OSError("synthetic read failure")),
+        "PLAYEROK_ORDERS_FILE": "unused", "summarize_orders": summarize_orders,
+        "logging": logging, "html": html, "time": time,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+
+    assert "Уведомления для ручной сверки: <b>неизвестно</b>" in text
+    assert "Очередь не прочитана; список недоступен." in text
+    assert "Уведомлений для ручной сверки нет." not in text
+
+
+def test_playerok_notification_review_count_fails_closed_on_ledger_errors():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_playerok_notification_review_count"
+    )
+    loader = Mock(return_value={"pending_notifications": "повреждённая очередь"})
+    namespace = {
+        "playerok_orders_lock": threading.RLock(),
+        "load_playerok_orders": loader,
+        "PLAYEROK_ORDERS_FILE": "unused",
+        "logging": logging,
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    assert namespace["_playerok_notification_review_count"]() is None
+    loader.return_value = {"pending_notifications": [None]}
+    assert namespace["_playerok_notification_review_count"]() is None
+    loader.side_effect = OSError("synthetic read failure")
+    assert namespace["_playerok_notification_review_count"]() is None
+
+
 def test_playerok_manual_review_dashboard_callback_is_admin_only():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     module = ast.parse(source)
@@ -1785,6 +1831,18 @@ def test_playerok_manual_review_dashboard_callback_is_admin_only():
 
     dashboard.reset_mock()
     bot.edit_message_text.reset_mock()
+    bot.answer_callback_query.reset_mock()
+    namespace["_playerok_notification_review_count"].return_value = None
+    namespace["playerok_dashboard_callback"](call(42))
+    dashboard.assert_not_called()
+    bot.edit_message_text.assert_not_called()
+    bot.answer_callback_query.assert_called_once_with(
+        "callback-id",
+        "Не удалось прочитать очередь уведомлений Playerok. Повторите позже.",
+        show_alert=True,
+    )
+
+    bot.answer_callback_query.reset_mock()
     namespace["playerok_dashboard_callback"](call(42, "podash_notifications_page_200"))
     dashboard.assert_not_called()
     bot.edit_message_text.assert_not_called()

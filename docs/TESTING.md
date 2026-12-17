@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Ошибка чтения очереди ручной сверки Playerok — 2026-12-17
+
+Регрессии подтвердили, что ошибочный тип `pending_notifications`, некорректная запись и исключение чтения возвращают состояние ошибки; callback администратора показывает alert и не вызывает сборку/редактирование панели. Отдельно проверено, что ошибка между подсчётом страниц и сборкой текста не отображается как пустая очередь. `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py tests/test_production_preflight.py` — **322 passed**. `py -3.12 -m compileall -q bot.py tests/test_playerok_orders.py` завершился успешно. Pyflakes проверяемых файлов показывает шесть прежних предупреждений `bot.py` (строки 944, 5818, 5914, 5943), новых предупреждений нет; тестовый файл чист. `git diff --check` выполнен. Сеть и Telegram не вызываются; тесты используют синтетические данные.
+
 ## Постраничная read-only сверка уведомлений Playerok — 2026-12-17
 
 RED-сценарий подтвердил, что панель не могла открыть уведомления после первых пяти: вызов с `notification_page=1` завершался `TypeError`. После исправления страницы по пять записей, безопасное ограничение устаревшего номера страницы, кнопки навигации и admin-only callback проверены синтетически. Четыре целевых сценария — **4 passed**; полный профиль `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py tests/test_production_preflight.py` — **320 passed**. `compileall`, pyflakes тестового файла и `git diff --check` прошли. В `bot.py` новых pyflakes предупреждений нет; шесть предупреждений совпадают с HEAD. GitHub Actions для нового изменения ещё не запускались. Внешние площадки и Telegram не вызываются; тесты не меняют очередь и не выполняют отправку.
