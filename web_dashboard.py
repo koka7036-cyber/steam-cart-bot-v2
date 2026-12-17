@@ -530,7 +530,7 @@ _HTML = """<!doctype html>
       margin: 0; padding: 18px 12px; border: 0; border-right: 1px solid var(--граница);
       border-radius: 0; background: var(--фон-боковой-панели); box-shadow: none;
     }
-    nav .бренд { display:flex; gap:11px; align-items:center; padding:7px 10px 20px; font-size:1rem; font-weight:750; color:inherit; }
+    nav .бренд { position:sticky; top:-18px; z-index:2; display:flex; gap:11px; align-items:center; padding:25px 10px 20px; background:var(--фон-боковой-панели); font-size:1rem; font-weight:750; color:inherit; }
     nav .значок-бренда { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; background:var(--акцент); color:#17191c; }
     nav .группа { margin: 7px 0 15px; }
     nav .группа-переключатель { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:32px; padding:0 8px 0 0; border:0; border-radius:7px; background:transparent; color:var(--текст-вторичный); cursor:pointer; }

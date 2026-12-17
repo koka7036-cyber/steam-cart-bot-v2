@@ -1,3 +1,7 @@
+## 2026-12-18 — бренд бокового меню закреплён
+
+На настольном интерфейсе бренд Steam Cart Manager остаётся видимым, когда пользователь прокручивает длинную боковую навигацию. Проверка в Chromium на 1920×1080 — **1 passed**; снимок `artifacts/dashboard-preview/sidebar-brand-sticky-20261218/dashboard-sidebar-scrolled.png` подтверждён визуально. Меню и ссылки продолжают прокручиваться; деморежим не выполняет торговых операций. Полный browser suite после этой правки не запускался. Откат — вернуть правило CSS `nav .бренд`, удалить регрессионный тест и эту запись.
+
 ## 2026-12-18 — установленная демосборка и ограничение нативного размера
 
 Сборка из текущего `main` успешно завершила `scripts/build_windows_app.ps1`: `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check` прошли. Приложение установлено через `scripts/install_windows_app.ps1 -PreserveBackups`; установочные `--smoke-check` и `--shop-sandbox-check` прошли. Предыдущая сборка сохранена внутри проекта в `var/desktop-app-backups/SteamCartManager.backup-20261218-022954-69899c4f`.
