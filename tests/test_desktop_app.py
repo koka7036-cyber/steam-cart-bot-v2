@@ -191,7 +191,7 @@ def test_demo_app_closes_loopback_server_when_native_window_closes(desktop_app, 
     assert desktop_app.main([]) == 0
 
     title, url, options = view.options
-    assert title == "Steam Cart Manager — демо"
+    assert title == "Steam Cart Manager 3.0 — демо"
     assert url == "http://127.0.0.1:43210/"
     assert options["width"] == 1252
     assert options["height"] == 752
@@ -222,6 +222,7 @@ def test_local_read_only_mode_enters_ephemeral_token_only_into_own_page(desktop_
     assert desktop_app.main(["--local", "--data-dir", str(tmp_path / "shop")]) == 0
 
     assert len(view.window.js_calls) == 1
+    assert view.options[0] == "Steam Cart Manager 3.0 — только чтение"
     assert token in view.window.js_calls[0]
     assert "requestSubmit" in view.window.js_calls[0]
     assert 'window.location.origin !== "http://127.0.0.1:43210"' in view.window.js_calls[0]
@@ -264,7 +265,7 @@ def test_native_app_loads_multiple_asf_instances_only_with_explicit_opt_in(
 
     assert loaded == [(config, Path(desktop_app.__file__).resolve().parent, shop.resolve())]
     assert created == [(shop.resolve(), 0, registry)]
-    assert view.options[0] == "Steam Cart Manager — управление ASF"
+    assert view.options[0] == "Steam Cart Manager 3.0 — управление ASF"
     assert errors == []
     assert server.закрыт
 
