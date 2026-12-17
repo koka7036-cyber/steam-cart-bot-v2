@@ -5894,6 +5894,7 @@ def test_demo_settings_page_confirms_read_only_mode_across_viewports(tmp_path):
 
             settings = page.locator('[data-page="раздел-настройки"]')
             expect(settings).to_be_visible()
+            settings_card = settings.locator(":scope > .card")
             expect(page.locator("#статус-настроек")).to_have_text(
                 "Настройки безопасного режима загружены. Конфигурация не изменялась."
             )
@@ -5910,6 +5911,16 @@ def test_demo_settings_page_confirms_read_only_mode_across_viewports(tmp_path):
 
             for width, height in ((390, 844), (1920, 1080), (2560, 1440)):
                 page.set_viewport_size({"width": width, "height": height})
+                card_width = settings_card.evaluate("element => element.getBoundingClientRect().width")
+                assert card_width <= 1160, (
+                    f"Карточка настроек слишком широка: {card_width:.0f} px при ширине {width} px"
+                )
+                columns = settings.locator("#настройки-режима").evaluate(
+                    "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+                )
+                assert columns == (1 if width <= 700 else 2), (
+                    f"Неверная сетка настроек при ширине {width} px: {columns} колонок"
+                )
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= window.innerWidth"
                 ), f"Горизонтальное переполнение на странице настроек при ширине {width} px"

@@ -623,6 +623,10 @@ _HTML = """<!doctype html>
     .страница { min-width:0; }
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
+    .страница[data-page="раздел-настройки"] > .card { max-width:72rem; }
+    #настройки-режима { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 12px; padding:0; list-style:none; }
+    #настройки-режима li { min-width:0; padding:12px 14px; border:1px solid var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); color:var(--текст-основной); line-height:1.45; }
+    @media (max-width:700px) { #настройки-режима { grid-template-columns:minmax(0,1fr); } }
     .сетка-модулей { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; gap:16px; }
     .сетка-модулей > .card { min-width:0; margin:0; padding:20px; }
     .сетка-модулей > .card > h3 { margin:0 0 14px; font-size:1.06rem; }
