@@ -6468,6 +6468,8 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
                 assert chart_box is not None and amount_box is not None
                 assert amount_box["x"] >= chart_box["x"]
                 assert amount_box["x"] + amount_box["width"] <= chart_box["x"] + chart_box["width"]
+                page.evaluate("window.scrollTo(0, 0)")
+                assert page.evaluate("window.scrollY") == 0
                 page.screenshot(
                     path=str(screenshot_dir / f"dashboard-demo-finance-{width}.png"),
                     full_page=True,
