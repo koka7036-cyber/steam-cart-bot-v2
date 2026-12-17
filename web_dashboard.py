@@ -1334,7 +1334,7 @@ _HTML = """<!doctype html>
         </section>
         <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
           <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
-          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">В сводке — заказы локального торгового реестра; заказы из площадок пока не включены.</p>
+          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Здесь показаны только заказы, учтённые в магазине; данные журналов площадок вынесены отдельно.</p>
           <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
           <div class="таблица-прокрутка"><table>
             <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
@@ -4254,7 +4254,7 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   overviewWarnings.replaceChildren();
   const warnings = [];
   const deliveryWarning = uncertainDeliveries > 0
-    ? `Неподтверждённые выдачи в торговом ядре: ${uncertainDeliveries}.` : null;
+    ? `Есть выдачи без подтверждения: ${uncertainDeliveries}.` : null;
   if (deliveryWarning) warnings.push(deliveryWarning);
   if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
     warnings.push(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
@@ -4582,7 +4582,7 @@ async function loadHomeOverview(token, snapshot) {
       overviewCoreOrderMetrics[index].textContent = renderCount(coreOrderSummary[key]);
       overviewCoreOrderMetricDetails[index].textContent = 'Только локальные заказы.';
     }
-    overviewCoreOrders.textContent = 'В сводке — заказы локального торгового реестра; заказы из площадок пока не включены.';
+    overviewCoreOrders.textContent = 'Счётчики охватывают локально учтённые заказы. Журналы FunPay и Playerok показываются отдельно.';
   } else {
     for (let index = 0; index < overviewCoreOrderMetrics.length; index += 1) {
       overviewCoreOrderMetrics[index].textContent = 'Неизвестно';

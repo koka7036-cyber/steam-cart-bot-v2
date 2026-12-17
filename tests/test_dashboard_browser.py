@@ -4307,10 +4307,16 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
-                "заказы из площадок пока не включены"
+                "Счётчики охватывают локально учтённые заказы"
             )
+            expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
+                "Журналы FunPay и Playerok показываются отдельно"
+            )
+            expect(page.locator("#обзор-сводка-заказов-ядра")).not_to_contain_text("торгового реестра")
             expect(page.locator(".обзор-метрики")).not_to_contain_text("SQLite")
             expect(page.locator(".обзор-метрики")).not_to_contain_text("legacy-журналы")
+            expect(page.locator("#обзор-предупреждения")).to_contain_text("Есть выдачи без подтверждения: 1.")
+            expect(page.locator("#обзор-предупреждения")).not_to_contain_text("торговом ядре")
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
             expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#метка-синтетических-данных")).to_contain_text("синтетические")
@@ -4331,8 +4337,8 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#обзор-динамика")).to_contain_text("Прибыль")
             assert any("/api/finance?period=7d" in url for url in requests)
-            for width in (1920, 2560, 390):
-                page.set_viewport_size({"width": width, "height": 1000})
+            for width, height in ((1920, 1080), (2560, 1440), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 if width in (1920, 2560):
                     page.screenshot(
@@ -5489,7 +5495,7 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
             notifications.click()
             expect(page.locator("#центр-уведомлений")).to_be_visible()
             expect(page.locator("#список-уведомлений li").first).to_have_text(
-                "Неподтверждённые выдачи в торговом ядре: 1."
+                    "Есть выдачи без подтверждения: 1."
             )
             expect(page.locator("#список-уведомлений")).to_contain_text(
                 "В очереди Playerok ручная проверка: 1."
