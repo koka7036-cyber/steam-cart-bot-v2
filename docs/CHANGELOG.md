@@ -2518,3 +2518,7 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-17 — проверена независимость профилей ASF
 
 Fake-интеграция подтверждает загрузку двух профилей с общим закреплённым бинарником, независимые подтверждения и остановку одного профиля без воздействия на другой. Реальный ASF, аккаунты и торговые операции не запускались. `tests/test_asf_instance_config.py`, `tests/test_asf_lifecycle.py`, `tests/test_asf_windows_host.py`, `tests/test_asf_lifecycle_integration.py`: **30 passed, 1 skipped**; пропущена opt-in проверка официального Windows ASF.
+
+## 2026-12-17 — PR #859 объединён, post-merge проверки прошли
+
+PR #859 объединён в `main` коммитом `d7c939397e4d8db605313cfcf411c31b54d69ddd`. GitHub Actions для этого SHA завершились успешно: `Python checks` (run `50081763993`) и CodeQL (run `50081764284`); Python checks включили регрессионные наборы 3.11 и 3.12, browser Dashboard, Windows build, PowerShell, Playerok smoke и резервное копирование/восстановление. Бот, ASF и реальные торговые операции не запускались. Откат кода PR — `git revert d7c93939`.
