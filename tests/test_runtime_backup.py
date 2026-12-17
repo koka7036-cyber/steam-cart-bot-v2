@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager, nullcontext
 from io import BytesIO
 import json
 import hashlib
+import os
 from pathlib import Path
 import sqlite3
 import struct
@@ -1946,10 +1947,12 @@ def test_portable_key_cli_verifies_archive_in_isolated_process_without_credentia
     result = subprocess.run(
         [sys.executable, "-c", child_script, str(bundle), str(archive)],
         cwd=project_root,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         input=RECOVERY_PASSPHRASE + "\n",
         capture_output=True,
         check=False,
         text=True,
+        encoding="utf-8",
         timeout=30,
     )
 
