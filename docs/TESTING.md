@@ -1,3 +1,7 @@
+## Все страницы меню Dashboard на широких экранах
+
+`tests/test_dashboard_browser.py::test_demo_navigation_pages_render_without_overflow_on_wide_viewports` проходит по всем 25 пунктам меню в изолированной демо-панели при 1920×1080 и 2560×1440. Тест проверяет видимость целевой страницы, положение прокрутки, отсутствие горизонтального переполнения и ошибок JavaScript; все сетевые запросы остаются GET на loopback. Запуск: `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_demo_navigation_pages_render_without_overflow_on_wide_viewports`. Результат: **1 passed**. 50 полноразмерных скриншотов создаются в `artifacts/dashboard-preview/wide-layout-20261217/all-sections-visual/`; для переноса снимков в другую папку укажите `DASHBOARD_SCREENSHOT_DIR`.
+
 ## Запрет архивов внутри проекта — 2026-12-17
 
 Синтетическая регрессия для `create`, `create-store` и `create-sqlite` проверяет отказ при пути архива внутри checkout и отсутствие созданного файла. `py -3.12 -m pytest -q tests/test_runtime_backup.py tests/test_listing_backup.py` — **126 passed**. `compileall`, pyflakes `runtime_backup.py` и `tests/test_runtime_backup.py`, `git diff --check` прошли. Проверялись временные runtime-папки и синтетическая SQLite; рабочие данные и внешние сервисы не использовались.
