@@ -2518,3 +2518,15 @@ Consumer продолжает откладывать событие при сб�
 ## 2026-12-17 — проверена независимость профилей ASF
 
 Fake-интеграция подтверждает загрузку двух профилей с общим закреплённым бинарником, независимые подтверждения и остановку одного профиля без воздействия на другой. Реальный ASF, аккаунты и торговые операции не запускались. `tests/test_asf_instance_config.py`, `tests/test_asf_lifecycle.py`, `tests/test_asf_windows_host.py`, `tests/test_asf_lifecycle_integration.py`: **30 passed, 1 skipped**; пропущена opt-in проверка официального Windows ASF.
+
+## 2026-12-17 — PR #859 объединён, post-merge проверки прошли
+
+PR #859 объединён в `main` коммитом `d7c939397e4d8db605313cfcf411c31b54d69ddd`. GitHub Actions для этого SHA завершились успешно: `Python checks` (run `50081763993`) и CodeQL (run `50081764284`); Python checks включили регрессионные наборы 3.11 и 3.12, browser Dashboard, Windows build, PowerShell, Playerok smoke и резервное копирование/восстановление. Бот, ASF и реальные торговые операции не запускались. Откат кода PR — `git revert d7c93939`.
+
+## 2026-12-17 — текущая Windows-панель проверена и установлена
+
+В PR #861 браузерный тест переводит курсор на заголовок перед каждым кадром. Целевой тест прошёл локально (**1 passed**); полный GitHub CI прошёл на Python 3.11/3.12, Windows build, browser Dashboard, backup export/import-restore, PowerShell, Playerok smoke и CodeQL. PR #861 объединён в `main` коммитом `11c2c4336ef1c472c16fc92b3c708e7c4a6e1338`; post-merge Python checks (run `50093664085`) и CodeQL (run `50093663991`) прошли. Два контрольных снимка главной при 1920×1080 и 2560×1440 сохранены локально в `artifacts/dashboard-preview/wide-layout-20261217/issue-861-clean-cursor/`; проверка выполнена в Chromium, не native WebView.
+
+Windows-приложение пересобрано и установлено из дерева, основанного на `main` `d7c93939`; единственное отличие в момент сборки было в браузерном тесте. Установщик выполнил `--smoke-check` и `--shop-sandbox-check`; SHA-256 сборки совпадает с установленной копией: `FE914F8D36BCBCDCEFF21E69F739591E95698E4C54817049B05BBCA27BA61302`. Резерв предыдущей версии: `var/desktop-app-backups/SteamCartManager.backup-20261217-223806-375be56b`. Ярлыки обновлены в `var/desktop-shortcuts/`. Бот, ASF, `C:\CardBot` и торговые операции не запускались. Откат — восстановить EXE из указанной резервной папки и выполнить `git revert 2cdca2da`, если понадобится убрать изменение теста.
+
+Показанный владельцем резервный `.lnk` на рабочем столе повторно не обнаружен; рабочий стол не менялся. Остались открытыми сверка с исходными изображениями BotForge и нативная проверка размеров 1920×1080/2560×1440.
