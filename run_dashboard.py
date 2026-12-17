@@ -18,6 +18,8 @@ from dashboard_local import создать_локальный_сервер
 from services.asf_instance_config import загрузить_реестр_экземпляров_asf
 
 _КАТАЛОГ_ПРОФИЛЕЙ_EDGE = Path(__file__).resolve().parent / "var" / "edge-demo-profiles"
+_ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 26
+_ПАУЗА_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 0.2
 
 
 def _найти_edge() -> str | None:
@@ -137,7 +139,7 @@ def _удалить_профиль_edge(профиль: Path) -> bool:
     if путь.parent != корень or not путь.name.startswith("steam-cart-dashboard-"):
         raise ValueError("Отказ удалять профиль Edge вне временного каталога проекта.")
     ошибка = None
-    for попытка in range(5):
+    for попытка in range(_ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE):
         try:
             shutil.rmtree(путь)
             return True
@@ -148,8 +150,8 @@ def _удалить_профиль_edge(профиль: Path) -> bool:
             ошибка = exc
         except OSError as exc:
             ошибка = exc
-        if попытка < 4:
-            time.sleep(0.1)
+        if попытка + 1 < _ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE:
+            time.sleep(_ПАУЗА_ОЧИСТКИ_ПРОФИЛЯ_EDGE)
     print(f"Временный профиль Edge оставлен в проекте: {путь} ({ошибка})")
     return False
 
