@@ -1023,6 +1023,12 @@ _HTML = """<!doctype html>
     .система-секция-заголовок { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
     .система-секция h3 { margin:0; font-size:1rem; }
     .система-секция-заголовок small { color:var(--текст-вторичный); }
+    #советы-помощника, #ответ-помощника { display:grid; gap:9px; margin:0; padding:0; }
+    #советы-помощника > li, #ответ-помощника > li { display:grid; justify-content:stretch; align-items:start; gap:6px; min-width:0; margin:0; padding:12px 14px; border:1px solid var(--граница); border-left:3px solid color-mix(in srgb,var(--акцент) 72%,var(--граница)); border-radius:10px; background:var(--фон-поля); line-height:1.45; overflow-wrap:anywhere; }
+    .карточка-совета-помощника-тема { font-size:.9rem; }
+    .карточка-совета-помощника-текст { margin:0; line-height:1.45; }
+    .карточка-совета-помощника-действие { margin:0; padding-top:6px; border-top:1px solid var(--граница); color:var(--текст-вторичный); font-size:.84rem; line-height:1.45; }
+    .карточка-совета-помощника-действие strong { color:var(--текст-основной); }
     .система-подробности { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
     .система-подробности p { min-width:0; margin:0; padding:13px 15px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); line-height:1.5; overflow-wrap:anywhere; }
     #компоненты { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px; margin:0; padding:0; list-style:none; }
@@ -5155,6 +5161,25 @@ faqPreviewForm.addEventListener('submit', async event => {
 });
 
 const adminReportButton = document.querySelector('#проверить-помощника');
+function добавитьКарточкуСоветаПомощника(list, topic, detail, action = null) {
+  const item = document.createElement('li');
+  const title = document.createElement('strong');
+  title.className = 'карточка-совета-помощника-тема';
+  title.textContent = topic;
+  const text = document.createElement('p');
+  text.className = 'карточка-совета-помощника-текст';
+  text.textContent = detail;
+  item.append(title, text);
+  if (action !== null) {
+    const nextStep = document.createElement('p');
+    nextStep.className = 'карточка-совета-помощника-действие';
+    const label = document.createElement('strong');
+    label.textContent = 'Рекомендуемое действие:';
+    nextStep.append(label, document.createTextNode(` ${action}`));
+    item.append(nextStep);
+  }
+  list.append(item);
+}
 document.querySelector('#вопрос-помощнику').addEventListener('submit', async event => {
   event.preventDefault();
   const status = document.querySelector('#статус-вопроса-помощнику');
@@ -5169,12 +5194,18 @@ document.querySelector('#вопрос-помощнику').addEventListener('sub
       body:JSON.stringify({вопрос:question, источник:document.querySelector('#ии-помощник').checked ? 'local_ai' : 'rules'})});
     if (!response.ok) throw new Error();
     const answer = await response.json();
-    if (typeof answer.сообщение !== 'string' || !Array.isArray(answer.факты) || !Array.isArray(answer.советы)) throw new Error();
+    if (typeof answer.сообщение !== 'string' || answer.сообщение.length > 500
+      || !Array.isArray(answer.факты) || answer.факты.length > 12
+      || !Array.isArray(answer.советы) || answer.советы.length > 12) throw new Error();
     for (const fact of answer.факты) {
-      const item = document.createElement('li'); item.textContent = `${fact.тема} · ${fact.текст}`; list.append(item);
+      if (typeof fact?.тема !== 'string' || fact.тема.length > 120
+        || typeof fact?.текст !== 'string' || fact.текст.length > 300) throw new Error();
+      добавитьКарточкуСоветаПомощника(list, fact.тема, fact.текст);
     }
     for (const advice of answer.советы) {
-      const item = document.createElement('li'); item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`; list.append(item);
+      if (![advice?.тема, advice?.наблюдение, advice?.действие].every(
+        value => typeof value === 'string' && value.length <= 300)) throw new Error();
+      добавитьКарточкуСоветаПомощника(list, advice.тема, advice.наблюдение, advice.действие);
     }
     status.textContent = answer.сообщение;
   } catch { list.replaceChildren(); status.textContent = 'Ответ недоступен. Проверьте источники данных и настройки локальной модели.'; }
@@ -5198,9 +5229,7 @@ adminReportButton.addEventListener('click', async () => {
     for (const advice of report.советы) {
       if (![advice.тема, advice.наблюдение, advice.действие].every(x => typeof x === 'string' && x.length <= 300))
         throw new Error('invalid');
-      const item = document.createElement('li');
-      item.textContent = `${advice.тема} · ${advice.наблюдение} ${advice.действие}`;
-      list.append(item);
+      добавитьКарточкуСоветаПомощника(list, advice.тема, advice.наблюдение, advice.действие);
     }
     status.textContent = report.журналы_доступны ? 'Отчёт сформирован. Действия не выполнялись.'
       : 'Отчёт по состоянию сформирован. Журналы доступны не полностью.';
