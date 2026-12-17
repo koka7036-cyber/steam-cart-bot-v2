@@ -73,6 +73,8 @@ TG_TOKEN = os.getenv("TG_TOKEN", "")
 STEAM_ID = os.getenv("STEAM_ID", "")
 STEAM_LOGIN = os.getenv("STEAM_LOGIN", "")
 STEAM_PASSWORD = os.getenv("STEAM_PASSWORD", "")
+# Реальные Steam Trade Offer отключены до отдельной проверки и разрешения.
+STEAM_TRADE_OFFERS_ENABLED = False
 
 BASE_DIR, DATA_DIR = resolve_runtime_paths(__file__, os.getenv("CARDBOT_DATA_DIR") or None)
 UPDATE_COMMIT_MARKER = os.path.join(BASE_DIR, ".bot_update_commit.txt")
@@ -3479,6 +3481,8 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
     """Create one Steam trade offer only for a live persistent reservation."""
     if остановка_активна(DATA_DIR):
         return "failed", "Аварийная остановка блокирует отправку Steam.", None
+    if not STEAM_TRADE_OFFERS_ENABLED:
+        return "failed", "Реальные Steam Trade Offer выключены защитой проекта; запрос не выполнялся.", None
     authorized, authorization_error = _trade_offer_authorization_is_valid(authorization, asset_ids)
     if not authorized:
         return "failed", authorization_error, None
@@ -3565,7 +3569,9 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                     return "failed", authorization_error, None
                 if остановка_активна(DATA_DIR):
                     return "failed", "Аварийная остановка блокирует отправку Steam.", None
-                offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
+                offer_result = SteamTradeAdapter(SteamTradeTransport(
+                    requests.post, allow_live_offers=STEAM_TRADE_OFFERS_ENABLED
+                )).create_offer(
                     data=form_data, cookies=cookies, headers=headers
                 )
         else:
@@ -3575,7 +3581,9 @@ def send_trade_offer(trade_url, asset_ids, code, *, authorization=None):
                 return "failed", authorization_error, None
             if остановка_активна(DATA_DIR):
                 return "failed", "Аварийная остановка блокирует отправку Steam.", None
-            offer_result = SteamTradeAdapter(SteamTradeTransport(requests.post)).create_offer(
+            offer_result = SteamTradeAdapter(SteamTradeTransport(
+                requests.post, allow_live_offers=STEAM_TRADE_OFFERS_ENABLED
+            )).create_offer(
                 data=form_data, cookies=cookies, headers=headers
             )
     except requests.RequestException as exc:

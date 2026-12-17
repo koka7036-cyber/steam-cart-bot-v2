@@ -85,3 +85,17 @@ def test_adapter_classifies_transport_failure_as_unknown_without_retry_or_leak()
     assert result.offer_id is None
     assert "synthetic-session-secret" not in result.сообщение
     assert transport.calls == 1
+
+
+def test_adapter_surfaces_pre_http_safety_refusal_without_unknown_result():
+    class _DisabledTransport:
+        def send_offer_form(self, *, data, cookies, headers):
+            raise PermissionError("Отправка реальных Steam Trade Offer выключена")
+
+    adapter = _adapter_type()(_DisabledTransport())
+    try:
+        adapter.create_offer(data={}, cookies={}, headers={})
+    except PermissionError as error:
+        assert "Steam Trade Offer выключена" in str(error)
+    else:
+        raise AssertionError("Запрет до HTTP не должен маскироваться как неизвестный исход")

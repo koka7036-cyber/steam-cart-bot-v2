@@ -23,13 +23,27 @@ class SteamProfileTradeTransport:
     авторизацией, не повторяет запрос и не сохраняет сессию.
     """
 
-    def __init__(self, post: Callable[..., Any], registry: SteamSessionRegistry) -> None:
+    def __init__(
+        self,
+        post: Callable[..., Any],
+        registry: SteamSessionRegistry,
+        *,
+        allow_live_offers: bool = False,
+    ) -> None:
         if not callable(post):
             raise TypeError("HTTP transport Steam должен быть вызываемым")
         if not isinstance(registry, SteamSessionRegistry):
             raise TypeError("Для профильного транспорта нужен SteamSessionRegistry")
+        if not isinstance(allow_live_offers, bool):
+            raise TypeError("Флаг отправки Steam Trade Offer должен быть логическим")
         self._post = post
         self._registry = registry
+        self._allow_live_offers = allow_live_offers
+
+    @property
+    def live_offers_allowed(self) -> bool:
+        """Сообщает только о локальном флаге; не подтверждает разрешение владельца."""
+        return self._allow_live_offers
 
     def send_offer_form_for_account(
         self,
@@ -40,6 +54,8 @@ class SteamProfileTradeTransport:
         headers: dict[str, str],
     ) -> Any:
         """Отправить форму для точного профиля; отсутствующая сессия закрывает путь."""
+        if not self._allow_live_offers:
+            raise PermissionError("Отправка реальных Steam Trade Offer выключена")
         if not isinstance(data, dict) or not isinstance(headers, dict):
             raise TypeError("Форма и заголовки Steam должны быть словарями")
         sessionid = data.get("sessionid")

@@ -375,7 +375,7 @@ def test_fake_shop_uses_reserved_account_session_and_reconciles_steam_offer_once
                 "them": {"assets": [], "currency": [], "ready": False},
             }
             response = SteamTradeAdapter(
-                SteamProfileTradeTransport(fake_post, sessions)
+                SteamProfileTradeTransport(fake_post, sessions, allow_live_offers=True)
             ).create_offer_for_account(
                 steamid64=route.steamid64,
                 expected_recipient_steamid64="76561197960265851",
