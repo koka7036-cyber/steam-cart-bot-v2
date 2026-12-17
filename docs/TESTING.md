@@ -1,3 +1,7 @@
+## 2026-12-18 — установленная native-демоверсия после закрепления бренда
+
+`scripts/build_windows_app.ps1` завершился с кодом 0: прошли `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`. `scripts/install_windows_app.ps1 -PreserveBackups` завершился с кодом 0; установочные `--smoke-check` и `--shop-sandbox-check` прошли. SHA-256 сборки и установленного EXE — `57F5FF0600A3AF862635CA293AE99FD9465D6220662250ABEF2D9CD624B9E252`. В изолированном демо-профиле нативно проверено состояние меню после прокрутки; бренд остаётся сверху. Окно закрыто. Экранный видеорежим 3840×2160 при DPI 216 (225%) соответствует рабочей области 1707×960 логических пикселей; native 1920×1080/2560×1440 не подтверждены. Бот, ASF, `C:\CardBot` и торговые операции не запускались.
+
 ## 2026-12-18 — восстановление всей синтетической копии магазина
 
 `py -3.12 -m pytest -q tests/test_listing_backup.py tests/test_runtime_backup.py` — **126 passed**. Сквозной сценарий `test_combined_store_backup_restores_full_runtime_and_project_state` — **1 passed** отдельно. Он создаёт архив только в `tmp_path`, проверяет ciphertext без синтетических voucher/deal/plugin-маркеров, восстанавливает его в новый временный каталог и сверяет ledger обеих площадок, идемпотентность FunPay, точную SQLite-резервацию, целостность core DB, пакет runtime plugin manager и проектные состояния. `py -3.12 -m pyflakes tests/test_listing_backup.py` и `git diff --check` прошли. Ни `C:\CardBot`, ни реальные площадки или операции не использовались.
