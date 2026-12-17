@@ -237,6 +237,52 @@ def test_edge_profile_cleanup_retries_transient_missing_file(monkeypatch, tmp_pa
     assert not profile.exists()
 
 
+def test_edge_profile_cleanup_retries_transient_windows_file_lock(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-locked"
+    profile.mkdir()
+    (profile / "profile.txt").write_text("temporary", encoding="utf-8")
+    удалить_каталог = run_dashboard.shutil.rmtree
+    паузы = []
+    попытки = 0
+
+    def удалить_после_снятия_блокировки(путь):
+        nonlocal попытки
+        попытки += 1
+        if попытки <= 9:
+            raise PermissionError(13, "файл временно занят", str(Path(путь) / "SingletonLock"))
+        удалить_каталог(путь)
+
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_после_снятия_блокировки)
+    monkeypatch.setattr(run_dashboard.time, "sleep", паузы.append)
+
+    assert run_dashboard._удалить_профиль_edge(profile)
+    assert попытки == 10
+    assert паузы == [run_dashboard._ПАУЗА_ОЧИСТКИ_ПРОФИЛЯ_EDGE] * 9
+    assert not profile.exists()
+
+
+def test_edge_profile_cleanup_leaves_profile_when_lock_outlives_retry_window(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run_dashboard, "_КАТАЛОГ_ПРОФИЛЕЙ_EDGE", tmp_path)
+    profile = tmp_path / "steam-cart-dashboard-still-locked"
+    profile.mkdir()
+    attempts = []
+
+    def удалить_занятый_профиль(path):
+        attempts.append(path)
+        raise PermissionError(13, "файл временно занят", str(Path(path) / "SingletonLock"))
+
+    pauses = []
+    monkeypatch.setattr(run_dashboard.shutil, "rmtree", удалить_занятый_профиль)
+    monkeypatch.setattr(run_dashboard.time, "sleep", pauses.append)
+
+    assert not run_dashboard._удалить_профиль_edge(profile)
+    assert len(attempts) == run_dashboard._ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE
+    assert len(pauses) == run_dashboard._ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE - 1
+    assert profile.is_dir()
+    assert str(profile) in capsys.readouterr().out
+
+
 def test_app_window_keeps_profile_when_edge_window_cannot_be_detected(monkeypatch, tmp_path, capsys):
     server = _FakeServer()
     opened = []
