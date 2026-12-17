@@ -4085,9 +4085,19 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             module_grid = modules_page.locator(".сетка-модулей")
             assert module_grid.evaluate(
                 "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
-            ) == 2
+            ) == 3
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog.png"), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            assert module_grid.evaluate(
+                "node => getComputedStyle(node).gridTemplateColumns.split(' ').length"
+            ) == 2
+            assert module_grid.locator(".карточка-каталога-модулей").evaluate(
+                "node => getComputedStyle(node).gridColumn"
+            ) == "1 / -1"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.screenshot(path=str(screenshot_dir / "dashboard-module-catalog-medium.png"), full_page=True)
+            page.set_viewport_size({"width": 1920, "height": 1080})
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-modules-empty-desktop.png"), full_page=True
             )

@@ -623,9 +623,11 @@ _HTML = """<!doctype html>
     .страница { min-width:0; }
     .страница > h2 { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     .страница > .card { margin:12px 0 18px; }
-    .сетка-модулей { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); align-items:stretch; gap:16px; }
+    .сетка-модулей { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; gap:16px; }
     .сетка-модулей > .card { min-width:0; margin:0; padding:20px; }
     .сетка-модулей > .card > h3 { margin:0 0 14px; font-size:1.06rem; }
+    @media (max-width:1600px) { .сетка-модулей { grid-template-columns:repeat(2,minmax(0,1fr)); } .сетка-модулей > .карточка-каталога-модулей { grid-column:1 / -1; } }
+    @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } .сетка-модулей > .карточка-каталога-модулей { grid-column:auto; } }
     .состояние-модулей { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:12px; min-height:116px; margin:0 0 14px; padding:16px; border:1px dashed color-mix(in srgb,var(--акцент) 42%,var(--граница)); border-radius:12px; background:linear-gradient(140deg,color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)),var(--фон-карточки) 76%); }
     .состояние-модулей > span { display:grid; place-items:center; width:40px; height:40px; border:1px solid color-mix(in srgb,var(--акцент) 44%,var(--граница)); border-radius:12px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:750; }
     #статус-установленных-модулей { margin:0; color:var(--текст-основной); font-weight:700; line-height:1.4; }
@@ -635,7 +637,7 @@ _HTML = """<!doctype html>
     .действия-подготовленного-модуля button { margin:0; min-height:34px; padding:6px 11px; font-size:.82rem; }
     .действия-подготовленного-модуля button:not(.основное-действие) { background:var(--фон-поля); color:var(--текст-основной); border:1px solid var(--граница); }
     #описание-установленных-модулей { margin:5px 0 0; color:var(--текст-вторичный); font-size:.82rem; line-height:1.5; }
-    @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } }
+
     .обзор-управление { display:flex; align-items:center; justify-content:space-between; gap:14px 28px; margin:2px 0 16px; padding:2px 0 14px; border-bottom:1px solid color-mix(in srgb,var(--граница) 72%,transparent); }
     .обзор-примечания { flex:0 1 auto; margin:0; color:var(--текст-вторичный); }
     .обзор-примечания summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.84rem; }
@@ -2198,7 +2200,7 @@ _HTML = """<!doctype html>
       <p id="статус-подписок-модулей" role="status" aria-live="polite">Подписки ещё не запрошены.</p>
       <ul id="список-подписок-модулей"></ul>
     </section>
-    <section class="card">
+    <section class="card карточка-каталога-модулей">
       <h3>Каталог подключаемых модулей</h3>
       <p id="статус-модулей">Список модулей не загружен.</p>
       <ul id="модули"></ul>
