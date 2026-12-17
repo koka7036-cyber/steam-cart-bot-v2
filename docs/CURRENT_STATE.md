@@ -3210,3 +3210,8 @@ Launcher делает до 26 попыток очистки гостевого �
 ## 2026-12-17 — карточки помощника администратора
 
 Исправлено отображение ответов AI/диагностики в Web Dashboard: заголовок, наблюдение и действие разделены визуально; длинные значения переносятся; содержимое выводится безопасно как текст. Целевой браузерный тест прошёл (1 passed), визуальный снимок: artifacts/dashboard-preview/admin-assistant-cards-20261217/admin-assistant.png. Снимки не включаются в Git. Бот, ASF, C:\CardBot и внешняя торговля не запускались.
+
+
+## 2026-12-17 — статус PR #844 и локальной сборки Dashboard
+
+PR #844 объединён в `main` коммитом `6e8ca230`. Post-merge GitHub Actions завершились успешно: Python checks, Dashboard browser, Windows build/runtime backup export/import-restore, PowerShell, Playerok smoke и CodeQL; проверка зависимостей была пропущена без изменений lock-файлов. Windows artifact `steam-cart-manager-windows-demo` опубликован в run 49994935101 (artifact ID `17089106662`, SHA-256 `dec3e5238d153156993242291564fc6c174d0776d91d1cdd6c17cd13f5c71530`). GitHub-интеграция подготовила скачивание, но запись архива в локальный проект была отклонена политикой среды команд; установленный EXE не заменялся и сохраняет последний проверенный SHA-256 `8C69B647492FEF4F0CB4EB9590158EB1C606CF610126790AA8C6C7DC76216D4A`. Для отката UI-коммита — `git revert 6e8ca230`. Бот, ASF, `C:\CardBot` и торговые действия не запускались.
