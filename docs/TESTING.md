@@ -1,3 +1,7 @@
+## Запрет архивов внутри проекта — 2026-12-17
+
+Синтетическая регрессия для `create`, `create-store` и `create-sqlite` проверяет отказ при пути архива внутри checkout и отсутствие созданного файла. `py -3.12 -m pytest -q tests/test_runtime_backup.py tests/test_listing_backup.py` — **126 passed**. `compileall`, pyflakes `runtime_backup.py` и `tests/test_runtime_backup.py`, `git diff --check` прошли. Проверялись временные runtime-папки и синтетическая SQLite; рабочие данные и внешние сервисы не использовались.
+
 ## 2026-12-16 — переносимый ключ проверяется отдельным процессом
 
 `tests/test_runtime_backup.py::test_portable_key_cli_verifies_archive_in_isolated_process_without_credentials` создаёт синтетический архив и `.scbkey`, передаёт фразу через stdin дочернему Python-процессу и запускает `verify-key --backup`. Проверено, что архив подтверждается без Credential Manager, а фразы не попадают в stdout/stderr. На Python 3.12 локально прошёл целевой тест (**1 passed**) и весь модуль резервного копирования (**103 passed**). Post-merge Python checks для commit `3d3fa427` прошли на Python 3.11/3.12; Windows build подтвердил целевой subprocess-сценарий и disposable WinVault round-trip. [Python checks](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/49712406594), [CodeQL](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/49712406478). Попытка локального Python 3.11 завершилась сообщением launcher, что такой runtime не установлен. Тест не моделирует отдельный Windows-профиль.

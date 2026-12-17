@@ -349,12 +349,16 @@ def _archive_contents(files: Iterable[tuple[str, bytes]]) -> tuple[bytes, int, i
     return payload, len(contents), total_size
 
 
-def _output_not_inside(source_dir: Path, output: Path) -> None:
+def _output_not_inside(
+    source_dir: Path,
+    output: Path,
+    message: str = "backup file must be outside the runtime data directory",
+) -> None:
     try:
         output.resolve().relative_to(source_dir.resolve())
     except ValueError:
         return
-    raise RuntimeBackupError("backup file must be outside the runtime data directory")
+    raise RuntimeBackupError(message)
 
 
 def create_backup(
@@ -372,6 +376,10 @@ def create_backup(
     source = source_input.resolve()
     output = output_input.resolve()
     _output_not_inside(source, output)
+    _output_not_inside(
+        Path(__file__).resolve().parent, output,
+        "backup file must be outside project directory",
+    )
     if output.exists():
         raise RuntimeBackupError("backup destination already exists")
 
@@ -437,6 +445,10 @@ def create_sqlite_backup(
     except OSError as exc:
         raise RuntimeBackupError("SQLite backup source is unavailable") from exc
     output = output_input.resolve()
+    _output_not_inside(
+        Path(__file__).resolve().parent, output,
+        "backup file must be outside project directory",
+    )
     if not source.is_file() or source == output:
         raise RuntimeBackupError("SQLite backup source or destination is invalid")
     snapshot, schema_version = _copy_sqlite_bytes(source, _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS)
@@ -589,15 +601,14 @@ def create_coordinated_store_backup(
         project = Path(project_dir).expanduser().resolve(strict=True)
         if project == source or source in project.parents or project in source.parents:
             raise RuntimeBackupError("каталоги проекта и данных должны быть раздельными")
-        try:
-            output.relative_to(project)
-        except ValueError:
-            pass
-        else:
-            raise RuntimeBackupError("файл архива должен находиться вне каталога проекта")
+        _output_not_inside(project, output, "файл архива должен находиться вне каталога проекта")
         listing_capture = capture(project)
     else:
         listing_capture = nullcontext([])
+    _output_not_inside(
+        Path(__file__).resolve().parent, output,
+        "backup file must be outside project directory",
+    )
 
     files = []
     total = 0
@@ -1383,7 +1394,9 @@ _CLI_BACKUP_ERRORS = {
     "backup destination could not be created safely":
         "Не удалось безопасно создать переносимую копию ключа.",
     "backup file must be outside runtime data directory":
-        "Храните переносимую копию ключа вне папки проекта.",
+        "Файл архива должен храниться вне каталога данных магазина.",
+    "backup file must be outside project directory":
+        "Файл архива должен храниться вне каталога проекта.",
     "recovery key bundle must be outside project directory":
         "Храните переносимую копию ключа вне папки проекта.",
     "recovery passphrases do not match": "Парольные фразы восстановления не совпадают.",

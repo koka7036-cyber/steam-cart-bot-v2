@@ -1309,6 +1309,36 @@ def test_create_refuses_overwrite_and_backup_inside_source(tmp_path):
         backup.create_backup(runtime, runtime / "portable.scbkp", PASSPHRASE)
 
 
+@pytest.mark.parametrize("mode", ["runtime", "coordinated", "sqlite"])
+def test_create_refuses_archive_inside_code_project(tmp_path, monkeypatch, mode):
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setattr(backup, "__file__", str(project / "runtime_backup.py"))
+    source = tmp_path / "runtime"
+    source.mkdir()
+    archive = project / "store.scbkp"
+
+    if mode == "coordinated":
+        for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+            (source / name).write_text("{}", encoding="utf-8")
+        SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
+        create = lambda: backup.create_coordinated_store_backup(
+            source, archive, PASSPHRASE, nullcontext,
+        )
+    elif mode == "sqlite":
+        database = source / "trading_core.sqlite3"
+        SQLiteТорговоеХранилище(database)
+        create = lambda: backup.create_sqlite_backup(database, archive, PASSPHRASE)
+    else:
+        (source / "vouchers.json").write_text("{}", encoding="utf-8")
+        create = lambda: backup.create_backup(source, archive, PASSPHRASE)
+
+    with pytest.raises(backup.RuntimeBackupError, match="backup file must be outside project directory"):
+        create()
+
+    assert not archive.exists()
+
+
 def test_restore_refuses_existing_destination_without_modification(tmp_path):
     runtime = _make_runtime(tmp_path)
     backup_file = tmp_path / "portable.scbkp"
