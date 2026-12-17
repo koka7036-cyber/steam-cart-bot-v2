@@ -1173,6 +1173,7 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            expect(page).to_have_title("Steam Cart Manager 3.0 — панель управления")
             page.locator("#сводка").wait_for(state="visible")
 
             notice = page.locator(".режим-просмотра")
@@ -4760,7 +4761,6 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             trend_scroller = page.locator("#обзор-динамика .таблица-прокрутка")
             date_cell = page.locator("#обзор-динамика tbody tr:first-child td:first-child")
-            profit_cell = page.locator("#обзор-динамика tbody tr:first-child td:last-child")
             def геометрия_финансовой_таблицы():
                 return page.evaluate("""() => {
                   const scroller = document.querySelector('#обзор-динамика .таблица-прокрутка');
