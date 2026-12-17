@@ -118,12 +118,24 @@ def _удалить_профиль_edge(профиль: Path) -> bool:
     путь = профиль.resolve()
     if путь.parent != корень or not путь.name.startswith("steam-cart-dashboard-"):
         raise ValueError("Отказ удалять профиль Edge вне временного каталога проекта.")
-    try:
-        shutil.rmtree(путь)
-    except OSError as exc:
-        print(f"Временный профиль Edge оставлен в проекте: {путь} ({exc})")
-        return False
-    return True
+    ошибка = None
+    # Edge may release profile database locks shortly after its last window closes.
+    # Retry for up to fifteen seconds before leaving the profile for manual cleanup.
+    for попытка in range(76):
+        try:
+            shutil.rmtree(путь)
+            return True
+        except FileNotFoundError as exc:
+            # Edge может удалить lockfile одновременно с очисткой профиля.
+            if not путь.exists():
+                return True
+            ошибка = exc
+        except OSError as exc:
+            ошибка = exc
+        if попытка < 75:
+            time.sleep(0.2)
+    print(f"Временный профиль Edge оставлен в проекте: {путь} ({ошибка})")
+    return False
 
 
 def _открыть_окно_edge(url: str, профиль: Path, edge: str | None = None) -> subprocess.Popen | None:
