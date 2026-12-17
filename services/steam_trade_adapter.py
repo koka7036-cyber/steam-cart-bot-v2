@@ -78,5 +78,9 @@ class SteamTradeAdapter:
                 headers=headers,
             )
             return self._classify_response(response)
+        except PermissionError:
+            # Запрещённая локальная операция не является неизвестным исходом POST:
+            # транспорт отказал до обращения к сети.
+            raise
         except Exception:
             return self._unknown_result()

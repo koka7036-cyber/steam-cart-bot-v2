@@ -105,7 +105,7 @@ def test_fake_profile_delivery_unknown_survives_restart_without_retry(tmp_path):
         calls.append((args, kwargs))
         raise TimeoutError("synthetic timeout")
 
-    transport = SteamProfileTradeTransport(fake_post, sessions)
+    transport = SteamProfileTradeTransport(fake_post, sessions, allow_live_offers=True)
     data = {"sessionid": "a" * 24, "partner": recipient.steamid64,
             "trade_offer_create_params": json.dumps({"trade_offer_access_token": "fake"})}
     headers = {"Referer": "https://steamcommunity.com/tradeoffer/new/?partner=123&token=fake"}

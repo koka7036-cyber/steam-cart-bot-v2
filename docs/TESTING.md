@@ -1,3 +1,7 @@
+## Steam Trade Offer default-off gate — 2026-12-17
+
+`tests/test_steam_profile_trade_transport.py` проверяет, что без локального `allow_live_offers=True` профильный транспорт и `SteamTradeAdapter` возвращают явный отказ и не вызывают HTTP. Неверный тип флага отклоняется. Все успешные POST-пути остальных профильных тестов используют только fake HTTP, синтетические cookies и SteamID. Связанный набор `tests/test_steam_profile_trade_transport.py tests/test_steam_recipient_evidence.py tests/test_local_shop.py` — **79 passed**; pyflakes и `git diff --check` прошли. Реальные Steam/ASF, сессии и торговые операции не запускались.
+
 ## Запрет архивов внутри проекта — 2026-12-17
 
 Синтетическая регрессия для `create`, `create-store` и `create-sqlite` проверяет отказ при пути архива внутри checkout и отсутствие созданного файла. `py -3.12 -m pytest -q tests/test_runtime_backup.py tests/test_listing_backup.py` — **126 passed**. `compileall`, pyflakes `runtime_backup.py` и `tests/test_runtime_backup.py`, `git diff --check` прошли. Проверялись временные runtime-папки и синтетическая SQLite; рабочие данные и внешние сервисы не использовались.
