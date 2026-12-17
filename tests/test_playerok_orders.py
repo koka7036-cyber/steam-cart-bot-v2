@@ -1712,10 +1712,18 @@ def test_playerok_dashboard_prioritizes_interrupted_sending_over_older_reviews()
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
     text = namespace["build_playerok_dashboard_text"](show_notifications=True)
+    second_page = namespace["build_playerok_dashboard_text"](
+        show_notifications=True, notification_page=1
+    )
 
     assert "Последняя попытка, прерванная во время отправки" in text
-    assert "Показаны 5 из 7 записей." in text
+    assert "Показаны записи 1–5 из 7." in text
     assert "отправка прервана" in text
+    assert "Страница 2 из 2" in second_page
+    assert "Показаны записи 6–7 из 7." in second_page
+    assert "Старая сверка 4" in second_page
+    assert "Старая сверка 5" in second_page
+    assert "Последняя попытка, прерванная во время отправки" not in second_page
 
 
 def test_playerok_manual_review_dashboard_callback_is_admin_only():
@@ -1734,13 +1742,14 @@ def test_playerok_manual_review_dashboard_callback_is_admin_only():
         "load_json": Mock(return_value={"admin_id": 42}), "DB_FILE": "unused",
         "build_playerok_dashboard_text": dashboard,
         "build_playerok_dashboard_markup": Mock(return_value="markup"),
+        "_playerok_notification_review_count": Mock(return_value=10),
         "bot": bot, "logging": logging,
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
 
-    def call(user_id):
+    def call(user_id, data="podash_notifications"):
         return SimpleNamespace(
-            id="callback-id", data="podash_notifications",
+            id="callback-id", data=data,
                 message=SimpleNamespace(chat=SimpleNamespace(id=42), message_id=7),
             from_user=SimpleNamespace(id=user_id),
         )
@@ -1750,9 +1759,36 @@ def test_playerok_manual_review_dashboard_callback_is_admin_only():
     bot.edit_message_text.assert_not_called()
 
     namespace["playerok_dashboard_callback"](call(42))
-    dashboard.assert_called_once_with(show_orders=False, show_notifications=True)
+    dashboard.assert_called_once_with(
+        show_orders=False, show_notifications=True, notification_page=0,
+    )
     bot.edit_message_text.assert_called_once()
     assert bot.answer_callback_query.call_args.args[1] == "Список уведомлений обновлён."
+
+    dashboard.reset_mock()
+    bot.edit_message_text.reset_mock()
+    namespace["playerok_dashboard_callback"](call(42, "podash_notifications_page_1"))
+    dashboard.assert_called_once_with(
+        show_orders=False, show_notifications=True, notification_page=1,
+    )
+    assert bot.edit_message_text.call_args.kwargs["reply_markup"] == "markup"
+    assert bot.answer_callback_query.call_args.args[1] == "Страница 2 из 2."
+
+    dashboard.reset_mock()
+    bot.edit_message_text.reset_mock()
+    namespace["_playerok_notification_review_count"].return_value = 0
+    namespace["playerok_dashboard_callback"](call(42, "podash_notifications_page_1"))
+    dashboard.assert_called_once_with(
+        show_orders=False, show_notifications=True, notification_page=0,
+    )
+    assert bot.answer_callback_query.call_args.args[1] == "Страница 1 из 1."
+
+    dashboard.reset_mock()
+    bot.edit_message_text.reset_mock()
+    namespace["playerok_dashboard_callback"](call(42, "podash_notifications_page_200"))
+    dashboard.assert_not_called()
+    bot.edit_message_text.assert_not_called()
+    assert bot.answer_callback_query.call_args.args[1] == "Некорректный номер страницы."
 
 
 def test_playerok_dashboard_keyboard_exposes_manual_review_button():
@@ -1784,6 +1820,43 @@ def test_playerok_dashboard_keyboard_exposes_manual_review_button():
     namespace["build_playerok_dashboard_markup"]()
 
     assert any(item.callback_data == "podash_notifications" for item in buttons)
+
+
+def test_playerok_dashboard_keyboard_pages_manual_review_notifications():
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    module = ast.parse(source)
+    function = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_playerok_dashboard_markup"
+    )
+    rows = []
+
+    class InlineMarkup:
+        def __init__(self, **_kwargs):
+            pass
+
+        def add(self, *_items):
+            pass
+
+        def row(self, *items):
+            rows.extend(items)
+
+    namespace = {
+        "types": SimpleNamespace(
+            InlineKeyboardMarkup=InlineMarkup,
+            InlineKeyboardButton=lambda text, callback_data: SimpleNamespace(
+                text=text, callback_data=callback_data,
+            ),
+        ),
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    namespace["build_playerok_dashboard_markup"](notification_page=0, notification_pages=2)
+    assert [item.callback_data for item in rows] == ["podash_notifications_page_1"]
+
+    rows.clear()
+    namespace["build_playerok_dashboard_markup"](notification_page=1, notification_pages=2)
+    assert [item.callback_data for item in rows] == ["podash_notifications_page_0"]
 
 
 def test_bot_shutdown_calls_playerok_stop_with_bounded_timeout():

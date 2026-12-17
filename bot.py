@@ -3797,7 +3797,7 @@ def _get_playerok_monitor_status():
     return playerok_monitor.status()
 
 
-def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
+def build_playerok_dashboard_text(show_orders=False, show_notifications=False, notification_page=0):
     state = _get_playerok_monitor_status()
     pending_notifications = []
     try:
@@ -3821,6 +3821,11 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
     notifications_for_review.sort(
         key=lambda item: item.get("delivery_state") != "sending"
     )
+    page_size = 5
+    page_count = max(1, (len(notifications_for_review) + page_size - 1) // page_size)
+    if type(notification_page) is not int or notification_page < 0:
+        notification_page = 0
+    notification_page = min(notification_page, page_count - 1)
     state_labels = {
         "not_configured": "Не настроен",
         "stopped": "Остановлен",
@@ -3898,7 +3903,8 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
             lines.append("Пока сделок нет.")
     if show_notifications:
         lines.extend(["", "<b>Уведомления с неясным исходом</b>"])
-        for notification in notifications_for_review[:5]:
+        page_start = notification_page * page_size
+        for notification in notifications_for_review[page_start:page_start + page_size]:
             notification_id = str(notification.get("notification_id") or "")
             preview = html.escape(str(notification.get("text") or ""))
             if len(preview) > 280:
@@ -3916,18 +3922,50 @@ def build_playerok_dashboard_text(show_orders=False, show_notifications=False):
         if not notifications_for_review:
             lines.append("Уведомлений для ручной сверки нет.")
         elif len(notifications_for_review) > 5:
-            lines.append(f"Показаны 5 из {len(notifications_for_review)} записей.")
+            shown_end = min(page_start + page_size, len(notifications_for_review))
+            lines.append(
+                f"Показаны записи {page_start + 1}–{shown_end} из {len(notifications_for_review)}."
+            )
+            lines.append(f"Страница {notification_page + 1} из {page_count}.")
         lines.append("Сверьте, появилось ли сообщение в Telegram. Эта панель не отправляет и не подтверждает уведомления.")
     return "\n".join(lines)
 
 
-def build_playerok_dashboard_markup():
+def _playerok_notification_review_count():
+    try:
+        with playerok_orders_lock:
+            ledger = load_playerok_orders(PLAYEROK_ORDERS_FILE)
+        notifications = ledger.get("pending_notifications", [])
+        if not isinstance(notifications, list):
+            return 0
+        return sum(
+            1 for item in notifications
+            if isinstance(item, dict) and item.get("delivery_state") in {"sending", "manual_review"}
+        )
+    except Exception as exc:
+        logging.error("Не удалось определить число уведомлений Playerok для сверки (%s)", type(exc).__name__)
+        return 0
+
+
+def build_playerok_dashboard_markup(notification_page=None, notification_pages=1):
     markup = types.InlineKeyboardMarkup(row_width=2)
     markup.add(
         types.InlineKeyboardButton("🔄 Обновить", callback_data="podash_refresh"),
         types.InlineKeyboardButton("📋 Последние сделки", callback_data="podash_orders"),
         types.InlineKeyboardButton("⚠️ Уведомления для сверки", callback_data="podash_notifications"),
     )
+    if type(notification_page) is int and type(notification_pages) is int and notification_pages > 1:
+        navigation = []
+        if notification_page > 0:
+            navigation.append(types.InlineKeyboardButton(
+                "← Предыдущие", callback_data=f"podash_notifications_page_{notification_page - 1}"
+            ))
+        if notification_page < notification_pages - 1:
+            navigation.append(types.InlineKeyboardButton(
+                "Следующие →", callback_data=f"podash_notifications_page_{notification_page + 1}"
+            ))
+        if navigation:
+            markup.row(*navigation)
     return markup
 
 
@@ -5661,7 +5699,10 @@ def funpay_dashboard_callback(call):
     bot.answer_callback_query(call.id, "Сводка обновлена." if call.data == "fpdash_refresh" else "Журнал обновлён.")
 
 
-@bot.callback_query_handler(func=lambda call: call.data in {"podash_refresh", "podash_orders", "podash_notifications"})
+@bot.callback_query_handler(func=lambda call: (
+    call.data in {"podash_refresh", "podash_orders", "podash_notifications"}
+    or call.data.startswith("podash_notifications_page_")
+))
 def playerok_dashboard_callback(call):
     db = load_json(DB_FILE, {"admin_id": None, "vouchers": {}})
     if (
@@ -5671,14 +5712,32 @@ def playerok_dashboard_callback(call):
     ):
         bot.answer_callback_query(call.id, "Нет доступа.", show_alert=True)
         return
+    notification_page = 0
+    is_notification_page = call.data.startswith("podash_notifications_page_")
+    if is_notification_page:
+        raw_page = call.data.removeprefix("podash_notifications_page_")
+        if not raw_page.isascii() or not raw_page.isdecimal() or len(raw_page) > 3:
+            bot.answer_callback_query(call.id, "Некорректный номер страницы.", show_alert=True)
+            return
+        notification_page = int(raw_page)
+        if notification_page > 199:
+            bot.answer_callback_query(call.id, "Некорректный номер страницы.", show_alert=True)
+            return
+    show_notifications = call.data == "podash_notifications" or is_notification_page
+    notification_pages = max(1, (_playerok_notification_review_count() + 4) // 5) if show_notifications else 1
+    notification_page = min(notification_page, notification_pages - 1)
     text = build_playerok_dashboard_text(
         show_orders=(call.data == "podash_orders"),
-        show_notifications=(call.data == "podash_notifications"),
+        show_notifications=show_notifications,
+        notification_page=notification_page,
     )
     try:
         bot.edit_message_text(
             text, call.message.chat.id, call.message.message_id,
-            reply_markup=build_playerok_dashboard_markup(), parse_mode="HTML"
+            reply_markup=build_playerok_dashboard_markup(
+                notification_page=notification_page if show_notifications else None,
+                notification_pages=notification_pages,
+            ), parse_mode="HTML"
         )
     except Exception as exc:
         if "message is not modified" not in str(exc).lower():
@@ -5688,7 +5747,11 @@ def playerok_dashboard_callback(call):
         "podash_orders": "Журнал обновлён.",
         "podash_notifications": "Список уведомлений обновлён.",
     }
-    bot.answer_callback_query(call.id, callback_text[call.data])
+    bot.answer_callback_query(
+        call.id,
+        f"Страница {notification_page + 1} из {notification_pages}." if is_notification_page
+        else callback_text[call.data],
+    )
 
 @bot.message_handler(commands=["fp_status"])
 @bot.message_handler(func=lambda m: m.text == "🟢 Статус FunPay 24/7")

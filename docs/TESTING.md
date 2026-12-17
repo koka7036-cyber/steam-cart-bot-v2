@@ -1,5 +1,9 @@
 # Проверки и фактические результаты
 
+## Постраничная read-only сверка уведомлений Playerok — 2026-12-17
+
+RED-сценарий подтвердил, что панель не могла открыть уведомления после первых пяти: вызов с `notification_page=1` завершался `TypeError`. После исправления страницы по пять записей, безопасное ограничение устаревшего номера страницы, кнопки навигации и admin-only callback проверены синтетически. Четыре целевых сценария — **4 passed**; полный профиль `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py tests/test_production_preflight.py` — **320 passed**. `compileall`, pyflakes тестового файла и `git diff --check` прошли. В `bot.py` новых pyflakes предупреждений нет; шесть предупреждений совпадают с HEAD. GitHub Actions для нового изменения ещё не запускались. Внешние площадки и Telegram не вызываются; тесты не меняют очередь и не выполняют отправку.
+
 ## Не обрывать экранирование в панели Playerok — 2026-12-04
 
 Регрессия с 277 обычными символами и следующим `<` воспроизводила незакрытую HTML-сущность `&lt` на границе лимита 280 символов; после исправления незавершённая сущность отсекается целиком. Playerok monitor/orders/notifications/inbox/bootstrap — **310 passed**, полный `py -3.12 -m pytest -q` — **809 passed**. Compileall, целевой pyflakes и `git diff --check` прошли; Telegram API не вызывается. GitHub Actions run [47330650696](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/47330650696) прошёл regression tests, PowerShell syntax и Playerok SDK smoke.
