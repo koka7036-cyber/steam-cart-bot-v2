@@ -1,3 +1,13 @@
+## 2026-12-18 — установленное демо и native-предпросмотр Steam-маршрута
+
+- PR CI для #874: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, Windows backup export/import-restore, CodeQL и Dependency Review — успешно.
+- Post-merge для `657e9a2c`: Python checks и CodeQL — успешно.
+- `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1 -PreserveBackups` — код 0; встроенные `--smoke-check` и `--shop-sandbox-check` — успешно.
+- SHA-256 собранного и установленного EXE совпал: `0E4B8FB982A1B885DEB043A9535445453CAC38FB1E073AEBE4965FB0244E8B99`.
+- Вручную проверен установленный WebView в деморежиме: раздел «Инвентарь Steam», запуск синтетического предпросмотра; результат — профиль №2, 5/5, резерв не создан, внешних запросов нет. Окно закрыто после проверки.
+- Снимок браузерного сценария: `artifacts/dashboard-preview/steam-route-preview-20261218/steam-route-preview.png`. Предыдущая установка для ручного отката: `var/desktop-app-backups/SteamCartManager.backup-20261218-063440-14963cb2`.
+- Бот-процессы и процесс панели после проверки отсутствуют; ASF не запускалась. Реальные сделки, Steam Trade Offers, выдача и запись в рабочие данные не выполнялись.
+
 ## 2026-12-18 — установленная native-демоверсия после закрепления бренда
 
 `scripts/build_windows_app.ps1` завершился с кодом 0: прошли `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`. `scripts/install_windows_app.ps1 -PreserveBackups` завершился с кодом 0; установочные `--smoke-check` и `--shop-sandbox-check` прошли. SHA-256 сборки и установленного EXE — `57F5FF0600A3AF862635CA293AE99FD9465D6220662250ABEF2D9CD624B9E252`. В изолированном демо-профиле нативно проверено состояние меню после прокрутки; бренд остаётся сверху. Окно закрыто. Экранный видеорежим 3840×2160 при DPI 216 (225%) соответствует рабочей области 1707×960 логических пикселей; native 1920×1080/2560×1440 не подтверждены. Бот, ASF, `C:\CardBot` и торговые операции не запускались.
@@ -2117,3 +2127,11 @@ Post-merge Actions для `main` на `0cfd3051a010af90cc449a42aef674f975d1a686`
 Post-merge Dashboard browser run `49837904154` обнаружил гонку в тесте `test_steam_profile_reload_discards_late_metadata_save_response`: Playwright зафиксировал отправку запроса раньше, чем callback `page.route` добавил маршрут в локальный список. В соседнем тесте этого сценария уже использовалось ограниченное ожидание до появления маршрута; такой же цикл до 500 мс добавлен в упавший тест. Продуктовый код не менялся.
 
 После правки целевой тест прошёл **10/10** локальных запусков на Python 3.12. Полный browser suite и GitHub Actions для исправляющего PR должны пройти до слияния. Откат — удалить цикл ожидания из теста; на runtime и данные магазина он не влияет.
+## 2026-12-18 — установленное демо и native-предпросмотр Steam-маршрута
+
+- PR CI для #874: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, Windows backup export/import-restore, CodeQL и Dependency Review — успешно.
+- Post-merge для `657e9a2c`: Python checks и CodeQL — успешно.
+- `scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1 -PreserveBackups` — код 0; встроенные `--smoke-check` и `--shop-sandbox-check` — успешно.
+- SHA-256 собранного и установленного EXE совпал: `0E4B8FB982A1B885DEB043A9535445453CAC38FB1E073AEBE4965FB0244E8B99`.
+- Вручную проверен установленный WebView в деморежиме: раздел «Инвентарь Steam», запуск синтетического предпросмотра; результат — профиль №2, 5/5, резерв не создан, внешних запросов нет. Окно закрыто после проверки.
+- Снимок браузерного сценария: `artifacts/dashboard-preview/steam-route-preview-20261218/steam-route-preview.png`. Предыдущая установка для ручного отката: `var/desktop-app-backups/SteamCartManager.backup-20261218-063440-14963cb2`.
