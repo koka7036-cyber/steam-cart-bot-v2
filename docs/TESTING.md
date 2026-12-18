@@ -2217,3 +2217,8 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Мобильная справка кандидатов ASF — 2026-12-19
 
 В Chromium 390×844 в деморежиме выбраны группа «Steam и ASF» и страница «Плагины ASF». Визуально проверены закреплённая панель, карточки и отсутствие наложения заголовка; после перехода прокрутка равна нулю, ширина документа не превышает viewport. Снимок: `artifacts/dashboard-preview/asf-candidate-mobile-20261219/candidates-390x844.png`. Тест `tests/test_dashboard_browser.py::test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` — **1 passed**. Нативный WebView и референсы BotForge здесь не проверялись.
+
+
+## 2026-12-19 — оплаченный заказ Playerok и общий склад
+
+Команда: `py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py tests/test_sqlite_trading_store.py tests/test_sqlite_task_queue.py tests/test_marketplace_order_adapter.py tests/test_playerok_event_adapter.py tests/test_playerok_inbox_worker.py tests/test_playerok_event_spool.py` — **178 passed**. Проверены атомарное резервирование явной оплаты, отказ на устаревшем claim, повтор до ACK, уже существующий резерв, недостаток остатка и конкуренция двух заказов за последнюю единицу. Конкурентный тест синхронизирует захват событий и использует общую синтетическую ledger-карту; записи временные. Бот, ASF, `C:\CardBot`, площадки, реальные выдачи и внешние API не запускались.
