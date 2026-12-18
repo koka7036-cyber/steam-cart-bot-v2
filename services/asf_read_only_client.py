@@ -18,6 +18,7 @@ from steam_inventory import SteamInventoryPaginationError
 _COMMAND_SUFFIX = "/Api/Command"
 _TIMEOUT_SECONDS = 15
 _MAX_ASF_PLUGINS_RESPONSE_BYTES = 64 * 1024
+_MAX_ASF_JSON_RESPONSE_BYTES = 16 * 1024 * 1024
 _ASF_PLUGIN_NAME = re.compile(r"[\w .()+-]+\Z", re.UNICODE)
 _ASF_PLUGIN_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
 _ASF_PLUGIN_SECRET_WORD = re.compile(
@@ -32,6 +33,41 @@ class _AsfIdentityReadError(ValueError):
 
 class _AsfPluginReadError(ValueError):
     """Безопасная ошибка чтения списка ASF-плагинов."""
+
+
+def _read_json_response(
+    response,
+    *,
+    limit: int,
+    error_type: Type[Exception],
+    oversized_message: str,
+    invalid_size_message: str,
+    invalid_body_message: str,
+) -> Any:
+    """Прочитать JSON-ответ ASF с жёсткой границей памяти."""
+    headers = getattr(response, "headers", {})
+    content_length = headers.get("Content-Length") if hasattr(headers, "get") else None
+    if content_length is not None:
+        if (
+            not isinstance(content_length, str)
+            or not content_length.isascii()
+            or not content_length.isdecimal()
+        ):
+            raise error_type(invalid_size_message)
+        if len(content_length) > 20 or int(content_length) > limit:
+            raise error_type(oversized_message)
+
+    body = bytearray()
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        if not isinstance(chunk, bytes):
+            raise error_type(invalid_body_message)
+        if len(body) + len(chunk) > limit:
+            raise error_type(oversized_message)
+        body.extend(chunk)
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise error_type(invalid_body_message) from None
 
 
 def valid_asf_instance_version(value: object) -> bool:
@@ -229,18 +265,27 @@ class AsfReadOnlyClient:
         request_error_message: str,
         invalid_json_message: str,
     ) -> Any:
+        response = None
         try:
             response = self._transport.get(
                 url,
                 headers=self._headers(),
                 timeout=self._timeout,
                 allow_redirects=False,
+                stream=True,
             )
             status_code = getattr(response, "status_code", None)
             if type(status_code) is not int or not 200 <= status_code < 300:
                 raise error_type(invalid_status_message)
             response.raise_for_status()
-            return response.json()
+            return _read_json_response(
+                response,
+                limit=_MAX_ASF_JSON_RESPONSE_BYTES,
+                error_type=error_type,
+                oversized_message="Ответ ASF превышает допустимый размер.",
+                invalid_size_message="ASF IPC вернул некорректный размер ответа.",
+                invalid_body_message=invalid_json_message,
+            )
         except error_type:
             raise
         except requests.RequestException as exc:
@@ -249,31 +294,58 @@ class AsfReadOnlyClient:
             raise error_type(invalid_json_message) from None
         except Exception as exc:
             raise error_type(f"{request_error_message}: {type(exc).__name__}.") from None
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception:
+                    pass
 
     def get_instance_status(self) -> dict[str, str | None]:
+        response = None
         try:
             url = self._get_url("/Api/ASF", ValueError, "Некорректный адрес ASF IPC.")
             response = self._transport.get(
-                url, headers=self._headers(), timeout=self._timeout, allow_redirects=False,
+                url, headers=self._headers(), timeout=self._timeout,
+                allow_redirects=False, stream=True,
             )
         except (ValueError, requests.RequestException):
             return {"состояние": "недоступен", "версия": None}
         except Exception:
             return {"состояние": "недоступен", "версия": None}
 
-        if response.status_code in {401, 403}:
-            return {"состояние": "нет доступа", "версия": None}
-        if response.status_code != 200:
-            return {"состояние": "недоступен", "версия": None}
         try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-        result = payload.get("Result") if isinstance(payload, dict) and payload.get("Success") is True else None
-        version = result.get("Version") if isinstance(result, dict) else None
-        if not valid_asf_instance_version(version):
-            return {"состояние": "неверный ответ", "версия": None}
-        return {"состояние": "доступен", "версия": version}
+            if response.status_code in {401, 403}:
+                return {"состояние": "нет доступа", "версия": None}
+            if response.status_code != 200:
+                return {"состояние": "недоступен", "версия": None}
+            response.raise_for_status()
+            try:
+                payload = _read_json_response(
+                    response,
+                    limit=_MAX_ASF_PLUGINS_RESPONSE_BYTES,
+                    error_type=ValueError,
+                    oversized_message="Ответ статуса ASF превышает допустимый размер.",
+                    invalid_size_message="ASF IPC вернул некорректный размер ответа.",
+                    invalid_body_message="ASF IPC вернул некорректный JSON.",
+                )
+            except ValueError:
+                return {"состояние": "неверный ответ", "версия": None}
+            result = payload.get("Result") if isinstance(payload, dict) and payload.get("Success") is True else None
+            version = result.get("Version") if isinstance(result, dict) else None
+            if not valid_asf_instance_version(version):
+                return {"состояние": "неверный ответ", "версия": None}
+            return {"состояние": "доступен", "версия": version}
+        except requests.RequestException:
+            return {"состояние": "недоступен", "версия": None}
+        except Exception:
+            return {"состояние": "недоступен", "версия": None}
+        finally:
+            if response is not None:
+                try:
+                    response.close()
+                except Exception:
+                    pass
 
     def get_inventory(self, bot_name: str) -> dict[str, Any]:
         name = _normalize_bot_name(bot_name)

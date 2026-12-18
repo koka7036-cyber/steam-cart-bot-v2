@@ -367,7 +367,14 @@ def test_команды_steam_guard_отбрасывают_опасные_име
 def test_read_only_asf_inventory_uses_exact_bot_route_and_shared_parser(monkeypatch):
     fixture_path = Path(__file__).parent / "fixtures" / "asf_inventory_response_v7_0_1_0.json"
     payload = json.loads(fixture_path.read_text(encoding="utf-8"))
-    response = SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: payload)
+    raw = json.dumps(payload).encode("utf-8")
+    response = SimpleNamespace(
+        status_code=200,
+        headers={"Content-Length": str(len(raw))},
+        raise_for_status=lambda: None,
+        iter_content=lambda chunk_size: (raw[offset:offset + chunk_size] for offset in range(0, len(raw), chunk_size)),
+        close=lambda: None,
+    )
     calls = []
 
     def get(url, **kwargs):
@@ -436,7 +443,14 @@ def test_asf_inventory_rejects_redirect_without_reading_redirect_body(monkeypatc
 def test_asf_inventory_supports_https_reverse_proxy_prefix(monkeypatch):
     fixture_path = Path(__file__).parent / "fixtures" / "asf_inventory_response_v7_0_1_0.json"
     payload = json.loads(fixture_path.read_text(encoding="utf-8"))
-    response = SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: payload)
+    raw = json.dumps(payload).encode("utf-8")
+    response = SimpleNamespace(
+        status_code=200,
+        headers={"Content-Length": str(len(raw))},
+        raise_for_status=lambda: None,
+        iter_content=lambda chunk_size: (raw[offset:offset + chunk_size] for offset in range(0, len(raw), chunk_size)),
+        close=lambda: None,
+    )
     calls = []
     monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "https://asf.example.test:1242/proxy/Api/Command")
     monkeypatch.setattr(steam_asf.requests, "get", lambda url, **kwargs: (calls.append((url, kwargs)), response)[1])
@@ -460,3 +474,54 @@ def test_asf_inventory_http_error_does_not_expose_server_body(monkeypatch):
         steam_asf.получить_инвентарь_asf("demo_asf_bot")
 
     assert secret not in str(error.value)
+
+
+def test_asf_inventory_rejects_oversized_content_length_before_reading(monkeypatch):
+    import services.asf_read_only_client as asf_client
+    from unittest.mock import Mock
+
+    response = SimpleNamespace(
+        status_code=200,
+        headers={"Content-Length": str(asf_client._MAX_ASF_JSON_RESPONSE_BYTES + 1)},
+        raise_for_status=lambda: None,
+        iter_content=Mock(side_effect=AssertionError("oversized response must not be read")),
+        close=Mock(),
+    )
+    monkeypatch.setattr(steam_asf.requests, "get", lambda *_args, **_kwargs: response)
+
+    with pytest.raises(SteamInventoryPaginationError, match="превышает допустимый размер"):
+        steam_asf.получить_инвентарь_asf("demo_asf_bot")
+
+    response.iter_content.assert_not_called()
+    response.close.assert_called_once()
+
+
+def test_asf_inventory_caps_stream_without_content_length(monkeypatch):
+    import services.asf_read_only_client as asf_client
+
+    monkeypatch.setattr(asf_client, "_MAX_ASF_JSON_RESPONSE_BYTES", 32)
+    reads = []
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size):
+            reads.append(chunk_size)
+            yield b"{" * 32
+            yield b"x"
+
+        def close(self):
+            self.closed = True
+
+    response = Response()
+    monkeypatch.setattr(steam_asf.requests, "get", lambda *_args, **_kwargs: response)
+
+    with pytest.raises(SteamInventoryPaginationError, match="превышает допустимый размер"):
+        steam_asf.получить_инвентарь_asf("demo_asf_bot")
+
+    assert reads == [64 * 1024]
+    assert response.closed is True
