@@ -1,3 +1,4 @@
+from html.parser import HTMLParser
 import json
 import threading
 import urllib.error
@@ -20,6 +21,29 @@ from web_dashboard import (
     создать_сервер,
     запустить_если_включена,
 )
+
+
+class _ExternalResourceParser(HTMLParser):
+    """Собирает внешние адреса загружаемых ресурсов, не считая обычные ссылки."""
+
+    def __init__(self):
+        super().__init__()
+        self.external_urls = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        candidates = [attrs.get(name) or "" for name in ("src", "poster", "data")]
+        if tag == "link":
+            candidates.append(attrs.get("href") or "")
+        candidates.extend(
+            item.strip().split()[0]
+            for item in (attrs.get("srcset") or "").split(",")
+            if item.strip()
+        )
+        self.external_urls.extend(
+            url for url in candidates
+            if url.startswith(("http://", "https://", "//"))
+        )
 
 
 ТОКЕН = "8f44ec25b90c42d88dc0f9aa2a6d7f01"
@@ -168,7 +192,9 @@ def test_dashboard_page_is_russian_and_loads_only_local_script(web_server):
     assert 'id="раздел-склад"' in page
     assert 'id="показать-остатки-склада"' in page
     assert 'src="/app.js"' in page
-    assert "https://" not in page
+    resources = _ExternalResourceParser()
+    resources.feed(page)
+    assert resources.external_urls == []
     assert "fetch('/api/status'" in script
     assert "navigation.hidden = false" in script
     assert "textContent" in script

@@ -818,6 +818,7 @@ _HTML = """<!doctype html>
     .плагины-asf-примечание { margin:14px 0 0; color:var(--текст-вторичный); font-size:.82rem; }
     .сетка-кандидатов-asf { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
     .карточка-кандидата-asf { min-width:0; padding:14px; border:1px solid var(--граница); border-radius:var(--радиус-элемента); background:var(--фон-поля); overflow-wrap:anywhere; }
+    .сетка-кандидатов-asf > #кандидат-asfenhance { grid-column:1 / -1; }
     .карточка-кандидата-asf h4 { margin:0 0 8px; color:var(--текст-основной); }
     .карточка-кандидата-asf p { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; }
     .карточка-кандидата-asf p:last-child { margin-bottom:0; }
@@ -902,6 +903,7 @@ _HTML = """<!doctype html>
       .плагины-asf-кнопки { display:grid; grid-template-columns:1fr; }
       .плагины-asf-кнопки button { width:100%; min-width:0; }
       .сетка-кандидатов-asf { grid-template-columns:minmax(0,1fr); }
+      .сетка-кандидатов-asf > #кандидат-asfenhance { grid-column:auto; }
       .сетка-системы-asf { grid-template-columns:minmax(0,1fr); }
       .профили-заголовок .кнопка-загрузки { width:100%; }
       .профили-метки button { width:100%; white-space:normal; }
@@ -1723,6 +1725,13 @@ _HTML = """<!doctype html>
             <p><strong>Поведение:</strong> проверяет Reddit и рассылает команды <code>addlicense</code> вошедшим в ASF ботам. Команда сбора также запускает это поведение вручную.</p>
             <p><strong>Решение проекта:</strong> не включать в рабочую связку ASF V7 и не использовать как замену FreePackages. Новые безопасные проверки выполнять только в изоляции.</p>
             <p><strong>Источники:</strong> GitHub, README и релиз ASFFreeGames 1.9.0.0.</p>
+          </article>
+          <article class="карточка-кандидата-asf" id="кандидат-asfenhance">
+            <h4>ASFEnhance 3.0.0.6 — проверенный кандидат</h4>
+            <p><strong>Проверка загрузки:</strong> плагин прошёл <code>InitPlugins()</code> в пустом ASF 7.0.1.0 под .NET 11.0.0. Релиз автора указывает ASF 7.0.0.11. Проверялась только lite-версия без IPC; команды и работа с аккаунтами не запускались.</p>
+            <p><strong>Диагностика:</strong> старый журнал BotForge от 04.12.2026 сообщает о сбое загрузки ASFEnhance 2.3.15.2. Журнал не подтверждает текущее состояние ASF. Новый кандидат не проверен с полным набором плагинов и не доказан как замена всех прежних функций.</p>
+            <p><strong>Лицензия:</strong> GNU AGPL-3.0. В релизе есть отдельный архив с IPC; он не проверялся и добавляет интерфейс взаимодействия.</p>
+            <p><strong>Рекомендация:</strong> сначала проверять полный набор плагинов в отдельной копии. Панель не заменяет файлы ASF автоматически. <a href="https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.6" target="_blank" rel="noopener noreferrer">Официальный релиз и архивы</a> · <a href="https://github.com/chr233/ASFEnhance" target="_blank" rel="noopener noreferrer">исходный проект и лицензия</a>.</p>
           </article>
         </div>
         <p class="плагины-asf-примечание">Карточки не подтверждают наличие этих версий в выбранной ASF. Фактический список установки остаётся отдельной проверкой по кнопке выше.</p>
