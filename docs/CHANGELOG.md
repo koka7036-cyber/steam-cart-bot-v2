@@ -1,3 +1,7 @@
+## 2026-12-19 — установить предупреждение об устаревшем ASF-журнале
+
+Сборка `5889a361` установлена в `%LOCALAPPDATA%\Programs\SteamCartManager`. `--smoke-check` и `--shop-sandbox-check` прошли; SHA-256 сборки и установленного EXE совпадает (`4B61D1E0B5FEFFA5F385F9AA0B9B5497A52D8885BCECD0712A459B57A43AABEF`). Предыдущая версия сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261219-025021-3ee0a22d`; ярлыки проекта находятся в `var/desktop-shortcuts/`. Бот и ASF не запускались. PR [#913](https://github.com/koka7036-cyber/steam-cart-bot-v2/pull/913) прошёл CI и смёржен в `main`.
+
 ## 2026-12-19 — предупреждать об устаревшем журнале ASF
 
 Сводка старше 24 часов теперь сопровождается сообщением «Журнал устарел — это не отражает текущее состояние ASF». Проверка ASF не запускает процессы и не меняет файлы. Целевой браузерный тест: **3 passed**; `git diff --check` прошёл. Подробности и ограничение — в `docs/CURRENT_STATE.md`.
