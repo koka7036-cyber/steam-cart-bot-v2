@@ -6755,6 +6755,21 @@ def test_finance_sales_trend_uses_selected_period_and_clears_stale_data():
             page.get_by_role("button", name="Загрузить отчёт").click()
             expect(page.locator("#статус-финансов")).to_contain_text("Отчёт загружен")
             expect(trend.locator("svg")).to_have_count(0)
+            expect(trend).to_contain_text(
+                "За период «Всё время» показаны сводные итоги."
+            )
+            expect(trend).to_contain_text(
+                "выберите 7, 30 или 90 дней и загрузите отчёт."
+            )
+            screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+            if screenshot_root:
+                screenshot_directory = Path(screenshot_root)
+                screenshot_directory.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1920, "height": 1080})
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(
+                    path=str(screenshot_directory / "finance-all-time-hint-1920x1080.png")
+                )
             browser.close()
     finally:
         server.shutdown()
