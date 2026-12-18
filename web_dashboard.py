@@ -2256,6 +2256,7 @@ _HTML = """<!doctype html>
     <section class="card">
       <h3>Подготовленные расширения</h3>
       <p>Проектное хранилище для подготовки. Переключение сохраняет состояние пакета. Код расширений не запускается.</p>
+      <p id="пояснение-действий-модулей-демо" role="note" hidden>В демонстрационном режиме доступен только просмотр. Подготовка расширений, журнал и фоновые подписки отключены.</p>
       <button id="загрузить-подготовленные-модули" type="button">Загрузить подготовленные расширения</button>
       <details id="список-доверенных-издателей">
         <summary>Доверенные издатели</summary>
@@ -4212,6 +4213,8 @@ const clearSteamProfileSnapshots = () => {
   steamInventoryOverview.textContent = 'Не загружен';
 };
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
+const demoModuleManagementEnabled = tokenInput.dataset.demoModuleManagement === 'true';
+const demoModuleActionsDisabled = demoAutoLoad && !demoModuleManagementEnabled;
 document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
@@ -7128,6 +7131,8 @@ asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({под�
 const stagedPluginsButton = document.querySelector('#загрузить-подготовленные-модули');
 const stagedPluginsStatus = document.querySelector('#статус-подготовленных-модулей');
 const stagedPluginsList = document.querySelector('#подготовленные-модули');
+const stagedPluginsAuditButton = document.querySelector('#аудит-подготовленных-модулей');
+const pluginSubscriptionsRefreshButton = document.querySelector('#обновить-подписки-модулей');
 const pluginImportPanel = document.querySelector('#импорт-подписанного-модуля');
 const trustedPublisherPanel = document.querySelector('#список-доверенных-издателей');
 const trustedPublisherList = document.querySelector('#список-издателей');
@@ -7149,6 +7154,11 @@ const pluginUpdateCheckbox = document.querySelector('#обновить-подп�
 const pluginManifestDetails = document.querySelector('#сведения-подписанного-модуля');
 pluginImportPanel.hidden = demoAutoLoad;
 trustedPublisherPanel.hidden = demoAutoLoad;
+document.querySelector('#пояснение-действий-модулей-демо').hidden = !demoModuleActionsDisabled;
+for (const action of [stagedPluginsButton, stagedPluginsAuditButton, pluginSubscriptionsRefreshButton]) {
+  action.disabled = demoModuleActionsDisabled;
+  if (demoModuleActionsDisabled) action.title = 'Хранилище модулей не подключено в демонстрационном режиме';
+}
 function renderTrustedPublishers(entries) {
   trustedPublisherList.replaceChildren();
   if (!Array.isArray(entries)) throw new Error('Список издателей повреждён.');
@@ -8696,10 +8706,14 @@ def создать_сервер(
                             'id="панель-процесса-asf" data-enabled="true" hidden', 1,
                         )
                 if автозагрузка_демо:
+                    demo_module_management = (
+                        "true" if хранилище_модулей is not None and подписки_модулей is not None else "false"
+                    )
                     page = page.replace(
                         '<input id="токен" type="password" autocomplete="current-password" required>',
                         '<input id="токен" type="password" autocomplete="current-password" '
-                        f'value="{html.escape(токен, quote=True)}" data-demo-autoload="true" required>',
+                        f'value="{html.escape(токен, quote=True)}" data-demo-autoload="true" '
+                        f'data-demo-module-management="{demo_module_management}" required>',
                         1,
                     )
                 self._ответ(200, page.encode("utf-8"), "text/html; charset=utf-8")
